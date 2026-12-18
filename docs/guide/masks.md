@@ -125,7 +125,8 @@ Press **Esc** to put a drawing tool down, or click its button again.
 With no tool in hand, **Esc** hides a Linear or Radial shape's handles
 so you can see the picture. With them away, a drag over the shape
 pans the picture; click its row, or its mask's row, to bring them
-back.
+back. Press **Esc** again (or once on a shape with no handles) to
+step out of the mask back to **Global**.
 
 ### Linear
 

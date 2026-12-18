@@ -4585,12 +4585,23 @@ export component App inherits Window {
                 if (!e.repeat) { root.import-stop(); }
                 return accept;
             }
-            // Last of Escape's: the chosen linear or radial's handles
-            // put down, so the picture is seen without them.
+            // The chosen linear or radial's handles put down, so the
+            // picture is seen without them.
             if (chord == "Esc" && !root.handles-down && root.mask-handles.length > 0
                 && (root.mask-kind == "Linear" || root.mask-kind == "Radial")
                 && !root.tool-in-hand() && !Typing.editing && !root.sheet-open() && !root.grid-open) {
                 root.handles-down = true;
+                return accept;
+            }
+            // Last of Escape's: with the handles away (or a shape with
+            // none), step out of the chosen mask back to Global, staying
+            // on the Masks tab. Held, one press at a time so putting a
+            // tool or the handles down does not jump straight to Global.
+            if (chord == "Esc" && root.target > 0 && root.panel-tab == "Masks"
+                && !root.tool-in-hand() && !root.menu-shown()
+                && !Typing.editing && Typing.boxes == 0
+                && !root.sheet-open() && !root.grid-open) {
+                if (!e.repeat) { root.target-changed(0); }
                 return accept;
             }
             // C, Lightroom's Compare key: from the grid, the lightbox,

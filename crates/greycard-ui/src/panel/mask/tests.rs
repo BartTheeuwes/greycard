@@ -4432,6 +4432,73 @@ fn esc_puts_a_shapes_handles_down_and_its_row_brings_them_back() {
     assert!(app.get_handles_down(), "the next Esc is the handles'");
 }
 
+/// With no tool in hand and the handles already down (or on a shape
+/// with no handles), Esc steps out of the chosen mask back to Global,
+/// staying on the Masks tab. A held repeat is ignored so putting a
+/// tool or the handles down does not skip straight to Global.
+#[test]
+fn esc_steps_out_of_a_mask_to_global() {
+    use crate::testing::press;
+    use slint::platform::{Key, WindowEvent};
+    let shape = Shape::Linear {
+        from: [0.5, 0.3],
+        to: [0.5, 0.45],
+    };
+    let (app, state, _worker, _base) = body_setup(shape.clone());
+    {
+        let st = state.borrow();
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+    }
+    let esc = slint::SharedString::from(Key::Escape);
+    draw_handles(&app, &state, &shape);
+    app.set_mask_kind("Linear".into());
+    assert_eq!(app.get_target(), 1);
+
+    // First Esc puts handles down; a held repeat stays on the mask.
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: esc.clone() });
+    assert!(app.get_handles_down(), "first Esc put the handles down");
+    assert_eq!(app.get_target(), 1, "still on the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: esc.clone() });
+    assert_eq!(app.get_target(), 1, "repeat did not leave the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: esc.clone() });
+
+    // Second Esc leaves the mask for Global, staying on the Masks tab.
+    press(&app, Key::Escape);
+    assert_eq!(app.get_target(), 0, "second Esc stepped out to Global");
+    assert_eq!(state.borrow().develop.target, None);
+    assert_eq!(app.get_panel_tab(), "Masks");
+    assert!(!app.get_handles_down());
+
+    // A mask whose chosen shape has no handles exits on a single Esc.
+    app.invoke_target_changed(1);
+    assert_eq!(app.get_target(), 1);
+    app.set_mask_handles(ModelRc::new(VecModel::default()));
+    app.set_mask_kind("Subject".into());
+    press(&app, Key::Escape);
+    assert_eq!(app.get_target(), 0, "single Esc left a handleless mask");
+
+    // Putting a tool down and holding Esc does not leave the mask either.
+    app.invoke_target_changed(1);
+    app.set_mask_handles(ModelRc::new(VecModel::default()));
+    app.set_mask_kind("Brush".into());
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    assert_eq!(app.get_placing(), "Brush");
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: esc.clone() });
+    assert_eq!(app.get_placing(), "", "Esc put the brush down");
+    assert_eq!(app.get_target(), 1, "still on the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: esc.clone() });
+    assert_eq!(app.get_target(), 1, "repeat did not leave the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: esc });
+    press(&app, Key::Escape);
+    assert_eq!(app.get_target(), 0, "next fresh Esc left the mask");
+}
+
 /// The view points of `shape`'s handles, as the render step draws
 /// them.
 fn draw_handles(app: &App, state: &Rc<Shared>, shape: &Shape) {
