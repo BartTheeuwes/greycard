@@ -1,4 +1,4 @@
-# The lens correction without a copy
+# §957. The lens correction without a copy
 
 On the CPU, a lens correction that moves no pixel only changes the
 vignetting. The lens stage still copied the working picture for it,

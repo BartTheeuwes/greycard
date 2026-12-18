@@ -1,4 +1,4 @@
-# The decode kept on the shelf
+# §956. The decode kept on the shelf
 
 A return to a frame whose base is on the shelf skipped the base's
 making, but not the decode (#692). Every open decoded the raw file
