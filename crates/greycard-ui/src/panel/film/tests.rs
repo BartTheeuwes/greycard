@@ -304,3 +304,68 @@ fn a_slides_paper_stands_down() {
     assert!(!app.get_film_scanned());
     assert!(!app.get_film_known(), "a negative needs its paper");
 }
+
+/// Picking another film stock or paper updates the button's shown name
+/// and slide state at once, including when the pair's grey match is
+/// already known and no background match runs.
+#[test]
+fn picking_a_stock_updates_its_shown_name_and_scanned_state() {
+    let mut own = (*film::made_pack()).clone();
+    own.hashes
+        .insert("picking_a_stock_updates_its_shown_name".into(), "0".into());
+    own.profiles.get_mut("test_slide").unwrap().name = "Test Slide".into();
+    let default_neg = film::default_negative(&own).unwrap();
+    let default_paper = film::default_paper(&own, &default_neg).unwrap();
+    let mut other_paper = own.profiles[&default_paper].clone();
+    other_paper.id = "test_paper_2".into();
+    other_paper.name = "Test Paper 2".into();
+    own.profiles.insert(other_paper.id.clone(), other_paper);
+    let pack = std::sync::Arc::new(own);
+
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, pack.clone());
+    let plain = state.borrow().develop.edit.clone();
+    show_edit(&state.borrow(), &plain, &app, None);
+    assert_eq!(
+        app.get_film_negative_name().as_str(),
+        film::name_of(&pack, &default_neg)
+    );
+    assert_eq!(
+        app.get_film_paper_name().as_str(),
+        film::name_of(&pack, &default_paper)
+    );
+    assert!(!app.get_film_scanned());
+
+    // Turn film on and pick a slide stock: the button label and
+    // scanned state update immediately on `develop_changed`.
+    app.set_film_enabled(true);
+    app.set_film_negative("test_slide".into());
+    app.invoke_develop_changed();
+    assert_eq!(app.get_film_negative_name().as_str(), "Test Slide");
+    assert!(app.get_film_scanned());
+
+    // Pre-warm the grey match for the default negative so switching
+    // back hits the cached-base path where `landed` never runs.
+    let p = pack.clone();
+    let neg = default_neg.clone();
+    let pap = default_paper.clone();
+    let _ = std::thread::spawn(move || film::base_for(&p, &neg, &pap))
+        .join()
+        .unwrap();
+    assert!(film::base_known(&pack, &default_neg, &default_paper).is_some());
+
+    app.set_film_negative(default_neg.as_str().into());
+    app.invoke_develop_changed();
+    assert_eq!(
+        app.get_film_negative_name().as_str(),
+        film::name_of(&pack, &default_neg)
+    );
+    assert!(!app.get_film_scanned());
+
+    // Switching paper updates the paper button's label immediately too.
+    app.set_film_paper("test_paper_2".into());
+    app.invoke_develop_changed();
+    assert_eq!(app.get_film_paper_name().as_str(), "Test Paper 2");
+}

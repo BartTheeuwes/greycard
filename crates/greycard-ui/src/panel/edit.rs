@@ -1950,6 +1950,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     &app,
                 );
             }
+            // Another film stock or paper picked: the buttons name it
+            // and a slide stands its paper down at once.
+            if st.develop.edit.film.negative != was.film.negative
+                || st.develop.edit.film.paper != was.film.paper
+            {
+                crate::panel::film::show_stocks(&app, &st.develop.edit.film);
+            }
             app.window().request_redraw();
             schedule_save(&mut st, app.as_weak());
             // A dropper in hand reads the develop its own edit asks
