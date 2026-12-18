@@ -87,6 +87,9 @@ pub struct Params {
     pub output_encode: bool,
     /// `camera.exposure_compensation_ev`, within ±[`EXPOSURE_EV_LIMIT`].
     pub exposure_ev: f64,
+    /// A colored filter in front of the lens, greycard's own
+    /// ([`crate::lens_filter`]): none by default.
+    pub lens_filter: crate::LensFilter,
     /// `film_render.density_curve_gamma`.
     pub density_curve_gamma: f64,
     /// `film_render.dir_couplers.active`: the film's DIR couplers, with
@@ -130,6 +133,7 @@ impl Params {
             output: RgbSpace::Rec2020,
             output_encode: false,
             exposure_ev: 0.0,
+            lens_filter: crate::LensFilter::None,
             density_curve_gamma: 1.0,
             couplers: true,
             coupler_amount: 1.0,
@@ -375,10 +379,14 @@ impl Model {
             })
         };
 
+        // A black and white negative's print on a color paper is
+        // scanned without its chroma ([`crate::bw_print`]).
+        let mono = !params.scan_film
+            && parts::print_profile(pack, print).is_ok_and(|p| crate::bw_print::solves(f, p));
         let scanner = parts::cached(
             &mut slots.scanner,
             &mut slots.builds.scanner,
-            ScannerKey::of(film, print, params),
+            ScannerKey::of(film, print, params).mono(mono),
             |k| Scanner::new(pack, k),
         )?;
         let out_matrix = parts::output_matrix(&scanner, params.output);
@@ -392,7 +400,7 @@ impl Model {
             Some(parts::cached(
                 &mut slots.folded,
                 &mut slots.builds.folded,
-                FoldedKey::of(film, print, params),
+                FoldedKey::of(film, print, params).mono(mono),
                 |k| {
                     Ok(FoldedScanner::new(
                         &scanner,
@@ -485,7 +493,7 @@ impl Model {
     /// The scan's XYZ of a density, white's Y at one.
     pub fn scan_xyz(&self, cmy: [f64; 3], path: Path) -> [f64; 3] {
         let log = match path {
-            Path::Exact => self.scanner.scan.sums(cmy).map(log10_floor),
+            Path::Exact => self.scanner.xyz(cmy).map(log10_floor),
             Path::Table | Path::Folded => self.scanner.table.eval(cmy),
         };
         log.map(|l| 10f64.powf(l))

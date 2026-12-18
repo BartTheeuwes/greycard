@@ -619,6 +619,74 @@ fn the_whole_print_meets_the_reference_at_two_sizes() {
     }
 }
 
+/// A filter in front of the lens on the GPU: the whole print of a
+/// black and white film through each filter, on a pack whose colors
+/// are their own light, meets the reference as the unfiltered print
+/// does (the bound of [`the_whole_print_meets_the_reference_at_two_sizes`]
+/// without grain). The filter is in the exposing table the device
+/// reads, so no shader knows of it; each filter's print differs from
+/// the unfiltered one, so the check is not of one print five times.
+#[test]
+fn a_filtered_print_meets_the_reference() {
+    use greycard_film::LensFilter;
+    let Some(ctx) = context() else { return };
+    let pack = greycard_film::testing::synthetic_pack_bw_plausible();
+    let (w, h) = (120, 80);
+    let img = scene(w, h);
+    let mut sp = SpatialParams::for_film(&pack.profiles["test_bw"], pixel_um(35.0, w, h), 0x5EED);
+    sp.grain = None;
+    let print = |filter| {
+        let params = Params {
+            lens_filter: filter,
+            ..Params::new()
+        };
+        Film::new(&pack, "test_bw", "test_bw_print", &params, &sp).unwrap()
+    };
+    let plain = print(LensFilter::None).render(&img, Path::Folded, 4);
+    for filter in LensFilter::ALL {
+        let f = print(filter);
+        let cpu = f.render(&img, Path::Folded, 4);
+        let gpu = print_on_gpu(&ctx, &f, &img);
+        let (worst, ..) = print_apart(&gpu, &cpu.data, w, h);
+        println!("{filter:?}: the worst {worst:.2e}");
+        assert!(worst <= 1e-4, "{filter:?}: {worst:.2e}");
+        if filter != LensFilter::None {
+            assert_ne!(cpu.data, plain.data, "{filter:?}");
+        }
+    }
+}
+
+/// A black and white negative printed on a color paper on the GPU: its
+/// filters our solve's and its print's chroma dropped, both in the
+/// tables the device reads, so it meets the reference as any print
+/// does (the bound of [`the_whole_print_meets_the_reference_at_two_sizes`]
+/// without grain), and its output is grey on both.
+#[test]
+fn a_black_and_white_negative_on_color_paper_meets_the_reference() {
+    let Some(ctx) = context() else { return };
+    let pack = greycard_film::testing::synthetic_pack_bw_on_color();
+    let (w, h) = (120, 80);
+    let img = scene(w, h);
+    let mut sp = SpatialParams::for_film(&pack.profiles["test_bw"], pixel_um(35.0, w, h), 0x5EED);
+    sp.grain = None;
+    let f = Film::new(&pack, "test_bw", "test_color_paper", &Params::new(), &sp).unwrap();
+    let cpu = f.render(&img, Path::Folded, 4);
+    let gpu = print_on_gpu(&ctx, &f, &img);
+    let (worst, ..) = print_apart(&gpu, &cpu.data, w, h);
+    let spread = |d: &[f32]| {
+        d.chunks(3)
+            .map(|v| {
+                v.iter().fold(f32::MIN, |a, b| a.max(*b))
+                    - v.iter().fold(f32::MAX, |a, b| a.min(*b))
+            })
+            .fold(0.0f32, f32::max)
+    };
+    let (sc, sg) = (spread(&cpu.data), spread(&gpu));
+    println!("the worst {worst:.2e}; the most apart within a pixel {sc:.2e} and {sg:.2e}");
+    assert!(worst <= 1e-4, "{worst:.2e}");
+    assert!(sc < 2e-3 && sg < 2e-3, "{sc} {sg}");
+}
+
 /// How far the reference's own grain moves a print when drawn afresh:
 /// the most any value of its print `cpu` of `img` moves under another
 /// seed. A tipped draw is at worst a fresh draw of that pixel's grain:

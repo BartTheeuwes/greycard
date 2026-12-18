@@ -40,6 +40,56 @@ pub struct Film {
     pub halation: bool,
     /// The film's grain.
     pub grain: bool,
+    /// A colored filter in front of the lens, none by default.
+    #[serde(deserialize_with = "crate::meta::newer_loose")]
+    pub filter: LensFilter,
+}
+
+/// A colored filter in front of the lens, as for black and white film:
+/// it changes the film's response to the scene's colors, a neutral grey
+/// metered as without it (`greycard_film::lens_filter`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LensFilter {
+    #[default]
+    None,
+    Yellow,
+    Orange,
+    Red,
+    Green,
+    Blue,
+}
+
+impl LensFilter {
+    pub const ALL: &[LensFilter] = &[
+        LensFilter::None,
+        LensFilter::Yellow,
+        LensFilter::Orange,
+        LensFilter::Red,
+        LensFilter::Green,
+        LensFilter::Blue,
+    ];
+
+    /// The name a sidecar writes, and the panel's menu keys.
+    pub fn name(self) -> &'static str {
+        match self {
+            LensFilter::None => "none",
+            LensFilter::Yellow => "yellow",
+            LensFilter::Orange => "orange",
+            LensFilter::Red => "red",
+            LensFilter::Green => "green",
+            LensFilter::Blue => "blue",
+        }
+    }
+
+    /// The filter of `name`, none for one this build does not know.
+    pub fn from_name(name: &str) -> Self {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|f| f.name() == name)
+            .unwrap_or_default()
+    }
 }
 
 impl Default for Film {
@@ -52,6 +102,7 @@ impl Default for Film {
             exposure: 0.0,
             halation: true,
             grain: true,
+            filter: LensFilter::None,
         }
     }
 }
@@ -130,5 +181,29 @@ mod tests {
         assert!(f.halation && f.grain);
         let back: Film = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
         assert_eq!(back, f);
+    }
+
+    /// A filter is written by its name and read back; every name is
+    /// serde's own; and a name this build does not know is refused in
+    /// a file of its own schema, as any enum's.
+    #[test]
+    fn a_filter_round_trips_by_name() {
+        for &filter in LensFilter::ALL {
+            let f = Film {
+                filter,
+                ..Film::default()
+            };
+            let json = serde_json::to_value(&f).unwrap();
+            assert_eq!(json["filter"], filter.name());
+            assert_eq!(LensFilter::from_name(filter.name()), filter);
+            let back: Film = serde_json::from_value(json).unwrap();
+            assert_eq!(back, f);
+        }
+        let json = r#"{"enabled": true, "filter": "magenta"}"#;
+        assert!(serde_json::from_str::<Film>(json).is_err());
+        assert_eq!(LensFilter::from_name("magenta"), LensFilter::None);
+        // An older file, with no filter, reads as none.
+        let f: Film = serde_json::from_str(r#"{"enabled": true}"#).unwrap();
+        assert_eq!(f.filter, LensFilter::None);
     }
 }

@@ -71,6 +71,7 @@
 use std::path::PathBuf;
 
 pub mod baked;
+mod bw_print;
 pub mod cie;
 pub mod color;
 pub mod curves;
@@ -78,6 +79,7 @@ pub mod exposure;
 pub mod frame;
 pub mod gamut;
 pub mod grain;
+pub mod lens_filter;
 pub mod lut3;
 mod npy;
 pub mod pack;
@@ -91,6 +93,7 @@ pub mod testing;
 pub mod upsample;
 
 pub use frame::{Film, Image, SpatialParams};
+pub use lens_filter::LensFilter;
 pub use pack::{NeutralFilters, Pack, Profile, SpectraTable};
 pub use parts::ModelCache;
 pub use pixel::{Model, Params, Path, Taps};

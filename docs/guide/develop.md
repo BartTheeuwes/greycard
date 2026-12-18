@@ -6,7 +6,11 @@ it in the right tool strip, which holds the vignette, the grain, and
 the ways light spreads (see [The Effects tab](#the-effects-tab)). After
 Effects, a raw has a **Film** tab (**Shift+F**): a film negative
 printed on a paper, or a slide film scanned, where the **Paper** menu
-stands down. Its film and paper stocks are a 12 MB download;
+stands down. Its **Filter** menu puts a yellow, orange, red, green,
+or blue filter in front of the lens, as for black and white film: it
+changes how the film sees the scene's colors (a red filter darkens a
+blue sky), metered so a neutral grey keeps its exposure, and on a
+color film it tints the picture. Its film and paper stocks are a 12 MB download;
 until it is here, the tab's **FILM** section names the data, its
 source, and its licenses, with a **Download** (the same one as in
 Settings, Models). The section's controls take its place when it

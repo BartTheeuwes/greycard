@@ -1842,6 +1842,7 @@ export component App inherits Window {
     in-out property <float> film-exposure: 0;
     in-out property <bool> film-halation: true;
     in-out property <bool> film-grain: true;
+    in-out property <string> film-filter: "none";
     in-out property <bool> output-sharpen-enabled: true;
     in-out property <bool> retouch-enabled: true;
     // Which sections are folded away; kept between runs.
@@ -6446,6 +6447,7 @@ export component App inherits Window {
                                     film-exposure <=> root.film-exposure;
                                     film-halation <=> root.film-halation;
                                     film-grain <=> root.film-grain;
+                                    film-filter <=> root.film-filter;
                                     develop-changed => { root.develop-changed(); }
                                     available: root.film-available;
                                     data-line: root.film-data-line;

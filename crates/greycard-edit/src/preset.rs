@@ -2974,6 +2974,7 @@ mod tests {
         from.film.base = Some(-0.3);
         from.film.exposure = 0.5;
         from.film.grain = false;
+        from.film.filter = crate::LensFilter::Yellow;
         let whole = Preset::from_edit("Gold", &from, &[Section::Film]);
         let back = Preset::from_json(&whole.to_json()).unwrap();
         assert_eq!(back, whole);
@@ -2984,6 +2985,9 @@ mod tests {
         assert!(back.is_applied(&laid));
         laid.film.exposure = 0.0;
         assert!(!back.is_applied(&laid));
+        laid.film = from.film.clone();
+        laid.film.filter = crate::LensFilter::None;
+        assert!(!back.is_applied(&laid), "the filter is the preset's");
         assert!(Section::Film.by_default());
     }
 

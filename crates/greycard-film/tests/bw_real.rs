@@ -165,64 +165,72 @@ fn black_and_white_renders_grey() {
     }
 }
 
-/// Double-X on color papers: the enlarger's neutral filters decide its
-/// cast. The pack upstream ships has none for it, so the fallback
-/// (cyan 0, magenta 65, yellow 55) prints it warm. Where
-/// `GREYCARD_FILM_BW_FILTERS` names a file of neutral filters, shaped
-/// as the pack's own (`paper` to `TH-KG3` to `kodak_doublex` to a
-/// triple), those print it near neutral.
+/// Double-X on color papers prints grey: the enlarger's filters are
+/// our solve for the pair (the pack upstream ships has none for it, and
+/// its fallback printed it warm), and the print's chroma is dropped.
+/// Each paper's grey ramp, at the grey match's exposure, is measured
+/// in CIEDE2000 from the neutral of its lightness, in the shadows (6 to
+/// 2 stops under mid grey), the midtones, and the highlights (2 to 4
+/// over). Where `GREYCARD_FILM_BW_FILTERS` names a file of neutral
+/// filters, shaped as the pack's own (`paper` to `TH-KG3` to
+/// `kodak_doublex` to a triple), those print it grey too.
 #[test]
 #[ignore = "needs GREYCARD_FILM_DATA and GREYCARD_FILM_BW"]
-fn double_x_on_color_paper_takes_its_cast_from_the_filters() {
+fn double_x_on_color_paper_prints_grey() {
     use greycard_film::NeutralFilters;
+    use greycard_film::color::{self, RgbSpace};
     let mut pack = pack();
     let filters = std::env::var_os(FILTERS_ENV)
         .map(|f| NeutralFilters::from_json(&std::fs::read(f).unwrap()).expect("the filters read"));
-    let oklab_ab = |rgb: [f64; 3]| {
-        let xyz =
-            greycard_film::color::mulv(&greycard_film::color::RgbSpace::Rec2020.to_xyz(), rgb);
-        let lab = greycard_film::color::xyz_to_oklab(xyz);
-        (lab[1], lab[2])
+    let to_xyz = RgbSpace::Rec2020.to_xyz();
+    let white = color::mulv(&to_xyz, [1.0; 3]);
+    let tint = |pack: &Pack, paper: &str| {
+        let base = Params::new();
+        let fit = exposure::match_grey(
+            pack,
+            "kodak_doublex",
+            paper,
+            &base,
+            Path::Exact,
+            GreyMatch {
+                scene: 0.18,
+                display: GREYCARD_GREY_DISPLAY,
+            },
+        )
+        .unwrap();
+        let m = Model::new(pack, "kodak_doublex", paper, &fit.apply(&base)).unwrap();
+        let mut worst = [0.0f64; 3];
+        for i in 0..=40 {
+            let stops = -6.0 + 10.0 * i as f64 / 40.0;
+            let out = m.render([0.18 * 2f64.powf(stops); 3], Path::Exact);
+            let lab = color::xyz_to_lab(color::mulv(&to_xyz, out), white);
+            let de = color::delta_e_2000(lab, [lab[0], 0.0, 0.0]);
+            let k = match stops {
+                s if s < -2.0 => 0,
+                s if s <= 2.0 => 1,
+                _ => 2,
+            };
+            worst[k] = worst[k].max(de);
+        }
+        worst
     };
     for paper in [
         "kodak_portra_endura",
         "kodak_endura_premier",
         "fujifilm_crystal_archive_typeii",
     ] {
-        let base = Params::new();
-        let grey = |pack: &Pack| {
-            let fit = exposure::match_grey(
-                pack,
-                "kodak_doublex",
-                paper,
-                &base,
-                Path::Exact,
-                GreyMatch {
-                    scene: 0.18,
-                    display: GREYCARD_GREY_DISPLAY,
-                },
-            )
-            .unwrap();
-            let m = Model::new(pack, "kodak_doublex", paper, &fit.apply(&base)).unwrap();
-            oklab_ab(m.render([0.18; 3], Path::Exact))
-        };
-        let fallback = grey(&pack);
+        let ours = tint(&pack, paper);
         eprintln!(
-            "Double-X on {paper}, mid grey's Oklab a, b, the fallback filters: {:+.4} {:+.4}",
-            fallback.0, fallback.1
+            "Double-X on {paper}, CIEDE2000 from neutral: shadows {:.3}, midtones {:.3}, \
+             highlights {:.3}",
+            ours[0], ours[1], ours[2]
         );
-        assert!(fallback.1 > 0.05, "{paper}: {fallback:?}");
+        assert!(ours.iter().all(|v| *v < 0.1), "{paper}: {ours:?}");
         let Some(filters) = &filters else { continue };
         let kept = std::mem::replace(&mut pack.neutral_filters, filters.clone());
-        let given = grey(&pack);
+        let given = tint(&pack, paper);
         pack.neutral_filters = kept;
-        eprintln!(
-            "Double-X on {paper}, the filters given: {:+.4} {:+.4}",
-            given.0, given.1
-        );
-        assert!(
-            given.0.abs() < 5e-3 && given.1.abs() < 5e-3,
-            "{paper}: {given:?}"
-        );
+        eprintln!("Double-X on {paper}, the filters given: {given:.3?}");
+        assert!(given.iter().all(|v| *v < 0.1), "{paper}: {given:?}");
     }
 }

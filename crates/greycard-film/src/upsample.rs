@@ -118,6 +118,14 @@ impl TcTable {
         self.data[i * self.side + j]
     }
 
+    /// Every cell times `k`: its lookups, linear in the cells, too.
+    pub(crate) fn scaled(mut self, k: f64) -> Self {
+        for v in &mut self.data {
+            *v = v.map(|c| c * k);
+        }
+        self
+    }
+
     /// Bilinear at fractional indices, clamped to the table.
     fn bilinear(&self, ci: f64, cj: f64) -> [f64; 3] {
         let top = (self.side - 1) as f64;

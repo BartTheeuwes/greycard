@@ -1566,6 +1566,21 @@ mod tests {
         let json = filmed.to_json();
         assert!(json.contains("\"film\""), "{json}");
         assert_eq!(Edit::from_json(&json).unwrap(), filmed);
+        // A film written before its filter reads as none; set, the
+        // filter is written, read back, and keyed.
+        let mut before: serde_json::Value = serde_json::from_str(&json).unwrap();
+        before["film"].as_object_mut().unwrap().remove("filter");
+        assert_eq!(Edit::from_json(&before.to_string()).unwrap(), filmed);
+        let mut filtered = filmed.clone();
+        filtered.film.filter = crate::LensFilter::Orange;
+        let json = filtered.to_json();
+        let bare: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(bare["film"]["filter"], "orange");
+        assert_eq!(Edit::from_json(&json).unwrap(), filtered);
+        assert_ne!(
+            filtered.develop_key_with(&[], None),
+            filmed.develop_key_with(&[], None)
+        );
         // An empty document is the default edit, made under the first
         // process, at the sharpen's twenty iterations an edit that
         // leaves them out has; unknown fields are ignored.

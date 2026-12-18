@@ -17,7 +17,7 @@ fn a_rename_writes_no_newer_build_s_sidecar() {
     std::fs::create_dir_all(&dir).unwrap();
     let raw = dir.join("IMG_0001.CR3");
     let path = greycard_edit::Sidecar::path_for(&raw);
-    let newer = r#"{"floors": {"read": 10, "write": 29}, "current": {"version": 29, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 33}, "current": {"version": 33, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#;
     std::fs::write(&path, newer).unwrap();
     let frame = JobFrame {
         path: raw,

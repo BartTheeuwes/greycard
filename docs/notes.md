@@ -966,3 +966,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§952. A DNG's preview read by its pieces](notes/952-a-dngs-preview-read-by-its-pieces.md) (2026-12-18)
 - [§953. The film's slides and its black and white stocks](notes/953-the-films-slides-and-black-and-white.md) (2026-12-18)
 - [§954. A file's directories judged before they are read](notes/954-a-files-directories-judged-before-they-are-read.md) (2026-12-18)
+- [§955. A filter on the lens, and a neutral black and white print](notes/955-a-filter-on-the-lens-and-a-neutral-black-and-white-print.md) (2026-12-18)

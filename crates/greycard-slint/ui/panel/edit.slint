@@ -1202,6 +1202,23 @@ export component FilmSection inherits Section {
     in-out property <float> film-exposure;
     in-out property <bool> film-halation;
     in-out property <bool> film-grain;
+    // The filter in front of the lens, by `greycard_edit::LensFilter`'s
+    // names.
+    in-out property <string> film-filter: "none";
+    property <[MenuOption]> filter-options: [
+        { key: "none", label: @tr("None") },
+        { key: "yellow", label: @tr("Yellow") },
+        { key: "orange", label: @tr("Orange") },
+        { key: "red", label: @tr("Red") },
+        { key: "green", label: @tr("Green") },
+        { key: "blue", label: @tr("Blue") },
+    ];
+    property <int> filter-index: root.film-filter == "yellow" ? 1
+        : root.film-filter == "orange" ? 2
+        : root.film-filter == "red" ? 3
+        : root.film-filter == "green" ? 4
+        : root.film-filter == "blue" ? 5
+        : 0;
     callback develop-changed();
     // Whether the film data is here. Without it the section offers the
     // download in its place, said as Settings' Models category says it
@@ -1299,6 +1316,30 @@ export component FilmSection inherits Section {
             options: root.film-papers;
             selected(id) => {
                 root.film-paper = id;
+                root.develop-changed();
+            }
+        }
+    }
+    if root.available: HorizontalLayout {
+        padding-bottom: Theme.space-1;
+        film-filter-words := Text {
+            accessible-role: none;
+            width: LabelColumn.width;
+            // Film: the colored filter in front of the lens
+            text: @tr("Filter");
+            color: root.film-enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        film-filter-menu := DropdownButton {
+            accessible-name: film-filter-words.text;
+            enabled: root.film-enabled;
+            text: root.filter-options[root.filter-index].label;
+            current: root.film-filter;
+            options: root.filter-options;
+            selected(id) => {
+                root.film-filter = id;
                 root.develop-changed();
             }
         }

@@ -23,9 +23,11 @@ fn a_film_shown_reads_back_as_itself() {
         exposure: 0.45,
         halation: false,
         grain: true,
+        filter: greycard_edit::LensFilter::Orange,
     };
     show_edit(&state.borrow(), &edit, &app, None);
     assert!(app.get_film_enabled() && !app.get_film_halation());
+    assert_eq!(app.get_film_filter(), "orange");
     assert_eq!(app.get_film_negative(), "agfa_vista_200");
     assert_eq!(read_edit(&app, &edit, None).film, edit.film);
     // A drag of the Exposure back to the step its value shows.
@@ -253,6 +255,7 @@ fn the_tab_shows_only_with_the_film_data_and_a_raw() {
     for id in [
         "film-negative-menu",
         "film-paper-menu",
+        "film-filter-menu",
         "film-exposure-slider",
         "film-halation-toggle",
         "film-grain-toggle",
@@ -368,4 +371,49 @@ fn picking_a_stock_updates_its_shown_name_and_scanned_state() {
     app.set_film_paper("test_paper_2".into());
     app.invoke_develop_changed();
     assert_eq!(app.get_film_paper_name().as_str(), "Test Paper 2");
+}
+
+/// The Filter menu offers none and the five colors, shows the one
+/// chosen by its name, and a pick reaches the edit; every filter the
+/// edit knows is offered by the name it writes.
+#[test]
+fn the_filter_menu_picks_the_edits_filter() {
+    use i_slint_backend_testing::ElementHandle;
+    let pack = film::made_pack();
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_collapsed_film(false);
+    offer(&app, pack.clone());
+    app.set_panel_tab("Film".into());
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, None);
+    crate::testing::settle(&app);
+    assert!(
+        ElementHandle::find_by_element_id(&app, "FilmSection::film-filter-menu")
+            .next()
+            .is_some(),
+        "the Filter menu is drawn"
+    );
+    assert_eq!(app.get_film_filter(), "none");
+    for &f in greycard_edit::LensFilter::ALL {
+        app.set_film_filter(f.name().into());
+        assert_eq!(read_edit(&app, &edit, None).film.filter, f);
+    }
+    let mut red = edit.clone();
+    red.film.filter = greycard_edit::LensFilter::Red;
+    show_edit(&state.borrow(), &red, &app, None);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_film_filter(), "red");
+    assert_eq!(read_edit(&app, &red, None).film, red.film);
 }

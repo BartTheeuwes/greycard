@@ -1,6 +1,6 @@
 //! The FILM section: the film simulation's switch, its two stocks (the
-//! paper standing down for a slide, which is scanned), its Exposure,
-//! and its two switches, between the panel and the edit
+//! paper standing down for a slide, which is scanned), the filter in
+//! front of the lens, its Exposure, and its two switches, between the panel and the edit
 //! (`greycard_edit::Film`, the engine's `film`).
 //!
 //! The section's controls show only where the film data is on this
@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use greycard_edit::Film;
+use greycard_edit::{Film, LensFilter};
 use greycard_engine::film::{self, Pack};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -129,6 +129,7 @@ pub(crate) fn show(app: &App, film: &Film) {
     app.set_film_exposure(film.exposure);
     app.set_film_halation(film.halation);
     app.set_film_grain(film.grain);
+    app.set_film_filter(film.filter.name().into());
     show_stocks(app, film);
 }
 
@@ -181,6 +182,7 @@ pub(crate) fn read(app: &App, base: &Film) -> Film {
         exposure: crate::panel::edit::read_at(app.get_film_exposure(), base.exposure, 100.0),
         halation: app.get_film_halation(),
         grain: app.get_film_grain(),
+        filter: LensFilter::from_name(&app.get_film_filter()),
     };
     if f == *base {
         return f;

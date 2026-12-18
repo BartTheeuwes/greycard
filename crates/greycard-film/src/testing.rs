@@ -320,3 +320,70 @@ pub fn synthetic_pack_bw() -> Pack {
     }
     pack
 }
+
+/// A spectral table whose cells are spectra of their own chromaticity,
+/// roughly as a real one's are: each cell a blend of three smooth
+/// bands (450, 540, and 610 nm, 30 nm deviations) solved to land on
+/// the cell's chromaticity, the bands held to no less than none outside
+/// their triangle, and scaled to the flat table's X + Y + Z. A red
+/// scene color reads a spectrum heavy at the long end, a blue one at
+/// the short end: what a filter in front of the lens tells apart.
+pub fn plausible_spectra(side: usize) -> SpectraTable {
+    let band = |c: f64| -> spectra::Spectrum {
+        std::array::from_fn(|l| (-((spectra::wavelength(l) - c) / 30.0).powi(2) / 2.0).exp())
+    };
+    let bands = [band(450.0), band(540.0), band(610.0)];
+    let xyz = bands.map(|b| spectra::xyz(&b));
+    // Columns the bands' XYZ.
+    let m = std::array::from_fn(|r| std::array::from_fn(|c| xyz[c][r]));
+    let to_weights = crate::color::inv(&m);
+    let flat = spectra::xyz(&[1.0; BANDS]).iter().sum::<f64>();
+    let top = (side - 1) as f64;
+    let mut values = Vec::with_capacity(side * side * BANDS);
+    for i in 0..side {
+        for j in 0..side {
+            let [x, y] = crate::upsample::quad2tri([i as f64 / top, j as f64 / top]);
+            let w = crate::color::mulv(&to_weights, [x, y, 1.0 - x - y]).map(|v| v.max(0.0));
+            let s: spectra::Spectrum =
+                std::array::from_fn(|l| 1e-3 + (0..3).map(|k| w[k] * bands[k][l]).sum::<f64>());
+            let k = flat / spectra::xyz(&s).iter().sum::<f64>();
+            values.extend(s.iter().map(|v| (v * k) as f32));
+        }
+    }
+    SpectraTable::from_npy(&crate::npy::write_f16(&[side, side, BANDS], &values)).unwrap()
+}
+
+/// [`synthetic_pack_bw`] on [`plausible_spectra`]: black and white
+/// stocks that see a red scene as red light and a blue one as blue.
+pub fn synthetic_pack_bw_plausible() -> Pack {
+    let mut pack = synthetic_pack_bw();
+    pack.spectra = plausible_spectra(24);
+    pack
+}
+
+/// [`synthetic_pack_bw`] with `test_color_paper`, a color paper made to
+/// print a neutral as a real one can: broad dyes, cyan, magenta, and
+/// yellow, each over its third of the spectrum, and layers whose curves
+/// part a little in speed and contrast, so a print balanced at mid grey
+/// still drifts warm or cool along the scale, as a real paper's does.
+/// The table of neutral filters has nothing for it.
+pub fn synthetic_pack_bw_on_color() -> Pack {
+    let mut pack = synthetic_pack_bw();
+    let mut paper = pack.profiles["test_paper"].clone();
+    paper.id = "test_color_paper".to_string();
+    let dye = |l: usize, nm: f64| (-((spectra::wavelength(l) - nm) / 45.0).powi(2) / 2.0).exp();
+    for l in 0..BANDS {
+        paper.channel_density[l] = [dye(l, 650.0), dye(l, 545.0), dye(l, 445.0)];
+    }
+    paper.curves_model = CurvesModel {
+        centers: vec![vec![0.05], vec![0.0], vec![-0.08]],
+        amplitudes: vec![vec![2.3], vec![2.4], vec![2.5]],
+        sigmas: vec![vec![0.62], vec![0.7], vec![0.8]],
+    };
+    pack.profiles.insert(paper.id.clone(), paper);
+    pack.hashes.insert(
+        "profiles/test_color_paper.json".to_string(),
+        "made".to_string(),
+    );
+    pack
+}

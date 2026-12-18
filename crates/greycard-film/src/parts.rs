@@ -25,10 +25,12 @@
 use std::sync::Arc;
 
 use crate::Error;
+use crate::bw_print;
 use crate::cie;
 use crate::color::{self, M3, RgbSpace};
 use crate::curves;
 use crate::gamut::{Knee, OutputCompress, OutputCompressor};
+use crate::lens_filter::{self, LensFilter};
 use crate::lut3::Lut3;
 use crate::pack::{NEUTRAL_DEFAULT, Pack, Profile};
 use crate::pixel::{ENLARGER_LAMP, FILTER_LIMIT, Model, Params};
@@ -152,12 +154,13 @@ impl Spectral {
 }
 
 /// What the film's exposing reads: the film, whether its window is
-/// applied, and the input knee.
+/// applied, the input knee, and the filter in front of the lens.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExposingKey {
     pub(crate) film: String,
     pub(crate) window: bool,
     pub(crate) knee: Option<Knee>,
+    pub(crate) filter: LensFilter,
 }
 
 impl ExposingKey {
@@ -166,13 +169,15 @@ impl ExposingKey {
             film: film.to_string(),
             window: params.window,
             knee: params.input_compress,
+            filter: params.lens_filter,
         }
     }
 }
 
-/// The film's exposing: its sensitivity, through its window, over the
-/// chromaticity, the input gamut compression baked in; and its
-/// reference light's chromaticity, which the input is adapted to.
+/// The film's exposing: its sensitivity, through its window and the
+/// filter in front of the lens, over the chromaticity, the input gamut
+/// compression baked in; and its reference light's chromaticity, which
+/// the input is adapted to.
 #[derive(Debug, Clone)]
 pub(crate) struct Exposing {
     pub(crate) tc: TcTable,
@@ -190,7 +195,21 @@ impl Exposing {
         {
             sens = upsample::windowed_sensitivity(&sens, &upsample::window_erf4(w), &ref_light);
         }
-        let tc = TcTable::new(&pack.spectra, &sens, key.knee.map(|k| (k, ref_xy)));
+        let compress = key.knee.map(|k| (k, ref_xy));
+        let tc = TcTable::new(&pack.spectra, &sens, compress);
+        let tc = match key.filter.transmission() {
+            None => tc,
+            // Through the filter, scaled so a neutral grey (which any
+            // input space's white adapts to the film's reference
+            // light's chromaticity) meters as without it.
+            Some(t) => {
+                let filtered =
+                    TcTable::new(&pack.spectra, &lens_filter::through(&sens, &t), compress);
+                let grey = upsample::tri2quad(ref_xy);
+                let k = lens_filter::meter_scale(tc.lookup(grey), filtered.lookup(grey));
+                filtered.scaled(k)
+            }
+        };
         Ok(Self { tc, ref_xy })
     }
 }
@@ -235,10 +254,15 @@ impl Enlarger {
         let f = film_profile(pack, &key.film)?;
         let p = print_profile(pack, &key.print)?;
         let lamp = pack.illuminant(Illuminant::TungstenKg3)?;
-        let neutral = pack
-            .neutral_filters
-            .get(&p.id, ENLARGER_LAMP, &f.id)
-            .unwrap_or(NEUTRAL_DEFAULT);
+        let neutral = match pack.neutral_filters.get(&p.id, ENLARGER_LAMP, &f.id) {
+            Some(n) => n,
+            // A black and white negative on a color paper: our own
+            // neutral, where the solve lands.
+            None if bw_print::solves(f, p) => {
+                bw_print::neutral_filters(pack, f, p, &lamp)?.unwrap_or(NEUTRAL_DEFAULT)
+            }
+            None => NEUTRAL_DEFAULT,
+        };
         let cc = [
             neutral[0],
             neutral[1] + key.m_filter_shift,
@@ -267,29 +291,43 @@ impl Enlarger {
 }
 
 /// What the scanner reads: the stock scanned (the paper, or the film
-/// itself) and the table's size.
+/// itself), the table's size, and whether the print is a black and
+/// white negative's on a color paper, scanned without its chroma
+/// ([`crate::bw_print`]).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScannerKey {
     pub(crate) stock: String,
     pub(crate) table_size: usize,
+    pub(crate) mono: bool,
 }
 
 impl ScannerKey {
+    /// The key for a color print, or a film scanned; [`ScannerKey::mono`]
+    /// says where the print is a black and white negative's.
     pub(crate) fn of(film: &str, print: &str, params: &Params) -> Self {
         Self {
             stock: if params.scan_film { film } else { print }.to_string(),
             table_size: params.table_size,
+            mono: false,
         }
+    }
+
+    /// This key with the print scanned without its chroma, or not.
+    pub(crate) fn mono(self, mono: bool) -> Self {
+        Self { mono, ..self }
     }
 }
 
 /// The scanner: the stock's viewing light through its dyes, seen by
-/// the observer, white's Y at one; and its table of the log of that
-/// XYZ over the stock's density: a paper's over its curves, a film's
-/// as the enlarger's table spans it.
+/// the observer, white's Y at one ([`Scanner::xyz`]); and its table of
+/// the log of that XYZ over the stock's density: a paper's over its
+/// curves, a film's as the enlarger's table spans it.
 #[derive(Debug, Clone)]
 pub(crate) struct Scanner {
-    pub(crate) scan: Spectral,
+    scan: Spectral,
+    /// The print is a black and white negative's on a color paper:
+    /// its chroma dropped ([`crate::bw_print::mono`]).
+    mono: bool,
     pub(crate) table: Lut3,
     /// The viewing light's XYZ, Y one: the white the output is
     /// adapted from, and upstream's glare's.
@@ -311,25 +349,50 @@ impl Scanner {
         } else {
             return Err(stock_error(&key.stock, "neither a film nor a print stock"));
         };
-        let view = pack.illuminant(s.viewing_illuminant)?;
-        let norm: f64 = (0..BANDS).map(|l| view[l] * cie::CMF_1931_2[l][1]).sum();
-        let cmf: [[f64; 3]; BANDS] = std::array::from_fn(|l| cie::CMF_1931_2[l].map(|v| v / norm));
-        let scan = Spectral::new(s, &view, &cmf);
+        let (scan, view_xyz) = scan_spectral(pack, s)?;
         let table = Lut3::new(key.table_size, min, max, |cmy| {
-            scan.sums(cmy).map(log10_floor)
+            scanned(&scan, key.mono, view_xyz, cmy).map(log10_floor)
         });
-        let mut view_xyz = [0.0; 3];
-        for l in 0..BANDS {
-            for (c, v) in view_xyz.iter_mut().enumerate() {
-                *v += view[l] * cmf[l][c];
-            }
-        }
         Ok(Self {
             scan,
+            mono: key.mono,
             table,
             view_xyz,
         })
     }
+
+    /// The scan's XYZ of a density, white's Y at one: the viewing light
+    /// through the dyes; for a black and white negative's print on a
+    /// color paper, that light's chromaticity at its Y.
+    pub(crate) fn xyz(&self, cmy: [f64; 3]) -> [f64; 3] {
+        scanned(&self.scan, self.mono, self.view_xyz, cmy)
+    }
+}
+
+/// [`Scanner::xyz`] of its parts.
+fn scanned(scan: &Spectral, mono: bool, view_xyz: [f64; 3], cmy: [f64; 3]) -> [f64; 3] {
+    let xyz = scan.sums(cmy);
+    if mono {
+        bw_print::mono(xyz, view_xyz)
+    } else {
+        xyz
+    }
+}
+
+/// A stock scanned: its viewing light through its dyes seen by the
+/// observer, white's Y at one; and that light's XYZ.
+pub(crate) fn scan_spectral(pack: &Pack, s: &Profile) -> Result<(Spectral, [f64; 3]), Error> {
+    let view = pack.illuminant(s.viewing_illuminant)?;
+    let norm: f64 = (0..BANDS).map(|l| view[l] * cie::CMF_1931_2[l][1]).sum();
+    let cmf: [[f64; 3]; BANDS] = std::array::from_fn(|l| cie::CMF_1931_2[l].map(|v| v / norm));
+    let scan = Spectral::new(s, &view, &cmf);
+    let mut view_xyz = [0.0; 3];
+    for l in 0..BANDS {
+        for (c, v) in view_xyz.iter_mut().enumerate() {
+            *v += view[l] * cmf[l][c];
+        }
+    }
+    Ok((scan, view_xyz))
 }
 
 /// What the output compressor reads: the output space and the
@@ -364,6 +427,14 @@ impl FoldedKey {
             scanner: ScannerKey::of(film, print, params),
             output: OutputKey::of(params),
             encode: params.output_encode,
+        }
+    }
+
+    /// This key with its scanner's [`ScannerKey::mono`].
+    pub(crate) fn mono(self, mono: bool) -> Self {
+        Self {
+            scanner: self.scanner.mono(mono),
+            ..self
         }
     }
 }
@@ -421,7 +492,7 @@ impl FoldedScanner {
         let (min, max) = scanner.table.bounds();
         let shaped = !encode;
         let table = Lut3::new(scanner.table.size(), min, max, |cmy| {
-            let xyz = scanner.scan.sums(cmy).map(|v| 10f64.powf(log10_floor(v)));
+            let xyz = scanner.xyz(cmy).map(|v| 10f64.powf(log10_floor(v)));
             let rgb = compressor.apply(color::mulv(&m, xyz));
             if encode {
                 space.encode_rgb(rgb)
