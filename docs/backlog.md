@@ -234,7 +234,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A black and white paper of our own with a grade, 0 to 5, as a
       variable-contrast paper: no black and white paper data exists
 - [ ] A negative scanned and turned, with no paper, as slides are
-      scanned (§953): neutral by its making, and flatter than a print
+      scanned (§953): a black and white one turns neutral; a color
+      one wants each layer's slope balanced, as a lab scanner does
 - [ ] Dodge and burn in the print's light: a mask changes the
       enlarger's exposure before the paper's curve, so highlights roll
       off as a burned print's do
@@ -243,10 +244,18 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Push and pull: development changes contrast and grain together;
       ours to model if the data has no curves for it
 - [ ] A film format (35mm, 120, 4x5): grain and halation keep their
-      size on the film, so they scale against the frame
-- [ ] More filters on the lens (§955): warming, cooling, and the 85B a
-      tungsten stock wants in daylight; the green and blue filters'
-      far-red leak
+      size on the film, so they scale against the frame; the format
+      is fixed at 35 mm today, and two of the grain's blurs are sized
+      in pixels
+- [ ] More filters on the lens (§955): the green and blue filters'
+      far-red leak; warming, cooling, and conversion filters act as
+      white balance does, since the white is adapted to the film's
+      light. The tungsten stocks (Vision3 200T, 500T) are in the data
+      and not offered: their light's spectrum is missing
+- [ ] What the film's model has that the edit does not offer: the
+      enlarger's own yellow and magenta, a preflash, the print curve's
+      contrast, diffusion on the lens and the enlarger, the push
+      profiles' development for black and white
 - [ ] Preflash and fog: a small even exposure before the picture, as
       expired film or a flashed print
 - [ ] Other film and paper profiles brought in by the user
