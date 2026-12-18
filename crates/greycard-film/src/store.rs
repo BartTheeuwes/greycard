@@ -184,6 +184,13 @@ impl PackEntry {
         pack::pack_id(&hashes)
     }
 
+    /// Whether `pack` holds every file this entry pins, each at its
+    /// hash: the entry was read into it.
+    pub fn is_in(&self, pack: &Pack) -> bool {
+        self.model_files()
+            .all(|f| pack.hashes.get(f.path).is_some_and(|h| h == f.sha256))
+    }
+
     /// The files [`Pack::open`] reads: all but the license.
     fn model_files(&self) -> impl Iterator<Item = &PackFile> {
         self.files
@@ -405,8 +412,52 @@ pub const SPEKTRAFILM: PackEntry = PackEntry {
     ],
 };
 
+/// darktable's three black and white profiles, unmodified, as its
+/// darktable-spektrafilm repository holds them at commit b15cfe1 (its
+/// pack 0.3.3): Double-X 5222, print film 2302, and Tri-X Reversal
+/// 7266, by Andrea Volpato, CC BY-SA 4.0 as the repository's LICENSE
+/// states. Profiles alone, read into [`SPEKTRAFILM`]'s pack
+/// ([`Store::load_with`]). The repository's LICENSE is not fetched: we
+/// have no copy to pin it from, so the note beside the files names the
+/// license and links it, in our own words.
+pub const SPEKTRAFILM_BW: PackEntry = PackEntry {
+    id: "darktable-spektrafilm-b15cfe1",
+    name: "spektrafilm black and white profiles (Andrea Volpato, via darktable)",
+    source: "Andrea Volpato's black and white profiles from darktable-spektrafilm, https://github.com/darktable-org/darktable-spektrafilm (packs/0.3.3 at b15cfe1), under its LICENSE, https://github.com/darktable-org/darktable-spektrafilm/blob/b15cfe18fb35ec15084f78c986b0ebc730338e6e/LICENSE",
+    upstream: Some(Upstream {
+        raw: "https://raw.githubusercontent.com/darktable-org/darktable-spektrafilm",
+        commit: "b15cfe18fb35ec15084f78c986b0ebc730338e6e",
+        dir: "packs/0.3.3",
+    }),
+    mirror: None,
+    files: &[
+        PackFile {
+            path: "profiles/kodak_2302.json",
+            bytes: 135_641,
+            sha256: "fdb9f61dd85f5777a53c8d814723a056e318e5e50078b12e5fcb4d01b27a05f4",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_doublex.json",
+            bytes: 135_754,
+            sha256: "63bb493885e1d00dfe717166ffcca316fa462d875c6909fdc0573212debeb5d2",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_trix.json",
+            bytes: 54_287,
+            sha256: "cc7c388a8772705b3d44ac5cecaff4b5b54e0c74d4522142e5ac412751482422",
+            license: CC_BY_SA_4,
+        },
+    ],
+};
+
 /// The packs this build knows, newest first.
-pub const PACKS: &[PackEntry] = &[SPEKTRAFILM];
+pub const PACKS: &[PackEntry] = &[SPEKTRAFILM, SPEKTRAFILM_BW];
+
+/// The entries of profiles alone read into [`SPEKTRAFILM`]'s pack when
+/// they are here ([`Store::load_with`]).
+pub const EXTRA_PROFILES: &[PackEntry] = &[SPEKTRAFILM_BW];
 
 /// The store tests hand in for the user's ([`Store::user`]).
 #[cfg(any(test, feature = "testing"))]
@@ -507,6 +558,43 @@ impl Store {
         );
         Ok(pack)
     }
+
+    /// `entry`'s profiles read into `pack`, checked against the entry
+    /// first ([`Pack::add_profiles_pinned`]): an entry of profiles
+    /// alone, its directory holding exactly them, each at its hash.
+    /// All or nothing.
+    pub fn add_profiles(&self, entry: &PackEntry, pack: &mut Pack) -> Result<(), Error> {
+        let pin: BTreeMap<String, String> = entry
+            .model_files()
+            .map(|f| (f.path.to_string(), f.sha256.to_string()))
+            .collect();
+        pack.add_profiles_pinned(&self.dir(entry), &pin)?;
+        log::info!(
+            "film pack {}: {} profiles added",
+            entry.id,
+            entry.files.len()
+        );
+        Ok(())
+    }
+
+    /// `base` read ([`Store::load`]), with each of `extras` that is
+    /// here read into it ([`Store::add_profiles`]): an extra wholly
+    /// here or not at all, its absence or its failure to read leaving
+    /// the base as it is, said in the log. Only `base` failing is an
+    /// error.
+    pub fn load_with(&self, base: &PackEntry, extras: &[PackEntry]) -> Result<Pack, Error> {
+        let mut pack = self.load(base)?;
+        for extra in extras {
+            if !self.have(extra) {
+                log::info!("film pack {}: not here", extra.id);
+                continue;
+            }
+            if let Err(e) = self.add_profiles(extra, &mut pack) {
+                log::warn!("film pack {}: left out: {e}", extra.id);
+            }
+        }
+        Ok(pack)
+    }
 }
 
 #[cfg(test)]
@@ -577,6 +665,217 @@ mod tests {
             mirror: None,
             files: Box::leak(pinned.into_boxed_slice()),
         }
+    }
+
+    /// Three made-up black and white profiles (a negative, a print
+    /// film, and a slide) at `root`, as [`SPEKTRAFILM_BW`] lays its
+    /// files out; and an entry pinning exactly them.
+    fn synthetic_bw(root: &Path) -> PackEntry {
+        use crate::testing::{BwKind, synthetic_bw_profile};
+        let mut pinned = Vec::new();
+        for (id, kind) in [
+            ("test_bw", BwKind::Negative),
+            ("test_bw_print", BwKind::Print),
+            ("test_bw_slide", BwKind::Slide),
+        ] {
+            let rel = format!("profiles/{id}.json");
+            let bytes = synthetic_bw_profile(id, kind, true)
+                .to_string()
+                .into_bytes();
+            write(root, &rel, &bytes);
+            pinned.push(PackFile {
+                path: Box::leak(rel.into_boxed_str()),
+                bytes: bytes.len() as u64,
+                sha256: Box::leak(pack::sha256_hex(&bytes).into_boxed_str()),
+                license: CC_BY_SA_4,
+            });
+        }
+        PackEntry {
+            id: "test-bw",
+            files: Box::leak(pinned.into_boxed_slice()),
+            ..SPEKTRAFILM_BW
+        }
+    }
+
+    /// A made-up base pack and black and white entry in `store`.
+    fn base_and_bw(store: &Store) -> (PackEntry, PackEntry) {
+        let base = synthetic_pack(&store.dir(&PackEntry {
+            id: "test-pack",
+            ..SPEKTRAFILM
+        }));
+        let bw = synthetic_bw(&store.dir(&PackEntry {
+            id: "test-bw",
+            ..SPEKTRAFILM_BW
+        }));
+        (base, bw)
+    }
+
+    fn ids<'a>(of: impl Iterator<Item = &'a Pack>) -> Vec<(Vec<String>, Vec<String>)> {
+        of.map(|p| {
+            (
+                p.films().map(|p| p.id.clone()).collect(),
+                p.prints().map(|p| p.id.clone()).collect(),
+            )
+        })
+        .collect()
+    }
+
+    /// Without the black and white entry the pack lists the base's
+    /// stocks alone; with it, the three join the films and the prints,
+    /// the pack's id moves, and both entries are in it.
+    #[test]
+    fn the_black_and_white_profiles_join_the_pack_when_here() {
+        let root = scratch("bw-join");
+        let store = Store::at(&root);
+        let base = synthetic_pack(&store.dir(&PackEntry {
+            id: "test-pack",
+            ..SPEKTRAFILM
+        }));
+        let bw_dir = store.dir(&PackEntry {
+            id: "test-bw",
+            ..SPEKTRAFILM_BW
+        });
+        // The entry pinned, its files not yet here.
+        let bw = synthetic_bw(&bw_dir);
+        greycard_core::testing::remove_dir_retry(&bw_dir);
+        let without = store.load_with(&base, &[bw]).unwrap();
+        assert_eq!(
+            ids([&without].into_iter()),
+            [(vec!["test_film".into()], vec!["test_paper".into()])]
+        );
+        assert_eq!(without.id(), base.pack_id());
+        assert!(base.is_in(&without) && !bw.is_in(&without));
+
+        let bw = synthetic_bw(&bw_dir);
+        assert!(store.have(&bw));
+        let with = store.load_with(&base, &[bw]).unwrap();
+        assert_eq!(
+            ids([&with].into_iter()),
+            [(
+                vec!["test_bw".into(), "test_bw_slide".into(), "test_film".into()],
+                vec!["test_bw_print".into(), "test_paper".into()]
+            )]
+        );
+        assert!(with.profiles["test_bw"].is_bw());
+        assert!(with.profiles["test_bw_slide"].is_slide());
+        assert_ne!(with.id(), without.id(), "caches key again");
+        assert!(base.is_in(&with) && bw.is_in(&with));
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The black and white entry is all three or none: one missing, one
+    /// changed, one more, or a stock the base has already, and the pack
+    /// is the base's as it was.
+    #[test]
+    fn a_half_present_or_wrong_black_and_white_entry_is_left_out() {
+        let root = scratch("bw-half");
+        let store = Store::at(&root);
+        let (base, bw) = base_and_bw(&store);
+        let dir = store.dir(&bw);
+        let alone = store.load(&base).unwrap();
+        let left_out = |store: &Store| {
+            let mut pack = store.load(&base).unwrap();
+            let refused = store.add_profiles(&bw, &mut pack);
+            assert!(
+                matches!(refused, Err(Error::Mismatch { .. })),
+                "{refused:?}"
+            );
+            assert_eq!(pack.id(), alone.id(), "the pack as it was");
+            assert_eq!(pack.profiles.len(), alone.profiles.len());
+            let read = store.load_with(&base, &[bw]).unwrap();
+            assert_eq!(read.id(), alone.id());
+            assert!(!bw.is_in(&read));
+        };
+
+        // One of the three missing.
+        let slide = dir.join("profiles/test_bw_slide.json");
+        let kept = std::fs::read(&slide).unwrap();
+        std::fs::remove_file(&slide).unwrap();
+        assert!(!store.have(&bw));
+        left_out(&store);
+        std::fs::write(&slide, &kept).unwrap();
+
+        // One changed, the same size: a wrong hash.
+        let mut bad = kept.clone();
+        let at = bad.iter().position(|b| b.is_ascii_digit()).unwrap();
+        bad[at] = if bad[at] == b'1' { b'2' } else { b'1' };
+        std::fs::write(&slide, &bad).unwrap();
+        assert!(store.have(&bw), "have() looks at sizes only");
+        left_out(&store);
+        std::fs::write(&slide, &kept).unwrap();
+
+        // One more than the entry pins.
+        write(&dir, "profiles/extra.json", &kept);
+        left_out(&store);
+        std::fs::remove_file(dir.join("profiles/extra.json")).unwrap();
+
+        // A stock the base has already, pinned as the entry's.
+        let paper = std::fs::read(store.dir(&base).join("profiles/test_paper.json")).unwrap();
+        let twice = PackEntry {
+            files: Box::leak(
+                vec![PackFile {
+                    path: "profiles/test_paper.json",
+                    bytes: paper.len() as u64,
+                    sha256: Box::leak(pack::sha256_hex(&paper).into_boxed_str()),
+                    license: CC_BY_SA_4,
+                }]
+                .into_boxed_slice(),
+            ),
+            id: "test-twice",
+            ..bw
+        };
+        write(&store.dir(&twice), "profiles/test_paper.json", &paper);
+        let mut pack = store.load(&base).unwrap();
+        assert!(store.add_profiles(&twice, &mut pack).is_err());
+        assert_eq!(pack.id(), alone.id());
+
+        // Whole again, it reads in.
+        assert!(bw.is_in(&store.load_with(&base, &[bw]).unwrap()));
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The black and white entry: darktable-spektrafilm's three
+    /// profiles at the whole commit, each pinned, CC BY-SA 4.0, no file
+    /// but profiles, none of the base's paths.
+    #[test]
+    fn the_black_and_white_entry_is_whole() {
+        let e = SPEKTRAFILM_BW;
+        assert_eq!(EXTRA_PROFILES, [SPEKTRAFILM_BW]);
+        assert!(PACKS.contains(&e));
+        assert!(e.mirror.is_none());
+        let paths: Vec<&str> = e.files.iter().map(|f| f.path).collect();
+        assert_eq!(
+            paths,
+            [
+                "profiles/kodak_2302.json",
+                "profiles/kodak_doublex.json",
+                "profiles/kodak_trix.json"
+            ]
+        );
+        for f in e.files {
+            assert_eq!(f.sha256.len(), 64);
+            assert!(
+                f.sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+            assert_eq!(f.license, CC_BY_SA_4);
+            assert!(SPEKTRAFILM.files.iter().all(|b| b.path != f.path));
+        }
+        assert!((300_000..400_000).contains(&e.bytes()));
+        assert!(e.offerable());
+        assert_eq!(e.licenses(), (Some(CC_BY_SA_4), None));
+        let up = e.upstream.unwrap();
+        assert_eq!(up.commit.len(), 40);
+        assert!(e.id.ends_with(&up.commit[..7]));
+        assert_eq!(
+            e.url(&e.files[1]).unwrap(),
+            "https://raw.githubusercontent.com/darktable-org/darktable-spektrafilm/b15cfe18fb35ec15084f78c986b0ebc730338e6e/packs/0.3.3/profiles/kodak_doublex.json"
+        );
+        let note = e.license_note();
+        assert_eq!(note.matches("CC BY-SA 4.0").count(), 3);
+        assert!(note.contains("Andrea Volpato"));
+        assert!(note.contains(&format!("darktable-spektrafilm/blob/{}/LICENSE", up.commit)));
     }
 
     #[test]

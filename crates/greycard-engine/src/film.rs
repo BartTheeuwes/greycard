@@ -13,9 +13,11 @@
 //! On a device where the walk has one ([`apply_on_device`]), the CPU's
 //! ([`apply`]) its fallback and its reference.
 //!
-//! The pack is the user's cache's (`greycard_film::Store::user`),
-//! read once, and again after a download ([`reload`]); without it, or for a stock it lacks, the develop leaves
-//! the film out and says why in its skips, and the edit keeps the names.
+//! The pack is the user's cache's (`greycard_film::Store::user`), with
+//! the black and white profiles when they are there too, read once,
+//! and again after a download ([`reload`]); without it, or for a stock
+//! it lacks, the develop leaves the film out and says why in its
+//! skips, and the edit keeps the names.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -30,7 +32,8 @@ use greycard_film::exposure::{self, GreyMatch};
 use greycard_film::frame::pixel_um;
 use greycard_film::spatial::Rect;
 use greycard_film::{
-    Film, Image, LensFilter, Model, ModelCache, Params, Path, SPEKTRAFILM, SpatialParams, Store,
+    EXTRA_PROFILES, Film, Image, LensFilter, Model, ModelCache, Params, Path, SPEKTRAFILM,
+    SpatialParams, Store,
 };
 
 /// The format the passes' microns are laid on: a 35 mm frame's long
@@ -112,7 +115,9 @@ fn read_pack() -> Option<Arc<Pack>> {
         tracing::info!("film: no pack in {}", store.root().display());
         return None;
     }
-    match store.load(&SPEKTRAFILM) {
+    // The black and white profiles join it when they are here whole
+    // (`Store::load_with`); without them it is the pack as before.
+    match store.load_with(&SPEKTRAFILM, EXTRA_PROFILES) {
         Ok(p) => {
             tracing::info!(
                 "film: pack {} ({}) read in {:.2} s: {} films, {} papers",

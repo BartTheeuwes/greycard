@@ -251,6 +251,12 @@ license written beside it there.
     kept beside them; the spectral upsampling table, the KG3 heat filter
     curve, and the neutral print filters carry no license of their own
     and are taken under the repository's GPL-3.0-or-later.
+  The black and white film profiles (Double-X 5222, print film 2302,
+    and Tri-X Reversal 7266) by Andrea Volpato, via darktable-spektrafilm
+    (https://github.com/darktable-org/darktable-spektrafilm, packs/0.3.3
+    at commit b15cfe18fb35ec15084f78c986b0ebc730338e6e), fetched
+    unmodified from that commit with the film data: CC BY-SA 4.0, as
+    that repository's LICENSE states.
 
 
 ================================================================================

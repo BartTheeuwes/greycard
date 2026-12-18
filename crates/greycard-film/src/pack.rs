@@ -399,24 +399,7 @@ impl Pack {
     }
 
     fn read(root: &Path, pin: Option<&BTreeMap<String, String>>) -> Result<Self, Error> {
-        let dir = root.join(layout::PROFILES);
-        let mut stems = Vec::new();
-        let entries = std::fs::read_dir(&dir).map_err(|e| Error::io(&dir, e))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| Error::io(&dir, e))?;
-            let name = entry.file_name();
-            let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
-                continue;
-            };
-            stems.push(stem.to_string());
-            if stems.len() > limits::PROFILES {
-                return Err(Error::Invalid {
-                    file: layout::PROFILES.into(),
-                    why: format!("over {} profiles", limits::PROFILES),
-                });
-            }
-        }
-        stems.sort();
+        let stems = profile_stems(root)?;
         if stems.is_empty() {
             return Err(Error::Invalid {
                 file: layout::PROFILES.into(),
@@ -439,37 +422,9 @@ impl Pack {
         files.push((layout::SPECTRA.into(), limits::SPECTRA_BYTES));
 
         if let Some(pin) = pin {
-            if let Some((extra, _)) = files.iter().find(|(rel, _)| !pin.contains_key(rel)) {
-                return Err(Error::Mismatch {
-                    file: extra.clone(),
-                    why: "not a file of the pack".into(),
-                });
-            }
-            if let Some(missing) = pin.keys().find(|p| !files.iter().any(|(rel, _)| rel == *p)) {
-                return Err(Error::Mismatch {
-                    file: missing.clone(),
-                    why: "missing".into(),
-                });
-            }
+            exactly_pinned(&files, pin)?;
         }
-
-        // Read and hash every file before parsing any.
-        let mut hashes = BTreeMap::new();
-        let mut bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        for (rel, cap) in files {
-            let b = read_capped(&root.join(&rel), cap)?;
-            let sha = sha256_hex(&b);
-            if let Some(want) = pin.and_then(|p| p.get(&rel))
-                && *want != sha
-            {
-                return Err(Error::Mismatch {
-                    file: rel,
-                    why: format!("SHA-256 {sha}, {want} wanted"),
-                });
-            }
-            hashes.insert(rel.clone(), sha);
-            bytes.insert(rel, b);
-        }
+        let (hashes, bytes) = read_hashed(root, files, pin)?;
         let take = |rel: &str| bytes.get(rel).map(Vec::as_slice).unwrap_or_default();
 
         let mut profiles = BTreeMap::new();
@@ -491,6 +446,58 @@ impl Pack {
             spectra,
             hashes,
         })
+    }
+
+    /// Profiles from another source added to the pack: every
+    /// `profiles/*.json` under `root`, which must be exactly the pinned
+    /// files, each of its hash, read and hashed before any is parsed, as
+    /// [`Pack::open_pinned`] reads. None may be a stock the pack has
+    /// already. All or nothing: on an error the pack is as it was. The
+    /// files' hashes join [`Pack::hashes`], so the pack's id moves with
+    /// them.
+    pub fn add_profiles_pinned(
+        &mut self,
+        root: &Path,
+        pin: &BTreeMap<String, String>,
+    ) -> Result<(), Error> {
+        let prefix = format!("{}/", layout::PROFILES);
+        if let Some(other) = pin
+            .keys()
+            .find(|p| !p.starts_with(&prefix) || !p.ends_with(".json"))
+        {
+            return Err(Error::Mismatch {
+                file: other.clone(),
+                why: "not a profile".into(),
+            });
+        }
+        let stems = profile_stems(root)?;
+        if self.profiles.len() + stems.len() > limits::PROFILES {
+            return Err(Error::Invalid {
+                file: layout::PROFILES.into(),
+                why: format!("over {} profiles", limits::PROFILES),
+            });
+        }
+        let files: Vec<(String, u64)> = stems
+            .iter()
+            .map(|stem| (format!("{prefix}{stem}.json"), limits::PROFILE_BYTES))
+            .collect();
+        exactly_pinned(&files, pin)?;
+        let (hashes, bytes) = read_hashed(root, files, Some(pin))?;
+        let mut added = BTreeMap::new();
+        for stem in &stems {
+            let rel = format!("{prefix}{stem}.json");
+            let p = Profile::from_json(&bytes[&rel], stem)?;
+            if self.profiles.contains_key(&p.id) || self.hashes.contains_key(&rel) {
+                return Err(Error::Mismatch {
+                    file: rel,
+                    why: "a stock the pack has already".into(),
+                });
+            }
+            added.insert(p.id.clone(), p);
+        }
+        self.profiles.extend(added);
+        self.hashes.extend(hashes);
+        Ok(())
     }
 
     pub fn profile(&self, id: &str) -> Option<&Profile> {
@@ -518,6 +525,75 @@ impl Pack {
     pub fn id(&self) -> String {
         pack_id(&self.hashes)
     }
+}
+
+/// The stems of the `profiles/*.json` under `root`, sorted, no more
+/// than [`limits::PROFILES`].
+fn profile_stems(root: &Path) -> Result<Vec<String>, Error> {
+    let dir = root.join(layout::PROFILES);
+    let mut stems = Vec::new();
+    let entries = std::fs::read_dir(&dir).map_err(|e| Error::io(&dir, e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(&dir, e))?;
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
+            continue;
+        };
+        stems.push(stem.to_string());
+        if stems.len() > limits::PROFILES {
+            return Err(Error::Invalid {
+                file: layout::PROFILES.into(),
+                why: format!("over {} profiles", limits::PROFILES),
+            });
+        }
+    }
+    stems.sort();
+    Ok(stems)
+}
+
+/// `files` are exactly the pinned ones: none more, none fewer.
+fn exactly_pinned(files: &[(String, u64)], pin: &BTreeMap<String, String>) -> Result<(), Error> {
+    if let Some((extra, _)) = files.iter().find(|(rel, _)| !pin.contains_key(rel)) {
+        return Err(Error::Mismatch {
+            file: extra.clone(),
+            why: "not a file of the pack".into(),
+        });
+    }
+    if let Some(missing) = pin.keys().find(|p| !files.iter().any(|(rel, _)| rel == *p)) {
+        return Err(Error::Mismatch {
+            file: missing.clone(),
+            why: "missing".into(),
+        });
+    }
+    Ok(())
+}
+
+/// Every file read under its cap and hashed, each compared with its pin
+/// (if any) as soon as it is read, before any is parsed: the hashes,
+/// and the bytes, by path.
+#[allow(clippy::type_complexity)]
+fn read_hashed(
+    root: &Path,
+    files: Vec<(String, u64)>,
+    pin: Option<&BTreeMap<String, String>>,
+) -> Result<(BTreeMap<String, String>, BTreeMap<String, Vec<u8>>), Error> {
+    let mut hashes = BTreeMap::new();
+    let mut bytes = BTreeMap::new();
+    for (rel, cap) in files {
+        let b = read_capped(&root.join(&rel), cap)?;
+        let sha = sha256_hex(&b);
+        if let Some(want) = pin.and_then(|p| p.get(&rel))
+            && *want != sha
+        {
+            return Err(Error::Mismatch {
+                file: rel,
+                why: format!("SHA-256 {sha}, {want} wanted"),
+            });
+        }
+        hashes.insert(rel.clone(), sha);
+        bytes.insert(rel, b);
+    }
+    Ok((hashes, bytes))
 }
 
 /// [`Pack::id`] for a list of files and their hashes.

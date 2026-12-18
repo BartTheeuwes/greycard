@@ -1102,3 +1102,58 @@ fn time_the_print() {
         worst.as_secs_f64() * 1e3
     );
 }
+
+/// A color negative printed on a black and white print film, as the
+/// paper menu now offers 2302 to any negative: it is not refused but
+/// develops, a finite picture that rises with the light (gently, on the
+/// made-up stocks) and is grey, as a black and white print is,
+/// whatever the negative's colors.
+#[test]
+fn a_color_negative_prints_on_a_black_and_white_print_film() {
+    let pack = Arc::new(greycard_film::testing::synthetic_pack_bw());
+    assert!(papers(&pack).iter().any(|s| s.id == "test_bw_print"));
+    let f = greycard_edit::Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_bw_print".into(),
+        grain: false,
+        halation: false,
+        ..Default::default()
+    };
+    let stage = with_read(Some(Some(pack.clone())), || {
+        assert_eq!(acts_here(&f), Some(true));
+        stage_with(&pack, &f, 0.0).unwrap()
+    });
+    assert!(!stage.scan);
+    let img = frame(40, 60);
+    let Applied::Printed(out) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap() else {
+        panic!("printed")
+    };
+    assert!(out.data.iter().all(|v| v.is_finite()));
+    let luma = |px: &[f32]| 0.2627 * px[0] + 0.6780 * px[1] + 0.0593 * px[2];
+    let (lo, hi) = out
+        .data
+        .chunks(3)
+        .map(luma)
+        .fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+    assert!(hi - lo > 0.05, "a picture, not a flat field: {lo} to {hi}");
+    let worst = out
+        .data
+        .chunks(3)
+        .map(|v| {
+            v.iter().fold(f32::MIN, |a, b| a.max(*b)) - v.iter().fold(f32::MAX, |a, b| a.min(*b))
+        })
+        .fold(0.0f32, f32::max);
+    assert!(worst < 1e-2, "grey: {worst}");
+    // Brighter light prints lighter.
+    let grey = |level: f32| {
+        let mut img = WorkingImage::new(8, 8);
+        img.data.fill(level);
+        let Applied::Printed(out) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
+            panic!("printed")
+        };
+        luma(&out.data[(4 * 8 + 4) * 3..][..3])
+    };
+    let (dark, light) = (grey(0.05), grey(0.5));
+    assert!(light > dark + 0.01, "{dark} {light}");
+}

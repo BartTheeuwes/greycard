@@ -229,6 +229,13 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Develop tools and film
 
+- [ ] The film data's download says why it failed in English, from the
+      engine (film_fetch.rs), on the Settings line: the reason belongs
+      in the log
+- [ ] Someone with the film data and not its black and white stocks
+      (§958) is told only in Settings, not in the Film tab
+- [ ] All of the film data in the installer, so the Film tab needs no
+      download: we would then redistribute it, license and credit with it
 - [ ] Toning for a black and white print (§955): selenium, sepia, a
       cold or warm paper base, added after the print's color is dropped
 - [ ] A black and white paper of our own with a grade, 0 to 5, as a

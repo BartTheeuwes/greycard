@@ -2,8 +2,9 @@
 //! pack 0.3.3: Double-X 5222, print film 2302, and Tri-X Reversal
 //! 7266), read from the directory `GREYCARD_FILM_BW` names (its
 //! `profiles/`), beside the pack `GREYCARD_FILM_DATA` names. Neither
-//! is in this repository, and neither is in the registry: for local
-//! checking only. Ignored, and failing when run without them.
+//! is in this repository (the registry pins both, `SPEKTRAFILM` and
+//! `SPEKTRAFILM_BW`, for the download): for local checking only.
+//! Ignored, and failing when run without them.
 
 use std::path::PathBuf;
 

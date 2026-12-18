@@ -4,9 +4,13 @@
 //! stands), its Download, and its download's row on the jobs list,
 //! which its Stop ends (`greycard_engine::film_fetch`). Both places
 //! show the one line and press the one Download ([`fetch`]); nothing
-//! else fetches it. Once it lands the pack is read again on the
-//! worker's side, and the FILM section's controls take the offer's
-//! place as at a start with the data there (`panel::film::install`).
+//! else fetches it. The one download is the pack and the black and
+//! white profiles (`film_fetch::ENTRIES`); the data is here only with
+//! both ([`here`]), so a pack read without the profiles is offered the
+//! download again, for what is missing, while its stocks act. Once
+//! anything lands the pack is read again on the worker's side, and the
+//! FILM section's controls take the offer's place as at a start with
+//! the data there (`panel::film::install`).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,8 +28,10 @@ pub(crate) struct FilmFetch {
     pub(crate) coming: Option<(Arc<AtomicBool>, u8)>,
     /// The last download's failure, in brief.
     pub(crate) failed: Option<String>,
-    /// A download landed this session.
+    /// A download landed whole this session.
     pub(crate) landed: bool,
+    /// The pack was read when the download under way was asked for.
+    pub(crate) had_pack: bool,
     /// What a test sent the worker, in place of the worker.
     #[cfg(test)]
     pub(crate) sent: usize,
@@ -38,13 +44,33 @@ fn offerable() -> bool {
     if NOT_OFFERED.with(std::cell::Cell::get) {
         return false;
     }
-    film_fetch::ENTRY.offerable()
+    film_fetch::offerable()
+}
+
+/// The pack as the engine has read it, never waiting. A test may hand
+/// in its own.
+fn loaded() -> Option<Arc<greycard_engine::film::Pack>> {
+    #[cfg(test)]
+    if let Some(read) = READ.with(|r| r.borrow().clone()) {
+        return read;
+    }
+    greycard_engine::film::pack_if_loaded()
+}
+
+/// Whether the film data is all here: a download of it landed whole,
+/// or the pack as read holds every entry (`film_fetch::complete`). A
+/// pack read without the black and white profiles is not.
+fn here(st: &State) -> bool {
+    st.sheets.film.landed || film_fetch::complete(loaded().as_deref())
 }
 
 #[cfg(test)]
 thread_local! {
     /// The data taken as not offerable, for a test on this thread.
     static NOT_OFFERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The pack as read, for a test on this thread, over the engine's.
+    static READ: std::cell::RefCell<Option<Option<Arc<greycard_engine::film::Pack>>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The name the line and the jobs list give the data: its own, less
@@ -60,7 +86,7 @@ fn short() -> &'static str {
 /// The licenses for the line: the profiles', then the rest's, saying
 /// when it is the repository's rather than the files' own.
 fn licenses() -> String {
-    match film_fetch::ENTRY.licenses() {
+    match film_fetch::licenses() {
         (Some(FileLicense::Known(profiles)), Some(FileLicense::Repository(rest))) => {
             // Settings, Models: the film data's licenses. The first is
             // the film and paper profiles' own; the second is the
@@ -82,13 +108,33 @@ fn licenses() -> String {
     }
 }
 
+/// A size as a model's line gives it, to a tenth under a megabyte so the
+/// black and white profiles alone are not "0 MB".
+fn size_of(bytes: u64) -> String {
+    if bytes < 950_000 {
+        format!("{:.1} MB", bytes as f64 / 1e6)
+    } else {
+        size_words(bytes)
+    }
+}
+
+/// Megabytes for the status line: whole, or to a tenth when the
+/// download is under one.
+fn mb(bytes: u64, total: u64) -> String {
+    if total < 950_000 {
+        format!("{:.1}", bytes as f64 / 1e6)
+    } else {
+        ((bytes + 500_000) / 1_000_000).to_string()
+    }
+}
+
 /// Where the data stands, in the words a model's line uses.
 fn status(st: &State) -> String {
     let f = &st.sheets.film;
     if let Some((_, pct)) = &f.coming {
         return tr!("downloading {pct}%", pct = pct);
     }
-    if f.landed || greycard_engine::film::pack_if_loaded().is_some() {
+    if here(st) {
         return tr!("in the store");
     }
     match &f.failed {
@@ -120,14 +166,14 @@ pub(crate) fn show(st: &State, app: &App) {
         )
         .into(),
         license: licenses().into(),
-        size: size_words(film_fetch::bytes()).into(),
+        size: size_of(film_fetch::bytes_wanted(loaded().as_deref())).into(),
         status: status(st).into(),
     });
     // Film section, while the film data is not here: what the data
     // is, and the site it comes from
     app.set_film_data_panel_purpose(tr!("Film and paper stocks, from {host}", host = host).into());
     app.set_film_data_fetch_label(tr!("Download").into());
-    let had = st.sheets.film.landed || greycard_engine::film::pack_if_loaded().is_some();
+    let had = here(st);
     // Not before the start's read of the store has answered, which may
     // find the data there.
     let read = greycard_engine::film::pack_read();
@@ -144,6 +190,7 @@ pub(crate) fn fetch(st: &mut State, app: &App) {
     let stop = Arc::new(AtomicBool::new(false));
     st.sheets.film.coming = Some((stop.clone(), 0));
     st.sheets.film.failed = None;
+    st.sheets.film.had_pack = loaded().is_some();
     tracing::info!(
         "film: downloading {} ({}) from {}",
         film_fetch::ENTRY.id,
@@ -212,9 +259,9 @@ pub(crate) fn progress(st: &mut State, app: &App, done: u64, total: u64) {
         tr!(
             "downloading {name}: {done} of {total} MB",
             name = short(),
-            // Rounded as the line's size is (`models::size_words`).
-            done = (done + 500_000) / 1_000_000,
-            total = (total + 500_000) / 1_000_000
+            // Rounded as the line's size is ([`size_of`]).
+            done = mb(done, total),
+            total = mb(total, total)
         )
         .into(),
     );
@@ -225,28 +272,23 @@ pub(crate) fn progress(st: &mut State, app: &App, done: u64, total: u64) {
 pub(crate) fn landed(st: &mut State, app: &App, failed: Option<&str>, stopped: bool) {
     st.sheets.film.coming = None;
     let id = st.work.jobs.running_of(crate::jobs::Kind::Film);
+    // The pack came and the black and white profiles did not: the
+    // pack's stocks act, and the download is offered again for the rest.
+    if failed.is_some() && !st.sheets.film.had_pack && loaded().is_some() {
+        tracing::info!("film: the pack is here, the black and white profiles are not");
+        st.sheets.film.had_pack = true;
+        arrived(st, app);
+    }
     let line = match failed {
         None => {
             tracing::info!("film: the data is here");
             st.sheets.film.landed = true;
             app.set_status(tr!("{name} is ready", name = short()).into());
-            crate::panel::film::install(app);
-            // Pictures kept under the film-off keys of films that now act.
-            crate::edited::film_moved(st);
-            // The open frame's film, developed without it, develops
-            // again: once the state is let go.
-            if st.develop.edit.film.acts() {
-                let app = slint::ComponentHandle::as_weak(app);
-                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                    if let Some(app) = app.upgrade() {
-                        app.invoke_develop_changed();
-                    }
-                });
-            }
+            arrived(st, app);
             tr!("{} downloaded", short())
         }
         Some(_) if stopped => {
-            tracing::info!("film: the download was stopped; nothing kept");
+            tracing::info!("film: the download was stopped; nothing of the part under way kept");
             // The status bar's "downloading" ends with it.
             app.set_status("".into());
             not_fetched()
@@ -267,6 +309,24 @@ pub(crate) fn landed(st: &mut State, app: &App, failed: Option<&str>, stopped: b
         st.work.jobs.show(app);
     }
     show(st, app);
+}
+
+/// A pack newly read after a download: the FILM section offered from
+/// it, keys moved, and the open frame's film developed again.
+fn arrived(st: &mut State, app: &App) {
+    crate::panel::film::install(app);
+    // Pictures kept under the film-off keys of films that now act.
+    crate::edited::film_moved(st);
+    // The open frame's film, developed without it, develops again: once
+    // the state is let go.
+    if st.develop.edit.film.acts() {
+        let app = slint::ComponentHandle::as_weak(app);
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(app) = app.upgrade() {
+                app.invoke_develop_changed();
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -450,6 +510,89 @@ mod tests {
         assert!(app.get_film_data_fetch_enabled());
         fetch(&mut state.borrow_mut(), &app);
         assert_eq!(state.borrow().sheets.film.sent, 2);
+    }
+
+    /// `f` with the pack as read taken to be `read`, on this thread.
+    fn with_read<R>(read: Option<Arc<greycard_engine::film::Pack>>, f: impl FnOnce() -> R) -> R {
+        READ.with(|r| *r.borrow_mut() = Some(read));
+        let out = f();
+        READ.with(|r| *r.borrow_mut() = None);
+        out
+    }
+
+    /// A pack with every entry's files among its hashes, as one read
+    /// with the black and white profiles has them.
+    fn whole_pack() -> Arc<greycard_engine::film::Pack> {
+        read_with(film_fetch::ENTRIES.len())
+    }
+
+    /// A pack with the first `n` entries' files among its hashes.
+    fn read_with(n: usize) -> Arc<greycard_engine::film::Pack> {
+        let mut pack = (*greycard_engine::film::made_pack()).clone();
+        for entry in film_fetch::ENTRIES.iter().take(n) {
+            for f in entry.files {
+                pack.hashes.insert(f.path.into(), f.sha256.into());
+            }
+        }
+        Arc::new(pack)
+    }
+
+    /// The pack read without the black and white profiles is not the
+    /// data here: the line says not downloaded and Download can be
+    /// pressed, for the rest. Read with them, it is in the store.
+    #[test]
+    fn a_pack_without_the_black_and_white_profiles_is_offered_again() {
+        let (app, state) = window();
+        with_read(Some(read_with(1)), || {
+            show(&state.borrow(), &app);
+            assert_eq!(app.get_film_data_line().status, not_fetched());
+            assert!(app.get_film_data_fetch_enabled());
+            // The rest's size, not the whole's.
+            assert_eq!(app.get_film_data_line().size, "0.3 MB");
+            fetch(&mut state.borrow_mut(), &app);
+            assert_eq!(state.borrow().sheets.film.sent, 1);
+        });
+        deliver(&app, Outcome::FilmFetched);
+        with_read(Some(whole_pack()), || {
+            show(&state.borrow(), &app);
+            assert_eq!(app.get_film_data_line().status, tr!("in the store"));
+            assert!(!app.get_film_data_fetch_enabled());
+            assert_eq!(app.get_film_data_line().size, "12 MB");
+        });
+        state.borrow_mut().sheets.film.landed = false;
+        with_read(Some(whole_pack()), || {
+            show(&state.borrow(), &app);
+            assert_eq!(app.get_film_data_line().status, tr!("in the store"));
+            assert!(!app.get_film_data_fetch_enabled());
+        });
+    }
+
+    /// The pack came and the black and white profiles failed: the
+    /// download ends failed, saying why, the pack is taken as arrived
+    /// (once), and Download can be pressed again for the rest.
+    #[test]
+    fn a_download_whose_second_part_fails_keeps_the_first() {
+        let (app, state) = window();
+        with_read(None, || fetch(&mut state.borrow_mut(), &app));
+        assert!(!state.borrow().sheets.film.had_pack);
+        with_read(Some(greycard_engine::film::made_pack()), || {
+            deliver(
+                &app,
+                Outcome::FilmFetchFailed {
+                    message: "fetching profiles/kodak_trix.json: no network".into(),
+                    stopped: false,
+                },
+            );
+            let row = app.get_jobs().row_data(0).unwrap();
+            assert_eq!(row.phase, "failed");
+            assert!(state.borrow().sheets.film.had_pack, "the pack arrived");
+            assert!(!state.borrow().sheets.film.landed);
+            assert!(app.get_film_data_line().status.contains("no network"));
+            assert!(app.get_film_data_fetch_enabled());
+            fetch(&mut state.borrow_mut(), &app);
+            assert_eq!(state.borrow().sheets.film.sent, 2);
+            assert!(state.borrow().sheets.film.had_pack);
+        });
     }
 
     /// The Models category's Download, found by its id and clicked,
