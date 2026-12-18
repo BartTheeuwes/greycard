@@ -229,6 +229,27 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Develop tools and film
 
+- [ ] Toning for a black and white print (§955): selenium, sepia, a
+      cold or warm paper base, added after the print's color is dropped
+- [ ] A black and white paper of our own with a grade, 0 to 5, as a
+      variable-contrast paper: no black and white paper data exists
+- [ ] A negative scanned and turned, with no paper, as slides are
+      scanned (§953): neutral by its making, and flatter than a print
+- [ ] Dodge and burn in the print's light: a mask changes the
+      enlarger's exposure before the paper's curve, so highlights roll
+      off as a burned print's do
+- [ ] A film look fitted to a reference scan, as the camera match fits
+      a camera's picture: exposure, filtration, and paper
+- [ ] Push and pull: development changes contrast and grain together;
+      ours to model if the data has no curves for it
+- [ ] A film format (35mm, 120, 4x5): grain and halation keep their
+      size on the film, so they scale against the frame
+- [ ] More filters on the lens (§955): warming, cooling, and the 85B a
+      tungsten stock wants in daylight; the green and blue filters'
+      far-red leak
+- [ ] Preflash and fog: a small even exposure before the picture, as
+      expired film or a flashed print
+- [ ] Other film and paper profiles brought in by the user
 - [ ] Presets compared before applying: two or four applied side by
       side for a moment, or a before/after split for one (issue 419)
 - [ ] A Reset that keeps the crop, straighten, and other geometry,
