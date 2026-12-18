@@ -1701,3 +1701,21 @@ fn a_step_beside_a_kept_frame_goes_past_it() {
     assert_eq!(nearest_beside(&shown, 8, 8), Some(2), "else before");
     assert_eq!(nearest_beside(&[8], 8, 8), None);
 }
+
+#[test]
+fn the_frame_after_those_gone_stands_in_else_the_one_before() {
+    // Cells 1, 3, and 5 hidden by a filter.
+    let shown = [0, 2, 4, 6, 7];
+    let none = |_: usize| false;
+    assert_eq!(stand_in_row(&shown, 2, none), Some(2), "the next shown");
+    let gone = |c: usize| c == 4 || c == 6;
+    assert_eq!(stand_in_row(&shown, 2, gone), Some(4), "past those going");
+    assert_eq!(
+        stand_in_row(&shown, 7, none),
+        Some(3),
+        "else the one before"
+    );
+    let gone = |c: usize| c == 6 || c == 4;
+    assert_eq!(stand_in_row(&shown, 7, gone), Some(1), "before those going");
+    assert_eq!(stand_in_row(&shown, 0, |c| c != 0), None, "nothing left");
+}

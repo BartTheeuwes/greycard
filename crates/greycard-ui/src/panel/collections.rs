@@ -606,6 +606,7 @@ fn remove_from(
     let view = {
         let mut st = state.borrow_mut();
         let name = name_of(&st, id);
+        let on = landing(&st, id, pairs);
         let Some(c) = st.views.collections.collection_mut(id) else {
             return;
         };
@@ -624,13 +625,31 @@ fn remove_from(
             .into(),
         );
         tracing::info!("collection {name}: {n} taken out");
-        (st.views.view.collection() == Some(id)).then(|| st.views.view.clone())
+        (st.views.view.collection() == Some(id)).then(|| (st.views.view.clone(), on))
     };
     // Opened again rather than merged: a merge keeps the frame on
     // screen in the list, and a frame taken out of the collection is
-    // to leave it.
-    if let Some(view) = view {
-        crate::roots::open_view(state, app, worker, view);
+    // to leave it, for the one `landing` names.
+    if let Some((view, on)) = view {
+        crate::roots::open_view_on(state, app, worker, view, on);
+    }
+}
+
+/// The frame collection `id`'s view opens on after `pairs` leave it:
+/// the frame on screen when it stays, else the shown frame that takes
+/// its place as after a delete (`cull::stand_in_row`).
+fn landing(st: &State, id: &str, pairs: &HashSet<Pair<'_>>) -> crate::roots::On {
+    let gone = |cell: usize| {
+        frames_of(st, &[cell])
+            .first()
+            .is_some_and(|(h, _, v)| pairs.contains(&(h.as_str(), v.as_deref())))
+    };
+    match st.current {
+        Some(c) if st.views.view.collection() == Some(id) && gone(c) => {
+            let row = crate::cull::stand_in_row(&st.views.shown, c, gone);
+            crate::roots::On::Frame(row.and_then(|r| st.path_at(st.views.shown[r]).cloned()))
+        }
+        _ => crate::roots::On::Screen,
     }
 }
 

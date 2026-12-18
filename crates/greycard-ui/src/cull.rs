@@ -408,6 +408,22 @@ pub fn nearest_beside(shown: &[usize], cell: usize, kept: usize) -> Option<usize
         .find(|&r| shown[r] != kept)
 }
 
+/// The row of `shown` that takes the place of cell `current` when it
+/// and the cells `gone` says leave the list: the first after it that
+/// stays, else the last before it. The rule a delete or a move of
+/// rejects follows (`panel::cull::drop_files`), read before the list
+/// is read again. None when nothing shown stays.
+pub fn stand_in_row(
+    shown: &[usize],
+    current: usize,
+    mut gone: impl FnMut(usize) -> bool,
+) -> Option<usize> {
+    let at = shown.partition_point(|&c| c <= current);
+    (at..shown.len())
+        .chain((0..at).rev())
+        .find(|&r| shown[r] != current && !gone(shown[r]))
+}
+
 /// The row a step of `by` from row `from` lands on with `kept` standing
 /// on the left of the compare: the row it would be, or one further the
 /// same way where that is `kept`'s. The row it started from when there

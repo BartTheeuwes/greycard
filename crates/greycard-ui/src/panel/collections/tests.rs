@@ -2257,3 +2257,156 @@ fn the_grids_dropdown_lists_the_saved_filters_and_puts_one_on() {
     settle(&app);
     assert_eq!(state.borrow().views.filter.text, "night");
 }
+
+/// The shoot's v, w, x, y, and z in collection `name`, in that order,
+/// opened in the grid or the loupe.
+fn five_open(s: &mut Setup, name: &str, grid: bool) -> String {
+    let shoot = s.files[0].parent().unwrap().to_path_buf();
+    for (n, seed) in [("v.tif", 4), ("w.tif", 5)] {
+        write_frame(&shoot.join(n), &R5, seed);
+    }
+    s.writer
+        .index_tree(&s.dir.join("photos"), &mut |_| {})
+        .unwrap();
+    let frames: Vec<Frame> = ["v", "w", "x", "y", "z"]
+        .iter()
+        .map(|n| {
+            let p = shoot.join(format!("{n}.tif"));
+            let hash = greycard_library::hash_file(&p).unwrap();
+            (hash, greycard_library::key_path(&p), None)
+        })
+        .collect();
+    let mut c = Collection::new(name);
+    c.add(&frames);
+    let id = c.id.clone();
+    {
+        let mut st = s.state.borrow_mut();
+        st.views.collections.list.push(c);
+        st.views.collections.save(&id);
+        // As after the window's rendering setup: an opened list opens
+        // its frame then and there.
+        st.launch.setup_ran = true;
+    }
+    s.app.set_grid_open(grid);
+    s.app.invoke_collection_picked(id.as_str().into());
+    land_sent(&s.state, &s.app, &s.worker);
+    id
+}
+
+/// The name of the frame on screen.
+fn on_screen(st: &State) -> String {
+    let f = crate::panel::visited::frame_of(st).unwrap();
+    f.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+fn shoot_names(st: &State) -> Vec<String> {
+    st.files
+        .iter()
+        .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// A frame taken out of the collection open, by the menu or by B,
+/// gives way to the one after it, else to the one before (issue 742):
+/// one frame or several, in the grid or the loupe.
+#[test]
+fn a_frame_taken_out_of_the_collection_open_gives_way_to_the_next() {
+    for grid in [true, false] {
+        let mut s = setup(if grid {
+            "out-next-grid"
+        } else {
+            "out-next-loupe"
+        });
+        let id = five_open(&mut s, "Picks", grid);
+        let (app, state, worker) = (&s.app, &s.state, &s.worker);
+        assert_eq!(
+            shoot_names(&state.borrow()),
+            ["v.tif", "w.tif", "x.tif", "y.tif", "z.tif"]
+        );
+        // The menu's Remove on x: y next.
+        app.invoke_select(2);
+        app.invoke_frame_menu_asked(2);
+        app.invoke_collection_menu_remove(id.as_str().into());
+        land_sent(state, app, worker);
+        assert_eq!(
+            shoot_names(&state.borrow()),
+            ["v.tif", "w.tif", "y.tif", "z.tif"]
+        );
+        assert_eq!(on_screen(&state.borrow()), "y.tif", "grid {grid}");
+        // B on w and y together, y on screen: z next.
+        app.invoke_select(2);
+        state.borrow_mut().views.picked = vec![1, 2];
+        crate::testing::press(app, "b");
+        land_sent(state, app, worker);
+        assert_eq!(shoot_names(&state.borrow()), ["v.tif", "z.tif"]);
+        assert_eq!(on_screen(&state.borrow()), "z.tif", "grid {grid}");
+        // The last one out: the one before it.
+        app.invoke_select(1);
+        crate::testing::press(app, "b");
+        land_sent(state, app, worker);
+        assert_eq!(shoot_names(&state.borrow()), ["v.tif"]);
+        assert_eq!(on_screen(&state.borrow()), "v.tif", "grid {grid}");
+        teardown(s);
+    }
+}
+
+/// In an order chosen, the frame after is the one after as shown, not
+/// as the collection keeps them.
+#[test]
+fn a_frame_taken_out_gives_way_to_the_next_as_shown() {
+    let mut s = setup("out-next-sorted");
+    let id = five_open(&mut s, "Backward", true);
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    let view = View::Collection { id: id.clone() };
+    let descending = greycard_library::Order::new(greycard_library::SortBy::Name, true);
+    state
+        .borrow_mut()
+        .views
+        .sort
+        .set(&view, crate::sort::Choice::By(descending));
+    app.invoke_collection_picked(id.as_str().into());
+    land_sent(state, app, worker);
+    assert_eq!(
+        shoot_names(&state.borrow()),
+        ["z.tif", "y.tif", "x.tif", "w.tif", "v.tif"]
+    );
+    // B on x: w, the next as shown, where y is the next as kept.
+    app.invoke_select(2);
+    crate::testing::press(app, "b");
+    land_sent(state, app, worker);
+    assert_eq!(on_screen(&state.borrow()), "w.tif");
+    teardown(s);
+}
+
+/// A frame taken out of a collection not the one open leaves the view
+/// where it is.
+#[test]
+fn a_frame_taken_out_of_another_collection_moves_nothing() {
+    let mut s = setup("out-other");
+    let other = five_open(&mut s, "Other", true);
+    let open = {
+        let st = s.state.borrow();
+        let c = st.views.collections.collection(&other).unwrap();
+        let mut copy = Collection::new("Open");
+        copy.refs = c.refs.clone();
+        copy
+    };
+    let id = open.id.clone();
+    {
+        let mut st = s.state.borrow_mut();
+        st.views.collections.list.push(open);
+        st.views.collections.save(&id);
+    }
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    app.invoke_collection_picked(id.as_str().into());
+    land_sent(state, app, worker);
+    app.invoke_select(3);
+    app.invoke_frame_menu_asked(3);
+    app.invoke_collection_menu_remove(other.as_str().into());
+    assert_eq!(app.get_status(), "1 frame removed from Other");
+    land_sent(state, app, worker);
+    assert_eq!(state.borrow().views.view, View::Collection { id });
+    assert_eq!(shoot_names(&state.borrow()).len(), 5);
+    assert_eq!(on_screen(&state.borrow()), "y.tif");
+    teardown(s);
+}
