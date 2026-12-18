@@ -991,6 +991,9 @@ fn tiff_icc(bytes: &[u8]) -> Option<Vec<u8>> {
     use ::rawler::formats::tiff::reader::TiffReader;
     use ::rawler::formats::tiff::{GenericTiffReader, Value};
     const MOST: usize = 16 << 20;
+    crate::decode::tiff_budget::judge_bytes(bytes)
+        .map_err(|e| log::warn!("the TIFF's profile: {e}"))
+        .ok()?;
     let reader = GenericTiffReader::new_with_buffer(bytes, 0, 0, None)
         .map_err(|e| log::warn!("the TIFF's profile could not be read: {e}"))
         .ok()?;
@@ -1226,6 +1229,9 @@ struct Tags {
 
 /// The EXIF from a TIFF structure, as rawler reads a raw's.
 fn read_tags(tiff: &[u8]) -> Option<Tags> {
+    crate::decode::tiff_budget::judge_bytes(tiff)
+        .map_err(|e| log::warn!("the picture's EXIF: {e}"))
+        .ok()?;
     let reader = GenericTiffReader::new_with_buffer(tiff, 0, 0, None).ok()?;
     let root: &IFD = reader.root_ifd();
     let exif = Exif::new(root).ok()?;
@@ -2215,6 +2221,17 @@ mod tests {
         for i in 0..3 {
             assert!((px[i] - want[i]).abs() < 1e-3, "{px:?} vs {want:?}");
         }
+    }
+
+    /// A picture's TIFF whose directories would have rawler hold many
+    /// times the file is not read for its tags; the same TIFF without
+    /// the damaged directory is.
+    #[test]
+    fn a_tiff_whose_directories_ask_too_much_is_not_read_for_its_tags() {
+        use crate::decode::tiff_budget::tests::with_garbage_ifd;
+        let plain = tiff_head(4, 4, 1, 8);
+        assert!(read_tags(&plain).is_some());
+        assert!(read_tags(&with_garbage_ifd(plain, 200, 256 << 10)).is_none());
     }
 
     /// The head of an uncompressed TIFF of `w` by `h` pixels, `spp`

@@ -19,6 +19,7 @@ pub mod rawler_backend;
 mod sequence;
 mod sparse;
 pub mod style;
+pub(crate) mod tiff_budget;
 mod transparency;
 pub mod xmp_crop;
 

@@ -421,6 +421,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] The directories rawler parses on its own (CR3 boxes, maker note
+      sub-directories, RAF, RW2, Kodak, SR2) are not judged by §954;
+      a byte budget for each directory goes upstream to rawler
 - [ ] Removing a virtual copy from the open collection lands on the
       next file's first cell, not its matching copy: the reopen selects
       by file, not by cell (issue 742)

@@ -23,6 +23,15 @@ use crate::raw::{
     Orientation, RawFrame, Rect, Samples, SensorLayout, Shot,
 };
 
+/// rawler's decoder of `source`, once its directories are judged to
+/// ask for no more memory than a real file's do
+/// ([`super::tiff_budget`]): rawler reads every value a directory
+/// points at, and a damaged one asks for tens of GB.
+fn decoder_of(source: &RawSource) -> ::rawler::Result<Box<dyn ::rawler::decoders::Decoder>> {
+    super::tiff_budget::judge_bytes(source.buf()).map_err(::rawler::RawlerError::decoder_failed)?;
+    ::rawler::get_decoder(source)
+}
+
 /// rawler's `Unsupported` prints all four of its fields whether or not
 /// they have anything in them, so a file that is no camera's raw comes
 /// out as `Error: No decoder found, model '', make: '', mode: ''`.
@@ -388,7 +397,7 @@ struct RafShape {
 
 /// A RAF's [`RafShape`] from the dummy read, which reads no sample.
 fn raf_shape(source: &RawSource) -> Option<RafShape> {
-    let image = ::rawler::get_decoder(source)
+    let image = decoder_of(source)
         .ok()?
         .raw_image(source, &RawDecodeParams::default(), true)
         .ok()?;
@@ -613,6 +622,10 @@ fn preview_counted(path: &Path, want: PreviewSize) -> Result<(Preview, u64)> {
                 );
                 tried = read;
             }
+            // Refused on its directories: the whole file would be too.
+            Err(e) if let Some(why) = super::tiff_budget::refused(&e) => {
+                return Err(Error::Decode(why));
+            }
             Err(e) => log::debug!("{}: its preview's pieces: {e}; read whole", path.display()),
         }
     }
@@ -644,7 +657,7 @@ fn preview_counted(path: &Path, want: PreviewSize) -> Result<(Preview, u64)> {
 /// The preview from one source: the camera's preview `want` picks,
 /// else, when `thumbnail` says, the thumbnail.
 fn preview_source(source: &RawSource, thumbnail: bool, want: PreviewSize) -> Result<Preview> {
-    let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
+    let decoder = decoder_of(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let thumb = || {
         decoder
@@ -1150,7 +1163,7 @@ struct DngPlan {
 /// [`DngPlan`] from the directories `source` holds; `None` for a file
 /// rawler takes for no DNG, or a thumbnail of too many pieces.
 fn dng_plan(source: &RawSource, want: PreviewSize) -> Option<DngPlan> {
-    let decoder = ::rawler::get_decoder(source).ok()?;
+    let decoder = decoder_of(source).ok()?;
     let root = dng_ifd(
         decoder.as_ref(),
         source,
@@ -1204,7 +1217,7 @@ enum DngStep {
 /// The preview of `plan`'s at `at` in its list, or the thumbnail for
 /// `None`, decoded from `source` as [`preview_source`] decodes it.
 fn dng_step(source: &RawSource, want: PreviewSize, plan: &DngPlan, at: Option<usize>) -> DngStep {
-    let Ok(decoder) = ::rawler::get_decoder(source) else {
+    let Ok(decoder) = decoder_of(source) else {
         return DngStep::Changed;
     };
     let Some(root) = dng_ifd(
@@ -1259,6 +1272,9 @@ fn dng_preview_in_pieces<R: std::io::Read + std::io::Seek>(
         return Ok((None, 0));
     };
     let complete = super::sparse::fetch_tiff(&mut sparse)?;
+    // Judged on the pieces it reads, as the whole file would be, so the
+    // pieces never answer where the whole file is refused.
+    super::tiff_budget::judge_sparse(&mut sparse)?;
     if let Some(e) = sparse.take_failed() {
         return Err(e);
     }
@@ -1425,7 +1441,7 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     // always was; only a RAF whose CFA data ends in zeros has rawler
     // look at it first, through a dummy read of its own.
     let up_front = refuse_a_half_copy(source.buf(), || raf_shape(source))?;
-    let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
+    let decoder = decoder_of(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let image = decoder
         .raw_image(source, &params, false)
@@ -4838,6 +4854,37 @@ mod tests {
         assert_eq!(frame.levels.black_deltas, None);
     }
 
+    /// A DNG with a damaged directory chained after its own, 200
+    /// entries each pointing at the same 256 KB: rawler would hold 50
+    /// MB of it, 150 times the file. Every read refuses it before
+    /// rawler parses it, the index's from its pieces and with no read
+    /// of the whole after; the DNG without it reads as before.
+    #[test]
+    fn a_raw_whose_directories_ask_too_much_is_refused_before_rawler_reads_it() {
+        use crate::decode::tiff_budget::tests::{rawler_holds, with_garbage_ifd};
+        let dng = with_garbage_ifd(a_dng(), 200, 256 << 10);
+        assert!(rawler_holds(&dng) > 150 * dng.len() as u64);
+        let dir = crate::testing::Scratch::new("tiff-budget");
+        let path = dir.path().join("damaged.dng");
+        std::fs::write(&path, &dng).unwrap();
+        let refused = |r: Result<()>| match r {
+            Err(Error::Decode(e)) => assert!(e.contains("MB of values"), "{e}"),
+            r => panic!("{r:?}"),
+        };
+        refused(index_read_path(&path).map(|_| ()));
+        refused(probe_path(&path).map(|_| ()));
+        refused(probe_pieces_counted(&path).map(|_| ()));
+        refused(stance_path(&path).map(|_| ()));
+        refused(preview_path(&path).map(|_| ()));
+        refused(RawlerDecoder.decode_bytes(&dng).map(|_| ()));
+        refused(RawlerDecoder.decode_path(&path).map(|_| ()));
+
+        let fine = dir.path().join("fine.dng");
+        std::fs::write(&fine, a_dng()).unwrap();
+        assert!(index_read_path(&fine).is_ok());
+        assert!(RawlerDecoder.decode_path(&fine).is_ok());
+    }
+
     /// A linear DNG of our own writing: a raw rawler reads, which no
     /// sample raw in the repo may stand in for.
     fn a_dng() -> Vec<u8> {
@@ -7635,7 +7682,7 @@ pub fn stance_path(path: &Path) -> Result<RawStance> {
 
 fn stance_unguarded(path: &Path) -> Result<RawStance> {
     let source = mapped(path)?;
-    let decoder = ::rawler::get_decoder(&source).map_err(decoder_error)?;
+    let decoder = decoder_of(&source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let metadata = decoder
         .raw_metadata(&source, &params)
@@ -7686,7 +7733,7 @@ pub fn white_path(path: &Path) -> Result<CameraWhite> {
 
 fn white_unguarded(path: &Path) -> Result<CameraWhite> {
     let source = mapped(path)?;
-    let decoder = ::rawler::get_decoder(&source).map_err(decoder_error)?;
+    let decoder = decoder_of(&source).map_err(decoder_error)?;
     let image = decoder
         .raw_image(&source, &RawDecodeParams::default(), true)
         .map_err(decoder_error)?;
@@ -7845,6 +7892,10 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
     // The head first, in one read: the style and the pieces both start
     // there.
     let _ = sparse.fetch(0, super::sparse::HEAD);
+    // A file whose directories would have rawler hold more than a real
+    // file's do is refused before anything reads them, and not read
+    // whole after: its frame is listed as one that will not read.
+    super::tiff_budget::judge_sparse(&mut sparse).map_err(|e| Error::Decode(e.to_string()))?;
     let style = guarded(
         || half_copy_at(path),
         || super::style::read_stream(&mut sparse),
@@ -7958,7 +8009,7 @@ fn probe_and_mosaic_source(
     source: &RawSource,
     path: &Path,
 ) -> Result<(Probe, std::result::Result<MosaicRead, String>)> {
-    let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
+    let decoder = decoder_of(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let metadata = metadata_of(decoder.as_ref(), source, &params).map_err(decoder_error)?;
     let probe = Probe::of_source(&metadata, source);
@@ -8183,6 +8234,7 @@ pub struct DngShape {
 fn dng_mosaic(source: &RawSource) -> Result<Option<Mosaic>> {
     use ::rawler::formats::tiff::reader::GenericTiffReader;
     use ::rawler::tags::TiffCommonTag;
+    super::tiff_budget::gate_bytes(source.buf())?;
     let tiff = GenericTiffReader::new(&mut source.reader(), 0, 0, None, &[])
         .map_err(|e| Error::Decode(e.to_string()))?;
     let raw = dng_raw_ifd(&tiff)?;
@@ -8318,7 +8370,7 @@ fn mosaic_source(source: &RawSource, path: &Path) -> Result<Option<Mosaic>> {
     if is_dng(path) {
         return dng_mosaic(source);
     }
-    let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
+    let decoder = decoder_of(source).map_err(decoder_error)?;
     let image = decoder
         .raw_image(source, &RawDecodeParams::default(), true)
         .map_err(decoder_error)?;
@@ -8405,7 +8457,7 @@ fn probe_unguarded(path: &Path) -> Result<Probe> {
 }
 
 fn probe_source(source: &RawSource) -> Result<Probe> {
-    let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
+    let decoder = decoder_of(source).map_err(decoder_error)?;
     let metadata = metadata_of(decoder.as_ref(), source, &RawDecodeParams::default())
         .map_err(decoder_error)?;
     Ok(Probe::of_source(&metadata, source))
@@ -8777,7 +8829,7 @@ fn probe_and_stance_said(
     source: &RawSource,
     path: &Path,
 ) -> Result<(Probe, RawStance, Option<String>)> {
-    let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
+    let decoder = decoder_of(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let metadata = metadata_of(decoder.as_ref(), source, &params).map_err(decoder_error)?;
     let probe = Probe::of_source(&metadata, source);
