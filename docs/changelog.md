@@ -172,6 +172,7 @@ design note behind it.
   [§919](https://github.com/jessolmstead/greycard/blob/master/docs/notes/919-persistent-date-sequences-for-import-names.md))!
 - On a network share, a picked frame shows its own preview at once, or an empty view, never another frame's picture (issues 615, 648).
 - A build with Nikon HE support indexes an HE frame from its head again, not the whole file (issue 716).
+- Removing a frame from the open collection, by the menu or **B**, moves on to the next frame, not back to the first (issue 742).
 
 ### Camera match
 

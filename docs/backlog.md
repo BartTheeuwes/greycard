@@ -421,8 +421,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
-- [ ] Remove from a collection, or B, while it is open moves on to the
-      next frame, not back to the first (issue 742)
+- [ ] Removing a virtual copy from the open collection lands on the
+      next file's first cell, not its matching copy: the reopen selects
+      by file, not by cell (issue 742)
 - [ ] A sidecar removed by another program is walked as a folder gone,
       over a second each, and the index is not told the frame lost its
       edit; the watcher should know a sidecar's name (issue 714)
