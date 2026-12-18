@@ -451,6 +451,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] A count while Add in place reads its folder, and files done of the
+      total on a root's index row in Jobs (issue 744)
 - [ ] The directories rawler parses on its own (CR3 boxes, maker note
       sub-directories, RAF, RW2, Kodak, SR2) are not judged by §954;
       a byte budget for each directory goes upstream to rawler
