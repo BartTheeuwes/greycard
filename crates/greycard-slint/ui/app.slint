@@ -2442,6 +2442,9 @@ export component App inherits Window {
     callback level-end(length, length, length, length);
     /// The Straighten button: the picture's dominant line leveled.
     callback straightened();
+    /// The PERSPECTIVE section's Auto button: the turn, the tilts, and
+    /// the shear set from the picture's own lines.
+    callback perspective-auto();
     /// A stroke of the perspective guide, its two ends. Those before
     /// the last are kept by Rust in source pixels, not here in view
     /// pixels: the view can zoom, pan or change file between strokes.
@@ -6388,6 +6391,7 @@ export component App inherits Window {
                                     geometry-changed => { root.geometry-changed(); }
                                     geometry-reset => { root.geometry-reset(); }
                                     guide-dropped => { root.guide-dropped(); }
+                                    perspective-auto => { root.perspective-auto(); }
                                     focus-keys => { keys.focus(); }
                                 }
                             }

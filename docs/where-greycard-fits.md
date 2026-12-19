@@ -132,7 +132,7 @@ Built, as of 0.14.0:
   a CPU reference and a test.
 - **Editing.** Exposure, tone, curves, a color mixer, grading, black
   and white, a live white balance on a JPEG or TIFF too, texture, clarity, structure, dehaze, grain, bloom, halation, diffusion, vignette, and
-  an Auto for the tones. Crop, rotation, an auto level, guided perspective.
+  an Auto for the tones. Crop, rotation, an auto level, guided and automatic perspective.
   Heal, clone, learned fill, and a generative remove that puts the
   frame's grain back. Scopes.
   Presets with favorites and groups, including Lightroom's, 3D LUT

@@ -451,10 +451,27 @@ export component PerspectiveSection inherits Section {
     callback geometry-reset();
     callback guide-dropped();
     callback focus-keys();
+    /// The Auto button: the turn, the tilts, and the shear set from the
+    /// picture's own straight lines.
+    callback perspective-auto();
     title: @tr("PERSPECTIVE");
     collapsed <=> root.collapsed-perspective;
     VerticalLayout {
         spacing: Theme.space-2;
+        // Found rather than traced: the guide's answer for the lines the
+        // picture has, as Auto level is the level's.
+        HorizontalLayout {
+            alignment: start;
+            PanelButton {
+                // Perspective section: set the perspective from the picture's own lines
+                text: @tr("Auto");
+                clicked => {
+                    root.level-mode = false;
+                    if (root.guide-mode != "") { root.guide-mode = ""; root.guide-dropped(); }
+                    root.perspective-auto();
+                }
+            }
+        }
         // The guide: two strokes along lines of the
         // picture that should run one way give the
         // turn and that way's keystone at once; four,

@@ -248,6 +248,10 @@ pub const MAX_TILT: f32 = 40.0;
 pub const MAX_STRETCH: f32 = 140.0;
 /// The largest shear allowed, degrees.
 pub const MAX_SHEAR: f32 = 20.0;
+/// The most shear [`Geometry::auto_perspective`] sets, degrees.
+pub const AUTO_SHEAR: f32 = 5.0;
+/// The most turn [`Geometry::auto_perspective`] sets, degrees.
+pub const AUTO_ANGLE: f32 = 10.0;
 /// Where a plane point is taken as beyond the horizon: the
 /// perspective's divisor is held above this, so the point lands far
 /// outside the source rather than nowhere or, worse, mirrored back
@@ -2015,8 +2019,14 @@ impl Geometry {
         w: f32,
         h: f32,
     ) -> Option<Guided> {
+        let v = self.vanishing(a, b, w, h)?;
+        Some(self.guided_at(v, axis, w, h))
+    }
+
+    /// [`Self::guided_by`] from the pair's vanishing point, as
+    /// [`Self::vanishing`] gives it.
+    fn guided_at(&self, [wx, wy, far]: [f64; 3], axis: Guide, w: f32, h: f32) -> Guided {
         let (pw, ph) = self.plane_size(w, h);
-        let [wx, wy, far] = self.vanishing(a, b, w, h)?;
         // The plane's axis where the stretch and the shear place it:
         // the axis itself with neither.
         let skew = self.skew().map(|row| row.map(f64::from));
@@ -2051,10 +2061,10 @@ impl Geometry {
             Guide::Vertical => -f64::from(ph) / 2.0 * (dot - held[0] * ax) / ay,
             Guide::Horizontal => f64::from(pw) / 2.0 * (dot - held[1] * ay) / ax,
         };
-        Some(Guided {
+        Guided {
             angle: (t.to_degrees() as f32).clamp(-MAX_ANGLE, MAX_ANGLE),
             tilt: (tan.atan().to_degrees() as f32).clamp(-MAX_TILT, MAX_TILT),
-        })
+        }
     }
 
     /// Whether two strokes say which way their lines run, as
@@ -2092,11 +2102,18 @@ impl Geometry {
         // Where they meet, homogeneous: the third part is the sine of
         // the angle between them, zero when they are already parallel
         // and the point is at infinity.
-        let v = [
+        self.untwisted([
             l[1] * m[2] - l[2] * m[1],
             l[2] * m[0] - l[0] * m[2],
             l[0] * m[1] - l[1] * m[0],
-        ];
+        ])
+    }
+
+    /// A vanishing point homogeneous about the source's center, with
+    /// the matrix's quarter turns and mirror undone, as
+    /// [`Self::vanishing`] gives it; `None` when it has no direction
+    /// from the center, or is within a pixel of it.
+    fn untwisted(&self, v: [f64; 3]) -> Option<[f64; 3]> {
         let reach = v[0].hypot(v[1]);
         if !reach.is_finite() || reach < 1e-6 || reach <= v[2].abs() {
             return None;
@@ -2141,14 +2158,26 @@ impl Geometry {
         w: f32,
         h: f32,
     ) -> Result<GuidedFour, FourRefused> {
-        use std::f64::consts::{FRAC_PI_2, PI};
-        let (pw, ph) = self.plane_size(w, h);
         let up = self
             .vanishing(upright[0], upright[1], w, h)
             .ok_or(FourRefused::Upright)?;
         let flat = self
             .vanishing(level[0], level[1], w, h)
             .ok_or(FourRefused::Level)?;
+        self.four_at(up, flat, w, h)
+    }
+
+    /// [`Self::guided_by_four`] from the two pairs' vanishing points,
+    /// as [`Self::vanishing`] gives them.
+    fn four_at(
+        &self,
+        up: [f64; 3],
+        flat: [f64; 3],
+        w: f32,
+        h: f32,
+    ) -> Result<GuidedFour, FourRefused> {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let (pw, ph) = self.plane_size(w, h);
         let unsheared = Geometry {
             shear: 0.0,
             ..self.clone()
@@ -2210,6 +2239,78 @@ impl Geometry {
             horizontal: tilt(f64::from(pw) / 2.0 * row[0]),
             shear: shear.clamp(-MAX_SHEAR, MAX_SHEAR),
         })
+    }
+
+    /// The turn, both keystones, and the shear that the source's own
+    /// lines ask for: the vanishing points of the lines found near its
+    /// x axis and near its y axis, each homogeneous in source pixels
+    /// (`(x, y, z)` is the point `(x / z, y / z)`, or a direction when
+    /// `z` is zero), as `greycard_core::vanishing` finds them.
+    ///
+    /// Which family stands upright is read from the quarter turns. With
+    /// both, the four-line guide's solve, as if two lines of each had
+    /// been traced; with one, that axis's pair guide, and the other
+    /// tilt and the shear nothing. Every one of the four is set, so the
+    /// answer depends on the lines and not on the settings in force,
+    /// and a second run changes nothing. Both families asking for a
+    /// turn past its limit, or a shear past [`AUTO_SHEAR`], fall back
+    /// to the upright family alone: the shear squares up what two tilts
+    /// of a fixed lens leave a little off square, and much more of it
+    /// says the level family is not square to the uprights where it
+    /// stands, as a roof's slope or a second facade is not. The stretch, the
+    /// turns, and the mirror are kept. `None` when no family is given,
+    /// when the one given has no direction from the center, or when the
+    /// answer would turn the picture past [`AUTO_ANGLE`].
+    pub fn auto_perspective(
+        &self,
+        along_x: Option<[f64; 3]>,
+        along_y: Option<[f64; 3]>,
+        w: f32,
+        h: f32,
+    ) -> Option<GuidedFour> {
+        let base = Geometry {
+            angle: 0.0,
+            vertical: 0.0,
+            horizontal: 0.0,
+            shear: 0.0,
+            ..self.clone()
+        };
+        let (cx, cy) = (f64::from(w) / 2.0, f64::from(h) / 2.0);
+        let centered = |v: Option<[f64; 3]>| {
+            v.filter(|v| v.iter().all(|x| x.is_finite()))
+                .and_then(|[x, y, z]| base.untwisted([x - cx * z, y - cy * z, z]))
+        };
+        let (upright, level) = if self.turns % 2 == 1 {
+            (centered(along_x), centered(along_y))
+        } else {
+            (centered(along_y), centered(along_x))
+        };
+        let pair = |v: [f64; 3], axis: Guide| {
+            let got = base.guided_at(v, axis, w, h);
+            let (vertical, horizontal) = match axis {
+                Guide::Vertical => (got.tilt, 0.0),
+                Guide::Horizontal => (0.0, got.tilt),
+            };
+            GuidedFour {
+                angle: got.angle,
+                vertical,
+                horizontal,
+                shear: 0.0,
+            }
+        };
+        // A turn past AUTO_ANGLE is lines that run on a slant (a stair's
+        // rail, a roof's rafters), not a camera held crooked.
+        let level_enough = |got: &GuidedFour| got.angle.abs() <= AUTO_ANGLE;
+        match (upright, level) {
+            (Some(up), Some(flat)) => base
+                .four_at(up, flat, w, h)
+                .ok()
+                .filter(|got| got.shear.abs() <= AUTO_SHEAR && level_enough(got))
+                .or_else(|| Some(pair(up, Guide::Vertical)).filter(level_enough)),
+            (Some(up), None) => Some(pair(up, Guide::Vertical)).filter(level_enough),
+            (None, Some(flat)) => Some(pair(flat, Guide::Horizontal)).filter(level_enough),
+            (None, None) => None,
+        }
     }
 }
 
@@ -3679,6 +3780,122 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Where two strokes' lines meet, homogeneous in source pixels, as
+    /// the detector gives a family's point.
+    fn meet(a: Stroke, b: Stroke) -> [f64; 3] {
+        let line = |s: Stroke| {
+            let [(x0, y0), (x1, y1)] = s.map(|(x, y)| (f64::from(x), f64::from(y)));
+            [y0 - y1, x1 - x0, x0 * y1 - x1 * y0]
+        };
+        let (l, m) = (line(a), line(b));
+        let v = [
+            l[1] * m[2] - l[2] * m[1],
+            l[2] * m[0] - l[0] * m[2],
+            l[0] * m[1] - l[1] * m[0],
+        ];
+        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        v.map(|x| x / n)
+    }
+
+    /// The source's own lines, as two vanishing points, set what the
+    /// four-line guide would; the family upright is the one the quarter
+    /// turns stand up, and what is in force does not come into it.
+    #[test]
+    fn auto_perspective_sets_what_the_lines_ask() {
+        let based = |turns, flip, stretch| Geometry {
+            turns,
+            flip,
+            stretch,
+            ..Default::default()
+        };
+        for base in [
+            based(0, false, 0.0),
+            based(1, false, 0.0),
+            based(2, true, 0.0),
+            based(3, true, 30.0),
+        ] {
+            let set = |[angle, vertical, horizontal, shear]: [f32; 4]| Geometry {
+                angle,
+                vertical,
+                horizontal,
+                shear,
+                ..base.clone()
+            };
+            let in_force = set([3.0, -7.0, 11.0, 4.0]);
+            for want in [
+                [0.0f32, 0.0, 0.0, 0.0],
+                [-2.5, 18.0, 0.0, 0.0],
+                [4.0, -12.0, 9.0, 3.0],
+                [0.5, 25.0, -20.0, -4.0],
+            ] {
+                let g = set(want);
+                let (a, b) = strokes(&g, Guide::Vertical, W, H);
+                let (c, d) = strokes(&g, Guide::Horizontal, W, H);
+                let (up, flat) = (meet(a, b), meet(c, d));
+                let (along_x, along_y) = if base.turns % 2 == 1 {
+                    (up, flat)
+                } else {
+                    (flat, up)
+                };
+                let got = in_force
+                    .auto_perspective(Some(along_x), Some(along_y), W, H)
+                    .expect("a solution");
+                let got = [got.angle, got.vertical, got.horizontal, got.shear];
+                for (got, want) in got.iter().zip(want) {
+                    assert!((got - want).abs() < 0.05, "{got}, not {want}: {g:?}");
+                }
+                // The uprights alone: the turn and the vertical tilt,
+                // the rest nothing.
+                if want[2] == 0.0 && want[3] == 0.0 {
+                    let (x, y) = if base.turns % 2 == 1 {
+                        (Some(up), None)
+                    } else {
+                        (None, Some(up))
+                    };
+                    let got = in_force.auto_perspective(x, y, W, H).expect("a solution");
+                    assert!((got.angle - want[0]).abs() < 0.05, "{got:?}");
+                    assert!((got.vertical - want[1]).abs() < 0.05, "{got:?}");
+                    assert_eq!((got.horizontal, got.shear), (0.0, 0.0));
+                }
+            }
+        }
+    }
+
+    /// Two families no turn and shear in range make true at once fall
+    /// back to the uprights; no family at all is no answer.
+    #[test]
+    fn auto_perspective_past_its_reach_keeps_the_uprights() {
+        let g = Geometry {
+            angle: 2.0,
+            vertical: 15.0,
+            ..Default::default()
+        };
+        let (a, b) = strokes(&g, Guide::Vertical, W, H);
+        // Level lines that lean 25 degrees: a turn and a shear in range,
+        // but far more shear than squares up a facade.
+        let (s, c) = 25.0f64.to_radians().sin_cos();
+        let level = [c, s, 0.0];
+        let got = Geometry::default()
+            .auto_perspective(Some(level), Some(meet(a, b)), W, H)
+            .expect("the uprights' answer");
+        assert!((got.angle - 2.0).abs() < 0.05, "{got:?}");
+        assert!((got.vertical - 15.0).abs() < 0.05, "{got:?}");
+        assert_eq!((got.horizontal, got.shear), (0.0, 0.0));
+        // The same slant alone, a stair's rail with nothing upright: a
+        // turn of 25 degrees is not set.
+        assert_eq!(
+            Geometry::default().auto_perspective(Some(level), None, W, H),
+            None
+        );
+        assert_eq!(Geometry::default().auto_perspective(None, None, W, H), None);
+        // A point at the center has no direction from it.
+        let center = [f64::from(W) / 2.0, f64::from(H) / 2.0, 1.0];
+        assert_eq!(
+            Geometry::default().auto_perspective(None, Some(center), W, H),
+            None
+        );
     }
 
     #[test]
