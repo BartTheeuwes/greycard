@@ -1307,6 +1307,7 @@ fn a_lane_gone_with_its_pass_set_aside_has_its_root_walked_again() {
             aside: Aside::new(answers, thread),
             last_read: None,
             wait: SET_ASIDE_WAIT,
+            row: false,
         }
     };
     let dead = |thread| dead_under(&root, thread);
@@ -1408,6 +1409,7 @@ fn beats_alone_take_nothing_back_and_a_drop_says_the_words_again() {
         aside: Aside::new(answers, None),
         last_read: None,
         wait: SET_ASIDE_WAIT,
+        row: false,
     });
     let answers_said = |said: &RefCell<Vec<Told>>| {
         said.borrow()
@@ -1467,6 +1469,7 @@ fn a_pass_quiet_again_for_its_wait_has_its_words_said_again() {
         aside: Aside::new(answers, None),
         last_read: None,
         wait: SET_ASIDE_WAIT,
+        row: false,
     });
     let count = |said: &RefCell<Vec<Told>>| {
         let said = said.borrow();
@@ -1498,6 +1501,222 @@ fn a_pass_quiet_again_for_its_wait_has_its_words_said_again() {
     back.send(Back::Word(Word::Read)).unwrap();
     hung.hear_at(&told, &working, t0 + SET_ASIDE_WAIT * 5);
     assert_eq!(count(&said), (2, 1));
+}
+
+/// A root's own pass set aside has its row back each time it reads
+/// again, and has it taken off when it goes quiet again or its lane
+/// ends with no report; a pass over the root that is not its own (a
+/// tick) says nothing of a row.
+#[test]
+fn a_root_pass_set_aside_brings_its_row_back_while_it_reads() {
+    let root = PathBuf::from("/share");
+    let tick = PathBuf::from("/tick");
+    let mut hung = Hung::default();
+    let said = RefCell::new(Vec::new());
+    let told = |t: Told| said.borrow_mut().push(t);
+    let working = AtomicBool::new(false);
+    let aside = |key: &PathBuf, row: bool| {
+        let (back, answers) = mpsc::channel::<Back<Passed>>();
+        let job = AsideJob {
+            job: Background::Poll(key.clone()),
+            tree: Some(key.clone()),
+            key: key.clone(),
+            started: Instant::now(),
+            aside: Aside::new(answers, None),
+            last_read: None,
+            wait: SET_ASIDE_WAIT,
+            row,
+        };
+        (back, job)
+    };
+    let (back, job) = aside(&root, true);
+    hung.jobs.push(job);
+    let (tick_back, job) = aside(&tick, false);
+    hung.jobs.push(job);
+    let rows = |said: &RefCell<Vec<Told>>| -> Vec<(PathBuf, bool)> {
+        said.borrow()
+            .iter()
+            .filter_map(|t| match t {
+                Told::AsideRow { root, reading } => Some((root.clone(), *reading)),
+                _ => None,
+            })
+            .collect()
+    };
+    let t0 = Instant::now();
+    back.send(Back::Word(Word::Read)).unwrap();
+    tick_back.send(Back::Word(Word::Read)).unwrap();
+    hung.hear_at(&told, &working, t0);
+    assert_eq!(rows(&said), [(root.clone(), true)], "back, the tick's none");
+    back.send(Back::Word(Word::Read)).unwrap();
+    hung.hear_at(&told, &working, t0 + SET_ASIDE_WAIT / 2);
+    assert_eq!(rows(&said).len(), 1, "said once while it reads");
+    hung.hear_at(&told, &working, t0 + SET_ASIDE_WAIT * 2);
+    assert_eq!(
+        rows(&said)[1..],
+        [(root.clone(), false)],
+        "quiet again: off"
+    );
+    back.send(Back::Word(Word::Read)).unwrap();
+    hung.hear_at(&told, &working, t0 + SET_ASIDE_WAIT * 3);
+    assert_eq!(
+        rows(&said)[2..],
+        [(root.clone(), true)],
+        "reads again: back"
+    );
+    // Its lane gone with it: no report will end the row, so it goes.
+    drop(back);
+    let (mut walks, mut background, mut parked, mut stalls) = (
+        HashMap::new(),
+        VecDeque::new(),
+        Vec::new(),
+        Stalls::default(),
+    );
+    let mut retries = Retries::default();
+    let mut put = put_over!(&mut hung, &mut retries, walks, background, parked, stalls);
+    put.hung.hear(&told, &working);
+    land_set_aside(&mut put, &told);
+    assert_eq!(rows(&said)[3..], [(root.clone(), false)], "ended: off");
+}
+
+/// The window keeps a root's index row up while its pass set aside is
+/// reading (C2 on a slow share: thousands of frames read with no row):
+/// dropped when the pass is set aside, back when it reads again, kept
+/// through a tick skipped behind it, and ended when the pass lands; and
+/// gone when the pass ends with no report.
+#[test]
+fn a_root_pass_set_aside_that_reads_again_has_its_row() {
+    use crate::testing::{state_for, window};
+    let dir = scratch("aside-row");
+    let root = dir.join("share");
+    std::fs::create_dir_all(&root).unwrap();
+    let app = window(0);
+    let (state, _worker) = state_for(&app, Vec::new());
+    let root = {
+        let mut st = state.borrow_mut();
+        st.views.library.roots.add(&root).unwrap();
+        let root = st.views.library.roots.list()[0].clone();
+        crate::jobs::index_root_begun(&mut st, &app, &root);
+        root
+    };
+    let other = dir.join("other");
+    crate::jobs::index_root_begun(&mut state.borrow_mut(), &app, &other);
+    let running = |name: &str| {
+        let jobs = app.get_jobs();
+        (0..jobs.row_count())
+            .filter_map(|i| jobs.row_data(i))
+            .find(|r| r.name == name)
+            .map(|r| (r.waiting, r.can_dismiss))
+    };
+    let name = format!("Index {}", root.file_name().unwrap().to_string_lossy());
+    assert_eq!(running(&name), Some((false, false)));
+    let skipped = |slow: bool| Told::Skipped {
+        path: root.clone(),
+        root: root.clone(),
+        launch: false,
+        generation: None,
+        first: !slow,
+        slow,
+    };
+    told(&app, skipped(false));
+    assert_eq!(running(&name), None, "set aside: its row goes");
+    let reading = |reading: bool| Told::AsideRow {
+        root: root.clone(),
+        reading,
+    };
+    told(&app, reading(true));
+    assert_eq!(
+        running(&name),
+        Some((false, false)),
+        "reads again: back, running"
+    );
+    assert_eq!(
+        running("Index other"),
+        Some((false, false)),
+        "beside the line: neither waits"
+    );
+    told(&app, skipped(true));
+    assert_eq!(
+        running(&name),
+        Some((false, false)),
+        "a tick behind it keeps it"
+    );
+    told(
+        &app,
+        Told::Background {
+            path: root.clone(),
+            launch: false,
+            report: Report {
+                added: 3,
+                ..Report::default()
+            },
+            seconds: 60.0,
+            error: None,
+        },
+    );
+    let key = root.display().to_string();
+    let ended = || {
+        state
+            .borrow()
+            .work
+            .jobs
+            .running_key(crate::jobs::Kind::Index, &key)
+            .is_none()
+    };
+    assert!(ended(), "landed: its row ends, and goes by itself");
+    // Back again, then its lane ends with no report: gone.
+    told(&app, reading(true));
+    assert!(!ended());
+    told(&app, reading(false));
+    assert!(ended());
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A root's own pass skipped behind a pass set aside that reads with no
+/// row of its own (a change's, a tick's): its row goes, though the root
+/// is slow. Kept, nothing would end it if the share never answers, and,
+/// in turn, it would hold every root added after it as waiting.
+#[test]
+fn a_root_pass_skipped_behind_a_rowless_pass_reading_drops_its_row() {
+    use crate::testing::{state_for, window};
+    let dir = scratch("aside-rowless");
+    let root = dir.join("share");
+    std::fs::create_dir_all(&root).unwrap();
+    let app = window(0);
+    let (state, _worker) = state_for(&app, Vec::new());
+    let root = {
+        let mut st = state.borrow_mut();
+        st.views.library.roots.add(&root).unwrap();
+        let root = st.views.library.roots.list()[0].clone();
+        crate::jobs::index_root_begun(&mut st, &app, &root);
+        root
+    };
+    told(
+        &app,
+        Told::Skipped {
+            path: root.clone(),
+            root: root.clone(),
+            launch: false,
+            generation: None,
+            first: false,
+            slow: true,
+        },
+    );
+    let key = root.display().to_string();
+    assert!(
+        state
+            .borrow()
+            .work
+            .jobs
+            .running_key(crate::jobs::Kind::Index, &key)
+            .is_none(),
+        "its row goes"
+    );
+    let later = dir.join("later");
+    crate::jobs::index_root_begun(&mut state.borrow_mut(), &app, &later);
+    let row = app.get_jobs().row_data(0).expect("a row");
+    assert_eq!(row.name, "Index later");
+    assert!(!row.waiting, "a root added after it does not wait");
+    crate::testing::remove_scratch(state, &dir);
 }
 
 /// A pass set aside that then streams a raw read whole, slower than its

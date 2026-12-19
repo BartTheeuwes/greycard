@@ -263,6 +263,12 @@ pub(crate) enum Told {
     /// pass over it landed, or one set aside on it speaks again. What the
     /// window said of it is taken back, if it is still said.
     Answers(PathBuf),
+    /// A root's own pass (a launch's, a root added), set aside and its
+    /// row dropped with the `Skipped` that said so, reads again
+    /// (`reading`): its row is back, beside the passes in turn, until it
+    /// lands. Or, read again, it went quiet for its wait or ended with
+    /// its lane and no report (not `reading`): its row goes.
+    AsideRow { root: PathBuf, reading: bool },
 }
 
 impl Told {
@@ -1373,6 +1379,9 @@ struct AsideJob {
     /// Its root's wait ([`Guard::wait_for`]): read nothing for this
     /// again, its root is said not to answer again.
     wait: Duration,
+    /// It is a root's own pass, which has a row on the jobs list while
+    /// it reads ([`Told::AsideRow`]).
+    row: bool,
 }
 
 /// A pass in the background put by until its root answers again, rather
@@ -1689,6 +1698,12 @@ impl Hung {
                     if self.said.remove(&a.key) {
                         told(Told::Answers(a.key.clone()));
                     }
+                    if a.row {
+                        told(Told::AsideRow {
+                            root: a.job.path().to_path_buf(),
+                            reading: true,
+                        });
+                    }
                 }
             } else if let Some(read) = a.last_read
                 && now.saturating_duration_since(read) >= a.wait
@@ -1701,6 +1716,12 @@ impl Hung {
                     a.job.path().display(),
                     a.wait.as_secs_f64()
                 );
+                if a.row {
+                    told(Told::AsideRow {
+                        root: a.job.path().to_path_buf(),
+                        reading: false,
+                    });
+                }
                 if self.said.insert(a.key.clone()) {
                     told(Told::Skipped {
                         path: a.job.path().to_path_buf(),
@@ -2625,6 +2646,7 @@ fn serve(
                 // lands, or is taken up again after stopping for a save,
                 // it is a pass over the root and no longer the launch's,
                 // so the window does not count it a second time.
+                let row = matches!(job, Background::Root(_));
                 let job = after_launch(job);
                 hung.jobs.push(AsideJob {
                     job,
@@ -2634,6 +2656,7 @@ fn serve(
                     aside,
                     last_read: None,
                     wait,
+                    row,
                 });
                 continue;
             }
@@ -2835,6 +2858,12 @@ fn leave_stuck(s: &mut Stuck<'_>, hung: &mut Hung, guard: &Guard, told: &dyn Fn(
         for mut a in hung.jobs.extract_if(.., |a| a.key == key) {
             passes += 1;
             left_thread(a.aside.thread.take());
+            if a.row {
+                told(Told::AsideRow {
+                    root: a.job.path().to_path_buf(),
+                    reading: false,
+                });
+            }
         }
         for mut a in hung.folders.extract_if(.., |a| a.key == key) {
             passes += 1;
@@ -2920,6 +2949,13 @@ fn land_set_aside(put: &mut Put<'_>, told: &dyn Fn(Told)) {
             Some(None) => {
                 let a = put.hung.jobs.remove(index);
                 put.hung.slow.remove(&a.key);
+                // No report will end its row: it goes now.
+                if a.row {
+                    told(Told::AsideRow {
+                        root: a.job.path().to_path_buf(),
+                        reading: false,
+                    });
+                }
                 if put.removed.iter().any(|r| a.job.path().starts_with(r)) {
                     continue;
                 }
@@ -4666,9 +4702,12 @@ pub(crate) fn told(app: &App, told: Told) {
                 // so a launch pass skipped still counts as done and a
                 // capture waiting on the roots is let go. Nothing in the
                 // index moved, so its rows and facets are not read again
-                // (a dead share is skipped at every tick).
+                // (a dead share is skipped at every tick). A pass skipped
+                // behind one set aside that is reading (`slow`) leaves
+                // that one's row up ([`Told::AsideRow`]), but not its own:
+                // the pass reading may have no row to end it by.
                 None => {
-                    crate::jobs::index_root_dropped(&mut state.borrow_mut(), app, &path);
+                    crate::jobs::index_root_dropped(&mut state.borrow_mut(), app, &path, slow);
                     crate::roots::background_done(
                         &state,
                         app,
@@ -4684,6 +4723,14 @@ pub(crate) fn told(app: &App, told: Told) {
             let mut st = state.borrow_mut();
             if !st.window.batch && st.views.library.roots.list().contains(&root) {
                 crate::roots::watch_again(&mut st, app);
+            }
+        }
+        Told::AsideRow { root, reading } => {
+            let mut st = state.borrow_mut();
+            if !reading {
+                crate::jobs::index_root_dropped(&mut st, app, &root, false);
+            } else if st.views.library.roots.list().contains(&root) {
+                crate::jobs::index_root_beside(&mut st, app, &root);
             }
         }
         Told::Answers(root) => {

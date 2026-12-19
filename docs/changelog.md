@@ -187,6 +187,7 @@ design note behind it.
 - On a network share, a picked frame shows its own preview at once, or an empty view, never another frame's picture (issues 615, 648).
 - A build with Nikon HE support indexes an HE frame from its head again, not the whole file (issue 716).
 - Removing a frame from the open collection, by the menu or **B**, moves on to the next frame, not back to the first (issue 742).
+- The jobs list keeps showing Index Photos while a slow network share's folders are still being read, instead of dropping the row early.
 - A file with a damaged directory no longer takes tens of GB as the library reads it; it is listed as unreadable (issue 328,
   [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
 

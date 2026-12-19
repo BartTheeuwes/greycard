@@ -210,7 +210,7 @@ fn dropped_passes_leave_the_queue_and_a_failure_is_dismissed() {
     assert_eq!(app.get_jobs_label(), "Indexing");
     assert_eq!(app.get_jobs_label_more(), "2 pending");
     // Dropping b (e.g. skipped or removed) removes its row while c still waits behind a.
-    index_root_dropped(&mut state.borrow_mut(), &app, &roots[1]);
+    index_root_dropped(&mut state.borrow_mut(), &app, &roots[1], false);
     assert_eq!(app.get_jobs().row_count(), 2);
     assert_eq!(row(1).name, "Index c");
     assert!(row(1).waiting);

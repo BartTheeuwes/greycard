@@ -521,7 +521,7 @@ fn remove_listed(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, dir: &Path)
     if let Some(indexer) = &st.views.index {
         indexer.forget_pending_under(dir.to_path_buf());
     }
-    crate::jobs::index_root_dropped(&mut st, app, dir);
+    crate::jobs::index_root_dropped(&mut st, app, dir, false);
     // The watcher there is kept until the one on the rest is ready, so
     // the other roots are not left unwatched while it is built (on a
     // large tree, many seconds). The timer is started again at once
