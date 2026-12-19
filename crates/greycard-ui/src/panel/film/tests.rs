@@ -417,3 +417,98 @@ fn the_filter_menu_picks_the_edits_filter() {
     assert_eq!(app.get_film_filter(), "red");
     assert_eq!(read_edit(&app, &red, None).film, red.film);
 }
+
+/// The film stock menu lists its stocks under a heading for each kind
+/// (color negatives, then slides), a menu of one kind (the made pack's
+/// one paper) under none; the keys pass over a heading, which is said
+/// as words and is no choice, and a pick under one reaches the edit.
+#[test]
+fn the_stock_menus_group_their_stocks_under_headings() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::Key;
+    let pack = film::made_pack();
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_collapsed_film(false);
+    offer(&app, pack.clone());
+    app.set_panel_tab("Film".into());
+    let lines = |m: ModelRc<MenuOption>| -> Vec<(bool, String)> {
+        slint::Model::iter(&m)
+            .map(|o| (o.head, if o.head { o.label } else { o.key }.to_string()))
+            .collect()
+    };
+    let negatives = lines(app.get_film_negatives());
+    assert_eq!(
+        negatives,
+        [
+            (true, crate::tr!("COLOR NEGATIVE")),
+            (false, "test_film".into()),
+            (true, crate::tr!("SLIDE")),
+            (false, "test_slide".into()),
+        ]
+    );
+    assert_eq!(lines(app.get_film_papers()), [(false, "test_paper".into())]);
+
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, None);
+    crate::testing::settle(&app);
+    ElementHandle::find_by_element_id(&app, "FilmSection::film-negative-menu")
+        .next()
+        .expect("the film stock menu")
+        .invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    let by_y = |type_name: &str| {
+        let mut found: Vec<ElementHandle> =
+            ElementHandle::find_by_element_type_name(&app, type_name).collect();
+        found.sort_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y));
+        found
+    };
+    let heads = by_y("PopHead");
+    let rows = by_y("PopItem");
+    let words: Vec<String> = heads
+        .iter()
+        .map(|h| h.accessible_label().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(words, [crate::tr!("COLOR NEGATIVE"), crate::tr!("SLIDE")]);
+    assert!(
+        heads
+            .iter()
+            .all(|h| h.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Text)),
+        "a heading is said as words, not as a choice"
+    );
+    let ids: Vec<String> = rows
+        .iter()
+        .map(|r| r.accessible_id().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(ids, ["test_film", "test_slide"]);
+    let y = |e: &ElementHandle| e.absolute_position().y;
+    assert!(y(&heads[0]) < y(&rows[0]) && y(&rows[0]) < y(&heads[1]) && y(&heads[1]) < y(&rows[1]));
+    assert_eq!(
+        rows[0].accessible_checked(),
+        Some(true),
+        "the stock in force"
+    );
+
+    // Down reaches the first stock past its heading, Down again the
+    // slide past the second, and Return picks it.
+    crate::testing::press(&app, Key::DownArrow);
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::DownArrow);
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert!(by_y("PopItem").is_empty(), "the pick shut the menu");
+    assert_eq!(app.get_film_negative(), "test_slide");
+    assert_eq!(read_edit(&app, &edit, None).film.negative, "test_slide");
+}

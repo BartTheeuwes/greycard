@@ -1,12 +1,35 @@
 // A button naming a choice and the menu that changes it.
 
-import { PopMenu, PopItem, PopLine } from "menu.slint";
+import { PopMenu, PopItem, PopLine, PopHead } from "menu.slint";
 import { Theme } from "../theme.slint";
 
-/// One line of a `DropdownButton`'s menu: its key and its words.
+/// One line of a `DropdownButton`'s menu: its key and its words; or,
+/// `head` set, a heading over the choices after it, which nothing picks.
 export struct MenuOption {
     key: string,
     label: string,
+    head: bool,
+}
+
+/// One of a dropdown's choices, or a heading over a group of them
+/// (`PopHead`, which the keys pass over). A wrapper, as a `for` makes
+/// one element a line: its rows take its place in the menu (`lift`).
+component PopChoice inherits VerticalLayout {
+    in property <MenuOption> option;
+    in property <string> current;
+    callback selected(string);
+    if root.option.head: PopHead {
+        text: root.option.label;
+        lift: root.y;
+    }
+    if !root.option.head: PopItem {
+        text: root.option.label;
+        checkable: true;
+        checked: root.option.key == root.current;
+        code: root.option.key;
+        lift: root.y;
+        activated => { root.selected(root.option.key); }
+    }
 }
 
 /// A button that says its choice (`text ▾`) and opens a menu of the
@@ -74,11 +97,10 @@ export component DropdownButton inherits Rectangle {
     }
 
     menu := PopMenu {
-        for opt in root.options: PopItem {
-            text: opt.label;
-            checkable: true;
-            checked: opt.key == root.current;
-            activated => { root.selected(opt.key); }
+        for opt in root.options: PopChoice {
+            option: opt;
+            current: root.current;
+            selected(key) => { root.selected(key); }
         }
         for name in root.items: PopItem {
             text: name;

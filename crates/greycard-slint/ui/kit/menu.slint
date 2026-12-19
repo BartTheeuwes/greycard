@@ -532,7 +532,12 @@ export component PopItem inherits Rectangle {
     in property <length> icon-size: 14px;
     /// Stable identifier exposed as `accessible-id` for tests and automation.
     in property <string> code;
+    /// How far the row's parent sits below the menu's first row, for a
+    /// row made inside a wrapper (`PopChoice`): the keys find rows by
+    /// their place in the menu.
+    in property <length> lift: 0px;
     callback activated();
+    property <length> top: root.y + root.lift;
     property <bool> tall: root.detail != "" || root.place != "";
     property <int> menu;
     property <int> depth;
@@ -553,11 +558,11 @@ export component PopItem inherits Rectangle {
     }
     property <int> asked: MenuState.asked;
     changed asked => {
-        if (MenuState.want-menu == root.menu && MenuSizes.is-asked(root.y, root.height)) {
+        if (MenuState.want-menu == root.menu && MenuSizes.is-asked(root.top, root.height)) {
             if (root.enabled) {
                 fs.focus();
             } else {
-                MenuState.ask(root.menu, MenuState.dir > 0 ? root.y + root.height : root.y, MenuState.dir);
+                MenuState.ask(root.menu, MenuState.dir > 0 ? root.top + root.height : root.top, MenuState.dir);
             }
         }
     }
@@ -604,13 +609,13 @@ export component PopItem inherits Rectangle {
     }
     fs := RowKeys {
         menu: root.menu;
-        top: root.y;
-        foot: root.y + root.height;
+        top: root.top;
+        foot: root.top + root.height;
         act => { root.act(); }
         changed has-focus => {
             if (self.has-focus) {
                 MenuState.come(root.menu, 0);
-                MenuState.see(root.menu, root.y, root.y + root.height);
+                MenuState.see(root.menu, root.top, root.top + root.height);
             }
         }
     }
@@ -698,13 +703,16 @@ export component PopItem inherits Rectangle {
 export component PopHead inherits Rectangle {
     in property <string> text;
     in property <bool> title: false;
+    /// As `PopItem`'s: its parent's place in the menu.
+    in property <length> lift: 0px;
+    property <length> top: root.y + root.lift;
     property <int> menu;
     init => { root.menu = MenuState.building; }
     // Forward focus queries past this heading to the next row.
     property <int> asked: MenuState.asked;
     changed asked => {
-        if (MenuState.want-menu == root.menu && MenuSizes.is-asked(root.y, root.height)) {
-            MenuState.ask(root.menu, MenuState.dir > 0 ? root.y + root.height : root.y, MenuState.dir);
+        if (MenuState.want-menu == root.menu && MenuSizes.is-asked(root.top, root.height)) {
+            MenuState.ask(root.menu, MenuState.dir > 0 ? root.top + root.height : root.top, MenuState.dir);
         }
     }
     height: root.title ? 34px : 24px;

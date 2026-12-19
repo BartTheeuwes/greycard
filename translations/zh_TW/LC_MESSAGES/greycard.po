@@ -7640,6 +7640,37 @@ msgstr "佇列正在執行；請先停止"
 msgid "export queue cleared ({sets})"
 msgstr "已清空匯出佇列（{sets}）"
 
+#. Film tab: a heading in the film stock menu over the color negative films
+#: crates/greycard-ui/src/panel/film.rs
+#: crates/greycard-ui/src/panel/film/tests.rs
+#, fuzzy
+#| msgid "COLOR GRADING"
+msgid "COLOR NEGATIVE"
+msgstr "顏色分級"
+
+#. Film tab: a heading in the film stock menu over the slide films
+#: crates/greycard-ui/src/panel/film.rs
+#: crates/greycard-ui/src/panel/film/tests.rs
+msgid "SLIDE"
+msgstr ""
+
+#. Film tab: a heading in the paper menu over the color papers
+#: crates/greycard-ui/src/panel/film.rs
+msgid "PAPER"
+msgstr ""
+
+#. Film tab: a heading in the paper menu over the color print films
+#: crates/greycard-ui/src/panel/film.rs
+msgid "PRINT FILM"
+msgstr ""
+
+#. Film tab: a heading in the film stock and paper menus over the black and white stocks
+#: crates/greycard-ui/src/panel/film.rs
+#, fuzzy
+#| msgid "BLACK & WHITE"
+msgid "BLACK AND WHITE"
+msgstr "黑白"
+
 #. Settings, Models: the film data's licenses. The first is
 #. the film and paper profiles' own; the second is the
 #. license of the repository the other files sit in, which

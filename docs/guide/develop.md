@@ -14,8 +14,11 @@ color film it tints the picture. Its film and paper stocks are a 12 MB download;
 until it is here, the tab's **FILM** section names the data, its
 source, and its licenses, with a **Download** (the same one as in
 Settings, Models). The section's controls take its place when it
-lands. Among the stocks are three black and white ones: Double-X
-5222, Tri-X Reversal 7266, and print film 2302. For
+lands. The **Film stock** menu groups its stocks under COLOR
+NEGATIVE, SLIDE, and BLACK AND WHITE; the **Paper** menu under PAPER,
+PRINT FILM, and BLACK AND WHITE. The black and white ones are
+Double-X 5222, Tri-X Reversal 7266 (scanned, as a slide is), and
+print film 2302. For
 edits to part of the picture, see [Masks](masks.md). For presets and undo, see
 [Presets, history and several frames](presets-and-history.md).
 

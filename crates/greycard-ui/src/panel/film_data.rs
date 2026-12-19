@@ -852,6 +852,7 @@ mod tests {
                     .map(|(k, l)| crate::MenuOption {
                         key: (*k).into(),
                         label: (*l).into(),
+                        head: false,
                     })
                     .collect::<Vec<_>>(),
             ))

@@ -53,11 +53,62 @@ pub const DEFAULT_NEGATIVE: &str = "kodak_portra_400";
 pub const DEFAULT_PAPER: &str = "kodak_portra_endura";
 const PRO_400H: &str = "fujifilm_pro_400h";
 
-/// A stock in a menu: its id and its name.
+/// A stock in a menu: its id, its name, and the group it is listed
+/// under ([`kind_of`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stock {
     pub id: String,
     pub name: String,
+    pub kind: Kind,
+}
+
+/// The groups the menus list stocks under, in the order they are
+/// listed. The film menu holds the first two and the last; the paper
+/// menu the middle two and the last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    ColorNegative,
+    Slide,
+    Paper,
+    PrintFilm,
+    BlackAndWhite,
+}
+
+impl Kind {
+    /// Every kind, in the order the menus list them.
+    pub const ALL: [Kind; 5] = [
+        Kind::ColorNegative,
+        Kind::Slide,
+        Kind::Paper,
+        Kind::PrintFilm,
+        Kind::BlackAndWhite,
+    ];
+}
+
+/// The group a profile is listed under, from its own fields: black and
+/// white by its channels, whatever else it is (a reversal film, a print
+/// film); else a print stock by its support, paper or film; else a
+/// film by its polarity, negative or slide. Every profile has one, so
+/// a new stock lands in a group by itself and none is ever left out.
+pub fn kind_of(p: &greycard_film::Profile) -> Kind {
+    use greycard_film::pack::{Channels, Polarity, Stage, Support};
+    match (p.channels, p.stage, p.support, p.polarity) {
+        (Channels::Bw, ..) => Kind::BlackAndWhite,
+        (Channels::Color, Stage::Printing, Support::Paper, _) => Kind::Paper,
+        (Channels::Color, Stage::Printing, Support::Film, _) => Kind::PrintFilm,
+        (Channels::Color, Stage::Filming, _, Polarity::Positive) => Kind::Slide,
+        (Channels::Color, Stage::Filming, _, Polarity::Negative) => Kind::ColorNegative,
+    }
+}
+
+/// `stocks` by group, in [`Kind::ALL`]'s order, each group in the order
+/// `stocks` has it; a group with no stock is left out.
+pub fn grouped(stocks: &[Stock]) -> Vec<(Kind, Vec<Stock>)> {
+    Kind::ALL
+        .iter()
+        .map(|&k| (k, stocks.iter().filter(|s| s.kind == k).cloned().collect()))
+        .filter(|(_, g): &(Kind, Vec<Stock>)| !g.is_empty())
+        .collect()
 }
 
 /// The pack as last read: none before the first read, then what it
@@ -349,6 +400,7 @@ pub fn films(pack: &Pack) -> Vec<Stock> {
         .map(|p| Stock {
             id: p.id.clone(),
             name: p.name.clone(),
+            kind: kind_of(p),
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -370,6 +422,7 @@ pub fn papers(pack: &Pack) -> Vec<Stock> {
         .map(|p| Stock {
             id: p.id.clone(),
             name: p.name.clone(),
+            kind: kind_of(p),
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));

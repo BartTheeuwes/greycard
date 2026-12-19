@@ -102,6 +102,7 @@ design note behind it.
 - The Film tab offers the slide films too (Velvia 100, Provia 100F, Ektachrome 100, Kodachrome 64), scanned with no paper
   ([§953](https://github.com/jessolmstead/greycard/blob/master/docs/notes/953-the-films-slides-and-black-and-white.md)).
 - The Film tab has three black and white stocks, Double-X 5222, Tri-X Reversal 7266, and print film 2302, printed neutral; press Download again to get them
+- The Film tab's stock and paper menus group their stocks under headings: color negative, slide, black and white, paper, and print film
   ([§958](https://github.com/jessolmstead/greycard/blob/master/docs/notes/958-the-black-and-white-stocks-fetched-beside-the-film-data.md)).
 - The Film tab has a **Filter** menu for a colored filter on the lens: yellow, orange, red, green, or blue
   ([§955](https://github.com/jessolmstead/greycard/blob/master/docs/notes/955-a-filter-on-the-lens-and-a-neutral-black-and-white-print.md)).

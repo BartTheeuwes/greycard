@@ -4310,6 +4310,7 @@ fn show_kind(filter: &filter::Filter, store: &FilterState) {
             .map(|k| crate::MenuOption {
                 key: k.into(),
                 label: filter::facet_chip_text(filter::Facet::Kind, k).into(),
+                head: false,
             })
             .collect();
         store.set_kind_formats(ModelRc::new(VecModel::from(formats)));

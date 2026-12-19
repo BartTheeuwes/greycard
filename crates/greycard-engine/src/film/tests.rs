@@ -1157,3 +1157,116 @@ fn a_color_negative_prints_on_a_black_and_white_print_film() {
     let (dark, light) = (grey(0.05), grey(0.5));
     assert!(light > dark + 0.01, "{dark} {light}");
 }
+
+/// The menus' groups come from each profile's own fields: color
+/// negatives, slides, and black and white among the films (a black and
+/// white reversal film with black and white, not the slides); papers,
+/// print films, and black and white among the prints. A group with no
+/// stock is left out, and each keeps the menu's own order.
+#[test]
+fn the_menus_group_stocks_by_their_kind() {
+    let mut pack = greycard_film::testing::synthetic_pack_bw();
+    let mut cine = pack.profiles["test_paper"].clone();
+    cine.id = "test_print_film".into();
+    cine.name = "A print film".into();
+    cine.support = greycard_film::pack::Support::Film;
+    pack.profiles.insert(cine.id.clone(), cine);
+    let ids = |g: &[Stock]| g.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+    let summary = |stocks: &[Stock]| {
+        grouped(stocks)
+            .into_iter()
+            .map(|(k, g)| (k, ids(&g)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        summary(&films(&pack)),
+        [
+            (Kind::ColorNegative, vec!["test_film".to_string()]),
+            (Kind::Slide, vec!["test_slide".into()]),
+            (
+                Kind::BlackAndWhite,
+                vec!["test_bw".into(), "test_bw_slide".into()]
+            ),
+        ]
+    );
+    assert_eq!(
+        summary(&papers(&pack)),
+        [
+            (Kind::Paper, vec!["test_paper".to_string()]),
+            (Kind::PrintFilm, vec!["test_print_film".into()]),
+            (Kind::BlackAndWhite, vec!["test_bw_print".into()]),
+        ]
+    );
+    // Before the black and white stocks arrive: no such group.
+    let color = greycard_film::testing::synthetic_pack_for_frames();
+    let kinds: Vec<Kind> = grouped(&films(&color)).iter().map(|g| g.0).collect();
+    assert_eq!(kinds, [Kind::ColorNegative, Kind::Slide]);
+    let kinds: Vec<Kind> = grouped(&papers(&color)).iter().map(|g| g.0).collect();
+    assert_eq!(kinds, [Kind::Paper]);
+}
+
+/// Every profile lands in a group, whatever its fields, so none is
+/// dropped from a menu; within a group the given order holds.
+#[test]
+fn every_stock_is_listed_in_some_group_in_its_order() {
+    use greycard_film::pack::{Channels, Polarity, Stage, Support};
+    let base = greycard_film::testing::synthetic_pack_bw().profiles["test_film"].clone();
+    let mut stocks = Vec::new();
+    for channels in [Channels::Color, Channels::Bw] {
+        for stage in [Stage::Filming, Stage::Printing] {
+            for support in [Support::Film, Support::Paper] {
+                for polarity in [Polarity::Negative, Polarity::Positive] {
+                    let p = greycard_film::Profile {
+                        channels,
+                        stage,
+                        support,
+                        polarity,
+                        ..base.clone()
+                    };
+                    stocks.push(Stock {
+                        id: format!("{}", stocks.len()),
+                        name: format!("z{}", 99 - stocks.len()),
+                        kind: kind_of(&p),
+                    });
+                }
+            }
+        }
+    }
+    let groups = grouped(&stocks);
+    let mut listed: Vec<String> = groups.iter().flat_map(|g| ids_of(&g.1)).collect();
+    assert_eq!(listed.len(), stocks.len(), "{groups:?}");
+    listed.sort_by_key(|id| id.parse::<usize>().unwrap());
+    assert_eq!(listed, ids_of(&stocks));
+    for (_, g) in &groups {
+        let at: Vec<usize> = g.iter().map(|s| s.id.parse().unwrap()).collect();
+        assert!(at.is_sorted(), "{at:?}");
+    }
+    // A color slide is a slide; black and white goes with black and
+    // white whatever its polarity or support.
+    let kind = |c, s, su, p| {
+        kind_of(&greycard_film::Profile {
+            channels: c,
+            stage: s,
+            support: su,
+            polarity: p,
+            ..base.clone()
+        })
+    };
+    use Channels::*;
+    assert_eq!(
+        kind(Color, Stage::Filming, Support::Film, Polarity::Positive),
+        Kind::Slide
+    );
+    assert_eq!(
+        kind(Bw, Stage::Filming, Support::Film, Polarity::Positive),
+        Kind::BlackAndWhite
+    );
+    assert_eq!(
+        kind(Bw, Stage::Printing, Support::Film, Polarity::Positive),
+        Kind::BlackAndWhite
+    );
+}
+
+fn ids_of(g: &[Stock]) -> Vec<String> {
+    g.iter().map(|s| s.id.clone()).collect()
+}
