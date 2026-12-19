@@ -1,0 +1,39 @@
+# The rules scripts/comment-guard.py matches a comment against, one a
+# line: a name, a colon, and a Python regular expression, matched
+# case-insensitively. Each is tried on two readings of the text: as
+# written (HTML comments included), and as the page shows it (tags
+# taken out, entities like &#124; turned back into characters). Both
+# have PowerShell's <# block comments #> taken out, a backtick ending a
+# line joined to the next, and backticks and carets dropped, since
+# PowerShell and cmd ignore them inside a word ("i`ex", "p^owershell")
+# and Markdown wraps commands in them. A line starting with # is a note.
+#
+# Each rule is a whole lure, not a word: a command that fetches a
+# script from the web and runs it in the same breath. Saying "iex" or
+# "irm" alone matches nothing. Add a case to the script's self-test
+# for every rule added or changed.
+#
+# In Windows PowerShell 5.1, curl and wget are aliases of
+# Invoke-WebRequest, so they count as fetches here.
+
+# irm https://… | iex, and its spelled-out and curl/wget forms.
+fetch-piped-to-iex: \b(irm|iwr|invoke-restmethod|invoke-webrequest|curl|wget)\b[^\n]{0,400}?\|\s*(iex|invoke-expression)\b
+
+# iex (irm …), iex (New-Object Net.WebClient).DownloadString(…), and
+# the like: what is run is what was just fetched. The iex is a call,
+# opening on a bracket or a quote, so prose that names both words is
+# passed over.
+iex-of-fetch: \b(iex|invoke-expression)\b\s*([-\u2013\u2014]command\s*)?[($&.'"][^\n]{0,120}?\b(irm|iwr|invoke-restmethod|invoke-webrequest|curl|wget|downloadstring|downloaddata|start-bitstransfer)\b
+
+# $s = irm …, then iex $s within a few lines: the fetch kept in a
+# variable first.
+fetch-then-iex-variable: \$(\w+)\s*=\s*\(?\s*(irm|iwr|invoke-restmethod|invoke-webrequest|curl|wget|\(?new-object\s+(system\.)?net\.webclient\)?\.download(string|data))\b[\s\S]{0,300}?\b(iex|invoke-expression)\b\s*\(?\s*\$\1\b
+
+# A script block made from a fetch, then run: [scriptblock]::Create
+# (irm …), $ExecutionContext.InvokeCommand.InvokeScript((irm …)).
+scriptblock-of-fetch: (\[scriptblock\]::create|invokescript)\s*\([^\n]{0,120}?\b(irm|iwr|invoke-restmethod|invoke-webrequest|curl|wget|downloadstring)\b
+
+# A web fetch whose address is put together with -f, so the domain
+# never appears whole: "ex{0}mple.c{1}m" -f "a","o". The dash may be
+# an en or em dash, which PowerShell also reads as one.
+fetch-format-string: \b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b[^\n]{0,200}?\{\d+\}[^\n]{0,200}?[-\u2013\u2014]f\b

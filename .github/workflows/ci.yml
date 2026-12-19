@@ -393,6 +393,9 @@ jobs:
       - name: The catalogs against the source
         run: python3 scripts/translations-check.py
 
+      - name: The comment guard's rules
+        run: python3 scripts/comment-guard.py --self-test
+
       # The window's strings that a pull request adds or changes, against
       # docs/ui-words.md: an error fails, a warning is an annotation.
       # Pull requests only, so a push never fails on strings already in.

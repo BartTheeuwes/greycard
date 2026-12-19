@@ -1,0 +1,84 @@
+# Catches a comment, issue, discussion, or review that pastes a command
+# fetching a script from the web and running it (a "ClickFix" lure, as
+# on #756 and #760). A comment or review is minimized as spam, which a
+# maintainer undoes from its menu, and its issue or pull request is
+# labeled; a new issue, which cannot be minimized, is labeled; a new
+# discussion is only logged. Never deleted, never a block. From an
+# owner, member, or collaborator it is only logged. The rules are
+# scripts/comment-guard-rules.txt; see #766.
+#
+# Dry run until the repository variable COMMENT_GUARD_DRY_RUN is set to
+# `false`: until then a match is only written to the run's summary.
+#
+# The check reads the text from the event's own file, never through
+# ${{ }}, and is checked out from the default branch. For a pull
+# request's reviews and review comments GitHub runs the pull request's
+# copy of this file; from a fork that copy gets a read-only token, so
+# it can hide nothing, and its run fails instead.
+name: Comment guard
+
+on:
+  issue_comment:
+    types: [created, edited]
+  pull_request_review_comment:
+    types: [created, edited]
+  pull_request_review:
+    types: [submitted, edited]
+  discussion_comment:
+    types: [created, edited]
+  issues:
+    types: [opened, edited]
+  discussion:
+    types: [created, edited]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  discussions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Match the rules
+        id: match
+        run: python3 scripts/comment-guard.py
+
+      - name: Hide or label it
+        if: steps.match.outputs.action == 'hide' || steps.match.outputs.action == 'label'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ACTION: ${{ steps.match.outputs.action }}
+          RULE: ${{ steps.match.outputs.rule }}
+          NODE_ID: ${{ steps.match.outputs.node_id }}
+          NUMBER: ${{ steps.match.outputs.number }}
+          URL: ${{ steps.match.outputs.url }}
+          DRY_RUN: ${{ vars.COMMENT_GUARD_DRY_RUN != 'false' }}
+          LABEL: suspected-malware-comment
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run: nothing changed. Set COMMENT_GUARD_DRY_RUN to \`false\` to act." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::dry run: $URL matched $RULE, would $ACTION"
+            exit 0
+          fi
+          if [ "$ACTION" = hide ]; then
+            gh api graphql \
+              -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: SPAM}) { minimizedComment { isMinimized } } }' \
+              -f id="$NODE_ID" > /dev/null
+            echo "Hidden as spam." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -n "$NUMBER" ]; then
+            gh label create "$LABEL" --color B60205 \
+              --description "Something here matched the comment guard" 2>/dev/null || true
+            gh api "repos/$GH_REPO/issues/$NUMBER/labels" -f "labels[]=$LABEL" > /dev/null
+            echo "Labeled \`$LABEL\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
