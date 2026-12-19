@@ -1,4 +1,4 @@
-# DNG OpcodeList3 gain maps and embedded ProfileToneCurve without a gain table
+# §962. A DNG's gain map after the demosaic, and its tone curve alone
 
 *2026-12-06*
 

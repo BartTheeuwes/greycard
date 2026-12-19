@@ -1171,6 +1171,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Raw development: cameras, lenses, and image quality
 
+- [ ] Vignetting set to Off leaves a DNG's own gain map applied; Off
+      should cover the file's map too (§962)
+- [ ] A merged or linear DNG we wrote gets the lens vignetting again
+      when opened: mark it shading-corrected and honor the mark (§962)
 - [ ] A HEIF whose embedded preview will not decode, what is left (issue
       479): each tile decodes the whole picture, 2.5 s and 500 to 770 MB
       for a 33 MP frame, eight at once on a 16-thread machine; the next
