@@ -568,6 +568,7 @@ fn a_copy_is_at_its_revision_until_it_changes() {
         len: 10,
         hash: "00".into(),
         place: true,
+        paths: true,
     });
     assert!(saved.at_its_revision());
 }

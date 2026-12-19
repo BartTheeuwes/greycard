@@ -150,9 +150,12 @@ starts.
 Type a title and press **Enter** or **Tab**, or click a frame, to keep it;
 **Esc** puts back what was there. In the Keywords field a comma or
 **Enter** ends a word, which goes on at once and shows as a chip under
-the field's label; the **x** on a chip takes it off. As you type,
-words already in your library that start with the same letters are
-offered under the field: **Up** and **Down** move through them, and
+the field's label; the **x** on a chip takes it off. A slash puts a
+keyword under another: `Places/Scotland/Skye` is Skye under Scotland
+under Places. Type `\/` for a slash inside a word (`AC\/DC`) and `\\`
+for a backslash. As you type, words already in your library that
+start with the same letters are offered under the field, and then the
+paths with a level that does: **Up** and **Down** move through them, and
 **Tab**, **Enter** or a click takes one. **Esc** leaves the field, and
 the keys are rating keys again.
 
@@ -167,7 +170,8 @@ are written into the frame's [exports](export.md#metadata) too.
 
 Keywords and the title are saved in the `.gcd`, and with **Write XMP
 sidecars** on they go into the XMP as well. The filter's **Keyword**
-column and its `keyword:` term find the words you add.
+column and its `keyword:` term find the words you add, and
+`keyword=Places` finds every keyword under Places too.
 
 ## Culling mode
 

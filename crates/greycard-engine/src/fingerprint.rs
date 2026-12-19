@@ -187,6 +187,7 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         title,
         caption,
         keywords,
+        hierarchy,
         sublocation,
         city,
         state,
@@ -220,6 +221,13 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         h.num("keywords", keywords.len() as u64);
         for k in keywords {
             h.text("keyword", k);
+        }
+    }
+    // Only when there are any, as the keywords.
+    if !hierarchy.is_empty() {
+        h.num("keyword paths", hierarchy.len() as u64);
+        for k in hierarchy {
+            h.text("keyword path", k);
         }
     }
     // Only when there is one, as the keywords.
@@ -338,6 +346,18 @@ mod tests {
         let mut tagged = meta.clone();
         tagged.set_keywords(vec!["harbor".into()]);
         assert_ne!(of(&s, &frame(&source, &tagged)), base, "the keywords");
+        // The same flat words, one list a path: the paths are written
+        // too, so they print.
+        let mut flat = meta.clone();
+        flat.set_keywords(vec!["Places".into(), "Skye".into()]);
+        let mut path = meta.clone();
+        path.set_keywords(vec!["Places/Skye".into()]);
+        assert_eq!(said_of(&flat).keywords, said_of(&path).keywords);
+        assert_ne!(
+            of(&s, &frame(&source, &flat)),
+            of(&s, &frame(&source, &path)),
+            "the paths"
+        );
         let rejected = Meta {
             flag: Flag::Reject,
             ..meta.clone()

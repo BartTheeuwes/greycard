@@ -13,6 +13,7 @@ fn mark() -> crate::xmp::Adopted {
         len: 1,
         hash: "m".into(),
         place: true,
+        paths: true,
     }
 }
 

@@ -212,6 +212,7 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
     let chips: Vec<KeywordChip> = keywords
         .into_iter()
         .map(|(word, all)| KeywordChip {
+            shown: meta::shown(&word).into(),
             word: word.into(),
             all,
         })
@@ -442,9 +443,11 @@ fn learn(st: &State, words: &[String]) {
 }
 
 /// The keywords to offer for `typed`, the start of a word: the
-/// vocabulary's words that begin with it under [`meta::fold`], the
-/// most held first, none that every frame shown has already, at most
-/// [`OFFERED`]. Nothing for nothing typed. In memory: no query per key.
+/// vocabulary's words that begin with it under [`meta::fold`], and
+/// then the paths with a part under it that begins with it, so `sk`
+/// offers `Places/Scotland/Skye`; within each, the most held first.
+/// None that every frame shown has already, at most [`OFFERED`].
+/// Nothing for nothing typed. In memory: no query per key.
 pub(crate) fn completions(st: &State, typed: &str) -> Vec<String> {
     let typed = meta::fold(typed);
     if typed.is_empty() {
@@ -452,11 +455,23 @@ pub(crate) fn completions(st: &State, typed: &str) -> Vec<String> {
     }
     want_vocabulary(st);
     let words = st.views.words.borrow();
-    words
-        .vocabulary
-        .iter()
-        .flatten()
-        .filter(|w| w.folded.starts_with(&typed) && !words.on_all.contains(&w.folded))
+    let open = || {
+        words
+            .vocabulary
+            .iter()
+            .flatten()
+            .filter(|w| !words.on_all.contains(&w.folded))
+    };
+    let below = |w: &&Word| {
+        !w.folded.starts_with(&typed)
+            && meta::parts(&w.folded)
+                .iter()
+                .skip(1)
+                .any(|part| meta::fold(&meta::join_parts([part])).starts_with(&typed))
+    };
+    open()
+        .filter(|w| w.folded.starts_with(&typed))
+        .chain(open().filter(below))
         .take(OFFERED)
         .map(|w| w.spelling.clone())
         .collect()
@@ -689,6 +704,47 @@ mod tests {
         assert_eq!(completions(&state.borrow(), "s"), ["seaside"]);
         assert!(completions(&state.borrow(), " ").is_empty());
         assert!(completions(&state.borrow(), "x").is_empty());
+    }
+
+    /// A path is offered by any of its parts typed, after the words
+    /// that begin so, and its chip shows a slash within a word as a
+    /// slash; taking the chip off takes that keyword off.
+    #[test]
+    fn a_path_is_offered_by_its_leaf_and_shown_as_it_reads() {
+        let app = window(2);
+        let (state, _worker) = state_for(&app, folder(2));
+        state.borrow_mut().sidecars[1].meta.set_keywords(vec![
+            "Places/Scotland/Skye".into(),
+            "Skerries".into(),
+            r"Music/AC\/DC".into(),
+        ]);
+        app.invoke_select(0);
+        assert_eq!(
+            completions(&state.borrow(), "sk"),
+            ["Skerries", "Places/Scotland/Skye"]
+        );
+        // Typed as a path, `ac/d` is two levels, and no part begins so.
+        assert!(completions(&state.borrow(), "ac/d").is_empty());
+        assert_eq!(completions(&state.borrow(), r"ac\/"), [r"Music/AC\/DC"]);
+        app.invoke_keyword_added(r"Music/AC\/DC, Places / Skye".into());
+        assert_eq!(
+            keywords_of(&state.borrow(), 0),
+            [r"Music/AC\/DC", "Places/Skye"]
+        );
+        let shown: Vec<(String, String)> = app
+            .get_frame_keywords()
+            .iter()
+            .map(|c| (c.word.to_string(), c.shown.to_string()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (r"Music/AC\/DC".to_string(), "Music/AC/DC".to_string()),
+                ("Places/Skye".to_string(), "Places/Skye".to_string()),
+            ]
+        );
+        app.invoke_keyword_removed(r"Music/AC\/DC".into());
+        assert_eq!(keywords_of(&state.borrow(), 0), ["Places/Skye"]);
     }
 
     /// The completions are the library's words first, the most held

@@ -1084,7 +1084,7 @@ fn write_copy(write: &Write, target: &Copy, index: &Path, beat: &Beat, again: bo
             .ok()
             .map(|s| xmp::Turn::new(s.orientation, sidecar.xmp_turn()));
         let taken = || greycard_library::export_record::camera_time_of(copy);
-        if let Err(e) = xmp::save_dated(copy, &sidecar.meta, turn, taken) {
+        if let Err(e) = xmp::save_dated(copy, &sidecar.meta, turn, taken, sidecar.xmp.as_ref()) {
             tracing::warn!("sync: {}: xmp not written: {e}", file_name(copy));
         }
     }

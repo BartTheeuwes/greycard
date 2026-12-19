@@ -368,10 +368,9 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
     );
     let mut meta = false;
     if let Some(packet) = &packet {
-        let mut theirs = packet.over(&Meta::default());
-        if let Some(paths) = packet.keyword_paths().filter(|p| !p.is_empty()) {
-            theirs.set_keywords(paths.to_vec());
-        }
+        // The keywords come with their paths, as every adoption reads
+        // them ([`crate::xmp::read`]).
+        let theirs = packet.over(&Meta::default());
         let mut out = sidecar.meta.clone();
         let empty = Meta::default();
         // A packet silent on the rating leaves the stars the frame holds
@@ -385,8 +384,10 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         if disk.label == empty.label {
             out.label = theirs.label;
         }
-        if disk.keywords.is_empty() {
-            out.keywords = theirs.keywords;
+        // Lightroom's own packet: every path is a keyword, one it keeps
+        // out of the flat list (Include on Export off) too.
+        if disk.keywords.is_empty() && packet.says_keywords() {
+            out.keywords = packet.lightroom_keywords();
         }
         if disk.title.is_empty() {
             out.title = theirs.title;
@@ -598,6 +599,24 @@ pub(crate) mod tests {
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>"#;
+
+    /// [`PACKET`] with a second keyword whose Include on Export is
+    /// off: in the paths, not in `dc:subject`.
+    #[test]
+    fn a_keyword_lightroom_does_not_export_comes_across() {
+        let dir = folder("unexported");
+        let raw = raw_in(&dir, "IMG_0002.CR3");
+        let packet = PACKET.replace(
+            "<rdf:li>Places|Scotland|Skye</rdf:li>",
+            "<rdf:li>Places|Scotland|Skye</rdf:li><rdf:li>People|Ana</rdf:li>",
+        );
+        std::fs::write(xmp::short_path(&raw), packet).unwrap();
+        let (sidecar, _) = load_sidecar_said(&raw, BESIDE);
+        assert_eq!(
+            sidecar.meta.keywords,
+            ["Places/Scotland/Skye", "People/Ana"]
+        );
+    }
 
     fn folder(name: &str) -> greycard_core::testing::Scratch {
         greycard_core::testing::Scratch::new(&format!("beside-{name}"))

@@ -7,8 +7,8 @@
 //! shows the same stars, the same label and the same keywords.
 //!
 //! **The fields.** `xmp:Rating` (0 to 5), `xmp:Label` (the color's
-//! English name, capitalized, as Lightroom writes it), `dc:subject`
-//! (the keywords, an `rdf:Bag`), `dc:title` and `dc:description`
+//! English name, capitalized, as Lightroom writes it), the keywords
+//! (below), `dc:title` and `dc:description`
 //! (`rdf:Alt` with an `x-default`), and the location in words, IPTC's
 //! `Iptc4xmpCore:Location` (the sublocation) and `photoshop:City`,
 //! `photoshop:State` and `photoshop:Country`. The pick flag has no standard
@@ -93,12 +93,45 @@
 //! chain survive a star pressed here. A property already in the
 //! file keeps its form — an attribute stays an attribute, and only
 //! its value moves — so changing a rating on a Lightroom sidecar is
-//! a one-character diff. The one property that is *removed* rather
-//! than kept is `lr:hierarchicalSubject`, and only when the keywords
-//! change: it is Lightroom's parallel copy of `dc:subject` with the
-//! paths spelled out, and a stale copy beside a fresh flat list
-//! would contradict it. Lightroom rebuilds it from `dc:subject` on
-//! the next read.
+//! a one-character diff.
+//!
+//! **The keywords.** The meta keeps a keyword path as one string,
+//! `Places/Scotland/Skye` (§72), and the packet spells it three ways.
+//! `dc:subject` gets the flat words, every part of every path once
+//! ([`flat_words`]): what Lightroom writes with its parents included
+//! on export, and what darktable, digiKam, and every tool that knows
+//! no hierarchy read. `lr:hierarchicalSubject` gets, once any keyword
+//! has a parent, every keyword in order, a path's parts joined with
+//! `|` ([`lightroom_paths`]): the leaf paths, as Lightroom writes
+//! them, and no ancestor that is not a keyword of its own. It is
+//! written, replaced, or taken out to match the keywords, never left
+//! stale. `digiKam:TagsList`, the paths joined with `/`, is rewritten
+//! only in a file that already has one, so a stale copy cannot win in
+//! digiKam; it is never added. A save whose keywords read back as the
+//! meta's, or as a build before the paths read them (`dc:subject`
+//! alone), touches none of the three, so a Lightroom sidecar whose
+//! `dc:subject` holds only the leaf stays as it was. A frame such a
+//! build adopted takes its keywords again, once, with their paths
+//! ([`Adopted::paths`]).
+//!
+//! Reading takes the paths from `lr:hierarchicalSubject` (split on
+//! `|`), or from `digiKam:TagsList` (split on `/`) in a file without
+//! Lightroom's, then the flat words of `dc:subject`: a word that is a
+//! part of a path already read is implied by it and dropped, and one
+//! that is not stays a plain keyword. An empty `dc:subject` means no
+//! keywords, whatever paths sit beside it. darktable's `darktable|...`
+//! and digiKam's `_Digikam_Internal_Tags_` entries are the tools' own
+//! bookkeeping: never read as keywords, never written as ours, and
+//! kept, after ours, when we write the property again. Every keyword
+//! is split only at its own property's separator, so Lightroom's
+//! `Music|AC/DC` is two levels with the leaf `AC/DC`, kept as the meta
+//! keeps a slash within a word (`AC\/DC`), and a `dc:subject` word is
+//! never split. A path whose leaf `dc:subject` leaves out is read and
+//! written back whole in a file Adobe's toolkit wrote last (Include on
+//! Export off), and taken as removed in any other ([`keywords_read`]).
+//! A packet of ours from before the paths were written,
+//! `Places/Scotland/Skye` as one word in `dc:subject` and no path
+//! property beside it, still reads as the path.
 //!
 //! **What a packet says, and what it is silent about, are different
 //! things.** [`read`] reports which of the properties were there, so
@@ -118,7 +151,10 @@ use std::path::{Path, PathBuf};
 use greycard_core::exif;
 use greycard_core::raw::Orientation;
 
-use greycard_edit::meta::{Flag, Label, Meta, Place, Position, STARS};
+use greycard_edit::meta::{
+    Flag, Label, Meta, Place, Position, STARS, flat_words, join_parts, keyword, lightroom_paths,
+    literal, parts, same,
+};
 pub use greycard_edit::xmp::{Adopted, Culled};
 use greycard_edit::{Error, Result};
 
@@ -128,11 +164,10 @@ const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 /// Lightroom's own, for the keyword paths it keeps beside the flat
-/// list. The meta is read from the flat list; the paths are read for
-/// a Lightroom develop taken from the file
-/// ([`crate::lightroom::beside`]), and taken out when the flat list
-/// changes, so the two cannot disagree.
+/// list (`lr:hierarchicalSubject`).
 const LR: &str = "http://ns.adobe.com/lightroom/1.0/";
+/// digiKam's, for its copy of the keyword paths (`digiKam:TagsList`).
+const DIGIKAM: &str = "http://www.digikam.org/ns/1.0/";
 /// The TIFF namespace, for `tiff:Orientation`: the EXIF tag as XMP
 /// spells it, which is what Lightroom, Bridge and exiftool read.
 const TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
@@ -143,7 +178,6 @@ const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
 /// IPTC Core's, for the sublocation, `Iptc4xmpCore:Location`.
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
-const HIERARCHICAL: &str = "hierarchicalSubject";
 /// Greycard's own, shared with the packet an export carries (§51).
 /// The pick flag lives here because standard XMP has nowhere for it.
 pub const GREYCARD: &str = greycard_core::exif::NAMESPACE;
@@ -155,7 +189,12 @@ enum Prop {
     Rating,
     Label,
     Flag,
+    /// The flat words, `dc:subject`.
     Subject,
+    /// Lightroom's paths, `lr:hierarchicalSubject`.
+    Hierarchical,
+    /// digiKam's paths, `digiKam:TagsList`: rewritten, never added.
+    TagsList,
     Title,
     Description,
     Orientation,
@@ -189,11 +228,13 @@ enum Prop {
 }
 
 impl Prop {
-    const ALL: [Prop; 22] = [
+    const ALL: [Prop; 24] = [
         Prop::Rating,
         Prop::Label,
         Prop::Flag,
         Prop::Subject,
+        Prop::Hierarchical,
+        Prop::TagsList,
         Prop::Title,
         Prop::Description,
         Prop::Orientation,
@@ -231,6 +272,8 @@ impl Prop {
             Prop::DateCreated | Prop::City | Prop::State | Prop::Country => PHOTOSHOP,
             Prop::Sublocation => IPTC_CORE,
             Prop::Subject | Prop::Title | Prop::Description => DC,
+            Prop::Hierarchical => LR,
+            Prop::TagsList => DIGIKAM,
         }
     }
 
@@ -243,6 +286,8 @@ impl Prop {
             EXIF => "exif",
             PHOTOSHOP => "photoshop",
             IPTC_CORE => "Iptc4xmpCore",
+            LR => "lr",
+            DIGIKAM => "digiKam",
             _ => "dc",
         }
     }
@@ -253,6 +298,8 @@ impl Prop {
             Prop::Label => "Label",
             Prop::Flag => "Flag",
             Prop::Subject => "subject",
+            Prop::Hierarchical => "hierarchicalSubject",
+            Prop::TagsList => "TagsList",
             Prop::Title => "title",
             Prop::Description => "description",
             Prop::Orientation => "Orientation",
@@ -287,9 +334,14 @@ impl Prop {
     }
 
     /// Whether the value is one word, so it can sit in an attribute.
-    /// The other three are `rdf:Bag`s and `rdf:Alt`s and cannot.
+    /// The others are `rdf:Bag`s and `rdf:Alt`s and cannot.
     fn scalar(self) -> bool {
-        !matches!(self, Prop::Subject | Prop::Title | Prop::Description)
+        !matches!(self, Prop::Title | Prop::Description) && !self.is_keywords()
+    }
+
+    /// One of the three the keywords are written to.
+    fn is_keywords(self) -> bool {
+        matches!(self, Prop::Subject | Prop::Hierarchical | Prop::TagsList)
     }
 
     /// One of the three dates the capture time is written to.
@@ -356,11 +408,6 @@ fn prop_of(ns: Option<&str>, name: &str) -> Option<Prop> {
     Prop::ALL
         .into_iter()
         .find(|p| ns == Some(p.ns()) && p.name() == name)
-}
-
-/// Whether a namespace and a name are Lightroom's keyword paths.
-fn is_hierarchical(ns: Option<&str>, name: &str) -> bool {
-    ns == Some(LR) && name == HIERARCHICAL
 }
 
 /// The scalar a property should be written as, or None when the meta
@@ -525,9 +572,231 @@ pub struct Packet {
     /// The number `xmp:Rating` gave, rounded and before it was held to
     /// the stars or read as a reject, when it gave one.
     rating_said: Option<i64>,
-    /// Lightroom's keyword paths (`lr:hierarchicalSubject`), slashed
-    /// as the meta keeps a path, when the packet has them.
-    paths: Option<Vec<String>>,
+    /// The three keyword properties as the packet gave them, settled
+    /// into the meta's keywords once the whole packet is read
+    /// ([`keywords_read`]).
+    said: Said,
+}
+
+/// The keyword properties' items as a packet gives them, each None
+/// when the packet has none of that property.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Said {
+    flat: Option<Vec<String>>,
+    lightroom: Option<Vec<String>>,
+    digikam: Option<Vec<String>>,
+    /// The packet is one greycard made (`x:xmptk="greycard"`), whose
+    /// `dc:subject` a build before the paths wrote slash paths into.
+    greycard: bool,
+    /// The packet was last written by Adobe's toolkit (`x:xmptk`
+    /// begins `Adobe XMP Core`: Lightroom, Bridge, Camera Raw), which
+    /// keeps the two lists together itself and leaves out of
+    /// `dc:subject` a keyword whose Include on Export is off. Its paths
+    /// are the whole truth ([`keywords_read`]).
+    adobe: bool,
+}
+
+impl Said {
+    fn take(&mut self, prop: Prop, items: Vec<String>) {
+        let into = match prop {
+            Prop::Hierarchical => &mut self.lightroom,
+            Prop::TagsList => &mut self.digikam,
+            _ => &mut self.flat,
+        };
+        // The last one said has the last word, as for any field.
+        *into = Some(items);
+    }
+
+    /// The paths that say the keywords, each as the meta keeps a
+    /// keyword: Lightroom's split at its `|` alone ([`lightroom_parts`]),
+    /// and digiKam's, at its `/`, only in a file with none of
+    /// Lightroom's, since a tool that writes both may have left one of
+    /// them stale. Another tool's own tags ([`internal`]) are not among
+    /// them. A `/` in a part of Lightroom's (`Music|AC/DC`) is a slash
+    /// within the part.
+    fn paths(&self) -> impl Iterator<Item = String> + '_ {
+        let flat = self.flat.as_deref().unwrap_or_default();
+        let lightroom = self
+            .lightroom
+            .iter()
+            .flatten()
+            .filter(|e| !internal(e, '|'))
+            .map(move |e| join_parts(lightroom_parts(e, flat)));
+        let digikam = self
+            .digikam
+            .iter()
+            .filter(|_| self.lightroom.is_none())
+            .flatten()
+            .filter(|e| !internal(e, '/'))
+            .map(|e| join_parts(e.split('/')));
+        lightroom.chain(digikam).filter(|k| !k.is_empty())
+    }
+
+    /// Whether a word is one of `dc:subject`'s, under the keywords'
+    /// case rule.
+    fn says_flat(&self, word: &str) -> bool {
+        self.flat
+            .iter()
+            .flatten()
+            .any(|w| same(w.trim(), word.trim()))
+    }
+
+    /// The keywords an Adobe tool keeps out of the flat list (Include
+    /// on Export off): its paths whose leaf `dc:subject` does not
+    /// hold. Read as keywords all the same ([`keywords_read`]), and
+    /// kept out of `dc:subject` again when we write the file
+    /// ([`keyword_items`]). With no `dc:subject` at all, every path:
+    /// none is exported. None in another tool's packet.
+    fn held(&self) -> Vec<String> {
+        if !self.adobe {
+            return Vec::new();
+        }
+        self.paths()
+            .filter(|p| !parts(p).last().is_some_and(|leaf| self.says_flat(leaf)))
+            .collect()
+    }
+
+    /// The keywords as a build before the paths read them: the flat
+    /// words of `dc:subject` alone, normalized as the meta keeps them.
+    /// None when the packet has no `dc:subject`.
+    fn flat_only(&self) -> Option<Vec<String>> {
+        let mut meta = Meta::default();
+        meta.set_keywords(self.flat.clone()?);
+        Some(meta.keywords)
+    }
+}
+
+/// A Lightroom entry's parts: split at its `|`, and where a piece is
+/// not one of the flat words, the pieces joined back where that makes
+/// every part one of them, fewest parts first, so a keyword with a `|`
+/// of its own (`Music|A|B` beside the flat word `A|B`) reads back
+/// whole. Split at every `|` when that leaves every part a flat word,
+/// or when no joining does (a part kept out of the flat list).
+fn lightroom_parts(entry: &str, flat: &[String]) -> Vec<String> {
+    let pieces: Vec<&str> = entry.split('|').map(str::trim).collect();
+    let is_word = |w: &str| flat.iter().any(|f| same(f.trim(), w));
+    if pieces.iter().all(|p| is_word(p)) || pieces.len() > 32 {
+        return pieces.into_iter().map(str::to_string).collect();
+    }
+    // best[i]: the fewest parts the first i pieces make, and where the
+    // last of them starts.
+    let n = pieces.len();
+    let mut best: Vec<Option<(usize, usize)>> = vec![None; n + 1];
+    best[0] = Some((0, 0));
+    for end in 1..=n {
+        for start in 0..end {
+            let Some((count, _)) = best[start] else {
+                continue;
+            };
+            if is_word(&pieces[start..end].join("|"))
+                && best[end].is_none_or(|(c, _)| count + 1 < c)
+            {
+                best[end] = Some((count + 1, start));
+            }
+        }
+    }
+    if best[n].is_none() {
+        return pieces.into_iter().map(str::to_string).collect();
+    }
+    let mut out = Vec::new();
+    let mut end = n;
+    while end > 0 {
+        let (_, start) = best[end].unwrap_or((0, 0));
+        out.push(pieces[start..end].join("|"));
+        end = start;
+    }
+    out.reverse();
+    out
+}
+
+/// Whether a path, its parts split at `sep`, is another tool's
+/// bookkeeping rather than a keyword: darktable's `darktable|...` tags
+/// and digiKam's `_Digikam_Internal_Tags_/...`. Never read as keywords,
+/// never written as ours, and left in a file that has them.
+fn internal(entry: &str, sep: char) -> bool {
+    let first = entry.split(sep).next().unwrap_or_default().trim();
+    same(first, "darktable") || same(first, "_Digikam_Internal_Tags_")
+}
+
+/// Whether a word in `dc:subject` reads as a path a build before the
+/// paths wrote there: slashes between parts none of which is empty, so
+/// `Places/Skye` does and `https://example.com` and `/` do not.
+fn legacy_path(word: &str) -> bool {
+    word.contains('/') && word.split('/').all(|p| !p.trim().is_empty())
+}
+
+/// The keywords three properties say together: the paths first, in
+/// their order ([`Said::paths`]), and then `dc:subject`'s flat words,
+/// but a word that is a part of a path, which is implied by it. What
+/// [`lightroom_paths`] writes is every keyword in order once one has a
+/// parent, so a packet written here reads back as the list it was
+/// written from. An empty `dc:subject` is a tool saying there are no
+/// keywords, whatever paths sit beside it.
+///
+/// A path whose leaf `dc:subject` does not hold means one of two
+/// things, and the packet's last writer tells them apart. Adobe's
+/// toolkit ([`Said::adobe`]) leaves out a keyword whose Include on
+/// Export is off and keeps the paths whole, so there every path stands
+/// ([`Said::held`]). Every other writer of paths we know (darktable,
+/// digiKam, ours) puts every leaf in `dc:subject`, so there the missing
+/// leaf is a keyword a tool that knows only the flat list took out,
+/// and the stale path does not bring it back. A packet that names no
+/// toolkit is read the second way. With no `dc:subject` at all, the
+/// paths stand.
+///
+/// A word of `dc:subject` is one keyword, never split: `AC/DC`,
+/// `f/2.8`, and a URL each stay a word ([`literal`]). The one
+/// exception is our own earlier writer's: in a packet greycard made
+/// with no paths beside its flat words, a word that reads as a path
+/// ([`legacy_path`]) is the path a build before the paths wrote there
+/// whole.
+fn keywords_read(said: &Said) -> Vec<String> {
+    let flat: &[String] = said.flat.as_deref().unwrap_or_default();
+    if said.flat.is_some() && flat.is_empty() {
+        return Vec::new();
+    }
+    let legacy = said.greycard && said.lightroom.is_none() && said.digikam.is_none();
+    let words: Vec<String> = flat
+        .iter()
+        .map(|w| {
+            if legacy && legacy_path(w) {
+                keyword(w)
+            } else {
+                literal(w)
+            }
+        })
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    for path in said.paths() {
+        let leaf = parts(&path).pop().unwrap_or_default();
+        let stands = said.flat.is_none() || said.adobe || said.says_flat(&leaf);
+        if stands && !out.iter().any(|p| same(p, &path)) {
+            out.push(path);
+        }
+    }
+    // Whether a flat word is a part of a path, or a run of its parts
+    // (a word with a `|` of its own, which Lightroom's form split).
+    let implied = |path: &str, word: &[String]| {
+        let path = parts(path);
+        let word: Vec<&str> = match word {
+            [one] if path.iter().any(|p| same(p, one)) => return true,
+            [one] => one.split('|').map(str::trim).collect(),
+            _ => return false,
+        };
+        word.len() <= path.len()
+            && (0..=path.len() - word.len())
+                .any(|at| path[at..].iter().zip(&word).all(|(a, b)| same(a, b)))
+    };
+    let paths = out.len();
+    for word in words {
+        let one = parts(&word);
+        let implied = out[..paths].iter().any(|p| implied(p, &one));
+        if !implied && !out[..paths].iter().any(|p| same(p, &word)) {
+            out.push(word);
+        }
+    }
+    out
 }
 
 impl Packet {
@@ -555,13 +824,6 @@ impl Packet {
         self.has(Prop::Orientation).then_some(self.orientation)
     }
 
-    /// Lightroom's keywords with their whole paths
-    /// (`Places/Scotland/Skye`, as a catalog's come), when the packet
-    /// keeps them beside the flat list.
-    pub fn keyword_paths(&self) -> Option<&[String]> {
-        self.paths.as_deref()
-    }
-
     fn mark(&mut self, prop: Prop) {
         self.present |= prop.bit();
     }
@@ -581,6 +843,23 @@ impl Packet {
     /// Whether the packet carried `xmp:Rating` at all, 0 included.
     pub(crate) fn rates(&self) -> bool {
         self.has(Prop::Rating)
+    }
+
+    /// Whether the packet says what the keywords are.
+    pub(crate) fn says_keywords(&self) -> bool {
+        self.has(Prop::Subject)
+    }
+
+    /// The keywords as Lightroom keeps them, whatever toolkit wrote the
+    /// packet last: every path, a leaf left out of `dc:subject` (Include
+    /// on Export off) included. For a packet known to be Lightroom's,
+    /// its develop taken over ([`crate::lightroom::beside`]).
+    pub(crate) fn lightroom_keywords(&self) -> Vec<String> {
+        let said = Said {
+            adobe: true,
+            ..self.said.clone()
+        };
+        keywords_read(&said)
     }
 
     /// This packet's word laid over `base`: the fields it carried
@@ -904,6 +1183,13 @@ fn said_position(xml: &str) -> std::result::Result<Option<exif::Position>, &'sta
 /// [`read`] over a packet already parsed.
 fn read_doc(doc: &roxmltree::Document<'_>) -> Packet {
     let mut packet = Packet::default();
+    let toolkit = doc
+        .descendants()
+        .find(|n| n.has_tag_name(("adobe:ns:meta/", "xmpmeta")))
+        .and_then(|n| n.attribute(("adobe:ns:meta/", "xmptk")))
+        .map(str::trim);
+    packet.said.greycard = toolkit == Some("greycard");
+    packet.said.adobe = toolkit.is_some_and(|t| t.starts_with("Adobe XMP Core"));
     // `greycard:Flag` is the whole truth about the flag, so a -1
     // rating does not set it back to a reject once it is read.
     let mut flag_is_ours = false;
@@ -915,16 +1201,6 @@ fn read_doc(doc: &roxmltree::Document<'_>) -> Packet {
         }
         for child in desc.children().filter(|n| n.is_element()) {
             let tag = child.tag_name();
-            if is_hierarchical(tag.namespace(), tag.name()) {
-                packet.paths = Some(
-                    items(&child)
-                        .iter()
-                        .map(|p| p.trim().replace('|', "/"))
-                        .filter(|p| !p.is_empty())
-                        .collect(),
-                );
-                continue;
-            }
             let Some(prop) = prop_of(tag.namespace(), tag.name()) else {
                 continue;
             };
@@ -932,9 +1208,8 @@ fn read_doc(doc: &roxmltree::Document<'_>) -> Packet {
                 // Present and empty clears: an empty `rdf:Bag` is a
                 // tool saying there are no keywords, not saying
                 // nothing.
-                Prop::Subject => {
-                    packet.meta.set_keywords(items(&child));
-                    packet.mark(prop);
+                Prop::Subject | Prop::Hierarchical | Prop::TagsList => {
+                    packet.said.take(prop, items(&child));
                 }
                 Prop::Title | Prop::Description => {
                     put(&mut packet, prop, default_text(&child), &mut flag_is_ours);
@@ -946,6 +1221,14 @@ fn read_doc(doc: &roxmltree::Document<'_>) -> Packet {
                 }
             }
         }
+    }
+    // Said only when `dc:subject` is there or a path that is a
+    // keyword is: darktable's sidecar of an untagged frame holds its
+    // own `darktable|...` tags alone, which say nothing of keywords
+    // and must not clear the frame's.
+    if packet.said.flat.is_some() || packet.said.paths().next().is_some() {
+        packet.meta.set_keywords(keywords_read(&packet.said));
+        packet.mark(Prop::Subject);
     }
     packet
 }
@@ -998,9 +1281,9 @@ fn put(packet: &mut Packet, prop: Prop, value: &str, flag_is_ours: &mut bool) {
         // The trimming of these three is Meta's, not this module's,
         // so that a padded caption reads the same from either file
         // and does not churn a save.
-        Prop::Subject => {
-            meta.set_keywords(vec![value.to_string()]);
-            packet.mark(prop);
+        // One item, settled with the others once the packet is read.
+        Prop::Subject | Prop::Hierarchical | Prop::TagsList => {
+            packet.said.take(prop, vec![value.to_string()]);
         }
         Prop::Title => {
             meta.set_title(value);
@@ -1192,6 +1475,20 @@ pub fn write_dated(
     turn: Option<Turn>,
     taken: impl FnOnce() -> Option<String>,
 ) -> Result<String> {
+    write_had(xml, meta, turn, taken, None)
+}
+
+/// [`write_dated`] knowing the mark the frame holds of the file (`had`):
+/// while it is one a build before the paths took ([`Adopted::paths`]
+/// false), keywords that are the file's flat words alone are what that
+/// build read, and the file's keywords are left as they are.
+fn write_had(
+    xml: &str,
+    meta: &Meta,
+    turn: Option<Turn>,
+    taken: impl FnOnce() -> Option<String>,
+    had: Option<&Adopted>,
+) -> Result<String> {
     let doc = roxmltree::Document::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
     let descs: Vec<_> = descriptions(&doc).collect();
     let carries = |prop: Prop| {
@@ -1239,6 +1536,31 @@ pub fn write_dated(
             done[prop.index()] = true;
         }
     }
+    // Keywords the file already reads as are left as the file spells
+    // them, all three properties: a Lightroom sidecar whose
+    // `dc:subject` holds the leaf alone is not ours to tidy, and a save
+    // that changes nothing changes no byte. So are keywords that are
+    // what a build before the paths read from the file, `dc:subject`
+    // alone: a frame such a build adopted holds the leaf `Skye` where
+    // the file says `Places|Scotland|Skye`, and a star pressed on it
+    // is no reason to write the path out of the file. Only while the
+    // frame's mark is that build's: once this build has read the file,
+    // a list that happens to be its flat words is one typed here.
+    let before = read_doc(&doc);
+    let flat_read = had.is_some_and(|m| !m.paths);
+    let keywords_same = before.has(Prop::Subject)
+        && !meta.keywords.is_empty()
+        && (before.meta.keywords == meta.keywords
+            || (flat_read && before.said.flat_only().is_some_and(|k| k == meta.keywords)));
+    if keywords_same {
+        for prop in Prop::ALL.into_iter().filter(|p| p.is_keywords()) {
+            done[prop.index()] = true;
+        }
+    }
+    // digiKam's copy is rewritten where it is, never added.
+    if before.said.digikam.is_none() {
+        done[Prop::TagsList.index()] = true;
+    }
 
     // What the target already has and can keep: a scalar's value
     // moves and its form does not, and a property that already says
@@ -1268,7 +1590,7 @@ pub fn write_dated(
         }
         let text = child.first_child().filter(|n| n.is_text());
         if !prop.scalar() {
-            if unchanged(prop, &child, meta) {
+            if unchanged(prop, &child, meta, &before.said) {
                 done[prop.index()] = true;
                 kept.push(child.range().start);
             }
@@ -1282,32 +1604,29 @@ pub fn write_dated(
             kept.push(child.range().start);
         }
     }
-    // Lightroom's keyword paths go when the flat list moves, and
-    // stay when it does not: a `Places|Scotland|Skye` left beside a
-    // list that no longer holds it is a contradiction, and the one
-    // that Lightroom believes.
-    let keywords_moved = !done[Prop::Subject.index()];
-
-    // Everything else of ours goes, wherever in the packet it sits.
+    // Everything else of ours goes, wherever in the packet it sits,
+    // Lightroom's and digiKam's paths with it when they no longer say
+    // the keywords: a `Places|Scotland|Skye` left beside a list that no
+    // longer holds it is a contradiction, and the one Lightroom
+    // believes.
     let mine = |ns: Option<&str>, name: &str| match prop_of(ns, name) {
         Some(Prop::Orientation) => turn.is_some(),
         Some(p) if p.is_date() => when.is_some(),
         Some(p) if p.is_gps() => gps,
+        Some(p) if p.is_keywords() => !keywords_same,
         Some(_) => true,
         None => false,
     };
     for desc in &descs {
         for a in desc.attributes() {
-            let ours = mine(a.namespace(), a.name())
-                || (keywords_moved && is_hierarchical(a.namespace(), a.name()));
+            let ours = mine(a.namespace(), a.name());
             if ours && !kept.contains(&a.range().start) {
                 splices.push((back_over_space(xml, a.range()), String::new()));
             }
         }
         for child in desc.children().filter(|n| n.is_element()) {
             let tag = child.tag_name();
-            let ours = mine(tag.namespace(), tag.name())
-                || (keywords_moved && is_hierarchical(tag.namespace(), tag.name()));
+            let ours = mine(tag.namespace(), tag.name());
             if ours && !kept.contains(&child.range().start) {
                 splices.push((back_over_line(xml, child.range()), String::new()));
             }
@@ -1329,11 +1648,12 @@ pub fn write_dated(
             continue;
         }
         let mut bind = |uri: &str, want: &str| bound(target, &mut decls, uri, want);
-        let said = Said {
+        let said = Writing {
             meta,
             turn,
             when,
             gps: &gps_write,
+            before: Some(&before.said),
         };
         if let Some(text) = element(prop, &said, &mut bind, &inner) {
             body.push('\n');
@@ -1402,15 +1722,17 @@ pub fn fresh_dated(
     let when = dates_for(meta, taken, false);
     let when = when.as_deref();
     let gps = GpsWrite::of(meta, None).unwrap_or_default();
-    let said = Said {
+    let said = Writing {
         meta,
         turn,
         when,
         gps: &gps,
+        before: None,
     };
     let mut decls: Vec<(String, String)> = Vec::new();
     let mut body = String::new();
-    for prop in Prop::ALL {
+    // digiKam's copy is never added, and a new file has none.
+    for prop in Prop::ALL.into_iter().filter(|p| *p != Prop::TagsList) {
         let mut bind = |uri: &str, want: &str| {
             if !decls.iter().any(|(_, u)| u == uri) {
                 decls.push((want.to_string(), uri.to_string()));
@@ -1451,12 +1773,15 @@ fn ours(desc: &roxmltree::Node<'_, '_>) -> bool {
         })
 }
 
-/// What a write says, as [`scalar_value`] takes it.
-struct Said<'a> {
+/// What a write says, as [`scalar_value`] takes it, and what the file
+/// being written over said of the keywords, whose other tools' tags
+/// are kept ([`keyword_items`]): None for a new file.
+struct Writing<'a> {
     meta: &'a Meta,
     turn: Option<Turn>,
     when: Option<&'a str>,
     gps: &'a GpsWrite,
+    before: Option<&'a Said>,
 }
 
 /// One property as an element. `bind` hands back the prefix to use
@@ -1464,18 +1789,25 @@ struct Said<'a> {
 /// add one.
 fn element(
     prop: Prop,
-    said: &Said<'_>,
+    said: &Writing<'_>,
     bind: &mut impl FnMut(&str, &str) -> String,
     indent: &str,
 ) -> Option<String> {
-    let meta = said.meta;
+    let (meta, before) = (said.meta, said.before);
     if prop.scalar() {
         let value = scalar_value(prop, meta, said.turn, said.when, said.gps)?;
         let name = format!("{}:{}", bind(prop.ns(), prop.prefix()), prop.name());
         return Some(format!("<{name}>{}</{name}>", escape(&value, false)));
     }
     let (container, words): (&str, Vec<String>) = match prop {
-        Prop::Subject if !meta.keywords.is_empty() => ("Bag", meta.keywords.clone()),
+        Prop::Subject | Prop::Hierarchical | Prop::TagsList => {
+            let mut words = keyword_items(prop, meta, before);
+            words.extend(theirs(prop, meta, before));
+            if words.is_empty() {
+                return None;
+            }
+            ("Bag", words)
+        }
         Prop::Title if !meta.title.is_empty() => ("Alt", vec![meta.title.clone()]),
         Prop::Description if !meta.caption.is_empty() => ("Alt", vec![meta.caption.clone()]),
         _ => return None,
@@ -1529,24 +1861,107 @@ fn bound(
     prefix
 }
 
-/// Whether a property already in the file says what the meta says,
-/// and so can be left exactly as it is. Only the three that are not
-/// scalars need asking: a scalar's value is rewritten in place
-/// whatever it was.
-fn unchanged(prop: Prop, node: &roxmltree::Node<'_, '_>, meta: &Meta) -> bool {
-    let mut theirs = Meta::default();
+/// The items a keyword property is written with: the flat words for
+/// `dc:subject`, Lightroom's paths for `lr:hierarchicalSubject`, and
+/// every keyword with its parts joined by `/` for `digiKam:TagsList`.
+/// A keyword the file being written over keeps out of `dc:subject`
+/// ([`Said::held`], an Adobe tool's Include on Export off) stays out
+/// of it, and in the paths; an export, which has no such file, puts
+/// every keyword in its flat list.
+fn keyword_items(prop: Prop, meta: &Meta, before: Option<&Said>) -> Vec<String> {
     match prop {
         Prop::Subject => {
-            theirs.set_keywords(items(node));
-            !meta.keywords.is_empty() && theirs.keywords == meta.keywords
+            let held = before.map(Said::held).unwrap_or_default();
+            let shown: Vec<String> = meta
+                .keywords
+                .iter()
+                .filter(|k| !held.iter().any(|h| same(h, k)))
+                .cloned()
+                .collect();
+            flat_words(&shown)
+        }
+        Prop::Hierarchical => lightroom_paths(&meta.keywords),
+        // digiKam's form has no way to keep a slash within a part: one
+        // goes in as itself, a level more in digiKam, which reads its own
+        // copy first; ours is read from Lightroom's, which is always
+        // written beside a part with a slash ([`lightroom_paths`]).
+        Prop::TagsList => meta
+            .keywords
+            .iter()
+            .map(|k| parts(k).join("/"))
+            .filter(|k| !k.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The entries of the file's copy of a path property that the read
+/// did not take as keywords, as the file spells them: kept, after ours,
+/// when the property is written again, so we take out of another
+/// tool's file only what we read as a keyword and the user took off.
+/// They are another tool's own tags ([`internal`]), and paths the read
+/// left out: a leaf the flat list does not hold in a packet Adobe's
+/// toolkit did not write last ([`keywords_read`]), which Lightroom may
+/// still hold as a keyword it does not export, and digiKam's copy
+/// beside Lightroom's. One that is a keyword the meta holds is ours to
+/// write, and one whose leaf the flat list we write holds would read
+/// back as a keyword, so it goes: the word is the user's now.
+fn theirs(prop: Prop, meta: &Meta, before: Option<&Said>) -> Vec<String> {
+    let Some(before) = before else {
+        return Vec::new();
+    };
+    let (list, sep) = match prop {
+        Prop::Hierarchical => (before.lightroom.as_ref(), '|'),
+        Prop::TagsList => (before.digikam.as_ref(), '/'),
+        _ => return Vec::new(),
+    };
+    let Some(list) = list else {
+        return Vec::new();
+    };
+    let read = keywords_read(before);
+    let flat = before.flat.as_deref().unwrap_or_default();
+    let written = keyword_items(Prop::Subject, meta, Some(before));
+    let left = |entry: &str| {
+        let keyword = if sep == '|' {
+            join_parts(lightroom_parts(entry, flat))
+        } else {
+            join_parts(entry.split('/'))
+        };
+        let leaf = parts(&keyword).pop().unwrap_or_default();
+        !keyword.is_empty()
+            && !read.iter().any(|k| same(k, &keyword))
+            && !meta.keywords.iter().any(|k| same(k, &keyword))
+            && !written.iter().any(|w| same(w, &leaf))
+    };
+    list.iter()
+        .filter(|e| internal(e, sep) || left(e))
+        .map(|e| e.trim().to_string())
+        .collect()
+}
+
+/// Whether a property already in the file says what the meta says,
+/// and so can be left exactly as it is. Only the ones that are not
+/// scalars need asking: a scalar's value is rewritten in place
+/// whatever it was.
+fn unchanged(prop: Prop, node: &roxmltree::Node<'_, '_>, meta: &Meta, before: &Said) -> bool {
+    let mut file = Meta::default();
+    match prop {
+        // What the file keeps of its own aside ([`theirs`]), which
+        // stays whatever ours say.
+        Prop::Subject | Prop::Hierarchical | Prop::TagsList => {
+            let want = keyword_items(prop, meta, Some(before));
+            let kept = theirs(prop, meta, Some(before));
+            let have: Vec<String> = items(node).iter().map(|i| i.trim().to_string()).collect();
+            let ours = have.iter().filter(|i| !kept.contains(i));
+            !have.is_empty() && ours.eq(want.iter())
         }
         Prop::Title => {
-            theirs.set_title(default_text(node));
-            !meta.title.is_empty() && theirs.title == meta.title
+            file.set_title(default_text(node));
+            !meta.title.is_empty() && file.title == meta.title
         }
         Prop::Description => {
-            theirs.set_caption(default_text(node));
-            !meta.caption.is_empty() && theirs.caption == meta.caption
+            file.set_caption(default_text(node));
+            !meta.caption.is_empty() && file.caption == meta.caption
         }
         _ => false,
     }
@@ -2271,6 +2686,34 @@ fn place_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
     moved
 }
 
+/// The keywords as this build reads them, from a packet an earlier
+/// build took reading `dc:subject` alone and as it stood: a Lightroom
+/// path came in as its leaf, and a word with a slash (`AC/DC`) came in
+/// unescaped, which this build reads as a path. Taken again while the
+/// frame's are still exactly what that build read, so a keyword given
+/// or taken off here since stands. True when they moved. Without this
+/// a star pressed on the frame would write the file from the leaves,
+/// or split `AC/DC` in another tool's file. Asked once a mark
+/// ([`Adopted::paths`]), and parsed only when the bytes name a path
+/// property or a keyword the frame holds has a slash, the two things
+/// this build reads otherwise.
+fn paths_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
+    let named = |name: &[u8]| bytes.windows(name.len()).any(|w| w == name);
+    let slashed = sidecar.meta.keywords.iter().any(|k| k.contains('/'));
+    if !slashed && !named(b"hierarchicalSubject") && !named(b"TagsList") {
+        return false;
+    }
+    let Ok(packet) = read(&String::from_utf8_lossy(bytes)) else {
+        return false;
+    };
+    let was = packet.said.flat_only().unwrap_or_default();
+    if was != sidecar.meta.keywords || packet.meta.keywords == sidecar.meta.keywords {
+        return false;
+    }
+    sidecar.meta.keywords.clone_from(&packet.meta.keywords);
+    true
+}
+
 fn adopt_own(
     path: Option<&Path>,
     sidecar: &mut greycard_edit::Sidecar,
@@ -2306,11 +2749,18 @@ fn adopt_own(
         }
     };
     let mark = Adopted::of(path, &bytes);
-    if sidecar.xmp.as_ref().is_some_and(|m| m.same_file(&mark)) {
-        // Taken before by a build that read no location: its location,
-        // once, and the mark is this build's from then on.
-        if sidecar.xmp.as_ref().is_some_and(|m| !m.place) {
+    if let Some(had) = sidecar.xmp.as_ref().filter(|m| m.same_file(&mark)) {
+        // Taken before by a build that read no location, or no keyword
+        // paths: what it missed, once, and the mark is this build's
+        // from then on.
+        let (place, paths) = (had.place, had.paths);
+        if !place {
             took.meta |= place_caught_up(&bytes, sidecar);
+        }
+        if !paths {
+            took.meta |= paths_caught_up(&bytes, sidecar);
+        }
+        if !place || !paths {
             sidecar.xmp = Some(mark);
         }
         return took;
@@ -2456,19 +2906,22 @@ pub fn gps_beside(frame: &Path) -> Option<Position> {
 /// The capture time's dates are left as the file has them: see
 /// [`save_dated`].
 pub fn save(frame: &Path, meta: &Meta, turn: Option<Turn>) -> Result<Option<Adopted>> {
-    save_dated(frame, meta, turn, || None)
+    save_dated(frame, meta, turn, || None, None)
 }
 
 /// [`save`] knowing when the frame was taken (`taken` gives the
 /// camera's own time, asked only when the dates are to move), so the
-/// three dates carry a shift: see [`write_dated`].
+/// three dates carry a shift: see [`write_dated`]. `had` is the mark
+/// the frame's sidecar holds of the XMP ([`greycard_edit::Sidecar::xmp`]),
+/// which says whether its keywords were read before the paths were.
 pub fn save_dated(
     frame: &Path,
     meta: &Meta,
     turn: Option<Turn>,
     taken: impl FnOnce() -> Option<String>,
+    had: Option<&Adopted>,
 ) -> Result<Option<Adopted>> {
-    let Some(staged) = stage_dated(frame, meta, turn, taken)? else {
+    let Some(staged) = stage_dated(frame, meta, turn, taken, had)? else {
         return Ok(None);
     };
     Ok(Some(staged.commit()?))
@@ -2482,6 +2935,7 @@ pub fn stage_dated(
     meta: &Meta,
     turn: Option<Turn>,
     taken: impl FnOnce() -> Option<String>,
+    had: Option<&Adopted>,
 ) -> Result<Option<Staged>> {
     let says_something = !meta.is_empty() || turn.is_some_and(|t| t.quarters != 0);
     let Some(path) = write_path(frame, says_something) else {
@@ -2493,7 +2947,7 @@ pub fn stage_dated(
         Err(e) => return Err(e.into()),
     };
     let text = match &existing {
-        Some(bytes) => write_dated(&String::from_utf8_lossy(bytes), meta, turn, taken)?,
+        Some(bytes) => write_had(&String::from_utf8_lossy(bytes), meta, turn, taken, had)?,
         None => fresh_dated(meta, turn, taken),
     };
     let mark = Adopted::of(&path, text.as_bytes());
@@ -2615,9 +3069,9 @@ mod tests {
     /// keyword or a caption with one read back changed.
     #[test]
     fn fuzz_a_carriage_return_reads_back_as_written() {
-        let xml = r#"<x:xmpmeta xmlns:x=""><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:subject><rdf:Seq><rdf:li>{&#13;/</rdf:li></rdf:Seq></dc:subject><dc:description><rdf:Alt><rdf:li xml:lang="x-default">one&#13;&#10;two</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let xml = r#"<x:xmpmeta xmlns:x=""><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:subject><rdf:Seq><rdf:li>{&#13;x</rdf:li></rdf:Seq></dc:subject><dc:description><rdf:Alt><rdf:li xml:lang="x-default">one&#13;&#10;two</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"#;
         let meta = meta_of(xml);
-        assert_eq!(meta.keywords, ["{\r/"]);
+        assert_eq!(meta.keywords, ["{\rx"]);
         assert_eq!(meta.caption, "one\r\ntwo");
         let fresh = fresh(&meta, None);
         assert_eq!(meta_of(&fresh), meta, "{fresh}");
@@ -2859,7 +3313,7 @@ mod tests {
 
     /// What digiKam writes for a frame it geotagged, its altitude
     /// below the sea.
-    const DIGIKAM: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+    const DIGIKAM_GEOTAGGED: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
     xmlns:xmp="http://ns.adobe.com/xap/1.0/"
@@ -2875,9 +3329,44 @@ mod tests {
 </x:xmpmeta>
 "#;
 
+    /// A position and a keyword path written together over digiKam's
+    /// geotagged packet with its tag list: each property once, both read
+    /// back, and a second write moves no byte.
+    #[test]
+    fn a_position_and_keyword_paths_go_over_digikams_packet_together() {
+        let xml = DIGIKAM_GEOTAGGED.replace(
+            r#"exif:GPSMapDatum="WGS-84"/>"#,
+            r#"exif:GPSMapDatum="WGS-84">
+   <dc:subject xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Bag><rdf:li>Sea</rdf:li></rdf:Bag></dc:subject>
+   <digiKam:TagsList xmlns:digiKam="http://www.digikam.org/ns/1.0/"><rdf:Bag><rdf:li>Sea</rdf:li></rdf:Bag></digiKam:TagsList>
+  </rdf:Description>"#,
+        );
+        assert_ne!(xml, DIGIKAM_GEOTAGGED);
+        let mut meta = placed(1.5, 2.5, None);
+        meta.set_keywords(vec!["Places/Skye".into(), "Sea".into()]);
+        let out = write(&xml, &meta, None).unwrap();
+        // As an element or an attribute, whichever the file has.
+        let count = |name: &str| {
+            out.matches(&format!("<{name}")).count() + out.matches(&format!("{name}=\"")).count()
+        };
+        for name in [
+            "exif:GPSLatitude",
+            "lr:hierarchicalSubject",
+            "digiKam:TagsList",
+            "greycard:Position",
+        ] {
+            assert_eq!(count(name), 1, "{name}\n{out}");
+        }
+        let back = meta_of(&out);
+        assert_eq!(back.position, meta.position);
+        assert_eq!(back.keywords, ["Places/Skye", "Sea"]);
+        assert_eq!(read(&out).unwrap().gps(), set_here(&meta));
+        assert_eq!(write(&out, &meta, None).unwrap(), out);
+    }
+
     #[test]
     fn another_tools_position_is_shown_and_not_taken() {
-        let packet = read(DIGIKAM).unwrap();
+        let packet = read(DIGIKAM_GEOTAGGED).unwrap();
         let gps = packet.gps().unwrap();
         assert_eq!(
             (gps.lat(), gps.lon(), gps.alt()),
@@ -2887,11 +3376,14 @@ mod tests {
         assert_eq!(packet.meta.position, None);
         assert_eq!(packet.over(&Meta::default()).position, None);
         // A star pressed here leaves every byte of it as it was.
-        assert_eq!(write(DIGIKAM, &unplaced(), None).unwrap(), DIGIKAM);
+        assert_eq!(
+            write(DIGIKAM_GEOTAGGED, &unplaced(), None).unwrap(),
+            DIGIKAM_GEOTAGGED
+        );
         // A position set here is written over it, in place, and the
         // tags greycard does not write stand.
         let ours = placed(1.5, 2.5, None);
-        let over = write(DIGIKAM, &ours, None).unwrap();
+        let over = write(DIGIKAM_GEOTAGGED, &ours, None).unwrap();
         assert!(
             over.contains(r#"exif:GPSLatitude="1,30.000000N""#),
             "{over}"
@@ -2924,7 +3416,7 @@ mod tests {
         // Written again, nothing moves.
         assert_eq!(write(&out, &withheld(), None).unwrap(), out);
 
-        let theirs = write(DIGIKAM, &withheld(), None).unwrap();
+        let theirs = write(DIGIKAM_GEOTAGGED, &withheld(), None).unwrap();
         for tag in ["GPSLatitude", "GPSLongitude", "GPSAltitude", "GPSMapDatum"] {
             assert!(theirs.contains(tag), "{tag}\n{theirs}");
         }
@@ -2948,9 +3440,9 @@ mod tests {
     /// place set again over a withheld one.
     #[test]
     fn another_tools_gps_comes_back_when_the_place_set_here_goes() {
-        let theirs = read(DIGIKAM).unwrap();
+        let theirs = read(DIGIKAM_GEOTAGGED).unwrap();
         let said = |xml: &str| read(xml).unwrap().gps_said;
-        let over = write(DIGIKAM, &placed(1.5, 2.5, None), None).unwrap();
+        let over = write(DIGIKAM_GEOTAGGED, &placed(1.5, 2.5, None), None).unwrap();
         assert!(
             over.contains(
                 "<greycard:OtherGPS>GPSVersionID=2.0.0.0;GPSLatitude=50,49.776720N;\
@@ -2988,7 +3480,7 @@ mod tests {
     /// text that names no tag is nothing kept.
     #[test]
     fn the_gps_kept_reads_back_as_written() {
-        let tags = read(DIGIKAM).unwrap().gps_said;
+        let tags = read(DIGIKAM_GEOTAGGED).unwrap().gps_said;
         assert_eq!(GpsTags::read(&tags.text()), Some(tags));
         assert_eq!(GpsTags::read(""), None);
         assert_eq!(GpsTags::read("GPSMapDatum=WGS-84;nonsense"), None);
@@ -3000,8 +3492,8 @@ mod tests {
         let raw = dir.join("IMG_0001.CR3");
         std::fs::write(&raw, b"raw").unwrap();
         assert_eq!(gps_beside(&raw), None, "no XMP");
-        std::fs::write(short_path(&raw), DIGIKAM).unwrap();
-        assert_eq!(gps_beside(&raw), read(DIGIKAM).unwrap().gps());
+        std::fs::write(short_path(&raw), DIGIKAM_GEOTAGGED).unwrap();
+        assert_eq!(gps_beside(&raw), read(DIGIKAM_GEOTAGGED).unwrap().gps());
         assert!(gps_beside(&raw).is_some());
         std::fs::write(short_path(&raw), "<x:xmpmeta>").unwrap();
         assert_eq!(gps_beside(&raw), None, "one that will not read");
@@ -3466,7 +3958,8 @@ mod tests {
         let mut meta = meta_of(&xml);
         assert_eq!(meta.rating, 2);
         assert_eq!(meta.label, Label::Blue);
-        assert_eq!(meta.keywords, ["Skye"]);
+        // The leaf in `dc:subject` is implied by Lightroom's path.
+        assert_eq!(meta.keywords, ["Places/Scotland/Skye"]);
         meta.set_rating(5);
         let out = write(&xml, &meta, None).unwrap();
 
@@ -3491,18 +3984,42 @@ mod tests {
     }
 
     #[test]
-    fn a_keyword_moving_takes_lightrooms_paths_with_it() {
+    fn a_keyword_moving_keeps_lightrooms_paths_in_step() {
         let xml = lightroom();
         let mut meta = meta_of(&xml);
         meta.add_keyword("Tide");
         let out = write(&xml, &meta, None).unwrap();
-        // The flat list is rewritten and the paths beside it go, for
-        // Lightroom to build again rather than contradict.
-        assert!(!out.contains("hierarchicalSubject"), "{out}");
-        assert!(!out.contains("Places|Scotland|Skye"), "{out}");
-        assert!(out.contains("<rdf:li>Tide</rdf:li>"), "{out}");
+        // The flat list is rewritten with every part of the path, and
+        // the paths with every keyword, in order.
+        assert_eq!(subjects(&out), ["Places", "Scotland", "Skye", "Tide"]);
+        assert_eq!(
+            bag_of(&out, LR, "hierarchicalSubject"),
+            ["Places|Scotland|Skye", "Tide"]
+        );
         assert!(out.contains(r#"crs:Exposure2012="+0.35""#), "{out}");
-        assert_eq!(meta_of(&out).keywords, ["Skye", "Tide"]);
+        assert_eq!(meta_of(&out).keywords, ["Places/Scotland/Skye", "Tide"]);
+
+        // The path taken off takes Lightroom's copy with it, rather
+        // than leave one Lightroom would believe over the flat list.
+        meta.set_keywords(vec!["Tide".into()]);
+        let out = write(&out, &meta, None).unwrap();
+        assert!(!out.contains("hierarchicalSubject"), "{out}");
+        assert_eq!(subjects(&out), ["Tide"]);
+        assert_eq!(meta_of(&out).keywords, ["Tide"]);
+    }
+
+    /// The items of every `dc:subject` in a packet, in order.
+    fn subjects(xml: &str) -> Vec<String> {
+        bag_of(xml, DC, "subject")
+    }
+
+    /// The items of every `ns:name` in a packet, in order.
+    fn bag_of(xml: &str, ns: &str, name: &str) -> Vec<String> {
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        doc.descendants()
+            .filter(|n| n.tag_name().namespace() == Some(ns) && n.tag_name().name() == name)
+            .flat_map(|n| items(&n))
+            .collect()
     }
 
     #[test]
@@ -4701,5 +5218,746 @@ mod tests {
         std::fs::write(dir.join("IMG_0002.ORF"), b"raw").unwrap();
         std::fs::write(short_path(&other), GEOTAGGED).unwrap();
         assert_eq!(position_beside(&other), None);
+    }
+
+    // -- keyword paths ------------------------------------------------
+
+    fn keywords(list: &[&str]) -> Vec<String> {
+        list.iter().map(|w| w.to_string()).collect()
+    }
+
+    fn with_keywords(list: &[&str]) -> Meta {
+        let mut meta = Meta::default();
+        meta.set_keywords(keywords(list));
+        meta
+    }
+
+    /// A packet around one description's children, the three
+    /// namespaces bound.
+    fn packet_of(children: &str) -> String {
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:lr="http://ns.adobe.com/lightroom/1.0/"
+    xmlns:digiKam="http://www.digikam.org/ns/1.0/">
+{children}
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+"#
+        )
+    }
+
+    fn bag(prop: &str, list: &[&str]) -> String {
+        let items: String = list
+            .iter()
+            .map(|i| format!("     <rdf:li>{i}</rdf:li>\n"))
+            .collect();
+        format!("   <{prop}>\n    <rdf:Bag>\n{items}    </rdf:Bag>\n   </{prop}>")
+    }
+
+    #[test]
+    fn a_lightroom_packet_reads_its_paths_with_the_parents_implied() {
+        // Lightroom with its parents included on export: every part in
+        // `dc:subject`, the leaf paths beside it.
+        let xml = packet_of(&format!(
+            "{}\n{}",
+            bag(
+                "dc:subject",
+                &["Places", "Scotland", "Skye", "Sea", "Animals", "Gull"]
+            ),
+            bag(
+                "lr:hierarchicalSubject",
+                &["Places|Scotland|Skye", "Animals|Gull"]
+            ),
+        ));
+        // The paths first, then the flat word no path implies.
+        assert_eq!(
+            meta_of(&xml).keywords,
+            ["Places/Scotland/Skye", "Animals/Gull", "Sea"]
+        );
+        // An ordinary adoption takes them as they are, paths and all.
+        let over = read(&xml).unwrap().over(&Meta::default());
+        assert_eq!(
+            over.keywords,
+            ["Places/Scotland/Skye", "Animals/Gull", "Sea"]
+        );
+    }
+
+    #[test]
+    fn a_darktable_packet_reads_its_paths() {
+        // darktable: the flat words, and the paths with `|`, an
+        // attached parent among them as an entry of its own.
+        let xml = packet_of(&format!(
+            "{}\n{}",
+            bag("dc:subject", &["places", "skye", "film"]),
+            bag("lr:hierarchicalSubject", &["places", "places|skye", "film"]),
+        ));
+        assert_eq!(meta_of(&xml).keywords, ["places", "places/skye", "film"]);
+    }
+
+    #[test]
+    fn a_digikam_packet_reads_its_tags_list_and_has_it_rewritten() {
+        let xml = packet_of(&format!(
+            "{}\n{}",
+            bag("dc:subject", &["Skye", "Sea"]),
+            bag("digiKam:TagsList", &["Places/Scotland/Skye", "Sea"]),
+        ));
+        let mut meta = meta_of(&xml);
+        assert_eq!(meta.keywords, ["Places/Scotland/Skye", "Sea"]);
+
+        // Unchanged, not a byte moves.
+        assert_eq!(write(&xml, &meta, None).unwrap(), xml);
+
+        // A keyword added: digiKam's copy follows, so a stale one
+        // cannot win in digiKam, and Lightroom's is added.
+        meta.add_keyword("Places/Wales");
+        let out = write(&xml, &meta, None).unwrap();
+        assert_eq!(
+            bag_of(&out, DIGIKAM, "TagsList"),
+            ["Places/Scotland/Skye", "Sea", "Places/Wales"]
+        );
+        assert_eq!(
+            bag_of(&out, LR, "hierarchicalSubject"),
+            ["Places|Scotland|Skye", "Sea", "Places|Wales"]
+        );
+        assert_eq!(
+            subjects(&out),
+            ["Places", "Scotland", "Skye", "Sea", "Wales"]
+        );
+        assert_eq!(meta_of(&out).keywords, meta.keywords);
+    }
+
+    #[test]
+    fn digikams_tags_list_is_never_added() {
+        let meta = with_keywords(&["Places/Skye"]);
+        let fresh = fresh(&meta, None);
+        assert!(!fresh.contains("TagsList"), "{fresh}");
+        let xml = packet_of(&bag("dc:subject", &["Sea"]));
+        let out = write(&xml, &meta, None).unwrap();
+        assert!(!out.contains("TagsList"), "{out}");
+        assert_eq!(bag_of(&out, LR, "hierarchicalSubject"), ["Places|Skye"]);
+    }
+
+    #[test]
+    fn the_paths_are_written_and_read_back_in_order() {
+        for list in [
+            &["Sea", "Places/Scotland/Skye"][..],
+            &["Animals/Gull", "Sea", "Animals/Seal"],
+            &["Places", "Places/Skye"],
+            &["Places/Skye", "Skye"],
+            &["A/X", "B/X"],
+            &["Sea"],
+        ] {
+            let meta = with_keywords(list);
+            let fresh = fresh(&meta, None);
+            assert_eq!(meta_of(&fresh).keywords, list, "{fresh}");
+            // Over a file that had other keywords, through the splice.
+            let xml = packet_of(&bag("dc:subject", &["Old"]));
+            let out = write(&xml, &meta, None).unwrap();
+            assert_eq!(meta_of(&out).keywords, list, "{out}");
+            // And saved again unchanged, byte for byte.
+            assert_eq!(write(&out, &meta, None).unwrap(), out);
+            assert_eq!(write(&fresh, &meta, None).unwrap(), fresh);
+        }
+    }
+
+    #[test]
+    fn the_flat_words_and_the_paths_are_what_other_tools_expect() {
+        let meta = with_keywords(&["Places/Scotland/Skye", "Sea", "places/Wales"]);
+        let xml = fresh(&meta, None);
+        assert_eq!(
+            subjects(&xml),
+            ["Places", "Scotland", "Skye", "Sea", "Wales"]
+        );
+        // Every keyword, once one has a parent, so the list reads back
+        // whole and in order.
+        assert_eq!(
+            bag_of(&xml, LR, "hierarchicalSubject"),
+            ["Places|Scotland|Skye", "Sea", "places|Wales"]
+        );
+        assert!(xml.contains(&format!(r#"xmlns:lr="{LR}""#)), "{xml}");
+    }
+
+    #[test]
+    fn a_keyword_with_no_parent_is_written_as_before() {
+        let meta = with_keywords(&["Sea", "Rocks"]);
+        let xml = fresh(&meta, None);
+        assert_eq!(subjects(&xml), ["Sea", "Rocks"]);
+        assert!(!xml.contains("hierarchicalSubject"), "{xml}");
+        assert!(!xml.contains("xmlns:lr"), "{xml}");
+        assert_eq!(meta_of(&xml).keywords, ["Sea", "Rocks"]);
+    }
+
+    #[test]
+    fn a_file_from_the_old_writer_still_reads_as_the_path() {
+        // Before the paths were written: the slash path as one flat
+        // word, and no `lr:hierarchicalSubject`, in a packet ours.
+        let xml = packet_of(&bag("dc:subject", &["Sea", "Places/Scotland/Skye"]))
+            .replace("<x:xmpmeta ", r#"<x:xmpmeta x:xmptk="greycard" "#);
+        let meta = meta_of(&xml);
+        assert_eq!(meta.keywords, ["Sea", "Places/Scotland/Skye"]);
+        // Saved unchanged, it is left alone.
+        assert_eq!(write(&xml, &meta, None).unwrap(), xml);
+        // Saved changed, it is written the new way.
+        let mut meta = meta;
+        meta.add_keyword("Tide");
+        let out = write(&xml, &meta, None).unwrap();
+        assert_eq!(
+            subjects(&out),
+            ["Sea", "Places", "Scotland", "Skye", "Tide"]
+        );
+        assert_eq!(
+            bag_of(&out, LR, "hierarchicalSubject"),
+            ["Sea", "Places|Scotland|Skye", "Tide"]
+        );
+        assert_eq!(meta_of(&out).keywords, meta.keywords);
+    }
+
+    #[test]
+    fn paths_and_flat_words_meet_whatever_their_case() {
+        let xml = packet_of(&format!(
+            "{}\n{}",
+            bag("dc:subject", &["places", "SKYE", "sea"]),
+            bag("lr:hierarchicalSubject", &["Places|Skye", "PLACES|skye"]),
+        ));
+        assert_eq!(meta_of(&xml).keywords, ["Places/Skye", "sea"]);
+    }
+
+    /// Lightroom's `Music|AC/DC` is two levels, the leaf `AC/DC`, and is
+    /// written back exactly as it was.
+    #[test]
+    fn a_slash_inside_a_lightroom_part_stays_in_the_part() {
+        let xml = packet_of(&format!(
+            "{}\n{}",
+            bag("dc:subject", &["Music", "AC/DC"]),
+            bag("lr:hierarchicalSubject", &["Music|AC/DC"]),
+        ));
+        let mut meta = meta_of(&xml);
+        assert_eq!(meta.keywords, [r"Music/AC\/DC"]);
+        assert_eq!(parts(&meta.keywords[0]), ["Music", "AC/DC"]);
+        meta.set_rating(2);
+        let out = write(&xml, &meta, None).unwrap();
+        assert_eq!(bag_of(&out, LR, "hierarchicalSubject"), ["Music|AC/DC"]);
+        assert_eq!(subjects(&out), ["Music", "AC/DC"]);
+        assert_eq!(meta_of(&out).keywords, meta.keywords);
+        // Written fresh from the meta, the same two properties.
+        let fresh = fresh(&meta, None);
+        assert_eq!(bag_of(&fresh, LR, "hierarchicalSubject"), ["Music|AC/DC"]);
+        assert_eq!(subjects(&fresh), ["Music", "AC/DC"]);
+    }
+
+    /// A word of `dc:subject` is one keyword however many slashes it
+    /// holds, in another tool's packet: a URL stays as it was typed
+    /// there, and `AC/DC` stays one word through a keyword given here.
+    #[test]
+    fn a_flat_word_with_a_slash_is_one_keyword() {
+        let url = "https://example.com/a/b";
+        let xml = packet_of(&bag("dc:subject", &[url, "f/2.8"]));
+        let meta = meta_of(&xml);
+        assert_eq!(
+            meta.keywords
+                .iter()
+                .map(|k| greycard_edit::meta::shown(k))
+                .collect::<Vec<_>>(),
+            [url, "f/2.8"]
+        );
+        assert!(
+            meta.keywords.iter().all(|k| parts(k).len() == 1),
+            "{:?}",
+            meta.keywords
+        );
+        assert_eq!(write(&xml, &meta, None).unwrap(), xml, "untouched");
+        let xml = packet_of(&bag("dc:subject", &["AC/DC", "Sea"]));
+        let mut meta = meta_of(&xml);
+        assert!(meta.add_keyword("Tide"));
+        assert_eq!(meta.keywords, [r"AC\/DC", "Sea", "Tide"]);
+        let out = write(&xml, &meta, None).unwrap();
+        assert_eq!(subjects(&out), ["AC/DC", "Sea", "Tide"]);
+        assert_eq!(
+            bag_of(&out, LR, "hierarchicalSubject"),
+            ["AC/DC", "Sea", "Tide"]
+        );
+        assert_eq!(meta_of(&out).keywords, meta.keywords);
+        // Ours made fresh reads the same: the paths beside it say the
+        // word is no path.
+        let fresh = fresh(&meta, None);
+        assert_eq!(meta_of(&fresh).keywords, meta.keywords, "{fresh}");
+    }
+
+    #[test]
+    fn the_paths_alone_are_the_keywords() {
+        // No `dc:subject` at all: the paths still say the keywords.
+        let xml = packet_of(&bag("lr:hierarchicalSubject", &["Places|Skye"]));
+        let packet = read(&xml).unwrap();
+        assert_eq!(packet.meta.keywords, ["Places/Skye"]);
+        assert_eq!(
+            packet.over(&with_keywords(&["Old"])).keywords,
+            ["Places/Skye"]
+        );
+    }
+
+    #[test]
+    fn paths_in_another_description_are_kept_with_the_rest() {
+        // The flat words in one description and Lightroom's paths in
+        // another: a save that changes no keyword touches neither.
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/" xmp:Rating="1">
+   <dc:subject><rdf:Bag><rdf:li>Skye</rdf:li></rdf:Bag></dc:subject>
+  </rdf:Description>
+  <rdf:Description rdf:about="" xmlns:lr="http://ns.adobe.com/lightroom/1.0/">
+   <lr:hierarchicalSubject><rdf:Bag><rdf:li>Places|Skye</rdf:li></rdf:Bag></lr:hierarchicalSubject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        let mut meta = meta_of(xml);
+        assert_eq!(meta.keywords, ["Places/Skye"]);
+        meta.set_rating(3);
+        let out = write(xml, &meta, None).unwrap();
+        assert_eq!(out, xml.replace(r#"xmp:Rating="1""#, r#"xmp:Rating="3""#));
+    }
+
+    /// The fuzz target's round trip over keywords made to trip it: what
+    /// a packet reads as, written fresh or back into the packet, reads
+    /// back the same, in order.
+    #[test]
+    fn odd_keywords_read_back_as_they_were_read() {
+        for words in [
+            &["A|B", "X/Y"][..],
+            &["A/b", "b/A"],
+            &["x", "x/", "a/b"],
+            &["a", "A/b"],
+            &["b", "A/b"],
+            &["X/A|B"],
+            &["Sea", " Places / Skye ", "Places//Wales"],
+            &["{&#13;/", "{&#13;x", "a/b"],
+        ] {
+            let xml = packet_of(&bag("dc:subject", words));
+            let meta = read(&xml).unwrap().over(&Meta::default());
+            let fresh = fresh(&meta, None);
+            assert_eq!(meta_of(&fresh), meta, "{words:?}\n{fresh}");
+            let written = write(&xml, &meta, None).unwrap();
+            assert_eq!(meta_of(&written), meta, "{words:?}\n{written}");
+        }
+    }
+
+    /// The exact case a build before the paths left: it adopted
+    /// Lightroom's sidecar reading `dc:subject` alone, so the frame
+    /// holds the leaf, `Skye`. A star pressed on it moves the rating
+    /// and nothing else; the path stays in the file.
+    #[test]
+    fn a_frame_adopted_before_the_paths_keeps_them_through_a_save() {
+        let xml = lightroom();
+        let mut meta = meta_of(&xml);
+        meta.set_keywords(vec!["Skye".into()]);
+        meta.set_rating(5);
+        let old = Adopted {
+            paths: false,
+            ..Adopted::of(Path::new("IMG.xmp"), xml.as_bytes())
+        };
+        let out = write_had(&xml, &meta, None, || None, Some(&old)).unwrap();
+        assert_eq!(out, xml.replace(r#"xmp:Rating="2""#, r#"xmp:Rating="5""#));
+    }
+
+    /// The same list typed under this build's mark is the user's: the
+    /// path taken off and the plain word given are written, and read
+    /// back as given, so the next adoption does not undo them.
+    #[test]
+    fn the_flat_words_typed_under_this_builds_mark_are_written() {
+        let xml = lightroom();
+        let mut meta = meta_of(&xml);
+        assert_eq!(meta.keywords, ["Places/Scotland/Skye"]);
+        meta.set_keywords(vec!["Skye".into()]);
+        let ours = Adopted::of(Path::new("IMG.xmp"), xml.as_bytes());
+        for had in [Some(&ours), None] {
+            let out = write_had(&xml, &meta, None, || None, had).unwrap();
+            assert_eq!(meta_of(&out).keywords, ["Skye"], "{had:?}\n{out}");
+            assert!(!out.contains("hierarchicalSubject"), "{out}");
+        }
+    }
+
+    /// darktable's sidecar of a frame nobody tagged holds its own tags
+    /// alone: no keywords said, so the frame's stand.
+    #[test]
+    fn other_tools_own_tags_alone_say_nothing_of_the_keywords() {
+        for list in [
+            &["darktable|format|cr3", "darktable|changed"][..],
+            &["_Digikam_Internal_Tags_|Color Label Red"],
+        ] {
+            let xml = packet_of(&bag("lr:hierarchicalSubject", list));
+            let packet = read(&xml).unwrap();
+            assert!(!packet.says_anything(), "{list:?}");
+            let mine = with_keywords(&["Sea", "Places/Skye"]);
+            assert_eq!(packet.over(&mine).keywords, ["Sea", "Places/Skye"]);
+        }
+    }
+
+    /// Beside a `dc:subject` with words, a path stands only when its
+    /// leaf is one of them: a stale copy of the paths does not bring a
+    /// keyword back. With no `dc:subject`, the paths stand.
+    #[test]
+    fn a_path_whose_leaf_left_the_flat_list_is_gone() {
+        let xml = packet_of(&format!(
+            "{}\n{}",
+            bag("dc:subject", &["Places", "Skye", "AC/DC"]),
+            bag(
+                "lr:hierarchicalSubject",
+                &["Places|Skye", "Places|Mull", "Music|AC/DC"],
+            ),
+        ));
+        assert_eq!(meta_of(&xml).keywords, ["Places/Skye", r"Music/AC\/DC"]);
+        let xml = packet_of(&bag(
+            "lr:hierarchicalSubject",
+            &["Places|Skye", "Places|Mull"],
+        ));
+        assert_eq!(meta_of(&xml).keywords, ["Places/Skye", "Places/Mull"]);
+    }
+
+    /// The same frame opened by this build: its keywords are taken again,
+    /// once, with their paths, while they are still what the earlier
+    /// build read; a keyword given here since keeps them as they are.
+    #[test]
+    fn keywords_under_an_old_mark_are_taken_again_with_their_paths() {
+        let dir = tempdir("paths-mark");
+        for (i, (had, want)) in [
+            (&["Skye"][..], &["Places/Scotland/Skye"][..]),
+            (&["Skye", "Tide"], &["Skye", "Tide"]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let frame = dir.join(format!("IMG_030{i}.CR3"));
+            std::fs::write(&frame, b"raw").unwrap();
+            let text = lightroom();
+            std::fs::write(short_path(&frame), &text).unwrap();
+            let mut sidecar = greycard_edit::Sidecar {
+                xmp: Some(Adopted {
+                    paths: false,
+                    ..Adopted::of(&short_path(&frame), text.as_bytes())
+                }),
+                ..greycard_edit::Sidecar::default()
+            };
+            sidecar.meta.set_keywords(keywords(had));
+            let took = adopt(&frame, &mut sidecar, || None);
+            assert_eq!(sidecar.meta.keywords, want, "{had:?}");
+            assert_eq!(took.moved(), had != want, "{had:?}");
+            assert!(sidecar.xmp.as_ref().is_some_and(|m| m.paths), "ours now");
+            assert!(!adopt(&frame, &mut sidecar, || None).moved(), "once");
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Keywords as typed, spelled any way, written and read back: the
+    /// meta's one form both times, the list the same.
+    #[test]
+    fn typed_keywords_survive_a_write_and_a_read() {
+        for raw in [
+            &["A|B", "Sea"][..],
+            &["Places//Skye", "Places / Skye", "Places/Skye/"],
+            &["Places/Skye", "places / skye", "Mull"],
+            &[r"Music/AC\/DC", r"back\\slash", "Sea"],
+            &["|", " / ", "Gull"],
+        ] {
+            let mut meta = Meta::default();
+            for word in raw {
+                meta.add_keyword(word);
+            }
+            for k in &meta.keywords {
+                assert!(!k.contains("//"), "{raw:?}: {k:?}");
+                assert_eq!(k.trim(), k, "{raw:?}");
+            }
+            let fresh = fresh(&meta, None);
+            assert_eq!(meta_of(&fresh).keywords, meta.keywords, "{raw:?}\n{fresh}");
+            let xml = packet_of(&bag("dc:subject", &["Old"]));
+            let out = write(&xml, &meta, None).unwrap();
+            assert_eq!(meta_of(&out).keywords, meta.keywords, "{raw:?}\n{out}");
+        }
+    }
+
+    /// A `|` typed within a part of a path is written as it is, and
+    /// read back whole by matching Lightroom's entry against the flat
+    /// words. The one limit: when the pieces on either side of the `|`
+    /// are keywords of their own as well, the entry reads split there.
+    #[test]
+    fn a_bar_within_a_part_of_a_path_comes_back_whole() {
+        for typed in [
+            &["Music/A|B"][..],
+            &[" Sea ", "/Places|Scotland/ Skye", "sea", "Rocks"],
+            &["A|B", "X/Y"],
+            &["Music/A|B", "Sea/A|B|C"],
+        ] {
+            let mut meta = Meta::default();
+            for word in typed {
+                meta.add_keyword(word);
+            }
+            let fresh = fresh(&meta, None);
+            assert_eq!(
+                meta_of(&fresh).keywords,
+                meta.keywords,
+                "{typed:?}\n{fresh}"
+            );
+            let xml = packet_of(&bag("dc:subject", &["Old"]));
+            let out = write(&xml, &meta, None).unwrap();
+            assert_eq!(meta_of(&out).keywords, meta.keywords, "{typed:?}\n{out}");
+        }
+        let mut meta = Meta::default();
+        meta.add_keyword("Music/A|B");
+        let fresh_one = fresh(&meta, None);
+        assert_eq!(bag_of(&fresh_one, LR, "hierarchicalSubject"), ["Music|A|B"]);
+        assert_eq!(subjects(&fresh_one), ["Music", "A|B"]);
+        // The limit.
+        meta.add_keyword("A");
+        meta.add_keyword("B");
+        assert_eq!(
+            meta_of(&fresh(&meta, None)).keywords,
+            ["Music/A/B", "A", "B"]
+        );
+    }
+
+    /// Lightroom leaves a keyword whose Include on Export is off out of
+    /// `dc:subject` and keeps its path. Read from a file Adobe's
+    /// toolkit wrote last, it is a keyword, and a keyword given here
+    /// leaves it in the paths and out of the flat list. In a file any
+    /// other tool wrote last, the missing leaf is a keyword taken out
+    /// there, and the stale path does not bring it back.
+    #[test]
+    fn a_keyword_lightroom_does_not_export_is_kept() {
+        let body = format!(
+            "{}\n{}",
+            bag("dc:subject", &["Sea"]),
+            bag("lr:hierarchicalSubject", &["People|Ana", "Sea"]),
+        );
+        let adobe = packet_of(&body).replace(
+            "<x:xmpmeta ",
+            r#"<x:xmpmeta x:xmptk="Adobe XMP Core 7.0-c000 1.000000" "#,
+        );
+        let mut meta = meta_of(&adobe);
+        assert_eq!(meta.keywords, ["People/Ana", "Sea"]);
+        meta.set_rating(2);
+        let starred = write(&adobe, &meta, None).unwrap();
+        assert_eq!(subjects(&starred), ["Sea"], "untouched");
+        assert!(meta.add_keyword("Tide"));
+        let out = write(&adobe, &meta, None).unwrap();
+        assert_eq!(
+            bag_of(&out, LR, "hierarchicalSubject"),
+            ["People|Ana", "Sea", "Tide"]
+        );
+        assert_eq!(subjects(&out), ["Sea", "Tide"]);
+        assert_eq!(meta_of(&out).keywords, meta.keywords);
+        // Taken off here, it leaves the paths, and with no path left
+        // the property goes.
+        assert!(meta.remove_keyword("People/Ana"));
+        let out = write(&out, &meta, None).unwrap();
+        assert!(!out.contains("hierarchicalSubject"), "{out}");
+        assert_eq!(subjects(&out), ["Sea", "Tide"]);
+        // Another tool's last write: the flat list wins.
+        let other = packet_of(&body).replace(
+            "<x:xmpmeta ",
+            r#"<x:xmpmeta x:xmptk="Image::ExifTool 13.00" "#,
+        );
+        assert_eq!(meta_of(&other).keywords, ["Sea"]);
+        assert_eq!(meta_of(&packet_of(&body)).keywords, ["Sea"], "no toolkit");
+    }
+
+    /// A path another tool's last write left beside a flat list without
+    /// its leaf is no keyword here, and it stays in the file: Lightroom
+    /// may still hold it as one it does not export. What we read as a
+    /// keyword and the user takes off leaves the file; a carried path
+    /// whose leaf our write puts in the flat list goes, or it would read
+    /// back as a keyword.
+    #[test]
+    fn a_path_the_read_left_out_stays_in_the_file() {
+        let exiftool = |body: String| {
+            packet_of(&body).replace(
+                "<x:xmpmeta ",
+                r#"<x:xmpmeta x:xmptk="Image::ExifTool 13.00" "#,
+            )
+        };
+        let xml = exiftool(format!(
+            "{}\n{}",
+            bag("dc:subject", &["Sea"]),
+            bag("lr:hierarchicalSubject", &["People|Ana", "Sea"]),
+        ));
+        let mut meta = meta_of(&xml);
+        assert_eq!(meta.keywords, ["Sea"]);
+        assert!(meta.add_keyword("Tide"));
+        let out = write(&xml, &meta, None).unwrap();
+        assert_eq!(bag_of(&out, LR, "hierarchicalSubject"), ["People|Ana"]);
+        assert_eq!(subjects(&out), ["Sea", "Tide"]);
+        assert_eq!(meta_of(&out).keywords, meta.keywords, "not read back");
+        // The leaf given as a word of its own: the word is the user's.
+        let mut meta = meta_of(&xml);
+        assert!(meta.add_keyword("Ana"));
+        let out = write(&xml, &meta, None).unwrap();
+        assert!(!out.contains("People|Ana"), "{out}");
+        assert_eq!(meta_of(&out).keywords, ["Sea", "Ana"]);
+        // A path read as a keyword and taken off goes; the one the read
+        // left out stays.
+        let xml = exiftool(format!(
+            "{}\n{}",
+            bag("dc:subject", &["Places", "Skye", "Sea"]),
+            bag(
+                "lr:hierarchicalSubject",
+                &["Places|Skye", "People|Ana", "Sea"]
+            ),
+        ));
+        let mut meta = meta_of(&xml);
+        assert_eq!(meta.keywords, ["Places/Skye", "Sea"]);
+        assert!(meta.remove_keyword("Places/Skye"));
+        let out = write(&xml, &meta, None).unwrap();
+        assert_eq!(bag_of(&out, LR, "hierarchicalSubject"), ["People|Ana"]);
+        assert_eq!(subjects(&out), ["Sea"]);
+        assert_eq!(meta_of(&out).keywords, ["Sea"]);
+    }
+
+    /// A Lightroom file whose keywords are all kept out of the export has
+    /// no `dc:subject`: every path stays out of it when a keyword is
+    /// given here.
+    #[test]
+    fn keywords_lightroom_exports_none_of_stay_unexported() {
+        let xml = packet_of(&bag("lr:hierarchicalSubject", &["People|Ana"])).replace(
+            "<x:xmpmeta ",
+            r#"<x:xmpmeta x:xmptk="Adobe XMP Core 7.0-c000 1.000000" "#,
+        );
+        let mut meta = meta_of(&xml);
+        assert_eq!(meta.keywords, ["People/Ana"]);
+        assert!(meta.add_keyword("Tide"));
+        let out = write(&xml, &meta, None).unwrap();
+        assert_eq!(subjects(&out), ["Tide"]);
+        assert_eq!(
+            bag_of(&out, LR, "hierarchicalSubject"),
+            ["People|Ana", "Tide"]
+        );
+        assert_eq!(meta_of(&out).keywords, meta.keywords);
+    }
+
+    /// A word with a slash that a build before the paths adopted from
+    /// another tool's file, as that file still says it, is taken again
+    /// as one word: a star pressed on the frame then leaves the file's
+    /// keywords as they were.
+    #[test]
+    fn a_slashed_word_an_old_mark_took_is_taken_again_as_one() {
+        let dir = tempdir("old-slash-word");
+        let frame = dir.join("IMG_0400.CR3");
+        std::fs::write(&frame, b"raw").unwrap();
+        let text = packet_of(&bag("dc:subject", &["AC/DC", "Sea"]));
+        std::fs::write(short_path(&frame), &text).unwrap();
+        let mut sidecar = greycard_edit::Sidecar {
+            xmp: Some(Adopted {
+                paths: false,
+                ..Adopted::of(&short_path(&frame), text.as_bytes())
+            }),
+            ..greycard_edit::Sidecar::default()
+        };
+        sidecar.meta.set_keywords(keywords(&["AC/DC", "Sea"]));
+        assert!(adopt(&frame, &mut sidecar, || None).moved());
+        assert_eq!(sidecar.meta.keywords, [r"AC\/DC", "Sea"]);
+        assert!(sidecar.xmp.as_ref().is_some_and(|m| m.paths));
+        sidecar.meta.set_rating(3);
+        let out = write_had(&text, &sidecar.meta, None, || None, sidecar.xmp.as_ref()).unwrap();
+        assert_eq!(subjects(&out), ["AC/DC", "Sea"]);
+        assert!(!out.contains("hierarchicalSubject"), "{out}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The keywords' one case rule is Unicode's.
+    #[test]
+    fn keywords_differing_only_in_case_are_one_beyond_ascii() {
+        let mut meta = Meta::default();
+        assert!(meta.add_keyword("Ä/x"));
+        assert!(!meta.add_keyword("ä/X"));
+        assert!(meta.remove_keyword("ä/x"));
+        let mut meta = Meta::default();
+        meta.add_keyword("Ä/Öl");
+        meta.add_keyword("Ä/Mull");
+        assert_eq!(flat_words(&meta.keywords), ["Ä", "Öl", "Mull"]);
+        let fresh = fresh(&meta, None);
+        assert_eq!(meta_of(&fresh).keywords, meta.keywords);
+    }
+
+    /// darktable's own tags and digiKam's internal ones are no
+    /// keywords: not read, not implied, and left in the file when our
+    /// copy of the paths is written again.
+    #[test]
+    fn other_tools_own_tags_are_neither_read_nor_lost() {
+        let xml = packet_of(&format!(
+            "{}\n{}",
+            bag("dc:subject", &["skye", "darktable"]),
+            bag(
+                "lr:hierarchicalSubject",
+                &["places|skye", "darktable|format|cr3", "Darktable|changed"],
+            ),
+        ));
+        let mut meta = meta_of(&xml);
+        // `darktable` in dc:subject is a word of its own here, since no
+        // path that counts implies it.
+        assert_eq!(meta.keywords, ["places/skye", "darktable"]);
+        meta.set_keywords(vec!["places/skye".into(), "Tide".into()]);
+        let out = write(&xml, &meta, None).unwrap();
+        assert_eq!(
+            bag_of(&out, LR, "hierarchicalSubject"),
+            [
+                "places|skye",
+                "Tide",
+                "darktable|format|cr3",
+                "Darktable|changed"
+            ]
+        );
+        assert_eq!(meta_of(&out).keywords, meta.keywords);
+        // Our keywords all gone: their tags stay, ours go.
+        meta.set_keywords(vec!["Tide".into()]);
+        let out = write(&out, &meta, None).unwrap();
+        assert_eq!(
+            bag_of(&out, LR, "hierarchicalSubject"),
+            ["darktable|format|cr3", "Darktable|changed"]
+        );
+        assert_eq!(meta_of(&out).keywords, ["Tide"]);
+
+        let xml = packet_of(&format!(
+            "{}\n{}",
+            bag("dc:subject", &["Skye"]),
+            bag(
+                "digiKam:TagsList",
+                &["Places/Skye", "_Digikam_Internal_Tags_/Color Label Red"],
+            ),
+        ));
+        let mut meta = meta_of(&xml);
+        assert_eq!(meta.keywords, ["Places/Skye"]);
+        meta.add_keyword("Mull");
+        let out = write(&xml, &meta, None).unwrap();
+        assert_eq!(
+            bag_of(&out, DIGIKAM, "TagsList"),
+            [
+                "Places/Skye",
+                "Mull",
+                "_Digikam_Internal_Tags_/Color Label Red"
+            ]
+        );
+        assert!(!fresh(&meta, None).contains("Internal"));
+    }
+
+    /// digiKam's copy is read only when Lightroom's is not there, since
+    /// either may be the stale one; and an empty `dc:subject` beside
+    /// paths says there are no keywords.
+    #[test]
+    fn a_stale_copy_of_the_paths_does_not_add_keywords() {
+        let xml = packet_of(&format!(
+            "{}\n{}\n{}",
+            bag("dc:subject", &["Places", "Skye"]),
+            bag("lr:hierarchicalSubject", &["Places|Skye"]),
+            bag("digiKam:TagsList", &["Places/Skye", "Places/Mull"]),
+        ));
+        assert_eq!(meta_of(&xml).keywords, ["Places/Skye"]);
+        let xml = packet_of(&format!(
+            "   <dc:subject><rdf:Bag/></dc:subject>\n{}",
+            bag("lr:hierarchicalSubject", &["Places|Skye"]),
+        ));
+        let packet = read(&xml).unwrap();
+        assert!(packet.meta.keywords.is_empty());
+        assert!(packet.over(&with_keywords(&["Old"])).keywords.is_empty());
     }
 }

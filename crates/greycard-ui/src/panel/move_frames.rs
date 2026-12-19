@@ -634,7 +634,13 @@ fn send_off(_app: &App, job: Job) -> bool {
 fn flush_detached_save(st: &State, target: &Path, mut pending: PendingSave) {
     if pending.xmp_sidecars {
         let taken = pending.taken;
-        match xmp::save_dated(target, &pending.sidecar.meta, pending.turn, || taken) {
+        match xmp::save_dated(
+            target,
+            &pending.sidecar.meta,
+            pending.turn,
+            || taken,
+            pending.sidecar.xmp.as_ref(),
+        ) {
             Ok(Some(mark)) => pending.sidecar.xmp = Some(mark),
             Ok(None) => {}
             Err(e) => tracing::warn!("{}: xmp not written: {e}", file_name(target)),

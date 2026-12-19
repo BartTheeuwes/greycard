@@ -3743,7 +3743,9 @@ fn keyword_paths(db: &Connection) -> rusqlite::Result<HashMap<i64, String>> {
             at = *parent;
         }
         chain.reverse();
-        out.insert(id, chain.join("/"));
+        // A slash in one of the catalog's names is a slash within it,
+        // kept escaped as the meta keeps one.
+        out.insert(id, greycard_edit::meta::join_parts(chain));
     }
     Ok(out)
 }
@@ -5538,11 +5540,15 @@ pub(crate) mod tests {
              INSERT INTO AgLibraryKeyword VALUES (2, 'a', 'People', 1);
              INSERT INTO AgLibraryKeyword VALUES (3, 'b', 'Family', 2);
              INSERT INTO AgLibraryKeyword VALUES (4, 'c', 'Ana', 3);
-             INSERT INTO AgLibraryKeyword VALUES (5, 'd', 'Dusk', 1);",
+             INSERT INTO AgLibraryKeyword VALUES (5, 'd', 'Dusk', 1);
+             INSERT INTO AgLibraryKeyword VALUES (6, 'e', 'Music', 1);
+             INSERT INTO AgLibraryKeyword VALUES (7, 'f', 'AC/DC', 6);",
         )
         .unwrap();
         let paths = keyword_paths(&db).unwrap();
         assert_eq!(paths.get(&4).map(String::as_str), Some("People/Family/Ana"));
+        // A slash in a name is a slash within it, not a level.
+        assert_eq!(paths.get(&7).map(String::as_str), Some(r"Music/AC\/DC"));
         assert_eq!(paths.get(&5).map(String::as_str), Some("Dusk"));
         assert!(!paths.contains_key(&1), "the tree's root is no keyword");
         drop(db);

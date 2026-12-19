@@ -33,6 +33,14 @@ pub struct Adopted {
     /// and so says the same of its own mark.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub place: bool,
+    /// Whether the packet was taken by a build that reads the keyword
+    /// paths (`lr:hierarchicalSubject`, `digiKam:TagsList`), as every
+    /// mark this build makes says. A mark without it was taken by an
+    /// earlier build, which read `dc:subject` alone, so a Lightroom
+    /// path came in as its leaf: the keywords are to be taken again,
+    /// once, while the frame's are still what that build read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paths: bool,
 }
 
 impl Adopted {
@@ -51,6 +59,7 @@ impl Adopted {
             len: bytes.len() as u64,
             hash: format!("{hash:016x}"),
             place: true,
+            paths: true,
         }
     }
 

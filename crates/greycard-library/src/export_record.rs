@@ -167,7 +167,7 @@ pub fn record_on_disk(
             .ok()
             .map(|s| xmp::Turn::new(s.orientation, sidecar.xmp_turn()));
         let taken = || camera_time_of(source);
-        match xmp::save_dated(source, &sidecar.meta, turn, taken) {
+        match xmp::save_dated(source, &sidecar.meta, turn, taken, sidecar.xmp.as_ref()) {
             Ok(Some(mark)) => sidecar.xmp = Some(mark),
             Ok(None) => {}
             Err(e) => log::warn!("{}: xmp not written: {e}", file_name(source)),

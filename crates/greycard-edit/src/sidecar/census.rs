@@ -292,6 +292,7 @@ fn census() -> Vec<(&'static str, &'static str)> {
             len,
             hash,
             place,
+            paths,
         }
     ));
     all.extend(fields!("Culled", Culled { rating, label }));
@@ -467,6 +468,14 @@ const LATER: &[(&str, &str, Since)] = &[
         "place",
         Since::Dropped("the packet's location is taken once more"),
     ),
+    // 0.15.0: whether an XMP mark's keyword paths were read. Dropped,
+    // the mark says they were not, and the keywords are taken again
+    // with their paths while still what the flat reading gave.
+    (
+        "Adopted",
+        "paths",
+        Since::Dropped("the packet's keyword paths are taken once more"),
+    ),
 ];
 
 /// Every field and variant outside the states is schema 10's or has its
@@ -568,7 +577,7 @@ fn full() -> Value {
                  "position": {"lat": 60.397, "lon": 5.324, "alt": 12.5}},
         "meta_at": meta_at,
         "turn": 1,
-        "xmp": {"file": "a.xmp", "len": 3, "hash": "h", "place": true},
+        "xmp": {"file": "a.xmp", "len": 3, "hash": "h", "place": true, "paths": true},
         "xmp_shared": {"rating": 2, "label": "Red"},
         "turn_owed": 1,
         "lightroom": {"rating": 3, "flag": "pick", "label": "red", "keywords": ["k"],

@@ -348,6 +348,8 @@ pub fn facet_chip_text(facet: Facet, label: &str) -> String {
         // Filter bar: the kind chip for raws
         Facet::Kind if label == greycard_library::filter::RAW => tr!("Raw"),
         Facet::Kind => label.to_uppercase(),
+        // A slash within a word without its `\`.
+        Facet::Keyword => greycard_edit::meta::shown(label),
         _ => label.to_string(),
     }
 }
@@ -964,7 +966,10 @@ impl Filter {
                 Facet::Iso => format!("ISO {said}"),
                 Facet::Focal => format!("{said} mm"),
                 Facet::Date => tr!("taken {}", said),
-                Facet::Keyword => tr!("keyword {}", said),
+                Facet::Keyword => tr!(
+                    "keyword {}",
+                    join(values.iter().map(|v| facet_chip_text(Facet::Keyword, v)))
+                ),
             };
             parts.push(if not { tr!("not {}", asked) } else { asked });
         }

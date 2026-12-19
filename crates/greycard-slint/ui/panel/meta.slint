@@ -11,6 +11,7 @@ import { Section, Typing, Folds, TextField } from "../controls.slint";
 // every frame. One that only some of the frames carry is dimmed, and
 // a click on its word puts it on the rest.
 component WordChip inherits Rectangle {
+    // The word as it reads (`KeywordChip::shown`).
     in property <string> word;
     in property <bool> all;
     callback removed();
@@ -209,7 +210,7 @@ export component MetaSection inherits Section {
             height: self.preferred-height;
             spacing: Theme.space-1;
             for chip in root.frame-keywords: WordChip {
-                word: chip.word;
+                word: chip.shown;
                 all: chip.all;
                 removed => { root.keyword-removed(chip.word); root.focus-keys(); }
                 spread => { root.keyword-added(chip.word); root.focus-keys(); }

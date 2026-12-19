@@ -7762,6 +7762,74 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A keyword path's parent finds the frames under it, in the index
+    /// and in a sidecar alike; a slash within a word is no parent, and
+    /// the word as its chip shows it finds it.
+    #[test]
+    fn a_keywords_parent_finds_the_frames_under_it() {
+        use crate::filter::{Facet, Term};
+        let dir = scratch("keyword-parents");
+        let (_, _, a7) = shoot(&dir);
+        let mut s = Sidecar::default();
+        s.meta.add_keyword("Places/Scotland/Skye");
+        s.meta.add_keyword(r"AC\/DC");
+        s.save(&a7).unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let entries = lib.query(&Filter::default()).unwrap();
+        let facet = |value: &str| Filter {
+            terms: vec![Term::Facet {
+                facet: Facet::Keyword,
+                values: vec![value.into()],
+            }],
+        };
+        for (text, want) in [
+            ("keyword=places", &["a7.tif"][..]),
+            ("keyword=PLACES/scotland", &["a7.tif"]),
+            ("keyword=places/scotland/skye", &["a7.tif"]),
+            ("keyword=scotland", &[]),
+            ("keyword=plac", &[]),
+            ("keyword=ac", &[]),
+            // What the chip shows finds the word, and a path typed with
+            // spaces finds the path.
+            ("keyword=ac/dc", &["a7.tif"]),
+            (r#"keyword="places / scotland""#, &["a7.tif"]),
+            ("keyword!=places", &["r5.tif", "r6.tif"]),
+        ] {
+            let filter = Filter::parse(text).unwrap();
+            assert_eq!(names(&lib, text), want, "{text}");
+            let term = &filter.terms[0];
+            let got: Vec<String> = entries
+                .iter()
+                .filter(|e| term.on_meta(&e.path, &e.meta).unwrap())
+                .map(Entry::name)
+                .collect();
+            assert_eq!(got, want, "{text} on the sidecar");
+        }
+        for (value, want) in [
+            ("Places", &["a7.tif"][..]),
+            ("AC", &[]),
+            ("Wedding", &["r5.tif"]),
+        ] {
+            let filter = facet(value);
+            let got: Vec<String> = lib
+                .query(&filter)
+                .unwrap()
+                .iter()
+                .map(Entry::name)
+                .collect();
+            assert_eq!(got, want, "{value}");
+            let term = &filter.terms[0];
+            let on: Vec<String> = entries
+                .iter()
+                .filter(|e| term.on_meta(&e.path, &e.meta).unwrap())
+                .map(Entry::name)
+                .collect();
+            assert_eq!(on, want, "{value} on the sidecar");
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// Several values of a number field find the frames at any of
     /// them, and `!=` the frames at none.
     #[test]
@@ -9155,6 +9223,103 @@ pub(crate) mod tests {
                 ("c.DNG".to_string(), None, 0),
             ]
         );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A library from before the keyword paths has its keyworded rows,
+    /// and its rows with only an XMP beside them, read again once: a
+    /// Lightroom path the build before took as its leaf comes in whole,
+    /// and a row with neither is not read.
+    #[test]
+    fn a_library_from_before_the_paths_reads_its_keywords_again() {
+        let dir = scratch("migrate-paths");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let (r5, r6, a7) = shoot(&shoot_dir);
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:lr="http://ns.adobe.com/lightroom/1.0/">
+   <dc:subject><rdf:Bag><rdf:li>Places</rdf:li><rdf:li>Skye</rdf:li></rdf:Bag></dc:subject>
+   <lr:hierarchicalSubject><rdf:Bag><rdf:li>Places|Skye</rdf:li></rdf:Bag></lr:hierarchicalSubject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        std::fs::write(greycard_edit_io::xmp::short_path(&a7), packet).unwrap();
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            // The row as the build before left it: the leaves.
+            let id: i64 = lib
+                .conn
+                .query_row(
+                    "SELECT id FROM files WHERE path = ?",
+                    params![path_bytes(&a7)],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            lib.conn
+                .execute_batch(&format!(
+                    "UPDATE files SET keywords = '[\"Places\",\"Skye\"]' WHERE id = {id};
+                     DELETE FROM keywords WHERE file = {id};
+                     INSERT INTO keywords (file, word) VALUES ({id}, 'Places'), ({id}, 'Skye');"
+                ))
+                .unwrap();
+            assert!(
+                names(&lib, "keyword=places/skye").is_empty(),
+                "the leaves alone"
+            );
+            // Embedded words as a read keeps them: one naming keywords,
+            // one with none, whose `"keywords"` is there all the same.
+            for (path, words) in [
+                (&r5, r#"{"keywords":["Skye"]}"#),
+                (&r6, r#"{"keywords":[]}"#),
+            ] {
+                lib.conn
+                    .execute(
+                        "UPDATE files SET camera_words = ? WHERE path = ?",
+                        params![words, path_bytes(path)],
+                    )
+                    .unwrap();
+            }
+            lib.conn
+                .execute_batch(&format!(
+                    "PRAGMA user_version = {};",
+                    crate::KEYWORD_PATHS_FROM
+                ))
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        let words_unread = |path: &Path| -> bool {
+            lib.conn
+                .query_row(
+                    "SELECT camera_words IS NULL FROM files WHERE path = ?",
+                    params![path_bytes(path)],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert!(words_unread(&r5), "embedded words that name keywords");
+        assert!(!words_unread(&r6), "embedded words that name none");
+        let unread = |lib: &Library, path: &Path| -> bool {
+            lib.conn
+                .query_row(
+                    "SELECT sidecar_hash IS NULL FROM files WHERE path = ?",
+                    params![path_bytes(path)],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert!(unread(&lib, &r5), "keywords");
+        assert!(unread(&lib, &a7), "an XMP alone");
+        assert!(!unread(&lib, &r6), "neither");
+        let report = lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(report.meta_refreshed, 2, "{report:?}");
+        let a = lib.by_path(&a7).unwrap().unwrap();
+        assert_eq!(a.meta.keywords, ["Places/Skye"]);
+        assert_eq!(names(&lib, "keyword=places/skye"), ["a7.tif"]);
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }

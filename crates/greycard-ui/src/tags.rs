@@ -86,9 +86,11 @@ pub fn notice(change: &Change) -> String {
         Change::Label(label) => crate::i18n::text(label.name()),
         Change::AddKeywords(words) => tr!(
             "Keyword {words}" | "Keywords {words}" % words.len(),
-            words = words.join(", ")
+            words = shown(words)
         ),
-        Change::RemoveKeyword(word) => tr!("No keyword {word}", word = word),
+        Change::RemoveKeyword(word) => {
+            tr!("No keyword {word}", word = greycard_edit::meta::shown(word))
+        }
         Change::Text(field, text) => text_notice(*field, text.is_empty()),
         Change::TimeShift(by) => tr!("Capture time {}", signed(*by)),
         Change::ClearTimeShift => tr!("Capture time as the camera set it"),
@@ -97,6 +99,16 @@ pub fn notice(change: &Change) -> String {
         // The undo list's name for a position cleared
         Change::Position(None) => tr!("No position"),
     }
+}
+
+/// Keywords as they read ([`greycard_edit::meta::shown`]), joined
+/// with commas, for a notice.
+fn shown(words: &[String]) -> String {
+    words
+        .iter()
+        .map(|w| greycard_edit::meta::shown(w))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The word over the picture for one of the frame's texts set, or
@@ -145,8 +157,11 @@ pub fn hidden_by_filter(change: &Change, who: &str, many: bool, filter: &str) ->
             "labeled {}",
             crate::i18n::text(&label.name().to_lowercase())
         ),
-        Change::AddKeywords(words) => tr!("added to keywords: {}", words.join(", ")),
-        Change::RemoveKeyword(word) => tr!("removed from keywords: {word}", word = word),
+        Change::AddKeywords(words) => tr!("added to keywords: {}", shown(words)),
+        Change::RemoveKeyword(word) => tr!(
+            "removed from keywords: {word}",
+            word = greycard_edit::meta::shown(word)
+        ),
         Change::Text(Text::Title, text) if text.is_empty() => tr!("untitled"),
         Change::Text(Text::Title, _) => tr!("titled"),
         // No filter reads the caption or the location, so neither can

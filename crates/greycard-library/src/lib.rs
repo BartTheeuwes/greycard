@@ -125,7 +125,27 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 37;
+pub const SCHEMA_VERSION: i32 = KEYWORD_PATHS_FROM + 1;
+
+/// The version the step that reads keywords again for their paths
+/// steps from: the one number to change when the step is renumbered,
+/// [`SCHEMA_VERSION`] following it. Every row with keywords, and every
+/// row with an XMP beside it and no `.gcd`, has its sidecar read once
+/// more, since a build before read a packet's keywords from its flat
+/// list alone (`dc:subject`) and the row holds the leaves; and every
+/// file's embedded words that named keywords are read again likewise.
+/// Nothing else of the file is read.
+pub(crate) const KEYWORD_PATHS_FROM: i32 = 37;
+
+/// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
+/// only where they named keywords: a packet that holds paths and no
+/// `dc:subject` (only `lr:hierarchicalSubject`, or only
+/// `digiKam:TagsList`) was read before as no keywords, and this step
+/// does not read it again. We accept that: Adobe's tools always write
+/// `dc:subject`, and digiKam writes both; a re-index reads it.
+const KEYWORD_PATHS_STEP: &str = "UPDATE files SET sidecar_hash = NULL
+         WHERE sidecar_hash IS NOT NULL AND (sidecar IS NULL OR keywords <> '[]');
+     UPDATE files SET camera_words = NULL WHERE camera_words LIKE '%\"keywords\":[\"%';";
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -338,6 +358,9 @@ macro_rules! taken_at {
 /// than take the row's word that it records no export.
 /// Until that pass a plain-named export beside its raw is paired as it
 /// was before.
+///
+/// Schema 38 adds nothing: keywords are kept as paths, so the rows
+/// that hold them are read again, once ([`KEYWORD_PATHS_FROM`]).
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -552,6 +575,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
                AND stemkey(folder, name) IN
                    (SELECT pairkey(pr.folder, pr.name, 'raw') FROM files AS pr);",
     ),
+    (KEYWORD_PATHS_FROM, KEYWORD_PATHS_STEP),
 ];
 
 /// The statements a step runs only where it added its columns

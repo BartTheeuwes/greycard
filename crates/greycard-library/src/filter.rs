@@ -864,6 +864,74 @@ fn contains_pattern(value: &str) -> String {
     p
 }
 
+/// A LIKE pattern for the keywords under `value` (a path's parent,
+/// `places` for `places/skye`), its wildcards escaped as
+/// [`contains_pattern`]'s are.
+fn child_pattern(value: &str) -> String {
+    let mut p = contains_pattern(value);
+    p.remove(0);
+    p.pop();
+    p.push_str("/%");
+    p
+}
+
+/// Whether `keyword` is `value` or a keyword under it, both folded:
+/// `places` holds `places/skye`. The meta keeps a slash within a part
+/// escaped (`ac\/dc`), so `ac` holds no `ac\/dc`.
+fn is_or_under(keyword: &str, value: &str) -> bool {
+    keyword == value
+        || keyword
+            .strip_prefix(value)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The SQL test of a keyword `k.word` against a value's [`Forms`]:
+/// the keyword itself, one under it ([`is_or_under`]), or the value as
+/// one word.
+const IS_OR_UNDER: &str =
+    "(ulower(k.word) = ? OR ulower(k.word) LIKE ? ESCAPE '\\' OR ulower(k.word) = ?)";
+
+/// A keyword value as it is compared, folded: as typed into a keyword
+/// field (`places / skye` is `places/skye`, a path), and as one word
+/// (`ac/dc` is the word `AC/DC`, which the meta keeps as `ac\/dc`), so
+/// what a chip shows finds it. A facet's value is a keyword as it is
+/// kept, and is both.
+struct Forms {
+    path: String,
+    word: String,
+}
+
+impl Forms {
+    fn typed(value: &str) -> Self {
+        Forms {
+            path: greycard_edit::meta::keyword(value).to_lowercase(),
+            word: greycard_edit::meta::literal(value).to_lowercase(),
+        }
+    }
+
+    fn kept(value: &str) -> Self {
+        let value = value.to_lowercase();
+        Forms {
+            path: value.clone(),
+            word: value,
+        }
+    }
+
+    /// [`IS_OR_UNDER`]'s three parameters.
+    fn params(&self) -> [Param; 3] {
+        [
+            Param::Text(self.path.clone()),
+            Param::Text(child_pattern(&self.path)),
+            Param::Text(self.word.clone()),
+        ]
+    }
+
+    /// The same test of a folded keyword in hand.
+    fn holds(&self, keyword: &str) -> bool {
+        is_or_under(keyword, &self.path) || keyword == self.word
+    }
+}
+
 impl TextField {
     /// The column, or `None` for the keyword table.
     fn column(self) -> Option<&'static str> {
@@ -955,15 +1023,16 @@ impl Term {
                             params.push(Param::Text(contains_pattern(value)));
                             ("EXISTS", "ulower(k.word) LIKE ? ESCAPE '\\'")
                         }
+                        // A parent finds the keywords under it.
                         TextOp::Equals => {
-                            params.push(Param::Text(value.clone()));
-                            ("EXISTS", "ulower(k.word) = ?")
+                            params.extend(Forms::typed(value).params());
+                            ("EXISTS", IS_OR_UNDER)
                         }
                         // No keywords is a known thing, not an
                         // unknown one, so such a file passes.
                         TextOp::NotEquals => {
-                            params.push(Param::Text(value.clone()));
-                            ("NOT EXISTS", "ulower(k.word) = ?")
+                            params.extend(Forms::typed(value).params());
+                            ("NOT EXISTS", IS_OR_UNDER)
                         }
                     };
                     format!(
@@ -1077,19 +1146,23 @@ impl Term {
                     params.extend(starts.into_iter().map(|v| Param::Text(format!("{v}%"))));
                     return format!("({clause})");
                 }
+                if *facet == Facet::Keyword {
+                    // Each keyword picked, and the keywords under it.
+                    let clause = vec![IS_OR_UNDER; values.len()].join(" OR ");
+                    for v in values {
+                        params.extend(Forms::kept(v).params());
+                    }
+                    return format!(
+                        "EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND ({clause}))"
+                    );
+                }
                 let bound: Vec<Param> = values.iter().filter_map(|v| facet.param(v)).collect();
                 if bound.is_empty() {
                     return "0".to_string();
                 }
                 let marks = vec!["?"; bound.len()].join(", ");
                 params.extend(bound);
-                match facet {
-                    Facet::Keyword => format!(
-                        "EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id \
-                         AND ulower(k.word) IN ({marks}))"
-                    ),
-                    _ => format!("{} IN ({marks})", facet.key()),
-                }
+                format!("{} IN ({marks})", facet.key())
             }
             // A file with no value is NULL in the `IN`, and passes.
             Term::NotFacet { facet, values } => {
@@ -1140,8 +1213,8 @@ impl Term {
                 value,
             } => match op {
                 TextOp::Contains => keywords().any(|k| k.contains(value.as_str())),
-                TextOp::Equals => keywords().any(|k| k == *value),
-                TextOp::NotEquals => !keywords().any(|k| k == *value),
+                TextOp::Equals => keywords().any(|k| Forms::typed(value).holds(&k)),
+                TextOp::NotEquals => !keywords().any(|k| Forms::typed(value).holds(&k)),
             },
             Term::Text {
                 field: TextField::Name,
@@ -1177,7 +1250,7 @@ impl Term {
                 values,
             } => {
                 values.is_empty()
-                    || keywords().any(|k| values.iter().any(|v| v.to_lowercase() == k))
+                    || keywords().any(|k| values.iter().any(|v| Forms::kept(v).holds(&k)))
             }
             Term::Facet {
                 facet: Facet::Kind,
@@ -1549,11 +1622,11 @@ mod tests {
             ),
             (
                 "keyword=wedding",
-                "EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND ulower(k.word) = ?)",
+                "EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND (ulower(k.word) = ? OR ulower(k.word) LIKE ? ESCAPE '\\' OR ulower(k.word) = ?))",
             ),
             (
                 "keyword!=wedding",
-                "NOT EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND ulower(k.word) = ?)",
+                "NOT EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND (ulower(k.word) = ? OR ulower(k.word) LIKE ? ESCAPE '\\' OR ulower(k.word) = ?))",
             ),
             ("kind:raw", "filekind(files.name) = ?"),
             ("kind!=jpg", "filekind(files.name) <> ?"),

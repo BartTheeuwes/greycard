@@ -4045,7 +4045,13 @@ pub(crate) fn unreject(st: &mut State, i: usize) {
         Ok(Some(mut sidecar)) if sidecar.meta.flag == meta::Flag::Reject => {
             sidecar.meta.flag = meta::Flag::None;
             if st.window.xmp_sidecars
-                && let Err(e) = greycard_edit_io::xmp::save(&path, &sidecar.meta, None)
+                && let Err(e) = greycard_edit_io::xmp::save_dated(
+                    &path,
+                    &sidecar.meta,
+                    None,
+                    || None,
+                    sidecar.xmp.as_ref(),
+                )
             {
                 tracing::warn!("{}: xmp not written: {e}", file_name(&path));
             }

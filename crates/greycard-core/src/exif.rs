@@ -28,6 +28,8 @@
 //! ([`Rights::with_frame`]): `dc:title` and `dc:description` (with
 //! `XPTitle` and `ImageDescription` in the EXIF), its keywords
 //! ([`Rights::with_keywords`]) as `dc:subject` (with `XPKeywords`),
+//! and their paths, when the consumer has some, as Lightroom's
+//! `lr:hierarchicalSubject` ([`Rights::with_hierarchy`]),
 //! `photoshop:City`, `photoshop:State`, `photoshop:Country`, and
 //! `Iptc4xmpCore:Location`;
 //! and its stars and color label ([`Rights::with_marks`]), `xmp:Rating`
@@ -105,6 +107,10 @@ pub struct Rights {
     /// XMP `dc:subject`, a bag of flat keywords, and EXIF `XPKeywords`
     /// (`;` between them). Empty for none ([`keywords`]).
     pub keywords: Vec<String>,
+    /// XMP `lr:hierarchicalSubject`, Lightroom's keyword paths with
+    /// `|` between the parts, in the XMP alone. Empty for none
+    /// ([`hierarchy`]).
+    pub hierarchy: Vec<String>,
     /// The location in words, IPTC's: `Iptc4xmpCore:Location`,
     /// `photoshop:City`, `photoshop:State`, `photoshop:Country`.
     pub sublocation: Option<String>,
@@ -282,6 +288,7 @@ pub static NO_RIGHTS: Rights = Rights {
     title: None,
     caption: None,
     keywords: Vec::new(),
+    hierarchy: Vec::new(),
     sublocation: None,
     city: None,
     state: None,
@@ -323,6 +330,14 @@ impl Rights {
         self
     }
 
+    /// These with a frame's keyword paths in Lightroom's form, as
+    /// [`hierarchy`] reads them against the keywords these already
+    /// hold: given after [`Rights::with_keywords`].
+    pub fn with_hierarchy<'a>(mut self, paths: impl IntoIterator<Item = &'a str>) -> Self {
+        self.hierarchy = hierarchy(paths, &self.keywords);
+        self
+    }
+
     /// These with a frame's stars and the name of its color label: the
     /// stars 1 to 5, none for 0 (unrated) or past 5; the label read as
     /// [`statement`] does, empty for none. A reject is the consumer's
@@ -359,6 +374,12 @@ impl Rights {
             copyright: or(self.copyright, &under.copyright),
             title: or(self.title, &under.title),
             caption: or(self.caption, &under.caption),
+            // The paths go with the flat words they belong to.
+            hierarchy: if self.keywords.is_empty() {
+                under.hierarchy.clone()
+            } else {
+                self.hierarchy
+            },
             keywords: if self.keywords.is_empty() {
                 under.keywords.clone()
             } else {
@@ -543,6 +564,39 @@ pub fn keywords<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     out
 }
 
+/// A frame's keyword paths in Lightroom's form, as they are written:
+/// each as [`statement`] reads it, the empty ones dropped, each once
+/// whatever its case (the rule [`keywords`] keeps), in order; only
+/// those whose every part is among `words`, the flat words as
+/// [`keywords`] kept them, so a path never says a word its caps cut or
+/// left off `dc:subject`; and as [`keywords`] holds the flat words, no
+/// more than [`KEYWORDS_MAX`] of them or [`KEYWORDS_BYTES`] all told,
+/// escaped. A path is not cut, since half a path is another keyword.
+pub fn hierarchy<'a>(paths: impl IntoIterator<Item = &'a str>, words: &[String]) -> Vec<String> {
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    let mut bytes = 0;
+    for path in paths {
+        let Some(path) = statement(path) else {
+            continue;
+        };
+        let kept = path
+            .split('|')
+            .map(str::trim)
+            .all(|part| words.iter().any(|w| same(w, part)));
+        if !kept || out.iter().any(|k| same(k, &path)) {
+            continue;
+        }
+        let size = escape(&path).len();
+        if out.len() == KEYWORDS_MAX || bytes + size > KEYWORDS_BYTES {
+            break;
+        }
+        bytes += size;
+        out.push(path);
+    }
+    out
+}
+
 /// `s`, trimmed, cut at `max` bytes on a character's boundary; None
 /// when nothing is left.
 fn cut(s: &str, max: usize) -> Option<String> {
@@ -565,6 +619,8 @@ const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
 /// XMP basic's, for the stars and the label.
 const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
+/// Lightroom's, for the keyword paths (`lr:hierarchicalSubject`).
+const LIGHTROOM: &str = "http://ns.adobe.com/lightroom/1.0/";
 
 /// The properties for `rights`, at the packet's indent: the `dc:`
 /// ones, the location's, and the stars and the label; empty for none.
@@ -603,6 +659,13 @@ fn dc_properties(rights: &Rights) -> String {
         }
         p.push_str("    </rdf:Bag>\n   </dc:subject>\n");
     }
+    if !rights.hierarchy.is_empty() {
+        p.push_str("   <lr:hierarchicalSubject>\n    <rdf:Bag>\n");
+        for k in &rights.hierarchy {
+            p.push_str(&format!("     <rdf:li>{}</rdf:li>\n", escape(k)));
+        }
+        p.push_str("    </rdf:Bag>\n   </lr:hierarchicalSubject>\n");
+    }
     for (name, text) in [
         ("photoshop:City", &rights.city),
         ("photoshop:State", &rights.state),
@@ -635,6 +698,9 @@ fn rights_namespaces(rights: &Rights) -> String {
     }
     if rights.sublocation.is_some() {
         p.push_str(&format!("\n    xmlns:Iptc4xmpCore=\"{IPTC_CORE}\""));
+    }
+    if !rights.hierarchy.is_empty() {
+        p.push_str(&format!("\n    xmlns:lr=\"{LIGHTROOM}\""));
     }
     p
 }
@@ -3023,6 +3089,52 @@ mod tests {
         let packet = rights_xmp(&alone).unwrap();
         assert_eq!(subjects(&packet), ["harbor"]);
         assert!(!packet.contains("photoshop") && !packet.contains("xmlns:xmp="));
+    }
+
+    /// Keyword paths go into the XMP as Lightroom's
+    /// `lr:hierarchicalSubject`, escaped, its namespace bound once, in
+    /// both packets; never into the EXIF; and with no paths, none.
+    #[test]
+    fn keyword_paths_go_into_the_xmp_alone() {
+        let r = framed()
+            .with_keywords(["Places", "Fish & <chips>"])
+            .with_hierarchy(["Places|Fish & <chips>", " ", "places|fish & <chips>"]);
+        assert_eq!(r.hierarchy, ["Places|Fish & <chips>"]);
+        for packet in packets(&r) {
+            let doc = roxmltree::Document::parse(&packet).unwrap();
+            let paths: Vec<&str> = doc
+                .descendants()
+                .filter(|n| {
+                    n.tag_name().namespace() == Some(LIGHTROOM)
+                        && n.tag_name().name() == "hierarchicalSubject"
+                })
+                .flat_map(|n| n.descendants().filter(|l| l.has_tag_name("li")))
+                .filter_map(|l| l.text())
+                .collect();
+            assert_eq!(paths, ["Places|Fish & <chips>"], "{packet}");
+            assert_eq!(packet.matches("xmlns:lr=").count(), 1, "{packet}");
+        }
+        assert_eq!(r.in_exif().hierarchy, Vec::<String>::new());
+        // A path whose word the caps cut, or left off, goes too: the
+        // paths never say a word `dc:subject` does not.
+        let long = "x".repeat(KEYWORD_MAX + 10);
+        let path = format!("Places|{long}");
+        let capped = Rights::default()
+            .with_keywords(["Places", long.as_str(), "Sea"])
+            .with_hierarchy([path.as_str(), "Places|Skye", "PLACES|sea"]);
+        assert_eq!(capped.keywords.len(), 3);
+        assert_eq!(capped.hierarchy, ["PLACES|sea"]);
+        // The paths go with the keywords they belong to.
+        let under = Rights::default()
+            .with_keywords(["A", "B"])
+            .with_hierarchy(["A|B"]);
+        assert_eq!(Rights::default().over(&under).hierarchy, ["A|B"]);
+        let own = Rights::default().with_keywords(["Sea"]);
+        assert!(own.over(&under).hierarchy.is_empty());
+        for packet in packets(&framed().with_keywords(["Sea"])) {
+            assert!(!packet.contains("hierarchicalSubject"), "{packet}");
+            assert!(!packet.contains("xmlns:lr"), "{packet}");
+        }
     }
 
     /// No keywords, or only blank ones, write exactly what was written
