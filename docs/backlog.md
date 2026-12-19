@@ -467,6 +467,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A sidecar removed by another program is walked as a folder gone,
       over a second each, and the index is not told the frame lost its
       edit; the watcher should know a sidecar's name (issue 714)
+- [ ] Say so when a sync program's conflict copy of a sidecar sits
+      beside a frame, since the edit may be in it (issue 714)
 - [ ] A re-walk skips a folder whose own time has not changed, where the
       file system keeps it; about five round trips a file today (issue
       389, §950)
