@@ -742,7 +742,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 {
                     e.noise.learned_strength = b;
                 }
-                st.develop.edit.noise.learned_strength = b;
+                crate::panel::edit::landed_under_panel(&mut st, |e| {
+                    e.noise.learned_strength = b;
+                });
                 app.set_denoise_learned_strength(b);
                 // The develop asked since was sent before the blend was
                 // known: the edit is developed again with it, unless the

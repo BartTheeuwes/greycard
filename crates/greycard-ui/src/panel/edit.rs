@@ -397,11 +397,13 @@ pub(crate) fn hold_ends(app: &App) {
     }
 }
 
-/// Write the current file's sidecar once the panel has rested. A
-/// slider still held keeps the timer going, so nothing is recorded
-/// mid-drag: its release starts the rest over ([`slider_released`]),
-/// and anything that saves a due change first (a frame left, an undo)
-/// still finds it due.
+/// Write the current file's sidecar once the panel has rested; and,
+/// before that, the steps owed by changes that moved another setting
+/// than the next one did ([`step_a_setting`]). A slider still
+/// held keeps the timer going, so nothing is recorded mid-drag: its
+/// release starts the rest over ([`slider_released`]), and anything
+/// that saves a due change first (a frame left, an undo) still finds
+/// it due.
 pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
     // The history's Reset to Original follows the panel at once, not
     // the step the timer records; and a wheel in hand is put down by
@@ -410,8 +412,16 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
         if refused_waiting(st, &app) {
             return;
         }
-        crate::panel::reset::show_panel_resettable(st, &app);
+        let panel = read_edit(&app, &st.develop.edit, st.develop.target);
+        crate::panel::reset::show_panel_resettable(st, &app, &panel);
         crate::panel::color::keep_wheel(st, &app);
+        // Timed for the log, only while it takes debug: the clock is not
+        // read otherwise.
+        let timed = tracing::enabled!(tracing::Level::DEBUG).then(std::time::Instant::now);
+        step_a_setting(st, panel);
+        if let Some(at) = timed {
+            st.develop.checked.push(at.elapsed().as_secs_f64() * 1e3);
+        }
     }
     let Some(state) = STATE.with(|s| s.borrow().clone()) else {
         return;
@@ -428,18 +438,16 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
                 st.develop.save_timer.restart();
                 return;
             }
-            // A shape waiting on its download's answer is no step yet:
-            // declined it goes again (`mask::drop_fresh`), and an undo
-            // must not bring it back. The answer saves what is left.
-            if st.develop.fresh_learned.is_some() && st.sheets.fetch.is_some() {
-                return;
-            }
+            log_checked(&mut st);
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            // A film's grey match still out: the step waits for it, so
-            // the base it brings is in this step and not a second.
-            if crate::panel::film::waits(&edit.film) {
-                st.develop.save_timer.restart();
-                return;
+            match rest_waits(&st, &edit) {
+                // The answer saves what is left.
+                Some(RestWait::Shape) => return,
+                Some(RestWait::Film) => {
+                    st.develop.save_timer.restart();
+                    return;
+                }
+                None => {}
             }
             if save_edit_rested(&mut st, edit)
                 && let Some(c) = st.current
@@ -454,6 +462,217 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
             show_history(&st, &app);
         },
     );
+}
+
+/// The changes since the last rest, timed in [`schedule_save`], summed
+/// up in the log at debug: how long each took to find the settings it
+/// moved ([`step_a_setting`]), and what the panel was editing, a mask
+/// with its brush strokes counted, since a mask's shapes are what that
+/// costs most on. For a tester to time a heavy mask with `-vv`.
+fn log_checked(st: &mut State) {
+    let mut ms = std::mem::take(&mut st.develop.checked);
+    if ms.is_empty() {
+        return;
+    }
+    ms.sort_by(f64::total_cmp);
+    let (n, median, max) = (ms.len(), ms[ms.len() / 2], ms[ms.len() - 1]);
+    let on = match st
+        .develop
+        .target
+        .and_then(|i| st.develop.edit.adjustments.get(i))
+    {
+        Some(a) => {
+            let strokes: usize = a
+                .mask
+                .components
+                .iter()
+                .map(|c| match &c.shape {
+                    greycard_edit::mask::Shape::Brush { strokes } => strokes.len(),
+                    _ => 0,
+                })
+                .sum();
+            format!("mask #{}, {strokes} strokes", a.id)
+        }
+        None => "global".to_string(),
+    };
+    let changes = if n == 1 { "change" } else { "changes" };
+    tracing::debug!(
+        "history: settings moved checked in {median:.2} ms median, {max:.2} ms max, \
+         over {n} {changes}; {on}"
+    );
+}
+
+/// What a step of the panel waits on before it is recorded, by the
+/// save's rest, or owed when the next change moves another setting
+/// ([`step_a_setting`]).
+enum RestWait {
+    /// A shape waiting on its download's answer is no step yet:
+    /// declined it goes again (`mask::drop_fresh`), and an undo must
+    /// not bring it back.
+    Shape,
+    /// A film's grey match still out: the step waits for it, so the
+    /// base it brings is in this step and not the next.
+    Film,
+}
+
+/// What `edit`, the panel's, waits on before it is a step, if anything.
+fn rest_waits(st: &State, edit: &Edit) -> Option<RestWait> {
+    if st.develop.fresh_learned.is_some() && st.sheets.fetch.is_some() {
+        Some(RestWait::Shape)
+    } else if crate::panel::film::waits(&edit.film) {
+        Some(RestWait::Film)
+    } else {
+        None
+    }
+}
+
+/// Something worked out off the panel and landed after the change that
+/// asked for it (a film's grey match, the learned denoiser's blend from
+/// the ISO, a repair's chosen source, an export's lens seed): `f` put
+/// into the panel's edit, and into the panel as the last change left it
+/// and each step owed ([`Moving`]), so that a step recorded for an
+/// earlier change has it, and the next setting's step does not bring it
+/// in.
+pub(crate) fn landed_under_panel(st: &mut State, f: impl Fn(&mut Edit)) {
+    f(&mut st.develop.edit);
+    if let Some(m) = st.develop.moving.as_mut() {
+        f(&mut m.edit);
+        m.owed.iter_mut().for_each(&f);
+    }
+}
+
+/// Where a frame's line stands: the frame, the id of its current
+/// state, how many states it has and which is current.
+type Spot = (usize, Option<String>, usize, usize);
+
+/// Where frame `c`'s line stands.
+fn spot(st: &State, c: usize) -> Spot {
+    match st.line(c) {
+        Some(l) => (
+            c,
+            l.current_id().map(str::to_string),
+            l.states(),
+            l.position(),
+        ),
+        None => (c, None, 0, 0),
+    }
+}
+
+/// The panel as a change to it left it ([`step_a_setting`]).
+pub(crate) struct Moving {
+    /// The panel's edit after the change.
+    edit: Edit,
+    /// The settings the change moved.
+    settings: Vec<greycard_edit::setting::Setting>,
+    /// Where the frame's line stood when the change was made. A record,
+    /// an undo, a click in the history, or another frame since, and
+    /// what the panel was is no step to make: an undo back to the state
+    /// the change was made over (its record of the panel first) leaves
+    /// the id as it was, and the count not.
+    on: Spot,
+    /// The steps owed, oldest first: the panel as each change left it
+    /// that the next one moved another setting from. Recorded before
+    /// the panel is, by whatever records it next ([`record_owed`]): the
+    /// save's rest, or an undo, a click, a frame left.
+    owed: Vec<Edit>,
+}
+
+/// One step a setting: when a change to the panel, `panel` as it left
+/// it, moves a setting the change before it did not (nor one holding
+/// it, nor one it holds: a white balance's mode moved, then its
+/// temperature, is one), the panel as that change left it is a step
+/// owed, recorded before the panel is, as the rest would have recorded
+/// it. So the Exposure and then the Contrast, moved within [`SAVE_MS`]
+/// of each other, are two steps and not one; a slider dragged, the same
+/// setting at every move, is still one, and a change that moves several
+/// at once (a section's reset, Auto, a picked white) is one too. Not
+/// while the panel as the change before left it waits on what the
+/// save's rest waits on ([`rest_waits`]): a film's match or a shape's
+/// download still out, the two changes are one step.
+///
+/// Owed, not recorded here: a record makes the state's id from its
+/// whole JSON, which for a mask of many brush strokes is tens of
+/// milliseconds, and here is a hand still on the controls.
+fn step_a_setting(st: &mut State, panel: Edit) {
+    let Some(c) = st.current else {
+        st.develop.moving = None;
+        return;
+    };
+    let before = st.develop.moving.take().filter(|m| m.on == spot(st, c));
+    let (settings, owed) = match before {
+        Some(m) => {
+            let settings = greycard_edit::setting::moved(&m.edit, &panel);
+            if settings.is_empty() {
+                st.develop.moving = Some(m);
+                return;
+            }
+            // What the change before left differs from the step it
+            // would follow, the last owed or the line's current.
+            let news = match m.owed.last() {
+                Some(last) => *last != m.edit,
+                None => st.line(c).is_some_and(|l| *l.current() != m.edit),
+            };
+            let same = settings
+                .iter()
+                .all(|s| m.settings.iter().any(|p| p.meets(s)));
+            let Moving { edit, mut owed, .. } = m;
+            // What the save's rest waits on, this waits on too: the
+            // change before and this one are then one step, recorded
+            // when the wait is over, as the rest would have recorded
+            // them.
+            if !same && news && rest_waits(st, &edit).is_none() {
+                owed.push(edit);
+            }
+            (settings, owed)
+        }
+        // The first change since the last step: what it moved from
+        // that step.
+        None => match st.line(c) {
+            Some(l) => (
+                greycard_edit::setting::moved(l.current(), &panel),
+                Vec::new(),
+            ),
+            None => (Vec::new(), Vec::new()),
+        },
+    };
+    st.develop.moving = Some(Moving {
+        edit: panel,
+        settings,
+        on: spot(st, c),
+        owed,
+    });
+}
+
+/// The steps owed ([`Moving::owed`]) recorded on the current frame's
+/// line, oldest first, as the save's rest records the panel: what
+/// records the panel does this first ([`panel_state`]). Let go instead
+/// where the line has moved since they were owed (another frame, a step
+/// recorded or undone, the sidecar read again), in culling, or while
+/// the panel is not the frame's own: the panel's step then holds what
+/// they moved, as it did before one step a setting.
+fn record_owed(st: &mut State) {
+    let Some(m) = st.develop.moving.as_mut() else {
+        return;
+    };
+    if m.owed.is_empty() {
+        return;
+    }
+    let owed = std::mem::take(&mut m.owed);
+    let on = m.on.clone();
+    let Some(c) = st.current else {
+        return;
+    };
+    if st.culling.cull.is_some() || spot(st, c) != on || !crate::rows::panel_is_frames(st, c) {
+        return;
+    }
+    let held = held_edits(st);
+    for edit in owed {
+        if let Some(edit) = overrides_ended(st, edit)
+            && let Some(mut line) = st.line_mut(c)
+        {
+            let _ = line.record_rested(edit, &held);
+        }
+    }
 }
 
 /// The panel's `edit`, as the state every action that records the
@@ -474,7 +693,17 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
 /// sidecar's states on the panel instead (`take_current`), and leaving
 /// the frame (`open_row`). After that, the override's values are
 /// values like any others, and saved as such.
+///
+/// The steps the panel owes ([`record_owed`]) are recorded first, so
+/// whatever records the panel records them before it.
 pub(crate) fn panel_state(st: &mut State, edit: Edit) -> Option<Edit> {
+    record_owed(st);
+    overrides_ended(st, edit)
+}
+
+/// [`panel_state`] without the steps owed: `edit`, or None while it is
+/// the command line's overrides unmoved.
+fn overrides_ended(st: &mut State, edit: Edit) -> Option<Edit> {
     let Some(c) = st.current else {
         return Some(edit);
     };
@@ -507,7 +736,11 @@ pub(crate) fn record_panel(st: &mut State, app: &App) -> bool {
     let edit = read_edit(app, &st.develop.edit, st.develop.target);
     // The stocks a first change named, on show.
     crate::panel::film::show_stocks(app, &edit.film);
-    panel_state(st, edit).is_some_and(|edit| st.line_mut(c).is_some_and(|mut l| l.record(edit)))
+    let at = spot(st, c);
+    let recorded = panel_state(st, edit)
+        .is_some_and(|edit| st.line_mut(c).is_some_and(|mut l| l.record(edit)));
+    // A step owed recorded first is news too.
+    recorded || spot(st, c) != at
 }
 
 /// Record `edit` as the current file's, and write its sidecar if that
@@ -578,7 +811,13 @@ fn save_edit_with(st: &mut State, edit: Edit, rested: bool) -> bool {
     let Some(c) = st.current else {
         return false;
     };
+    // Where the line stood before the steps owed, if any, and the
+    // panel's: either recorded, the sidecar is written.
+    let at = spot(st, c);
     let Some(edit) = panel_state(st, edit) else {
+        if spot(st, c) != at {
+            crate::sidecars::save_sidecar_if_writable(st, c);
+        }
         return false;
     };
     if !crate::rows::panel_is_frames(st, c) {
@@ -592,7 +831,7 @@ fn save_edit_with(st: &mut State, edit: Edit, rested: bool) -> bool {
             l.record(edit)
         }
     });
-    if !recorded {
+    if !recorded && spot(st, c) == at {
         return false;
     }
     crate::sidecars::save_sidecar_if_writable(st, c);
@@ -614,7 +853,9 @@ pub(crate) fn take_sources(st: &mut State, sources: &[greycard_edit::retouch::Pa
     if sources.is_empty() {
         return false;
     }
-    st.develop.edit.retouch.take_sources(sources);
+    landed_under_panel(st, |e| {
+        e.retouch.take_sources(sources);
+    });
     let Some(c) = st.current else {
         return false;
     };

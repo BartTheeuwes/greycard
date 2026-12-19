@@ -266,6 +266,11 @@ drag of a slider is one step however long you hold it still along the
 way: nothing is recorded while you hold it, and the step comes a
 moment after you let it go.
 
+A step is one control. Move the Exposure and then the Shadows and
+that is two steps, however quickly you go from one to the other. Keep
+moving one slider, by pressing **+** or **-** or turning the wheel, and
+it stays one step at its last value until you pause for a moment.
+
 Each step is named for what it did:
 
 | A step from | Reads like |

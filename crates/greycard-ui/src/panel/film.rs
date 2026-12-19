@@ -342,14 +342,17 @@ fn landed(app: &App, (negative, paper): &Pair, found: Result<f32, String>) {
             .current
             .and_then(|c| st.line(c))
             .is_some_and(|l| l.current().film != st.develop.edit.film);
-    let film = &mut st.develop.edit.film;
     if let Ok(b) = found
-        && film.negative == *negative
-        && film.paper == *paper
-        && film.base.is_none()
         && unrecorded
     {
-        st.develop.edit.film.base = Some(b);
+        // Into the panel as the last change left it too: a change since
+        // that moves another setting records that one's step, which the
+        // base is of, and not the change's own.
+        crate::panel::edit::landed_under_panel(&mut st, |e| {
+            if e.film.negative == *negative && e.film.paper == *paper && e.film.base.is_none() {
+                e.film.base = Some(b);
+            }
+        });
     }
     show_stocks(app, &st.develop.edit.film.clone());
 }

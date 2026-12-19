@@ -2686,3 +2686,255 @@ fn the_exposure_develops_only_under_an_effect_or_the_film() {
         assert!(!same_develop(&e, &moved(&e)));
     }
 }
+
+/// Two sliders moved within the rest are two steps, each the panel as
+/// its slider left it; one slider moved many times within the rest is
+/// one step, at its last value; and a rest between two runs of one
+/// slider makes two.
+#[test]
+fn each_setting_moved_within_the_rest_is_a_step_of_its_own() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let rest = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ));
+        slint::platform::update_timers_and_animations();
+    };
+    let quick = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+        slint::platform::update_timers_and_animations();
+    };
+    rest();
+    let looks = |state: &Rc<Shared>| {
+        let st = state.borrow();
+        let line = &st.sidecars[0];
+        line.history
+            .iter()
+            .map(|s| s.edit())
+            .chain([line.current()])
+            .map(|e| (e.light.exposure, e.light.tone.shadows))
+            .collect::<Vec<_>>()
+    };
+    let before = looks(&state).len();
+
+    // Exposure, a little at a time, then Shadows, all within the rest.
+    for ev in [0.1, 0.2, 0.3] {
+        app.set_exposure(ev);
+        app.invoke_view_changed();
+        quick();
+    }
+    app.set_shadows(0.4);
+    app.invoke_view_changed();
+    quick();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now.len(), before + 2, "{now:?}");
+    assert_eq!(now[now.len() - 2..], [(0.3, 0.0), (0.3, 0.4)]);
+    let names: Vec<String> = rows(&app).into_iter().map(|r| r.0).collect();
+    assert!(names[0].contains("Shadows"), "{names:?}");
+    assert!(names[1].contains("Exposure"), "{names:?}");
+
+    // Exposure again, past the rest twice: two steps.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    rest();
+    app.set_exposure(0.6);
+    app.invoke_view_changed();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now.len(), before + 4, "{now:?}");
+    assert_eq!(now[now.len() - 2..], [(0.5, 0.4), (0.6, 0.4)]);
+
+    // An undo between: the panel before it is no step to make.
+    app.set_exposure(0.7);
+    app.invoke_view_changed();
+    quick();
+    app.invoke_undo();
+    app.set_shadows(0.1);
+    app.invoke_view_changed();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now[now.len() - 2..], [(0.6, 0.4), (0.6, 0.1)], "{now:?}");
+}
+
+/// Something that lands under the panel after the change that asked for
+/// it (here the learned denoiser's blend from the ISO, as the open's
+/// develop brings it) is in that change's step when the next change,
+/// moving another setting, records it: not left out of it, to come in
+/// with the next change's step.
+#[test]
+fn what_lands_after_a_change_is_in_its_step_not_the_next() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let pass = |ms| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(ms));
+        slint::platform::update_timers_and_animations();
+    };
+    pass(crate::panel::edit::SAVE_MS + 100);
+    let before = state.borrow().sidecars[0].states();
+    let blend = state.borrow().develop.edit.noise.learned_strength + 0.25;
+
+    app.set_exposure(0.3);
+    app.invoke_view_changed();
+    pass(100);
+    // As `deliver` takes the blend.
+    crate::panel::edit::landed_under_panel(&mut state.borrow_mut(), |e| {
+        e.noise.learned_strength = blend;
+    });
+    app.set_denoise_learned_strength(blend);
+    app.set_shadows(0.4);
+    app.invoke_view_changed();
+    pass(crate::panel::edit::SAVE_MS + 100);
+
+    let st = state.borrow();
+    let line = &st.sidecars[0];
+    assert_eq!(line.states(), before + 2);
+    let exposure = line.history.last().expect("the Exposure's step").edit();
+    assert_eq!(
+        (exposure.light.exposure, exposure.light.tone.shadows),
+        (0.3, 0.0)
+    );
+    assert_eq!(
+        exposure.noise.learned_strength, blend,
+        "the Exposure's step"
+    );
+    let shadows = line.current();
+    assert_eq!(
+        greycard_edit::setting::moved(exposure, shadows)
+            .iter()
+            .map(|s| s.path())
+            .collect::<Vec<_>>(),
+        ["light/tone/shadows"]
+    );
+}
+
+/// The step a change owes when the next moves another setting is not
+/// recorded while the hand is on the controls, only before the panel
+/// is: by the rest, or by an Undo before it, which then takes back the
+/// last setting moved and not both.
+#[test]
+fn a_step_owed_waits_for_the_panels_record_and_an_undo_finds_it() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let pass = |ms| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(ms));
+        slint::platform::update_timers_and_animations();
+    };
+    pass(crate::panel::edit::SAVE_MS + 100);
+    let before = state.borrow().sidecars[0].states();
+
+    app.set_exposure(0.3);
+    app.invoke_view_changed();
+    pass(100);
+    app.set_shadows(0.4);
+    app.invoke_view_changed();
+    pass(100);
+    assert_eq!(
+        state.borrow().sidecars[0].states(),
+        before,
+        "nothing recorded while the hand moves"
+    );
+    app.invoke_undo();
+    let st = state.borrow();
+    let line = &st.sidecars[0];
+    assert_eq!(
+        line.states(),
+        before + 2,
+        "the Exposure's step and the Shadows'"
+    );
+    let now = line.current();
+    assert_eq!((now.light.exposure, now.light.tone.shadows), (0.3, 0.0));
+}
+
+/// With the log at debug, each rest sums up how long the changes since
+/// the last one took to find the settings they moved, and says what the
+/// panel was editing: the global look, or a mask with its brush strokes
+/// counted. Without debug, nothing is timed.
+#[test]
+fn the_settings_moved_check_is_summed_up_in_the_log_at_each_rest() {
+    use std::sync::{Arc, Mutex};
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let pass = |ms| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(ms));
+        slint::platform::update_timers_and_animations();
+    };
+    let rest = || pass(crate::panel::edit::SAVE_MS + 100);
+    rest();
+    // No subscriber takes debug: nothing timed.
+    app.set_exposure(0.2);
+    app.invoke_view_changed();
+    assert!(state.borrow().develop.checked.is_empty());
+    rest();
+
+    let lines = Lines::default();
+    let writer = lines.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .finish();
+    let id = tracing::subscriber::with_default(subscriber, || {
+        app.set_exposure(0.3);
+        app.invoke_view_changed();
+        pass(100);
+        app.set_shadows(0.4);
+        app.invoke_view_changed();
+        rest();
+        // A mask with a brush of three strokes, one change in it.
+        app.set_panel_tab("Masks".into());
+        app.invoke_new_mask();
+        app.invoke_target_changed(1);
+        let id = {
+            let mut st = state.borrow_mut();
+            let stroke = greycard_edit::brush::Stroke {
+                points: vec![[0.2, 0.2], [0.3, 0.3]],
+                radius: 0.02,
+                feather: 0.5,
+                flow: 1.0,
+                op: Default::default(),
+            };
+            let mask = &mut st.develop.edit.adjustments[0];
+            mask.mask.components = vec![greycard_edit::mask::Component {
+                shape: greycard_edit::mask::Shape::Brush {
+                    strokes: vec![stroke; 3],
+                },
+                ..Default::default()
+            }];
+            mask.id
+        };
+        rest();
+        app.set_exposure(0.5);
+        app.invoke_view_changed();
+        rest();
+        assert!(state.borrow().develop.checked.is_empty(), "summed up");
+        id
+    });
+    let said = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    let summed: Vec<&str> = said
+        .lines()
+        .filter(|l| l.contains("history: settings moved checked in"))
+        .collect();
+    assert!(
+        summed.iter().any(|l| l.ends_with("over 2 changes; global")),
+        "{said}"
+    );
+    let mask = format!("over 1 change; mask #{id}, 3 strokes");
+    assert!(summed.iter().any(|l| l.ends_with(&mask)), "{said}");
+}

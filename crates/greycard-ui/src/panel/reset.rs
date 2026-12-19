@@ -77,7 +77,8 @@ pub(crate) fn at_original(st: &State, c: usize) -> bool {
 /// against the frame's Original, so a slider moved shows it before the
 /// save records the step. Nothing in culling, or while the panel is not
 /// the frame's own; the history's rows say it then (`show_history`).
-pub(crate) fn show_panel_resettable(st: &State, app: &App) {
+/// `edit` is the panel's ([`crate::panel::edit::read_edit`]).
+pub(crate) fn show_panel_resettable(st: &State, app: &App, edit: &greycard_edit::Edit) {
     let Some(c) = st.current else {
         return;
     };
@@ -87,10 +88,9 @@ pub(crate) fn show_panel_resettable(st: &State, app: &App) {
     let Some(original) = original_of(st, c) else {
         return;
     };
-    let edit = crate::panel::edit::read_edit(app, &st.develop.edit, st.develop.target);
-    app.set_history_resettable(edit != original);
+    app.set_history_resettable(*edit != original);
     // And each header's reset, by the same panel.
-    crate::panel::section_reset::show_section_resets(st, app, &edit, st.develop.target);
+    crate::panel::section_reset::show_section_resets(st, app, edit, st.develop.target);
 }
 
 /// Record cell `c`'s Original as its current state, one step named

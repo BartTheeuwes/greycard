@@ -180,6 +180,137 @@ fn a_match_back_in_the_saves_own_pass_lands_in_its_step() {
     assert_eq!(st.sidecars[0].current().film.base, Some(matched));
 }
 
+/// A window over a pack of its own for test `name`, so no other test in
+/// the process has matched its pairs before it (the matches are kept by
+/// the pack's id), and the film switched on in it: the pair the
+/// switch-on picked, its match out. The pack, the window, its state and
+/// worker, and the number of states before the switch.
+type Unmatched = (
+    Arc<Pack>,
+    App,
+    std::rc::Rc<crate::Shared>,
+    std::rc::Rc<crate::worker::Worker>,
+    usize,
+);
+
+fn switched_on_unmatched(name: &str) -> Unmatched {
+    let mut own = (*film::made_pack()).clone();
+    own.hashes.insert(name.into(), "0".into());
+    let pack = Arc::new(own);
+    let app = window(1);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, pack.clone());
+    let plain = state.borrow().develop.edit.clone();
+    show_edit(&state.borrow(), &plain, &app, None);
+    let before = state.borrow().sidecars[0].states();
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    assert!(
+        state.borrow().develop.edit.film.base.is_none(),
+        "the match was known already: no race"
+    );
+    (pack, app, state, worker, before)
+}
+
+/// How many of the frame's states, the current one with them, have the
+/// film on and no base: none should, once the match is back.
+fn baseless(state: &std::rc::Rc<crate::Shared>) -> usize {
+    let st = state.borrow();
+    let line = &st.sidecars[0];
+    line.history
+        .iter()
+        .map(|s| s.edit())
+        .chain([line.current()])
+        .filter(|e| e.film.enabled && e.film.base.is_none())
+        .count()
+}
+
+/// A stock picked and the Exposure moved while the stock's grey match
+/// is still out: the film's step, which the Exposure's move would
+/// record, waits as the save's rest does, so the two are one step with
+/// the base, and no step is without it.
+#[test]
+fn a_setting_moved_while_the_match_is_out_waits_for_it() {
+    let (pack, app, state, _worker, before) =
+        switched_on_unmatched("a_setting_moved_while_the_match_is_out");
+    // No timer run since the switch, so the match's answer is not in.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    assert_eq!(
+        state.borrow().sidecars[0].states(),
+        before,
+        "the film's step was recorded with its match out"
+    );
+    let recorded = || state.borrow().sidecars[0].states() > before;
+    assert!(until(&app, recorded), "the step never landed");
+    let (negative, paper) = {
+        let f = &state.borrow().develop.edit.film;
+        (f.negative.clone(), f.paper.clone())
+    };
+    let matched = film::base_known(&pack, &negative, &paper)
+        .expect("matched")
+        .unwrap();
+    {
+        let st = state.borrow();
+        let line = &st.sidecars[0];
+        assert_eq!(line.states(), before + 1, "one step");
+        assert_eq!(line.current().film.base, Some(matched));
+        assert_eq!(line.current().light.exposure, 0.5);
+    }
+    assert_eq!(baseless(&state), 0);
+}
+
+/// A stock picked, its grey match back before the save's rest is up,
+/// and then the Exposure moved: the film's step, recorded as the
+/// Exposure moves, has the base, and the Exposure's step moves the
+/// Exposure alone.
+#[test]
+fn a_match_back_before_another_setting_moves_is_in_the_films_step() {
+    let (pack, app, state, _worker, before) =
+        switched_on_unmatched("a_match_back_before_another_setting_moves");
+    let (negative, paper) = {
+        let f = &state.borrow().develop.edit.film;
+        (f.negative.clone(), f.paper.clone())
+    };
+    // The match's answer sent, and taken by a look well within the rest.
+    let key = (pack.id(), negative.clone(), paper.clone());
+    let sent = || SENT.lock().unwrap().contains(&key);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !sent() {
+        assert!(std::time::Instant::now() < deadline, "the match never came");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+    slint::platform::update_timers_and_animations();
+    let matched = film::base_known(&pack, &negative, &paper)
+        .expect("matched")
+        .unwrap();
+    assert_eq!(state.borrow().develop.edit.film.base, Some(matched));
+    assert_eq!(
+        state.borrow().sidecars[0].states(),
+        before,
+        "within the rest"
+    );
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+        crate::panel::edit::SAVE_MS + 100,
+    ));
+    slint::platform::update_timers_and_animations();
+    {
+        let st = state.borrow();
+        let line = &st.sidecars[0];
+        assert_eq!(line.states(), before + 2, "two steps");
+        let film_step = line.history.last().expect("the film's step").edit();
+        assert_eq!(film_step.film.base, Some(matched), "the film's step");
+        assert_ne!(film_step.light.exposure, 0.5);
+        assert_eq!(line.current().film.base, Some(matched));
+        assert_eq!(line.current().light.exposure, 0.5);
+    }
+    assert_eq!(baseless(&state), 0);
+}
+
 /// A pair whose match failed does not print: the panel says so
 /// (`film-known` off, so the Look and the display curve are not shown
 /// superseded), and the match is not asked for again.

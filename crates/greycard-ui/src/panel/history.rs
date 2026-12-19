@@ -127,7 +127,7 @@ fn state_name(sidecar: &greycard_edit::Line, i: usize) -> String {
 /// panel and into its edit, and the picture developed again; nothing
 /// else of the panel moves, so a slider moved and not yet saved stays.
 fn lens_seeded(st: &mut State, app: &App, on: bool) {
-    st.develop.edit.lens.enabled = on;
+    crate::panel::edit::landed_under_panel(st, |e| e.lens.enabled = on);
     app.set_lens_enabled(on);
     let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) else {
         return;
