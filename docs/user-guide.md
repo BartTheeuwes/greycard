@@ -276,6 +276,9 @@ again. In the Loupe, the mouse's buttons step the frames instead.
 | Space | Fit or 1:1, where the camera focused when the raw says |
 | Z | Fit or 3:1, the same way |
 | F | A mat of the canvas around the picture at Fit, or none |
+| Shift+L | The next canvas: black, the three greys, or white |
+| Ctrl+B | A white canvas, and back to the one before |
+| Ctrl+Shift+B | A black canvas, and back to the one before |
 | J | In the Loupe, shadow and highlight clipping warnings; in the lightbox, the badges |
 | Shift+J | In the Loupe, focus peaking: the sharpest parts painted over the picture |
 | Shift+I | In Develop, fold or show the frame details and scopes |

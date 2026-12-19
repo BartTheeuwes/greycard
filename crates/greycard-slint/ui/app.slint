@@ -3111,6 +3111,12 @@ export component App inherits Window {
     /// viewport take a denser scrim, so they read on it as on black.
     property <bool> canvas-light: root.canvas-colors[root.canvas-choice].to-hsv().value > 0.5;
     callback canvas-changed();
+    /// The canvas's keys: 0 the next shade, 1 white and back, 2 black
+    /// and back (`panel::viewport::canvas_keyed`).
+    callback canvas-key(int);
+    /// The shade a white or black key goes back to, -1 for none: set
+    /// by those keys, let go of by any other choice of the canvas.
+    in-out property <int> canvas-back: -1;
     /// Picture pixels past 100% drawn as blocks, at whole zooms only;
     /// off, the view past 100% is smooth.
     in-out property <bool> actual-pixels: false;
@@ -4392,6 +4398,16 @@ export component App inherits Window {
             // chosen where it cannot be seen.
             if (chord == "Esc" && root.set-count > 1 && !root.sheet-open()) {
                 if (!e.repeat) { root.set-collapsed(); }
+                return accept;
+            }
+            // The canvas's shades, wherever it is the surround: the
+            // Loupe, Develop, Compare, and the lightbox, not the grid,
+            // which has its own ground. Once for a held key.
+            if ((chord == "Shift+L" || chord == "Ctrl+B" || chord == "Ctrl+Shift+B")
+                && !root.sheet-open() && (!root.grid-open || root.lightbox)) {
+                if (!e.repeat) {
+                    root.canvas-key(chord == "Shift+L" ? 0 : chord == "Ctrl+B" ? 1 : 2);
+                }
                 return accept;
             }
             // The lightbox: L in and out, Return to the loupe on the

@@ -318,6 +318,24 @@ pub(crate) const TABLE: &[Group] = &[
                 &["F"],
                 marked::tr!("A mat of the canvas around the picture at Fit, or none"),
             ),
+            // The canvas's shades, as MONITOR's swatches set them; the
+            // grid keeps its own ground. L is the lightbox's, so the
+            // round is on Shift+L; white on darktable's Ctrl+B.
+            act(
+                "canvas-next",
+                &["Shift+L"],
+                marked::tr!("The next canvas: black, the three greys, or white"),
+            ),
+            act(
+                "canvas-white",
+                &["Ctrl+B"],
+                marked::tr!("A white canvas, and back to the one before"),
+            ),
+            act(
+                "canvas-black",
+                &["Ctrl+Shift+B"],
+                marked::tr!("A black canvas, and back to the one before"),
+            ),
             act(
                 "overlays",
                 &["J"],

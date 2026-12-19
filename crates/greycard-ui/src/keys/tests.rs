@@ -261,8 +261,12 @@ fn a_press_is_named_as_the_table_names_it() {
         chord_on(&home, true, false, false, false, false, LOUPE),
         "Ctrl+Home"
     );
-    // And what is gone on purpose.
-    assert_eq!(chord_on("l", false, true, false, false, false, LOUPE), "");
+    // And what is gone on purpose: a capital L is no lightbox key, but
+    // the canvas's round.
+    assert_eq!(
+        chord_on("l", false, true, false, false, false, LOUPE),
+        "Shift+L"
+    );
     assert_eq!(chord_on("z", true, false, true, false, false, LOUPE), "");
     let back = SharedString::from(Key::Backspace);
     assert_eq!(
@@ -478,6 +482,85 @@ fn f_mats_the_fitted_picture_and_again_takes_it_off() {
     press(&app, "f");
     assert!(!state.borrow().develop.mat);
     assert_eq!(fit(&state.borrow()), bare);
+}
+
+/// The canvas's keys one by one: the round, white and black and back
+/// to the shade before, one to the other, and mid grey when there is
+/// none to go back to.
+#[test]
+fn the_canvas_keys_go_round_and_back() {
+    use crate::panel::viewport::canvas_keyed;
+    let (black, mid, white) = (0, 2, 4);
+    let round: Vec<i32> = (0..6)
+        .scan(black, |c, _| {
+            *c = canvas_keyed(*c, None, 0).0;
+            Some(*c)
+        })
+        .collect();
+    assert_eq!(round, [1, 2, 3, 4, 0, 1]);
+    assert_eq!(canvas_keyed(white, Some(mid), 0), (black, None), "lets go");
+    assert_eq!(canvas_keyed(3, None, 1), (white, Some(3)));
+    assert_eq!(canvas_keyed(white, Some(3), 1), (3, None));
+    assert_eq!(canvas_keyed(3, None, 2), (black, Some(3)));
+    assert_eq!(canvas_keyed(black, Some(3), 2), (3, None));
+    // White, then black: black's key again goes back to the grey.
+    assert_eq!(canvas_keyed(white, Some(3), 2), (black, Some(3)));
+    // White by hand, then the white key: mid grey.
+    assert_eq!(canvas_keyed(white, None, 1), (mid, None));
+    assert_eq!(canvas_keyed(black, None, 2), (mid, None));
+}
+
+/// Shift+L, Ctrl+B and Ctrl+Shift+B set the canvas in the Loupe and
+/// the lightbox, as MONITOR's swatches do and kept as theirs; a
+/// swatch lets go of the shade to go back to; the grid's ground is
+/// its own.
+#[test]
+fn the_canvas_keys_set_the_shade_the_swatches_set() {
+    let (app, _state, _worker) = develop_window();
+    app.set_canvas_choice(2);
+    shifted(&app, "L");
+    assert_eq!(app.get_canvas_choice(), 3);
+    with_ctrl(&app, "b", false);
+    assert_eq!(app.get_canvas_choice(), 4, "white");
+    assert_eq!(
+        crate::panel::startup::remember(&app).canvas_color,
+        "White",
+        "kept for the next run"
+    );
+    with_ctrl(&app, "b", false);
+    assert_eq!(app.get_canvas_choice(), 3, "back to the light grey");
+    with_ctrl(&app, "B", true);
+    assert_eq!(app.get_canvas_choice(), 0, "black");
+    // A swatch chosen meanwhile: black's key then has none to go back
+    // to.
+    app.set_canvas_choice(0);
+    app.invoke_canvas_changed();
+    with_ctrl(&app, "B", true);
+    assert_eq!(app.get_canvas_choice(), 2, "mid grey");
+    press(&app, "g");
+    shifted(&app, "L");
+    assert_eq!(app.get_canvas_choice(), 2, "not in the grid");
+    press(&app, "l");
+    assert!(app.get_lightbox());
+    shifted(&app, "L");
+    assert_eq!(app.get_canvas_choice(), 3, "the lightbox's surround");
+}
+
+/// The white key moved to another chord goes by it, and Ctrl+B is
+/// then nobody's.
+#[test]
+fn the_white_canvas_rebound_goes_by_its_new_key() {
+    let mut map = Keymap::default();
+    assert!(map.set("canvas-white", "Ctrl+Alt+W"));
+    assert_eq!(map.resolve("Ctrl+Alt+W", false, LOUPE), "Ctrl+B");
+    assert_eq!(map.resolve("Ctrl+B", false, LOUPE), "");
+    assert!(map.conflicts(false).is_empty());
+    assert!(map.conflicts(true).is_empty());
+    let (app, _state, _worker) = develop_window();
+    KEYMAP.with(|m| *m.borrow_mut() = map);
+    app.set_canvas_choice(2);
+    with_ctrl(&app, "b", false);
+    assert_eq!(app.get_canvas_choice(), 2);
 }
 
 /// W is the white balance's pipette, from any tab; again, put

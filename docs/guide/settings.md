@@ -79,7 +79,8 @@ as boxes.
 
 The surround behind the picture, **Black**, **Dark grey**, **Mid
 grey**, **Light grey**, or **White**: the same choice as the swatches
-beside **Canvas** in the Develop tab's **MONITOR** section.
+beside **Canvas** in the Develop tab's **MONITOR** section, and as
+**Shift+L**, **Ctrl+B** and **Ctrl+Shift+B** set it.
 
 #### Show actual pixels at 200% and above
 

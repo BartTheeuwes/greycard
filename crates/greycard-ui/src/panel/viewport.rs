@@ -1981,6 +1981,29 @@ pub(crate) fn zoom_label(zoom: f32) -> slint::SharedString {
     }
 }
 
+/// The canvas's shade after one of its keys, and the shade the white
+/// and black keys go back to: `key` 0 the next shade round (black,
+/// the greys, white, black again), letting go of the one to go back
+/// to; 1 white, 2 black, and the same key again back to the shade
+/// before. One to the other (white, then black) still goes back to
+/// the shade before both; again with none to go back to, as on a
+/// white chosen by hand, goes to mid grey.
+pub(crate) fn canvas_keyed(choice: i32, back: Option<i32>, key: i32) -> (i32, Option<i32>) {
+    const MID_GREY: i32 = 2;
+    let last = crate::render::CANVAS_NAMES.len() as i32 - 1;
+    let choice = choice.clamp(0, last);
+    let target = match key {
+        1 => last,
+        2 => 0,
+        _ => return ((choice + 1) % (last + 1), None),
+    };
+    if choice == target {
+        (back.unwrap_or(MID_GREY), None)
+    } else {
+        (target, back.or(Some(choice)))
+    }
+}
+
 /// [`zoom::effective`] for the state: the zoom it holds, the cell
 /// the compare view gives, the mat on one frame alone, and the size
 /// of the picture on the GPU.
@@ -2564,9 +2587,23 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         });
         // The canvas's color: a frame, the Rectangle behind the
         // viewport following it at once through `canvas-colors`.
+        // A shade chosen by hand lets go of the one a key would go
+        // back to.
         let app_weak = app.as_weak();
         app.on_canvas_changed(move || {
             if let Some(app) = app_weak.upgrade() {
+                app.set_canvas_back(-1);
+                app.window().request_redraw();
+            }
+        });
+        // The canvas's keys (`canvas_keyed`).
+        let app_weak = app.as_weak();
+        app.on_canvas_key(move |key| {
+            if let Some(app) = app_weak.upgrade() {
+                let back = Some(app.get_canvas_back()).filter(|b| *b >= 0);
+                let (choice, back) = canvas_keyed(app.get_canvas_choice(), back, key);
+                app.set_canvas_choice(choice);
+                app.set_canvas_back(back.unwrap_or(-1));
                 app.window().request_redraw();
             }
         });

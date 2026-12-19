@@ -141,6 +141,15 @@ or one of the named spaces if the monitor is set to it.
 greys, or white. **F** gives the fitted picture a mat of it on every
 side.
 
+The keys reach the same choice without the panel, in the Loupe,
+Develop, Compare, and the lightbox: **Shift+L** steps to the next
+shade, round from black to white; **Ctrl+B** turns the canvas white
+to judge a picture meant for a white page or screen, and **Ctrl+B**
+again brings back the shade you had; **Ctrl+Shift+B** does the same
+with black. With no shade to go back to (white chosen in the panel,
+say), the key goes to mid grey. All three can be moved in
+**Settings › Keys**.
+
 The monitor choice is remembered. It changes only what you see; an
 export is never affected.
 
