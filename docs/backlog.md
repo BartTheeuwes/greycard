@@ -895,6 +895,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 - [ ] Opening the crop keeps the current zoom and position, so Draw can
       start a crop at that magnification (issue 770)
+- [ ] A Favorites tab: a star in a section's heading puts it in a tab
+      of the user's own, in an order of its own, remembered between
+      sessions (discussion 771)
 - [ ] Rulers along the picture's edges with guides dragged from them,
       hidden or cleared at will, and the crop's margins read in pixels
       or percent (discussion 759)
