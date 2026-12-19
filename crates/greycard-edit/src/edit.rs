@@ -775,6 +775,9 @@ impl Edit {
             chromatic_aberration: DevelopSettings::default()
                 .chromatic_aberration
                 .filter(|_| self.lens.measures_ca()),
+            // Vignetting Off leaves the picture's shading as shot: the
+            // file's own gain maps too, not only the profile's.
+            file_shading: self.lens.vignetting,
             ..Default::default()
         }
     }

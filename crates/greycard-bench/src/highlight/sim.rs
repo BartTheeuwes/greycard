@@ -260,7 +260,7 @@ fn finish_prepared(frame: &RawFrame, prepared: Prepared, s: &DevelopSettings) ->
     let (w, h) = (prepared.width, prepared.height);
     let (mut rgb, dual, denoise) = demosaic_prepared(&prepared, s)?;
     let limit = prepared.warp_limit();
-    apply_dng_warps(frame, &mut rgb, w, h, 1, limit);
+    apply_dng_warps(frame, &mut rgb, (w, h), 1, limit, s.file_shading);
     let out = finish(prepared, rgb, dual, denoise, s)?;
     Ok(Developed {
         rgb: out.image.data,

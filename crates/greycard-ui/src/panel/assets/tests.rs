@@ -1456,6 +1456,38 @@ fn a_measured_aberration_can_be_turned_off() {
     assert_eq!(asked.get(), 2);
 }
 
+/// On a file that corrects its own shading, Vignetting is Auto with no
+/// profile and with the Profile switch off, and Off is there to pick:
+/// it leaves the file's shading as shot, and Auto takes it back without
+/// turning the profile on.
+#[test]
+fn a_files_own_shading_can_be_turned_off() {
+    let app = lens_modes_window(greycard_engine::lens::Carries::NONE);
+    app.set_lens_profile_on(false);
+    assert!(
+        lens_mode_is(&app, "vignetting", "off"),
+        "nothing automatic here"
+    );
+    app.set_lens_file_shading(true);
+    assert!(lens_mode_is(&app, "vignetting", "auto"));
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    app.on_develop_changed({
+        let asked = asked.clone();
+        move || asked.set(asked.get() + 1)
+    });
+    pick_lens_mode(&app, "vignetting", "off");
+    assert!(lens_mode_is(&app, "vignetting", "off"));
+    assert!(!lens_read(&app).vignetting);
+    assert_eq!(asked.get(), 1, "a develop asked for");
+    pick_lens_mode(&app, "vignetting", "auto");
+    assert!(lens_read(&app).vignetting);
+    assert!(
+        !app.get_lens_profile_on(),
+        "the file's own needs no profile"
+    );
+    assert_eq!(asked.get(), 2);
+}
+
 /// A correction the profile has no data of reads Off, or Manual where
 /// there are amounts, and its Auto
 /// cannot be picked; the edit's setting is kept, and is Auto again on

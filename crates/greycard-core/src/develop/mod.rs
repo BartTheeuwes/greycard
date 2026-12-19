@@ -113,6 +113,11 @@ pub struct DevelopSettings {
     /// `None` leaves the map off, as it is by default. A frame with no
     /// map has nothing to apply.
     pub gain_table: Option<f32>,
+    /// Whether a DNG's own `GainMap` opcodes (`OpcodeList2` and
+    /// `OpcodeList3`), its correction of the lens's shading, are
+    /// applied. On by default; off leaves the vignetting as shot. The
+    /// file's other opcodes run either way.
+    pub file_shading: bool,
 }
 
 // The editor's thumbnail of a raw with no preview is a develop under
@@ -136,6 +141,7 @@ impl Default for DevelopSettings {
             orientation: None,
             clip_codes: false,
             gain_table: None,
+            file_shading: true,
         }
     }
 }
@@ -767,6 +773,7 @@ fn prepare_inner(
         measure_noise || wants_noise(settings),
         settings.hot_pixels,
         headroom,
+        settings.file_shading,
         &mut laps,
     )?;
 
@@ -1201,7 +1208,14 @@ pub fn develop_with(
     let prepared = prepare_with(frame, settings, false, ca)?;
     let (mut rgb, dual, denoise) = demosaic_prepared(&prepared, settings)?;
     let limit = prepared.warp_limit();
-    apply_dng_warps(frame, &mut rgb, prepared.width, prepared.height, 1, limit);
+    apply_dng_warps(
+        frame,
+        &mut rgb,
+        (prepared.width, prepared.height),
+        1,
+        limit,
+        settings.file_shading,
+    );
     finish(prepared, rgb, dual, denoise, settings)
 }
 
@@ -1210,17 +1224,19 @@ pub fn develop_with(
 /// distortion as the file corrects them, in file order, on the camera's
 /// own geometry, before the move into the working space turns it.
 /// `limit` caps gain map outputs per camera channel so clipped samples
-/// stay clipped and neutral.
+/// stay clipped and neutral. Without `shading` the gain maps are left
+/// out ([`DevelopSettings::file_shading`]) and the warps run alone.
 pub fn apply_dng_warps(
     frame: &RawFrame,
     rgb: &mut Vec<f32>,
-    width: usize,
-    height: usize,
+    (width, height): (usize, usize),
     bin: usize,
     limit: [f32; 3],
+    shading: bool,
 ) {
     if let Some(area) = warp::area_of(frame) {
         let ops = warp::post_ops_of(frame);
+        let ops = warp::shaded(&ops, shading);
         warp::apply_post_ops(rgb, width, height, area, bin, limit, &ops);
         log::debug!(
             "DNG OpcodeList3: {} opcode(s) applied",
@@ -1254,6 +1270,7 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
         wants_noise(settings),
         settings.hot_pixels,
         1.0,
+        settings.file_shading,
         &mut Laps::start(),
     )?;
     let mut rgb = match &pattern {
@@ -1282,7 +1299,14 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
         )?;
     }
     // A linear DNG carries no opcode list: the lens's warp goes in.
-    apply_dng_warps(frame, &mut rgb, width, height, 1, gains);
+    apply_dng_warps(
+        frame,
+        &mut rgb,
+        (width, height),
+        1,
+        gains,
+        settings.file_shading,
+    );
     apply_gains_rgb(&mut rgb, gains.map(|g| 1.0 / g));
     rgb.par_iter_mut().for_each(|s| *s = s.clamp(0.0, 1.0));
 
@@ -1394,6 +1418,7 @@ fn balanced_samples(
     estimate_noise: bool,
     hot_pixels: Option<hotpixels::HotPixelOptions>,
     top: f32,
+    shading: bool,
     laps: &mut Laps,
 ) -> Result<BalancedSamples> {
     let normalized = normalize_levels_to(frame, top);
@@ -1405,7 +1430,7 @@ fn balanced_samples(
     // A DNG's first two opcode lists go on the linear samples before
     // anything reads them, as the specification runs them: the noise
     // measured and every pass after see the mosaic the file meant.
-    apply_dng_mosaic(frame, &mut samples, width, height, crop);
+    apply_dng_mosaic(frame, &mut samples, (width, height), crop, shading);
     laps.lap("DNG opcodes");
 
     let mut noise = None;
@@ -1537,13 +1562,14 @@ fn take_repairs(samples: &mut [f32], cut: &[f32]) {
 /// The frame's DNG opcodes of its first two lists on its cropped,
 /// normalized samples, in their order. A crop that reaches outside the
 /// area the second list is measured in (which no camera writes) leaves
-/// that list undone, said in the log.
+/// that list undone, said in the log. Without `shading` its gain maps
+/// are left out ([`DevelopSettings::file_shading`]).
 fn apply_dng_mosaic(
     frame: &RawFrame,
     samples: &mut [f32],
-    width: usize,
-    height: usize,
+    (width, height): (usize, usize),
     crop: Rect,
+    shading: bool,
 ) {
     if frame.dng.mosaic.is_empty() {
         return;
@@ -1567,7 +1593,7 @@ fn apply_dng_mosaic(
     let (mut maps, mut held, mut curves, mut moved, mut made) = (0, 0, 0, 0, 0);
     for op in &frame.dng.mosaic {
         match op {
-            MosaicOp::GainMap(map) if inside => {
+            MosaicOp::GainMap(map) if inside && shading => {
                 held += gain_map::apply_gain_maps(
                     samples,
                     width,
@@ -2378,6 +2404,81 @@ pub(crate) mod tests {
         assert!(plain.image.data.iter().any(|v| *v > 0.1));
     }
 
+    /// With the file's shading off (Vignetting Off) a DNG's gain maps,
+    /// in either list, are left out and nothing else is: the frame
+    /// develops, demosaics, and develops reduced to the bit as the same
+    /// file with no map, its warp still run.
+    #[test]
+    fn a_dngs_shading_off_is_the_file_without_its_maps() {
+        use crate::opcodes::{MosaicOp, PostOp, Warp, WarpPlane};
+        let mut plain = flat_frame();
+        if let Samples::U16(s) = &mut plain.samples {
+            for v in s.iter_mut() {
+                *v = 100 + (*v - 100) / 2;
+            }
+        }
+        let mut lens = WarpPlane::identity();
+        lens.radial[2] = 0.03;
+        plain.dng.post = vec![PostOp::Warp(Warp {
+            planes: vec![lens],
+            center_x: 0.5,
+            center_y: 0.5,
+            reciprocal: false,
+        })];
+        let mut mapped = plain.clone();
+        mapped.dng.mosaic = vec![MosaicOp::GainMap(crate::opcodes::even_map(
+            4,
+            4,
+            2,
+            2,
+            |x, y| 0.6 + 0.1 * (x + y) as f32,
+        ))];
+        let mut post = crate::opcodes::even_map(4, 4, 2, 2, |x, _| 0.7 + 0.2 * x as f32);
+        post.planes = 3;
+        mapped.dng.post.insert(0, PostOp::GainMap(post));
+        let on = DevelopSettings {
+            hot_pixels: None,
+            chromatic_aberration: None,
+            ..Default::default()
+        };
+        let off = DevelopSettings {
+            file_shading: false,
+            ..on.clone()
+        };
+        let bits = |v: &[f32]| v.iter().map(|s| s.to_bits()).collect::<Vec<_>>();
+        let develop_of = |f: &RawFrame, s: &DevelopSettings| develop(f, s).unwrap().image.data;
+        assert_eq!(
+            bits(&develop_of(&mapped, &off)),
+            bits(&develop_of(&plain, &on))
+        );
+        assert_ne!(
+            bits(&develop_of(&mapped, &on)),
+            bits(&develop_of(&plain, &on)),
+            "the maps act when on"
+        );
+        let demosaic_of = |f: &RawFrame, s: &DevelopSettings| demosaic(f, s).unwrap().image.data;
+        assert_eq!(
+            bits(&demosaic_of(&mapped, &off)),
+            bits(&demosaic_of(&plain, &on))
+        );
+        let reduced_of = |f: &RawFrame, s: &DevelopSettings| {
+            reduced::develop_reduced_by(f, s, None, 2)
+                .unwrap()
+                .developed
+                .image
+                .data
+        };
+        assert_eq!(
+            bits(&reduced_of(&mapped, &off)),
+            bits(&reduced_of(&plain, &on))
+        );
+        // The plain file has nothing for the switch to leave.
+        assert_eq!(
+            bits(&develop_of(&plain, &off)),
+            bits(&develop_of(&plain, &on))
+        );
+    }
+
     /// `develop` applies `OpcodeList3` gain maps after demosaicing and
     /// clamps each channel at the develop's ceiling so a blown corner
     /// stays neutral even when the map's per-channel gains differ.
@@ -2521,12 +2622,12 @@ pub(crate) mod tests {
         // Each channel saturated at its balanced clip, then a grey
         // under every clip.
         let mut rgb = vec![2.0, 1.0, 4.0, 0.5, 0.5, 0.5];
-        apply_dng_warps(&frame, &mut rgb, 2, 1, 1, prepared.warp_limit());
+        apply_dng_warps(&frame, &mut rgb, (2, 1), 1, prepared.warp_limit(), true);
         assert_eq!(&rgb[..3], &[2.0, 1.0, 4.0], "the clips are held");
         assert!(rgb[3..].iter().all(|v| close(*v, 0.4)), "{rgb:?}");
         // The largest gain alone as the limit lets red and green fall.
         let mut loose = vec![2.0, 1.0, 4.0];
-        apply_dng_warps(&frame, &mut loose, 1, 1, 1, [prepared.ceiling; 3]);
+        apply_dng_warps(&frame, &mut loose, (1, 1), 1, [prepared.ceiling; 3], true);
         assert!(loose[0] < 2.0 && loose[1] < 1.0, "{loose:?}");
 
         let clipped = prepare(&frame, &settings, false).unwrap();

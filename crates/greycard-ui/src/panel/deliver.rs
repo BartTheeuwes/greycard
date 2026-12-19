@@ -777,6 +777,13 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .as_ref()
                     .is_some_and(|f| greycard_engine::stages::Facts::raw(f, 0).measures_ca()),
             );
+            // A file that corrects its own shading: Vignetting is Auto
+            // there with no profile, and Off leaves it as shot.
+            app.set_lens_file_shading(frame.as_ref().is_some_and(|f| {
+                greycard_engine::stages::Facts::raw(f, 0)
+                    .file_corrects()
+                    .vignetting
+            }));
             // The highlight fill's switch stands down on a frame the
             // fill does not take, its setting kept; why is the log's.
             let takes = highlight_fill_takes(frame.as_deref());

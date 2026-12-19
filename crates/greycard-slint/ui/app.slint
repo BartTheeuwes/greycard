@@ -2728,6 +2728,8 @@ export component App inherits Window {
     // The frame's aberration can be measured on its mosaic: the
     // automatic correction there, whatever the profile has.
     in property <bool> lens-ca-measured: false;
+    // The frame's file corrects its own shading (a DNG's gain maps).
+    in property <bool> lens-file-shading: false;
     in-out property <bool> lens-vignetting: true;
     // Which corrections the profile picked has for the frame: Auto with
     // nothing to apply cannot be picked, its setting kept.
@@ -6095,6 +6097,7 @@ export component App inherits Window {
                                     lens-distortion <=> root.lens-distortion;
                                     lens-ca <=> root.lens-ca;
                                     lens-ca-measured: root.lens-ca-measured;
+                                    lens-file-shading: root.lens-file-shading;
                                     lens-vignetting <=> root.lens-vignetting;
                                     lens-has-distortion: root.lens-has-distortion;
                                     lens-has-ca: root.lens-has-ca;

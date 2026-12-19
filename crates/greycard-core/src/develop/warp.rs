@@ -90,6 +90,21 @@ pub fn post_ops_of(frame: &RawFrame) -> std::borrow::Cow<'_, [PostOp]> {
     std::borrow::Cow::Owned(ops.collect())
 }
 
+/// `ops` as a develop runs them: whole with `shading`, else without
+/// their gain maps, the file's shading left as shot and its warps kept
+/// ([`crate::develop::DevelopSettings::file_shading`]).
+pub fn shaded(ops: &[PostOp], shading: bool) -> std::borrow::Cow<'_, [PostOp]> {
+    if shading || !ops.iter().any(|op| matches!(op, PostOp::GainMap(_))) {
+        return std::borrow::Cow::Borrowed(ops);
+    }
+    std::borrow::Cow::Owned(
+        ops.iter()
+            .filter(|op| !matches!(op, PostOp::GainMap(_)))
+            .cloned()
+            .collect(),
+    )
+}
+
 /// `map`'s first plane on all three channels.
 fn on_every_channel(map: &GainMap) -> GainMap {
     GainMap {

@@ -528,7 +528,9 @@ pub fn may_be_dng(path: &Path) -> bool {
 /// 2: a monochrome plane's `FixBadPixelsConstant` and
 /// `FixBadPixelsList` repaired, before the masks' tap, 2026-11-24.
 /// 3: `OpcodeList3`'s gain maps applied after the demosaic, so a
-/// file's lens profile vignetting stands down, 2026-12-17.
+/// file's lens profile vignetting stands down, 2026-12-17; and with the
+/// edit's Vignetting Off, both lists' gain maps left out, 2026-12-19,
+/// unreleased between the two, so one version.
 pub const DNG_DECODE: &str = "dng-decode-3";
 
 /// What [`DNG_DECODE`] was called at each earlier version, 1 first:

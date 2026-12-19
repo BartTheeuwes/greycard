@@ -5009,6 +5009,90 @@ mod tests {
         assert!(picture(&reduced).data.iter().all(|v| v.is_finite()));
     }
 
+    /// Vignetting Off leaves a DNG's own shading as shot: its gain
+    /// maps, in either list, are walked out and its warp kept, so the
+    /// picture is the same file's with no map, full and reduced; and a
+    /// base the maps went into is not taken for it, nor its for Auto.
+    #[test]
+    fn vignetting_off_walks_the_file_without_its_gain_maps() {
+        use greycard_core::opcodes::{GainMap, MosaicOp, PostOp, Warp, WarpPlane};
+        let (w, h) = (96, 64);
+        let mut frame = (*frame_of(w, h, [1.0, 1.0])).clone();
+        let mut lens = WarpPlane::identity();
+        (lens.radial[0], lens.radial[2]) = (0.97, 0.06);
+        let warp = PostOp::Warp(Warp {
+            planes: vec![lens],
+            center_x: 0.48,
+            center_y: 0.53,
+            reciprocal: false,
+        });
+        frame.dng.post = vec![warp.clone()];
+        let unshaded = Input::Raw(Arc::new(frame.clone()));
+        // Brighter toward the corners, on every plane.
+        let map = |planes: u32| GainMap {
+            top: 0,
+            left: 0,
+            bottom: h as u32,
+            right: w as u32,
+            plane: 0,
+            planes,
+            row_pitch: 1,
+            col_pitch: 1,
+            points_v: 3,
+            points_h: 3,
+            spacing_v: 0.5,
+            spacing_h: 0.5,
+            origin_v: 0.0,
+            origin_h: 0.0,
+            map_planes: 1,
+            gains: (0..9)
+                .map(|i| 1.0 + 0.2 * f32::from(u8::from(i / 3 != 1) + u8::from(i % 3 != 1)))
+                .collect(),
+        };
+        frame.dng.mosaic = vec![MosaicOp::GainMap(map(1))];
+        frame.dng.post = vec![PostOp::GainMap(map(3)), warp];
+        let shaded = Input::Raw(Arc::new(frame));
+        let mut auto = Edit::default();
+        auto.sharpen.enabled = false;
+        let mut off = auto.clone();
+        off.lens.vignetting = false;
+
+        let steps = stages::stages(&off, &Purpose::Viewport, &shaded.facts(0), None);
+        let Some(Stage::Warp(warp)) = steps.ops().find(|s| s.name() == "the file's warp") else {
+            panic!("the warp stays")
+        };
+        assert!(warp.ops.iter().all(|op| matches!(op, PostOp::Warp(_))));
+        let Some(Stage::Prepare(prepare)) = steps.ops().next() else {
+            unreachable!("a raw's list starts at its prepare")
+        };
+        assert!(!prepare.settings.file_shading);
+
+        for purpose in [Purpose::Viewport, Purpose::Reduced] {
+            let mut kept = Kept::new();
+            let shaded_auto = walk_cpu(&auto, &purpose, &shaded, 0, &mut kept);
+            let shaded_off = walk_cpu(&off, &purpose, &shaded, 0, &mut kept);
+            let plain_off = walk_cpu(&off, &purpose, &unshaded, 0, &mut Kept::new());
+            let plain_auto = walk_cpu(&auto, &purpose, &unshaded, 0, &mut Kept::new());
+            assert!(
+                picture(&shaded_off).data == picture(&plain_off).data,
+                "{purpose:?}: Off is the file without its maps"
+            );
+            assert!(
+                picture(&plain_off).data == picture(&plain_auto).data,
+                "{purpose:?}: nothing to leave on a file with no map"
+            );
+            assert!(
+                picture(&shaded_auto).data != picture(&shaded_off).data,
+                "{purpose:?}: the maps act under Auto"
+            );
+            let again = walk_cpu(&auto, &purpose, &shaded, 0, &mut kept);
+            assert!(
+                picture(&again).data == picture(&shaded_auto).data,
+                "{purpose:?}: Auto again is Auto's picture"
+            );
+        }
+    }
+
     /// The give-way is asked before each stage, and a walk told to
     /// stop says before which.
     #[test]

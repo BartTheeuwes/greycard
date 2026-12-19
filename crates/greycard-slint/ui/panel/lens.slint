@@ -85,6 +85,9 @@ export component LensSection inherits Section {
     in-out property <bool> lens-distortion;
     in-out property <bool> lens-ca;
     in property <bool> lens-ca-measured;
+    // The file corrects its own shading (a DNG's gain maps): Auto
+    // there, whatever the profile has, and Off leaves it as shot.
+    in property <bool> lens-file-shading;
     in-out property <bool> lens-vignetting;
     // Which corrections the profile has for the frame.
     in property <bool> lens-has-distortion: true;
@@ -454,11 +457,13 @@ export component LensSection inherits Section {
         label: @tr("Vignetting");
         modes: ["off", "auto"];
         labels: [root.off-word, root.auto-word];
-        why-not: ["", root.lens-available && root.lens-has-vignetting ? "" : root.no-auto];
-        current: root.profile-applies && root.lens-has-vignetting && root.lens-vignetting ? "auto" : "off";
+        why-not: ["", root.lens-file-shading || (root.lens-available && root.lens-has-vignetting) ? "" : root.no-auto];
+        current: root.lens-vignetting
+            && (root.lens-file-shading || (root.profile-applies && root.lens-has-vignetting)) ? "auto" : "off";
         picked(mode) => {
             if (mode == self.current) { return; }
-            if (mode == "auto") { root.want-profile(); }
+            // The file's own correction needs no profile.
+            if (mode == "auto" && !root.lens-file-shading) { root.want-profile(); }
             root.lens-vignetting = mode == "auto";
             root.develop-changed();
         }

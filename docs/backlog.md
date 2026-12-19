@@ -1171,10 +1171,16 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Raw development: cameras, lenses, and image quality
 
-- [ ] Vignetting set to Off leaves a DNG's own gain map applied; Off
-      should cover the file's map too (§962)
-- [ ] A merged or linear DNG we wrote gets the lens vignetting again
-      when opened: mark it shading-corrected and honor the mark (§962)
+- [ ] An HDR, a focus stack, and `--dng` output bake the source's gain
+      maps in and say nothing, so the profile's vignetting runs again
+      on the file: a `shading=corrected` line in the merge's tag, a
+      marker for `--dng`, and what the Vignetting row shows there (§962)
+- [ ] The Lens section's switch leaves a row's Off in force, for the
+      measured CA and the file's gain map alike; decide whether section
+      off means no choice was made (§959)
+- [ ] Vignetting Off on a phone's DNG brings back the corners' color
+      shading with the darkening; a switch of its own for the file's
+      map, as RawTherapee and darktable have, if asked for (§962)
 - [ ] A HEIF whose embedded preview will not decode, what is left (issue
       479): each tile decodes the whole picture, 2.5 s and 500 to 770 MB
       for a 33 MP frame, eight at once on a 16-thread machine; the next

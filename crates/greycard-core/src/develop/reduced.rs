@@ -190,7 +190,14 @@ fn develop_prepared_binned(
     let limit = prepared.warp_limit();
     if bin == 1 {
         let (mut rgb, dual, denoise) = demosaic_prepared(&prepared, settings)?;
-        super::apply_dng_warps(frame, &mut rgb, prepared.width, prepared.height, 1, limit);
+        super::apply_dng_warps(
+            frame,
+            &mut rgb,
+            (prepared.width, prepared.height),
+            1,
+            limit,
+            settings.file_shading,
+        );
         let developed = finish(prepared, rgb, dual, denoise, settings)?;
         return Ok(Reduced {
             developed,
@@ -209,7 +216,14 @@ fn develop_prepared_binned(
         pattern,
         bin,
     );
-    super::apply_dng_warps(frame, &mut rgb, width, height, bin, limit);
+    super::apply_dng_warps(
+        frame,
+        &mut rgb,
+        (width, height),
+        bin,
+        limit,
+        settings.file_shading,
+    );
     let binned = Prepared {
         samples: Vec::new(),
         width,

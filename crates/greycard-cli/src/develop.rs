@@ -374,6 +374,9 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
         // The develop tool tones with its own curves: a phone's own
         // render is the editor's and the export's.
         gain_table: None,
+        // The tool has no vignetting switch: a file's own shading
+        // correction runs, as the editor's Auto has it.
+        file_shading: true,
         // Settled per file once its mosaic is known
         // (`demosaic_for`).
         demosaic: demosaic.unwrap_or_default(),
@@ -746,7 +749,7 @@ fn develop_learned_with_answer(
     if want_camera {
         let dng_prepared = prepare_unclipped(frame, &dng_settings, true)?;
         let dng_rgb = answer(&dng_prepared)?;
-        let camera = camera_image(frame, &dng_prepared, &dng_rgb)?;
+        let camera = camera_image(frame, &dng_prepared, &dng_rgb, settings.file_shading)?;
         // The display develop, whose rendering the DNG's preview carries.
         let prepared = prepare(frame, settings, true)?;
         let same = same_input(&prepared, &dng_prepared);
@@ -766,12 +769,12 @@ fn develop_learned_with_answer(
             );
             answer(&prepared)?
         };
-        warp_answer(frame, &prepared, &mut rgb);
+        warp_answer(frame, &prepared, &mut rgb, settings.file_shading);
         Ok((finish(prepared, rgb, None, None, settings)?, Some(camera)))
     } else {
         let prepared = prepare(frame, settings, true)?;
         let mut rgb = answer(&prepared)?;
-        warp_answer(frame, &prepared, &mut rgb);
+        warp_answer(frame, &prepared, &mut rgb, settings.file_shading);
         Ok((finish(prepared, rgb, None, None, settings)?, None))
     }
 }
@@ -780,14 +783,19 @@ fn develop_learned_with_answer(
 /// develop runs them between its demosaic and its finish: the profile's
 /// vignetting stands down for a file with gain maps, so a develop that
 /// left them out would correct the shading nowhere.
-fn warp_answer(frame: &RawFrame, prepared: &greycard_core::develop::Prepared, rgb: &mut Vec<f32>) {
+fn warp_answer(
+    frame: &RawFrame,
+    prepared: &greycard_core::develop::Prepared,
+    rgb: &mut Vec<f32>,
+    shading: bool,
+) {
     apply_dng_warps(
         frame,
         rgb,
-        prepared.width,
-        prepared.height,
+        (prepared.width, prepared.height),
         1,
         prepared.warp_limit(),
+        shading,
     );
 }
 
@@ -812,10 +820,11 @@ fn camera_image(
     frame: &RawFrame,
     prepared: &greycard_core::develop::Prepared,
     rgb: &[f32],
+    shading: bool,
 ) -> Result<CameraImage> {
     let (w, h) = (prepared.width, prepared.height);
     let mut rgb = rgb.to_vec();
-    apply_dng_warps(frame, &mut rgb, w, h, 1, prepared.gains);
+    apply_dng_warps(frame, &mut rgb, (w, h), 1, prepared.gains, shading);
     apply_gains_rgb(&mut rgb, prepared.gains.map(|g| 1.0 / g));
     for s in &mut rgb {
         *s = s.clamp(0.0, 1.0);
