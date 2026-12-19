@@ -179,6 +179,10 @@ export component Segmented inherits Rectangle {
                 accessible-id: option;
                 accessible-checkable: true;
                 accessible-checked: on;
+                // One that cannot be picked is off to a screen reader
+                // too, which hears why as its description.
+                accessible-enabled: root.enabled && usable;
+                accessible-description: usable ? "" : root.why-not[i];
                 accessible-action-default => {
                     if (root.enabled && usable) { root.pick(i); }
                 }
@@ -228,6 +232,16 @@ export component Segmented inherits Rectangle {
                     // Only an equal-width option can be narrower than its
                     // words: a long one (a profile's description) is cut.
                     overflow: elide;
+                }
+                // One that cannot be picked is struck through as well as
+                // dimmed, so it does not read as merely not chosen.
+                if !usable && !chip: Rectangle {
+                    property <length> long: min(label.preferred-width, label.width) + 4px;
+                    x: label.x + (label.width - self.long) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: self.long;
+                    height: 1px;
+                    background: Theme.text-muted;
                 }
                 t := TipArea {
                     enabled: root.enabled;

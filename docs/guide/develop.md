@@ -556,7 +556,7 @@ denoiser.
 Corrects what the lens does to the picture. On a raw the three
 corrections start on; on a JPEG, TIFF, or PNG they start off, since
 the file was corrected once already by the camera or the editor that
-made it, and each is a switch. **Settings > Editing > Lens corrections
+made it, and each is picked on its own. **Settings > Editing > Lens corrections
 on new edits** decides whether a raw's new edit starts with the
 section on; a raw that already has a sidecar keeps its own. **Lens**, near the top,
 picks whose profile corrects it. **From the file**, the default, is the
@@ -570,7 +570,7 @@ profile, or says why none was:
 
 - "no lens profiles on this machine": click **Get lens profiles**.
 - "the file names no lens": for example a manual or adapted lens. Pick
-  it under **Lens**, or use the manual sliders below.
+  it under **Lens**, or set the corrections to **Manual** below.
 - "no profile for" a lens: the database does not know it. Pick it, or
   one like it, under **Lens**.
 
@@ -612,48 +612,62 @@ yours, which gives your sensor's size; otherwise only one made on your
 body is used.
 
 The lens picked is kept in the edit, and goes with copy and paste and
-with presets, as the **Profile** switch does. A lens that is not
+with presets. A lens that is not
 there for this body (one the database lacks, or a profile not on this
 machine) is still shown by its name, greyed, and corrects
 nothing. An export without it says so.
 
-### From the profile
+### The corrections
 
-These are all on by default when a profile is found:
+There is a group for each fault of the lens: **Distortion**,
+**Vignetting**, **Chromatic aberration**, and **Defringe**. Its choice
+picks what runs, and only the controls that act show under it. In **Auto** the sliders are named **Extra**, and adjust on top of
+the automatic correction; in **Manual** they are the whole of it, and at zero nothing is
+corrected.
 
-- **Profile** turns all the profile's corrections on or off.
-- **Distortion** straightens lines that bow in or out.
-- **Chromatic aberration** removes the colored edges toward the
-  corners. On a raw it is greyed: the aberration is measured on the
-  frame itself and corrected before the profile, and the measurement
-  has the last word. It is live on a JPEG, a TIFF, or a linear DNG.
-- **Vignetting** brightens the darkened corners.
+**Profile**, over the groups, turns every correction the profile
+makes off or on at once. Each group keeps its choice and its amounts
+meanwhile, and reads **Manual** while it is off.
 
-A switch is greyed when the profile has no data of its kind, as many
-database entries have no vignetting; resting the pointer on it says
-so. Its setting is kept for a lens
-that has it.
-
-### By hand
-
-- **Manual** corrects distortion on top of the profile.
-- **Red / cyan** and **Blue / yellow** remove colored edges by hand,
-  in per mille.
-- **Auto scale**, on by default, enlarges the picture just enough to
+- **Distortion** straightens lines that bow in or out. **Auto** is the
+  profile's, and **Extra** adds to it or takes from it; in **Manual**
+  the **Amount** acts alone.
+- **Scale to fit**, on by default, enlarges the picture just enough to
   hide the empty edges a correction leaves. Turn it off to set
   **Scale** yourself, from 50% to 200%.
+- **Vignetting** brightens the darkened corners: **Off**, or **Auto**
+  from the profile. It has no amount to set.
+- **Chromatic aberration** removes the colored edges toward the
+  corners. On a raw **Auto** measures them on the frame itself, with a
+  profile or without; on a JPEG, a TIFF, or a linear DNG it is the
+  profile's, and **Extra red** and **Extra blue**, in per mille, act
+  on top of it. In **Manual** they are **Red / cyan** and **Blue /
+  yellow**, and act alone. A merge of raws
+  follows its reference frame's choice.
+
+**Auto** is greyed when the profile has no data of its kind, as many
+database entries have no vignetting, or when there is no profile;
+resting the pointer on it says which. The choice then reads **Manual**,
+or **Off** for the vignetting, and its setting is kept for a lens that
+has the data. An amount stays from **Manual** to **Auto** and back;
+double-click its slider to put it at zero.
 
 ### Defringe
 
-**Defringe**, off by default, removes purple and green fringes along
+**Defringe**, **Off** by default, removes purple and green fringes along
 high-contrast edges, such as branches against a bright sky. This is a
-different lens fault from the colored edges above.
+different lens fault from the colored edges above. **On** shows
+its controls:
 
 - **Radius** (0.5 to 5 px) and **Threshold** (0 to 100) set how wide
   a fringe can be and how strong it must be before it is removed. The
   radius is in the sensor's pixels, so it means the same on a High Res
   Shot, whose merge has more pixels than the sensor, as on a single
   frame.
+
+The colors it looks for are under **Advanced options**, folded until
+you click it:
+
 - **Purple** and **Green** each have **Center** (the hue), **Width**
   (how many hues count) and **Amount**.
 - **Pick hue** gives you a dropper. Zoom to 1:1 and click a fringe to

@@ -1128,6 +1128,21 @@ pub(crate) fn lens_frame_shown(st: &mut State, app: &App) {
     }
 }
 
+/// The picker under the lens in force, open for a frame with no
+/// profile and shut for one with, set once the frame's lens is read
+/// (`follow` when it is another frame); a click on it after that keeps
+/// what it chose for the frame.
+fn show_lens_picker(app: &App, follow: bool, report: &LensReport, profiled: bool) {
+    if follow {
+        app.set_lens_picker_set(false);
+    }
+    if app.get_lens_picker_set() || matches!(report, LensReport::Unread) {
+        return;
+    }
+    app.set_lens_picker_open(!profiled);
+    app.set_lens_picker_set(true);
+}
+
 /// [`show_lens`] for a frame just opened, `opened` when it is another
 /// frame than the last: the filter is cleared, and the Maker row shows
 /// the maker of the lens the edit chose.
@@ -1220,6 +1235,7 @@ fn show_lens_as(
     app.set_lens_has_ca(has.chromatic_aberration);
     app.set_lens_has_vignetting(has.vignetting);
     app.set_lens_available(carries.is_some());
+    show_lens_picker(app, follow, report, carries.is_some());
     app.set_lens_source(lens_source(report, chosen).unwrap_or_default().into());
     if !chosen.is_from_file() {
         app.set_lens_profile(label.into());

@@ -2,7 +2,58 @@
 // found, the manual corrections, and the defringe.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, PanelButton, Typing, TextField, IconChoice } from "../controls.slint";
+import { Section, EditSlider, Steps, Segmented, Toggle, PanelButton, Typing, TextField, IconChoice, Fold } from "../controls.slint";
+
+// The head of one of the lens tools: a rule between it and what is over
+// it, then one row of the fault of the lens by name and the corrections
+// there are for it, one picked. Its controls go under it. The host sets
+// `current` once it has acted on the pick.
+component ModeRow inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> modes;
+    in property <[string]> labels;
+    in property <[string]> why-not;
+    in property <string> current;
+    callback picked(string);
+    padding-top: Theme.space-2;
+    spacing: Theme.space-2;
+    Rectangle { height: 1px; background: Theme.border-strong; }
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        Text {
+            // Said by the choice, which it names.
+            accessible-role: none;
+            text: root.label;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            color: Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            // A translation longer than its room takes a second line.
+            wrap: word-wrap;
+        }
+        // The same width in every group, so the choices line up, and in
+        // the middle of a name of two lines.
+        VerticalLayout {
+            alignment: center;
+            choice := Segmented {
+                // The panel's Tab is the window's: no stop here.
+                tab-stop: false;
+                width: 136px;
+                option-height: 20px;
+                name: root.label;
+                options: root.modes;
+                labels: root.labels;
+                why-not: root.why-not;
+                equal-width: true;
+                picks: false;
+                current: root.current;
+                selected(mode) => { root.picked(mode); }
+            }
+        }
+    }
+}
 
 export component LensSection inherits Section {
     in-out property <bool> lens-enabled;
@@ -14,6 +65,11 @@ export component LensSection inherits Section {
     // Where the profile comes from, after its name; empty for none.
     in property <string> lens-source;
     in property <bool> lens-available;
+    /// The picker shown under the lens in force. Rust opens it for a
+    /// frame with no profile and shuts it for one with, once the frame's
+    /// lens is read, and leaves it as it is once `lens-picker-set`.
+    in-out property <bool> lens-picker-open: true;
+    in-out property <bool> lens-picker-set;
     in property <bool> lens-database;
     in property <[string]> lens-choice-labels;
     in property <[string]> lens-choice-keys;
@@ -40,6 +96,8 @@ export component LensSection inherits Section {
     in-out property <bool> lens-auto-scale;
     in-out property <float> lens-scale;
     in-out property <bool> lens-defringe;
+    // Its hue windows shown, under Advanced options.
+    in-out property <bool> lens-defringe-advanced;
     in-out property <float> lens-defringe-radius;
     in-out property <float> lens-defringe-threshold;
     in-out property <float> lens-defringe-purple-center;
@@ -48,6 +106,13 @@ export component LensSection inherits Section {
     in-out property <float> lens-defringe-green-center;
     in-out property <float> lens-defringe-green-width;
     in-out property <float> lens-defringe-green-amount;
+    // The aberration's corrections picked; empty for none picked yet.
+    in-out property <string> lens-ca-mode;
+    // Lens section: the corrections of one fault to pick from, none,
+    // the automatic one, or the amounts by hand
+    property <string> off-word: @tr("Off");
+    property <string> auto-word: @tr("Auto");
+    property <string> manual-word: @tr("Manual");
     callback fetch-lenses();
     callback develop-changed();
     // The match under Find a lens that Up and Down are on; -1 for none.
@@ -69,178 +134,225 @@ export component LensSection inherits Section {
         root.develop-changed();
     }
 
+    function turn-picker() {
+        root.lens-picker-open = !root.lens-picker-open;
+        root.lens-picker-set = true;
+    }
+
     title: @tr("LENS");
     collapsed <=> root.collapsed-lens;
     switchable: true;
     on <=> root.lens-enabled;
     switched => { root.develop-changed(); }
-    // Which lens: the file's, or one picked by
-    // hand for a file that names none. The
-    // maker and the words narrow the list; the
-    // words share the maker's row, whose names
-    // are short, so the lens's name has the
-    // width of its own.
-    HorizontalLayout {
-        spacing: Theme.space-2;
-        maker-words := Text { accessible-role: none; text: @tr("Maker"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-        IconChoice {
-            name: maker-words.text;
-            min-width: 64px;
-            horizontal-stretch: 1;
-            // The panel's Tab is the window's: no stop here.
-            tab-stop: false;
-            by-index: true;
-            options: root.lens-makers;
-            current-index <=> root.lens-maker-index;
-            selected-index(i) => { root.lens-rows-changed(); }
+    // The lens in force, a click on which shows the picker under it and
+    // puts it away again: open at first for a frame with no profile,
+    // which has a lens to pick, and shut for one that has.
+    picker-head := Rectangle {
+        accessible-role: button;
+        accessible-label: root.lens-source == "" ? lens-name.text : lens-name.text + " · " + root.lens-source;
+        accessible-expandable: true;
+        accessible-expanded: root.lens-picker-open;
+        accessible-action-default => { root.turn-picker(); }
+        accessible-action-expand => { if (!root.lens-picker-open) { root.turn-picker(); } }
+        HorizontalLayout {
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+            spacing: Theme.space-1;
+            Image {
+                source: @image-url("../icons/chevron-down.svg");
+                colorize: head-area.has-hover ? Theme.text : Theme.text-secondary;
+                width: Theme.icon;
+                height: Theme.icon;
+                transform-rotation: root.lens-picker-open ? 0deg : -90deg;
+                animate transform-rotation { duration: 120ms; easing: ease-out; }
+            }
+            // The lens's name in bold, where its profile came from after
+            // it in the panel's quieter words.
+            lens-name := Text {
+                accessible-role: none;
+                horizontal-stretch: 1;
+                text: root.lens-profile == "" ? @tr("Lens") : root.lens-profile;
+                color: root.lens-available || head-area.has-hover ? Theme.text : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                font-weight: root.lens-available ? Theme.weight-semibold : Theme.weight-regular;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.lens-source != "": Text {
+                accessible-role: none;
+                text: root.lens-source;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
         }
-        find-lens := TextField {
-            width: 96px;
-            text <=> root.lens-filter;
-            placeholder-text: @tr("Find a lens");
-            name: @tr("Find a lens");
-            edited(t) => {
-                root.lens-pick = -1;
-                root.lens-rows-changed();
+        head-area := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.turn-picker(); }
+        }
+    }
+    if root.lens-picker-open: VerticalLayout {
+        padding-bottom: Theme.space-1;
+        // Which lens: the file's, or one picked by
+        // hand for a file that names none. The
+        // maker and the words narrow the list; the
+        // words share the maker's row, whose names
+        // are short, so the lens's name has the
+        // width of its own.
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            maker-words := Text { accessible-role: none; text: @tr("Maker"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+            IconChoice {
+                compact: true;
+                name: maker-words.text;
+                min-width: 64px;
+                horizontal-stretch: 1;
+                // The panel's Tab is the window's: no stop here.
+                tab-stop: false;
+                by-index: true;
+                options: root.lens-makers;
+                current-index <=> root.lens-maker-index;
+                selected-index(i) => { root.lens-rows-changed(); }
             }
-            // Enter takes the match Up and Down are on, or the first;
-            // Escape clears the search and gives the keys back to the
-            // window.
-            accepted(t) => {
-                if (root.lens-match-labels.length > 0) {
-                    root.take-match(max(0, min(root.lens-pick, root.lens-match-labels.length - 1)));
-                }
-                Typing.done += 1;
-            }
-            key-pressed(e) => {
-                if (e.text == Key.Escape) {
+            find-lens := TextField {
+                compact: true;
+                width: 96px;
+                text <=> root.lens-filter;
+                placeholder-text: @tr("Find a lens");
+                name: @tr("Find a lens");
+                edited(t) => {
                     root.lens-pick = -1;
-                    if (root.lens-filter != "") {
-                        root.lens-filter = "";
-                        root.lens-rows-changed();
+                    root.lens-rows-changed();
+                }
+                // Enter takes the match Up and Down are on, or the first;
+                // Escape clears the search and gives the keys back to the
+                // window.
+                accepted(t) => {
+                    if (root.lens-match-labels.length > 0) {
+                        root.take-match(max(0, min(root.lens-pick, root.lens-match-labels.length - 1)));
                     }
                     Typing.done += 1;
-                    return accept;
                 }
-                if (e.text == Key.DownArrow && root.lens-match-labels.length > 0) {
-                    root.lens-pick = min(root.lens-match-labels.length - 1, root.lens-pick + 1);
-                    return accept;
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        root.lens-pick = -1;
+                        if (root.lens-filter != "") {
+                            root.lens-filter = "";
+                            root.lens-rows-changed();
+                        }
+                        Typing.done += 1;
+                        return accept;
+                    }
+                    if (e.text == Key.DownArrow && root.lens-match-labels.length > 0) {
+                        root.lens-pick = min(root.lens-match-labels.length - 1, root.lens-pick + 1);
+                        return accept;
+                    }
+                    if (e.text == Key.UpArrow && root.lens-match-labels.length > 0) {
+                        root.lens-pick = max(-1, root.lens-pick - 1);
+                        return accept;
+                    }
+                    return reject;
                 }
-                if (e.text == Key.UpArrow && root.lens-match-labels.length > 0) {
-                    root.lens-pick = max(-1, root.lens-pick - 1);
-                    return accept;
+                changed has-focus => {
+                    Typing.box-focus(self.has-focus);
+                    Typing.lens-filter = self.has-focus;
+                    // The keys gone, no row is theirs: the list the window
+                    // shows then (one held while typing) has no highlight
+                    // left on a row that has moved.
+                    root.lens-pick = -1;
                 }
-                return reject;
-            }
-            changed has-focus => {
-                Typing.box-focus(self.has-focus);
-                Typing.lens-filter = self.has-focus;
-                // The keys gone, no row is theirs: the list the window
-                // shows then (one held while typing) has no highlight
-                // left on a row that has moved.
-                root.lens-pick = -1;
             }
         }
-    }
-    // The first matches of the words (the Rust side sends a few, the
-    // best first): a click, or Enter on the one highlighted, takes it.
-    // One row is highlighted at most, moved by Up and Down or by the
-    // pointer moving over a row.
-    if root.lens-filter != "" && root.lens-match-labels.length > 0: VerticalLayout {
-        // The list just shown, or shown again from none: where the
-        // pointer rests is not known yet.
-        init => { root.lens-pointer-known = false; }
-        padding-top: Theme.space-1;
-        Rectangle {
-            height: min(root.lens-match-labels.length * 24px, 144px) + 2px;
-            border-radius: Theme.radius-sm;
-            border-width: 1px;
-            border-color: Theme.border;
-            background: Theme.base;
-            clip: true;
-            Flickable {
-                x: 1px;
-                y: 1px;
-                width: parent.width - 2px;
-                height: parent.height - 2px;
-                content-height: root.lens-match-labels.length * 24px;
-                // The row Up and Down are on kept in view.
-                property <int> pick: root.lens-pick;
-                changed pick => {
-                    if (self.pick >= 0) {
-                        self.content-y = min(max(self.content-y, -self.pick * 24px), self.height - (self.pick + 1) * 24px);
+        // The first matches of the words (the Rust side sends a few, the
+        // best first): a click, or Enter on the one highlighted, takes it.
+        // One row is highlighted at most, moved by Up and Down or by the
+        // pointer moving over a row.
+        if root.lens-filter != "" && root.lens-match-labels.length > 0: VerticalLayout {
+            // The list just shown, or shown again from none: where the
+            // pointer rests is not known yet.
+            init => { root.lens-pointer-known = false; }
+            padding-top: Theme.space-1;
+            Rectangle {
+                height: min(root.lens-match-labels.length * 24px, 144px) + 2px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: Theme.base;
+                clip: true;
+                Flickable {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    content-height: root.lens-match-labels.length * 24px;
+                    // The row Up and Down are on kept in view.
+                    property <int> pick: root.lens-pick;
+                    changed pick => {
+                        if (self.pick >= 0) {
+                            self.content-y = min(max(self.content-y, -self.pick * 24px), self.height - (self.pick + 1) * 24px);
+                        }
                     }
-                }
-                for label[i] in root.lens-match-labels: Rectangle {
-                    y: i * 24px;
-                    width: parent.width;
-                    height: 24px;
-                    background: i == root.lens-pick ? Theme.selection : transparent;
-                    Text {
-                        x: Theme.space-2;
-                        width: parent.width - 2 * Theme.space-2;
-                        height: parent.height;
-                        text: label;
-                        color: root.lens-match-keys[i] == root.lens-choice ? Theme.accent-text : Theme.text;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    match-row := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        // Only the pointer moving takes the highlight:
-                        // the list shown, rows rebuilt by a keystroke, or
-                        // rows scrolled by Down under a pointer at rest
-                        // leave it to the keys. The first move the list
-                        // hears only says where the pointer is.
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.move) {
-                                let x = self.absolute-position.x + self.mouse-x;
-                                let y = self.absolute-position.y + self.mouse-y;
-                                if (root.lens-pointer-known && (x != root.lens-pointer-x || y != root.lens-pointer-y)) {
-                                    root.lens-pick = i;
+                    for label[i] in root.lens-match-labels: Rectangle {
+                        y: i * 24px;
+                        width: parent.width;
+                        height: 24px;
+                        background: i == root.lens-pick ? Theme.selection : transparent;
+                        Text {
+                            x: Theme.space-2;
+                            width: parent.width - 2 * Theme.space-2;
+                            height: parent.height;
+                            text: label;
+                            color: root.lens-match-keys[i] == root.lens-choice ? Theme.accent-text : Theme.text;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        match-row := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            // Only the pointer moving takes the highlight:
+                            // the list shown, rows rebuilt by a keystroke, or
+                            // rows scrolled by Down under a pointer at rest
+                            // leave it to the keys. The first move the list
+                            // hears only says where the pointer is.
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.move) {
+                                    let x = self.absolute-position.x + self.mouse-x;
+                                    let y = self.absolute-position.y + self.mouse-y;
+                                    if (root.lens-pointer-known && (x != root.lens-pointer-x || y != root.lens-pointer-y)) {
+                                        root.lens-pick = i;
+                                    }
+                                    root.lens-pointer-x = x;
+                                    root.lens-pointer-y = y;
+                                    root.lens-pointer-known = true;
                                 }
-                                root.lens-pointer-x = x;
-                                root.lens-pointer-y = y;
-                                root.lens-pointer-known = true;
+                            }
+                            clicked => {
+                                root.take-match(i);
+                                Typing.done += 1;
                             }
                         }
-                        clicked => {
-                            root.take-match(i);
-                            Typing.done += 1;
-                        }
                     }
                 }
             }
         }
-    }
-    Rectangle { height: Theme.space-1; }
-    HorizontalLayout {
-        spacing: Theme.space-2;
-        lens-words := Text { accessible-role: none; text: @tr("Lens"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-        IconChoice {
-            name: lens-words.text;
-            horizontal-stretch: 1;
-            // The panel's Tab is the window's: no stop here.
-            tab-stop: false;
-            by-index: true;
-            options: root.lens-choice-labels;
-            current-index <=> root.lens-choice-index;
-            selected-index(i) => {
-                root.lens-choice = root.lens-choice-keys[i];
-                root.develop-changed();
+        Rectangle { height: Theme.space-1; }
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            lens-words := Text { accessible-role: none; text: @tr("Lens"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+            IconChoice {
+                compact: true;
+                name: lens-words.text;
+                horizontal-stretch: 1;
+                // The panel's Tab is the window's: no stop here.
+                tab-stop: false;
+                by-index: true;
+                options: root.lens-choice-labels;
+                current-index <=> root.lens-choice-index;
+                selected-index(i) => {
+                    root.lens-choice = root.lens-choice-keys[i];
+                    root.develop-changed();
+                }
             }
-        }
-    }
-    VerticalLayout {
-        padding-top: Theme.space-3;
-        padding-bottom: Theme.space-2;
-        Text {
-            text: root.lens-source == "" ? root.lens-profile
-                : root.lens-profile + " · " + root.lens-source;
-            color: root.lens-available ? Theme.text : Theme.text-secondary;
-            font-size: Theme.font-sm;
-            wrap: word-wrap;
         }
     }
     if !root.lens-database: VerticalLayout {
@@ -251,6 +363,9 @@ export component LensSection inherits Section {
             clicked => { root.fetch-lenses(); }
         }
     }
+    // Every correction the profile drives, off or on in one go: each
+    // tool keeps its choice and its amounts by hand meanwhile, and shows
+    // Manual while the profile is off, the amounts being all that acts.
     profile-toggle := Toggle {
         label: @tr("Profile");
         column: LabelColumn.width;
@@ -258,39 +373,53 @@ export component LensSection inherits Section {
         checked <=> root.lens-profile-on;
         toggled => { root.develop-changed(); }
     }
-    // A correction the profile has no data for, or data that moves and
-    // shades nothing, has nothing to apply: its switch stands down and
-    // keeps its setting for a profile that has it, and says why.
+    // The lens tools, one for each fault: the corrections there are for it,
+    // one picked, and under them the controls that act with that one. Auto
+    // has the amounts by hand too, on top of the automatic correction.
+    //
+    // Lens section: why Auto cannot be picked, at the pointer
+    property <string> no-auto: root.lens-available ? @tr("Not in the lens profile") : @tr("No lens profile");
     property <bool> profile-applies: root.lens-available && root.lens-profile-on;
-    // Lens section: a greyed correction switch's hover text
-    property <string> no-data: @tr("Not in the lens profile");
-    distortion-switch := Toggle {
+
+    // What runs is what is shown: an Auto kept for a lens whose profile
+    // has the correction reads Manual on one that has not, the amounts
+    // being all that acts. Manual at zero is no correction.
+    property <string> distortion-shown: root.profile-applies && root.lens-has-distortion && root.lens-distortion ? "auto" : "manual";
+    property <string> ca-shown: root.lens-ca-mode != "manual"
+        && (root.lens-ca-measured || (root.profile-applies && root.lens-has-ca && root.lens-ca)) ? "auto" : "manual";
+
+    // An Auto picked with the profile off turns it on: the Profile
+    // switch shows it, and the other tools come back as they were.
+    function want-profile() {
+        root.lens-profile-on = true;
+    }
+    function pick-distortion(mode: string) {
+        if (mode == root.distortion-shown) { return; }
+        if (mode == "auto") { root.want-profile(); }
+        root.lens-distortion = mode == "auto";
+        root.develop-changed();
+    }
+    function pick-ca(mode: string) {
+        if (mode == root.ca-shown) { return; }
+        // A measured aberration needs no profile.
+        if (mode == "auto" && !root.lens-ca-measured) { root.want-profile(); }
+        root.lens-ca = mode == "auto";
+        // Manual is always said: nothing else stops the measurement.
+        root.lens-ca-mode = mode == "auto" ? "" : mode;
+        root.develop-changed();
+    }
+
+    distortion-row := ModeRow {
         label: @tr("Distortion");
-        column: LabelColumn.width;
-        tip: root.profile-applies && !root.lens-has-distortion ? root.no-data : "";
-        enabled: root.lens-available && root.lens-profile-on && root.lens-has-distortion;
-        checked <=> root.lens-distortion;
-        toggled => { root.develop-changed(); }
-    }
-    ca-switch := Toggle {
-        label: @tr("Chromatic aberration");
-        column: LabelColumn.width;
-        tip: root.profile-applies && !root.lens-has-ca ? root.no-data : "";
-        enabled: root.lens-available && root.lens-profile-on && root.lens-has-ca && !root.lens-ca-measured;
-        checked <=> root.lens-ca;
-        toggled => { root.develop-changed(); }
-    }
-    vignetting-switch := Toggle {
-        label: @tr("Vignetting");
-        column: LabelColumn.width;
-        tip: root.profile-applies && !root.lens-has-vignetting ? root.no-data : "";
-        enabled: root.lens-available && root.lens-profile-on && root.lens-has-vignetting;
-        checked <=> root.lens-vignetting;
-        toggled => { root.develop-changed(); }
+        modes: ["auto", "manual"];
+        labels: [root.auto-word, root.manual-word];
+        why-not: [root.lens-available && root.lens-has-distortion ? "" : root.no-auto, ""];
+        current: root.distortion-shown;
+        picked(mode) => { root.pick-distortion(mode); }
     }
     manual-slider := EditSlider {
-        // Lens section: the heading over the corrections set by hand
-        label: @tr("Manual");
+        // Lens section: an amount on top of the automatic correction
+        label: root.distortion-shown == "auto" ? @tr("Extra") : @tr("Amount");
         minimum: -0.5;
         maximum: 0.5;
         default: 0;
@@ -301,12 +430,53 @@ export component LensSection inherits Section {
         text: (root.lens-manual >= 0 ? "+" : "") + round(root.lens-manual * 1000) / 10;
         changed(v) => { root.develop-changed(); }
     }
+    // The picture enlarged just enough to hide the edges a correction
+    // leaves empty; off, by the slider.
+    scale-toggle := Toggle {
+        label: @tr("Scale to fit");
+        column: LabelColumn.width;
+        checked <=> root.lens-auto-scale;
+        toggled => { root.develop-changed(); }
+    }
+    if !root.lens-auto-scale: scale-slider := EditSlider {
+        label: @tr("Scale");
+        minimum: 0.5;
+        maximum: 2;
+        default: 1;
+        step: 0.01;
+        steps: Steps.percent;
+        value <=> root.lens-scale;
+        scale: 100;
+        text: round(root.lens-scale * 100) + "%";
+        changed(v) => { root.develop-changed(); }
+    }
+    vignetting-row := ModeRow {
+        label: @tr("Vignetting");
+        modes: ["off", "auto"];
+        labels: [root.off-word, root.auto-word];
+        why-not: ["", root.lens-available && root.lens-has-vignetting ? "" : root.no-auto];
+        current: root.profile-applies && root.lens-has-vignetting && root.lens-vignetting ? "auto" : "off";
+        picked(mode) => {
+            if (mode == self.current) { return; }
+            if (mode == "auto") { root.want-profile(); }
+            root.lens-vignetting = mode == "auto";
+            root.develop-changed();
+        }
+    }
+    ca-row := ModeRow {
+        label: @tr("Chromatic aberration");
+        modes: ["auto", "manual"];
+        labels: [root.auto-word, root.manual-word];
+        why-not: [root.lens-ca-measured || (root.lens-available && root.lens-has-ca) ? "" : root.no-auto, ""];
+        current: root.ca-shown;
+        picked(mode) => { root.pick-ca(mode); }
+    }
     // The aberration by hand: each channel's
     // radius scaled beyond the green's, in
     // tenths of a percent.
     red-cyan-slider := EditSlider {
         // Lens section: the chromatic aberration slider set by hand
-        label: @tr("Red / cyan");
+        label: root.ca-shown == "auto" ? @tr("Extra red") : @tr("Red / cyan");
         minimum: -0.01;
         maximum: 0.01;
         default: 0;
@@ -319,7 +489,7 @@ export component LensSection inherits Section {
     }
     blue-yellow-slider := EditSlider {
         // Lens section: the chromatic aberration slider set by hand
-        label: @tr("Blue / yellow");
+        label: root.ca-shown == "auto" ? @tr("Extra blue") : @tr("Blue / yellow");
         minimum: -0.01;
         maximum: 0.01;
         default: 0;
@@ -330,182 +500,174 @@ export component LensSection inherits Section {
         text: (root.lens-ca-blue >= 0 ? "+" : "") + round(root.lens-ca-blue * 10000) / 10 + "\u{2030}";
         changed(v) => { root.develop-changed(); }
     }
-    auto-scale-toggle := Toggle {
-        label: @tr("Auto scale");
-        column: LabelColumn.width;
-        checked <=> root.lens-auto-scale;
-        toggled => { root.develop-changed(); }
-    }
-    scale-slider := EditSlider {
-        label: @tr("Scale");
-        enabled: !root.lens-auto-scale;
-        minimum: 0.5;
-        maximum: 2;
-        default: 1;
-        step: 0.01;
-        steps: Steps.percent;
-        value <=> root.lens-scale;
-        scale: 100;
-        text: round(root.lens-scale * 100) + "%";
-        changed(v) => { root.develop-changed(); }
+    // The defringe's dropper put down: it goes with its button.
+    function drop-dropper() {
+        if (root.picking == "Defringe") { root.pick-started("Defringe"); }
     }
     // Axial aberration and purple fringing: a
-    // different fault from the lateral one the
-    // profile and the two sliders above correct.
-    defringe-toggle := Toggle {
+    // different fault from the lateral one above.
+    defringe-row := ModeRow {
         label: @tr("Defringe");
-        column: LabelColumn.width;
-        checked <=> root.lens-defringe;
-        toggled => { root.develop-changed(); }
+        modes: ["off", "on"];
+        labels: [root.off-word, @tr("On")];
+        current: root.lens-defringe ? "on" : "off";
+        picked(mode) => {
+            if (mode == self.current) { return; }
+            root.lens-defringe = mode == "on";
+            if (!root.lens-defringe) { root.drop-dropper(); }
+            root.develop-changed();
+        }
     }
-    radius-slider := EditSlider {
-        label: @tr("Radius");
-        enabled: root.lens-defringe;
-        minimum: 0.5;
-        maximum: 5;
-        default: 2;
-        step: 0.1;
-        steps: Steps.tenths;
-        value <=> root.lens-defringe-radius;
-        text: round(root.lens-defringe-radius * 10) / 10 + " px";
-        changed(v) => { root.develop-changed(); }
-    }
-    threshold-slider := EditSlider {
-        label: @tr("Threshold");
-        enabled: root.lens-defringe;
-        minimum: 0;
-        maximum: 100;
-        default: 13;
-        step: 1;
-        steps: Steps.whole;
-        value <=> root.lens-defringe-threshold;
-        text: round(root.lens-defringe-threshold);
-        changed(v) => { root.develop-changed(); }
-    }
-    Rectangle { height: Theme.space-3; }
-    // Which hues count as a fringe. The two
-    // windows are the two sides of an axial
-    // aberration; a chroma that departs from
-    // its neighborhood in any other direction
-    // is a red berry on a grey wall, and is
-    // left alone. The dropper reads a click's
-    // deviation hue and moves the nearer
-    // window's center to it. Each window's
-    // name is set as a mask card's heading is,
-    // so its three rows read as one group.
-    Text {
-        text: @tr("Purple").to-uppercase();
-        accessible-label: @tr("Purple");
-        color: root.lens-defringe ? Theme.text-secondary : Theme.text-muted;
-        font-size: Theme.font-xs;
-        font-weight: Theme.weight-semibold;
-        letter-spacing: 0.8px;
-        vertical-alignment: center;
-        horizontal-alignment: left;
-    }
-    Rectangle { height: Theme.space-1; }
-    purple-center-slider := EditSlider {
-        // Defringe: the slider for the hue it centers on
-        label: @tr("Center");
-        enabled: root.lens-defringe;
-        tinted: true;
-        tint: root.hue-circle;
-        minimum: 0;
-        maximum: 360;
-        default: 310;
-        step: 1;
-        steps: Steps.degrees;
-        value <=> root.lens-defringe-purple-center;
-        text: round(root.lens-defringe-purple-center) + "\u{00b0}";
-        changed(v) => { root.develop-changed(); }
-    }
-    purple-width-slider := EditSlider {
-        label: @tr("Width");
-        enabled: root.lens-defringe;
-        minimum: 10;
-        maximum: 360;
-        default: 120;
-        step: 5;
-        steps: Steps.degrees;
-        value <=> root.lens-defringe-purple-width;
-        text: round(root.lens-defringe-purple-width) + "\u{00b0}";
-        changed(v) => { root.develop-changed(); }
-    }
-    purple-amount-slider := EditSlider {
-        label: @tr("Amount");
-        enabled: root.lens-defringe;
-        minimum: 0;
-        maximum: 1;
-        default: 1;
-        step: 0.05;
-        steps: Steps.percent;
-        value <=> root.lens-defringe-purple-amount;
-        scale: 100;
-        text: round(root.lens-defringe-purple-amount * 100) + "%";
-        changed(v) => { root.develop-changed(); }
-    }
-    Rectangle { height: Theme.space-3; }
-    Text {
-        text: @tr("Green").to-uppercase();
-        accessible-label: @tr("Green");
-        color: root.lens-defringe ? Theme.text-secondary : Theme.text-muted;
-        font-size: Theme.font-xs;
-        font-weight: Theme.weight-semibold;
-        letter-spacing: 0.8px;
-        vertical-alignment: center;
-        horizontal-alignment: left;
-    }
-    Rectangle { height: Theme.space-1; }
-    green-center-slider := EditSlider {
-        label: @tr("Center");
-        enabled: root.lens-defringe;
-        tinted: true;
-        tint: root.hue-circle;
-        minimum: 0;
-        maximum: 360;
-        default: 130;
-        step: 1;
-        steps: Steps.degrees;
-        value <=> root.lens-defringe-green-center;
-        text: round(root.lens-defringe-green-center) + "\u{00b0}";
-        changed(v) => { root.develop-changed(); }
-    }
-    green-width-slider := EditSlider {
-        label: @tr("Width");
-        enabled: root.lens-defringe;
-        minimum: 10;
-        maximum: 360;
-        default: 120;
-        step: 5;
-        steps: Steps.degrees;
-        value <=> root.lens-defringe-green-width;
-        text: round(root.lens-defringe-green-width) + "\u{00b0}";
-        changed(v) => { root.develop-changed(); }
-    }
-    green-amount-slider := EditSlider {
-        label: @tr("Amount");
-        enabled: root.lens-defringe;
-        minimum: 0;
-        maximum: 1;
-        default: 1;
-        step: 0.05;
-        steps: Steps.percent;
-        value <=> root.lens-defringe-green-amount;
-        scale: 100;
-        text: round(root.lens-defringe-green-amount * 100) + "%";
-        changed(v) => { root.develop-changed(); }
-    }
-    HorizontalLayout {
-        spacing: Theme.space-2;
-        padding-top: Theme.space-1;
-        alignment: end;
-        PanelButton {
-            // Defringe: the dropper that reads the hue off the picture
-            text: @tr("Pick hue");
-            icon: @image-url("../icons/pipette.svg");
-            enabled: root.lens-defringe;
-            primary: root.picking == "Defringe";
-            clicked => { root.pick-started("Defringe"); }
+    if root.lens-defringe: VerticalLayout {
+        radius-slider := EditSlider {
+            label: @tr("Radius");
+            minimum: 0.5;
+            maximum: 5;
+            default: 2;
+            step: 0.1;
+            steps: Steps.tenths;
+            value <=> root.lens-defringe-radius;
+            text: round(root.lens-defringe-radius * 10) / 10 + " px";
+            changed(v) => { root.develop-changed(); }
+        }
+        threshold-slider := EditSlider {
+            label: @tr("Threshold");
+            minimum: 0;
+            maximum: 100;
+            default: 13;
+            step: 1;
+            steps: Steps.whole;
+            value <=> root.lens-defringe-threshold;
+            text: round(root.lens-defringe-threshold);
+            changed(v) => { root.develop-changed(); }
+        }
+        Rectangle { height: Theme.space-1; }
+        advanced-fold := Fold {
+            // Defringe: shows the controls of its colors
+            title: @tr("Advanced options");
+            open <=> root.lens-defringe-advanced;
+            toggled => { if (!self.open) { root.drop-dropper(); } }
+        }
+        if root.lens-defringe-advanced: VerticalLayout {
+            padding-top: Theme.space-1;
+            // Which hues count as a fringe. The two
+            // windows are the two sides of an axial
+            // aberration; a chroma that departs from
+            // its neighborhood in any other direction
+            // is a red berry on a grey wall, and is
+            // left alone. The dropper reads a click's
+            // deviation hue and moves the nearer
+            // window's center to it. Each window's
+            // name is set as a mask card's heading is,
+            // so its three rows read as one group.
+            Text {
+                text: @tr("Purple").to-uppercase();
+                accessible-label: @tr("Purple");
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                letter-spacing: 0.8px;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+            }
+            Rectangle { height: Theme.space-1; }
+            purple-center-slider := EditSlider {
+                // Defringe: the slider for the hue it centers on
+                label: @tr("Center");
+                tinted: true;
+                tint: root.hue-circle;
+                minimum: 0;
+                maximum: 360;
+                default: 310;
+                step: 1;
+                steps: Steps.degrees;
+                value <=> root.lens-defringe-purple-center;
+                text: round(root.lens-defringe-purple-center) + "\u{00b0}";
+                changed(v) => { root.develop-changed(); }
+            }
+            purple-width-slider := EditSlider {
+                label: @tr("Width");
+                minimum: 10;
+                maximum: 360;
+                default: 120;
+                step: 5;
+                steps: Steps.degrees;
+                value <=> root.lens-defringe-purple-width;
+                text: round(root.lens-defringe-purple-width) + "\u{00b0}";
+                changed(v) => { root.develop-changed(); }
+            }
+            purple-amount-slider := EditSlider {
+                label: @tr("Amount");
+                minimum: 0;
+                maximum: 1;
+                default: 1;
+                step: 0.05;
+                steps: Steps.percent;
+                value <=> root.lens-defringe-purple-amount;
+                scale: 100;
+                text: round(root.lens-defringe-purple-amount * 100) + "%";
+                changed(v) => { root.develop-changed(); }
+            }
+            Rectangle { height: Theme.space-3; }
+            Text {
+                text: @tr("Green").to-uppercase();
+                accessible-label: @tr("Green");
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                letter-spacing: 0.8px;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+            }
+            Rectangle { height: Theme.space-1; }
+            green-center-slider := EditSlider {
+                label: @tr("Center");
+                tinted: true;
+                tint: root.hue-circle;
+                minimum: 0;
+                maximum: 360;
+                default: 130;
+                step: 1;
+                steps: Steps.degrees;
+                value <=> root.lens-defringe-green-center;
+                text: round(root.lens-defringe-green-center) + "\u{00b0}";
+                changed(v) => { root.develop-changed(); }
+            }
+            green-width-slider := EditSlider {
+                label: @tr("Width");
+                minimum: 10;
+                maximum: 360;
+                default: 120;
+                step: 5;
+                steps: Steps.degrees;
+                value <=> root.lens-defringe-green-width;
+                text: round(root.lens-defringe-green-width) + "\u{00b0}";
+                changed(v) => { root.develop-changed(); }
+            }
+            green-amount-slider := EditSlider {
+                label: @tr("Amount");
+                minimum: 0;
+                maximum: 1;
+                default: 1;
+                step: 0.05;
+                steps: Steps.percent;
+                value <=> root.lens-defringe-green-amount;
+                scale: 100;
+                text: round(root.lens-defringe-green-amount * 100) + "%";
+                changed(v) => { root.develop-changed(); }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                padding-top: Theme.space-1;
+                alignment: end;
+                PanelButton {
+                    // Defringe: the dropper that reads the hue off the picture
+                    text: @tr("Pick hue");
+                    icon: @image-url("../icons/pipette.svg");
+                    primary: root.picking == "Defringe";
+                    clicked => { root.pick-started("Defringe"); }
+                }
+            }
         }
     }
 }

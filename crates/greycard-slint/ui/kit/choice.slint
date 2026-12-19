@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, MenuFit } from "../theme.slint";
 import { Typing } from "globals.slint";
 import { TipArea } from "tip.slint";
 
@@ -23,6 +23,8 @@ export component IconChoice inherits Rectangle {
     out property <int> index: root.at;
     in property <string> current;
     in property <bool> enabled: true;
+    /// Lower, in smaller words, for a panel's rows; its list's rows too.
+    in property <bool> compact: false;
     /// Its name to a screen reader: the words beside it.
     in property <string> name;
     callback selected(string);
@@ -66,6 +68,14 @@ export component IconChoice inherits Rectangle {
     function open() {
         root.lit = root.at;
         root.typed = "";
+        // Slint moves a list that runs past the window's foot up over
+        // its own button: the side with the room is picked here, and the
+        // list cut to it.
+        let under = MenuFit.window-height - root.absolute-position.y - root.height - 2 * root.gap;
+        let over = root.absolute-position.y - 2 * root.gap;
+        let tall = min(root.list-height, root.list-room);
+        root.upward = tall > under && over > under;
+        root.list-tall = min(tall, max(root.row-height + 6px, root.upward ? over : under));
         list.show();
     }
     in-out property <int> current-index: -1;
@@ -88,12 +98,17 @@ export component IconChoice inherits Rectangle {
     // The most of the list shown at once; past it, it scrolls.
     property <length> list-room: 10 * root.row-height + 6px;
     property <length> list-height: root.options.length * root.row-height + 6px;
+    // Between the button and its list, and the list and the window's edge.
+    property <length> gap: 2px;
+    // As the list opened: over the button and not under it, and how tall.
+    property <bool> upward: false;
+    property <length> list-tall;
     // As tall and as large in its words as the fields beside it, so a
     // column of them reads as one.
-    property <length> row-height: Theme.input-height;
-    property <length> text-size: Theme.input-font;
+    property <length> row-height: root.compact ? Theme.input-height-compact : Theme.input-height;
+    property <length> text-size: root.compact ? Theme.font-sm : Theme.input-font;
     // The room each side of the words, in the button and in a row.
-    property <length> side: Theme.input-side;
+    property <length> side: root.compact ? Theme.space-2 : Theme.input-side;
     property <int> at: root.by-index ? root.current-index : Lists.index-of(root.options, root.current);
     property <string> words: root.at < 0 ? ""
         : root.at < root.labels.length ? root.labels[root.at]
@@ -166,11 +181,14 @@ export component IconChoice inherits Rectangle {
     // Drawn here and not the window's menu, which shows no pictures.
     list := PopupWindow {
         x: 0;
-        y: root.height + 2px;
+        y: root.upward ? -root.list-tall - root.gap : root.height + root.gap;
         width: root.width;
+        height: root.list-tall;
         forward-focus: list-keys;
         Rectangle {
-            height: min(root.list-height, root.list-room);
+            // Against the button, should the list shorten while open.
+            height: min(root.list-height, root.list-tall);
+            y: root.upward ? parent.height - self.height : 0px;
             background: Theme.raised;
             border-radius: Theme.radius-md;
             border-width: 1px;

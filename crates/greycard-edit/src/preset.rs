@@ -731,10 +731,15 @@ impl Part {
             LensVignetting => o.lens.vignetting = f.lens.vignetting,
             LensChromaticAberration => {
                 o.lens.chromatic_aberration = f.lens.chromatic_aberration;
+                // A source with its switch off and no mode asks for no
+                // automatic correction: it starts none that was off.
+                let kept = o.lens.ca_mode.filter(|_| !f.lens.chromatic_aberration);
+                o.lens.ca_mode = f.lens.ca_mode.or(kept);
             }
             LensManualChromaticAberration => {
                 o.lens.ca_red = f.lens.ca_red;
                 o.lens.ca_blue = f.lens.ca_blue;
+                o.lens.ca_mode = f.lens.ca_mode.or(o.lens.ca_mode);
             }
             LensDistortion => o.lens.manual = f.lens.manual,
             LensScale => {
@@ -2102,6 +2107,40 @@ mod tests {
         let mut onto = Edit::default();
         Part::LensVignetting.copy(&from, &mut onto);
         assert!(onto.lens.chosen.is_from_file());
+    }
+
+    /// The aberration's mode goes with either half of it, and neither
+    /// half from an edit with no mode starts an automatic correction
+    /// that was off, unless its switch asks for one.
+    #[test]
+    fn a_lens_mode_travels_with_its_parts() {
+        use crate::LensMode;
+        let in_mode = |mode| {
+            let mut e = Edit::default();
+            e.lens.ca_mode = mode;
+            e
+        };
+        let mut onto = Edit::default();
+        Part::LensChromaticAberration.copy(&in_mode(Some(LensMode::Manual)), &mut onto);
+        assert!(!onto.lens.measures_ca());
+        let mut unswitched = Edit::default();
+        unswitched.lens.chromatic_aberration = false;
+        Part::LensChromaticAberration.copy(&unswitched, &mut onto);
+        assert!(!onto.lens.measures_ca(), "still by hand");
+        Part::LensChromaticAberration.copy(&Edit::default(), &mut onto);
+        assert!(onto.lens.measures_ca(), "asked for");
+        let mut amounts = Edit::default();
+        amounts.lens.ca_red = 0.002;
+        for (had, measures) in [
+            (None, true),
+            (Some(LensMode::Auto), true),
+            (Some(LensMode::Manual), false),
+        ] {
+            let mut onto = in_mode(had);
+            Part::LensManualChromaticAberration.copy(&amounts, &mut onto);
+            assert!(onto.lens.manual_ca().is_some(), "{had:?}");
+            assert_eq!(onto.lens.measures_ca(), measures, "{had:?}");
+        }
     }
 
     /// Every shipped preset reads, says what it carries, and changes

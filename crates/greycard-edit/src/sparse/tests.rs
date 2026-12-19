@@ -684,6 +684,7 @@ geometry.rs: pub crop: Option<Crop>,
 geometry.rs: pub facing: Option<Facing>,
 geometry.rs: pub kept: Vec<GuideStroke>,
 geometry.rs: pub tool: Option<GuideTool>,
+lens.rs: pub ca_mode: Option<LensMode>,
 look.rs: enum Row: struct variant Heading
 look.rs: enum Row: struct variant Look
 look.rs: pub variant: Option<DisplayCurve>,

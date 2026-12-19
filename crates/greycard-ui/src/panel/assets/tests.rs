@@ -1123,252 +1123,512 @@ fn the_lens_picker_lists_the_options_and_keeps_the_choice() {
     assert!(!app.get_lens_available());
 }
 
-/// The LENS switches stand down, by their element ids, for what the
-/// profile picked has no data of: the file's lens with distortion and
-/// TCA and no vignetting, then a lens with all three, an Adobe profile
-/// without vignetting, a lens without TCA, an Adobe profile with
-/// vignetting alone, then no profile at all. The edit's
-/// setting is kept through each, and is the edit's again on a lens
-/// that has it.
-#[test]
-fn a_lens_switch_stands_down_for_what_the_profile_has_not() {
-    use greycard_edit::LensChoice;
-    use greycard_engine::lens::{Carries, LensOption};
-    use i_slint_backend_testing::ElementHandle;
+/// Opens the LENS section with the lens `has` the corrections of.
+fn lens_modes_window(has: greycard_engine::lens::Carries) -> App {
     let app = crate::testing::window(1);
-    app.set_lens_enabled(true);
-    app.set_lens_profile_on(true);
-    app.set_lens_distortion(true);
-    app.set_lens_ca(true);
-    app.set_lens_vignetting(true);
-    let no_vignetting = Carries {
-        vignetting: false,
-        ..Carries::ALL
-    };
-    let options = vec![
-        LensOption::new(
-            LensChoice::Database("Nikkor Z DX 18-140mm f/3.5-6.3 VR".into()),
-            "Nikkor Z DX 18-140mm f/3.5-6.3 VR".into(),
-            "Nikon".into(),
-            false,
-            Carries::ALL,
-        ),
-        LensOption::new(
-            LensChoice::Lcp("hand.lcp".into()),
-            "Hand 35mm".into(),
-            "Hand".into(),
-            false,
-            no_vignetting,
-        ),
-        LensOption::new(
-            LensChoice::Database("Nikkor Z DX 50-250mm f/4.5-6.3 VR".into()),
-            "Nikkor Z DX 50-250mm f/4.5-6.3 VR".into(),
-            "Nikon".into(),
-            false,
-            Carries {
-                chromatic_aberration: false,
-                ..Carries::ALL
-            },
-        ),
-        LensOption::new(
-            LensChoice::Lcp("shade.lcp".into()),
-            "Shade 24mm".into(),
-            "Shade".into(),
-            false,
-            Carries {
-                vignetting: true,
-                ..Carries::NONE
-            },
-        ),
-    ];
+    app.set_panel_tab("Develop".into());
+    app.set_collapsed_lens(false);
+    show_edit_lens(&app, greycard_edit::Lens::default());
+    show_found(&app, has);
+    app
+}
+
+/// The file's lens found, its profile with the corrections `has`.
+fn show_found(app: &App, has: greycard_engine::lens::Carries) {
     let found = LensReport::Found {
         lens: "Nikkor Z DX 16-50mm f/3.5-6.3 VR".into(),
         camera: true,
         smaller_sensor: false,
-        carries: no_vignetting,
+        carries: has,
     };
-    let enabled = |id: &str| {
-        let id = format!("LensSection::{id}");
-        crate::testing::by_id(&app, &id);
-        ElementHandle::find_by_element_id(&app, &id)
-            .next()
-            .and_then(|e| e.accessible_enabled())
-            .unwrap_or_else(|| panic!("{id} says nothing of taking a hand"))
-    };
-    let switches = || {
-        [
-            enabled("distortion-switch"),
-            enabled("ca-switch"),
-            enabled("vignetting-switch"),
-        ]
-    };
-    let kept = |app: &App| {
-        let edit = read_edit(app, &greycard_edit::Edit::default(), None);
-        assert!(app.get_lens_distortion() && app.get_lens_ca() && app.get_lens_vignetting());
-        assert!(edit.lens.distortion && edit.lens.chromatic_aberration && edit.lens.vignetting);
-    };
-    // Each switch's tip, which a screen reader hears as its
-    // description: whether it says the profile has no data.
-    let said = |id: &str| {
-        let id = format!("LensSection::{id}");
-        let words = ElementHandle::find_by_element_id(&app, &id)
-            .next()
-            .and_then(|e| e.accessible_description())
-            .unwrap_or_default();
-        match words.as_str() {
-            "" => false,
-            "Not in the lens profile" => true,
-            other => panic!("{id} says {other:?}"),
-        }
-    };
-    let tips = || {
-        [
-            said("distortion-switch"),
-            said("ca-switch"),
-            said("vignetting-switch"),
-        ]
-    };
-    let line = |app: &App| {
-        (
-            app.get_lens_profile().to_string(),
-            app.get_lens_source().to_string(),
-        )
-    };
-    let lensfun = |lens: &str| (lens.to_string(), "lensfun".to_string());
-    let adobe = |lens: &str| (lens.to_string(), "Adobe".to_string());
-
-    show_lens(&found, &options, &LensChoice::FromFile, &app);
-    assert_eq!(switches(), [true, true, false]);
-    assert_eq!(tips(), [false, false, true]);
-    assert_eq!(line(&app), lensfun("Nikkor Z DX 16-50mm f/3.5-6.3 VR"));
-    kept(&app);
-
-    show_lens(&found, &options, &options[0].choice, &app);
-    assert_eq!(switches(), [true, true, true]);
-    assert_eq!(tips(), [false, false, false]);
-    assert_eq!(line(&app), lensfun("Nikkor Z DX 18-140mm f/3.5-6.3 VR"));
-    kept(&app);
-
-    show_lens(&found, &options, &options[1].choice, &app);
-    assert_eq!(switches(), [true, true, false]);
-    assert_eq!(tips(), [false, false, true]);
-    assert_eq!(line(&app), adobe("Hand 35mm"));
-    kept(&app);
-
-    show_lens(&found, &options, &options[2].choice, &app);
-    assert_eq!(switches(), [true, false, true]);
-    assert_eq!(tips(), [false, true, false]);
-    kept(&app);
-
-    show_lens(&found, &options, &options[3].choice, &app);
-    assert_eq!(switches(), [false, false, true]);
-    assert_eq!(tips(), [true, true, false]);
-    assert_eq!(line(&app), adobe("Shade 24mm"));
-    kept(&app);
-
-    // Greyed for another reason, no tip: the profile switched off,
-    // and the aberration measured from the picture.
-    app.set_lens_profile_on(false);
-    assert_eq!(switches(), [false, false, false]);
-    assert_eq!(tips(), [false, false, false]);
-    app.set_lens_profile_on(true);
-    show_lens(&found, &options, &options[0].choice, &app);
-    app.set_lens_ca_measured(true);
-    assert_eq!(switches(), [true, false, true]);
-    assert_eq!(tips(), [false, false, false]);
-    app.set_lens_ca_measured(false);
-
-    // No profile: all three stand down on that, as before, with no
-    // tip, and the line names no source.
-    show_lens(
-        &LensReport::NoLensName,
-        &options,
-        &LensChoice::FromFile,
-        &app,
-    );
-    assert_eq!(switches(), [false, false, false]);
-    assert_eq!(tips(), [false, false, false]);
-    assert_eq!(
-        line(&app),
-        ("the file names no lens".to_string(), String::new())
-    );
-    kept(&app);
+    show_lens(&found, &[], &greycard_edit::LensChoice::FromFile, app);
 }
 
-/// A screen reader's press on a LENS correction's switch is a click:
-/// it flips the switch, asks for a develop as a click does, and the
-/// switch says on or off as it comes to. A greyed one, with its tip
-/// or without, flips nothing and asks nothing.
-#[test]
-fn a_screen_reader_presses_a_lens_switch_as_a_click_does() {
-    use greycard_edit::LensChoice;
-    use greycard_engine::lens::Carries;
+/// `lens` on the panel, as the edit's is shown.
+fn show_edit_lens(app: &App, lens: greycard_edit::Lens) {
+    use greycard_edit::LensMode;
+    app.set_lens_enabled(lens.enabled);
+    app.set_lens_profile_on(lens.profile);
+    app.set_lens_distortion(lens.distortion);
+    app.set_lens_ca(lens.chromatic_aberration);
+    app.set_lens_vignetting(lens.vignetting);
+    app.set_lens_manual(lens.manual);
+    app.set_lens_ca_red(lens.ca_red);
+    app.set_lens_ca_blue(lens.ca_blue);
+    app.set_lens_ca_mode(LensMode::key(lens.ca_mode).into());
+    app.set_lens_auto_scale(lens.auto_scale);
+    app.set_lens_defringe(lens.defringe);
+}
+
+/// The LENS section as the edit would take it from the panel.
+fn lens_read(app: &App) -> greycard_edit::Lens {
+    read_edit(app, &greycard_edit::Edit::default(), None).lens
+}
+
+/// The option of `fault`'s row that a screen reader finds by `mode`.
+fn lens_option(app: &App, fault: &str, mode: &str) -> i_slint_backend_testing::ElementHandle {
     use i_slint_backend_testing::{AccessibleRole, ElementHandle};
-    use std::cell::Cell;
-    use std::rc::Rc;
-    let app = crate::testing::window(1);
-    app.set_lens_enabled(true);
-    app.set_lens_profile_on(true);
-    app.set_lens_distortion(true);
-    app.set_lens_ca(true);
-    app.set_lens_vignetting(true);
-    let asked = Rc::new(Cell::new(0));
+    let id = format!("LensSection::{fault}-row");
+    crate::testing::by_id(app, &id);
+    // Its options are built once the row is in view.
+    crate::testing::settle(app);
+    ElementHandle::find_by_element_id(app, &id)
+        .next()
+        .unwrap_or_else(|| panic!("no {id}"))
+        .query_descendants()
+        .match_accessible_role(AccessibleRole::RadioButton)
+        .find_all()
+        .into_iter()
+        .find(|e| e.accessible_id().as_deref() == Some(mode))
+        .unwrap_or_else(|| panic!("{id} has no {mode}"))
+}
+
+/// `mode` picked in `fault`'s row, as a press of its option.
+fn pick_lens_mode(app: &App, fault: &str, mode: &str) {
+    lens_option(app, fault, mode).invoke_accessible_default_action();
+    crate::testing::settle(app);
+}
+
+/// Whether `fault`'s row is at `mode`.
+fn lens_mode_is(app: &App, fault: &str, mode: &str) -> bool {
+    lens_option(app, fault, mode).accessible_checked() == Some(true)
+}
+
+/// Whether the LENS section draws the control `id`.
+fn lens_draws(app: &App, id: &str) -> bool {
+    // Only what is in view is built: each group in turn.
+    ["distortion", "vignetting", "ca", "defringe"]
+        .into_iter()
+        .any(|fault| {
+            crate::testing::by_id(app, &format!("LensSection::{fault}-row"));
+            crate::testing::settle(app);
+            i_slint_backend_testing::ElementHandle::find_by_element_id(
+                app,
+                &format!("LensSection::{id}"),
+            )
+            .next()
+            .is_some()
+        })
+}
+
+/// The Maker and Lens lists open against their button and never over
+/// it, wherever it is in the window: under it where there is room, else
+/// over it, as much of the list as fits that side, inside the window.
+#[test]
+fn the_lens_lists_open_beside_their_button_and_not_over_it() {
+    use i_slint_backend_testing::ElementHandle;
+    use i_slint_core::window::PopupWindowLocation;
+    use slint::private_unstable_api::re_exports::WindowInner;
+    let app = lens_modes_window(greycard_engine::lens::Carries::ALL);
+    let names: Vec<slint::SharedString> = (0..14).map(|i| format!("Lens {i}").into()).collect();
+    let model = || slint::ModelRc::new(slint::VecModel::from(names.clone()));
+    app.set_lens_makers(model());
+    app.set_lens_choice_labels(model());
+    app.set_lens_choice_keys(model());
+    app.set_lens_picker_open(true);
+    let (mut under, mut over) = (0, 0);
+    for height in [1500.0, 1100.0, 950.0, 800.0, 700.0, 600.0] {
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, height));
+        crate::testing::settle(&app);
+        for name in ["Maker", "Lens"] {
+            crate::testing::by_id(&app, "LensSection::find-lens");
+            crate::testing::settle(&app);
+            let button = ElementHandle::find_by_element_type_name(&app, "IconChoice")
+                .find(|e| e.accessible_label().as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("{name}"));
+            let (top, foot) = (
+                button.absolute_position().y,
+                button.absolute_position().y + button.size().height,
+            );
+            button.invoke_accessible_default_action();
+            crate::testing::settle(&app);
+            let at = WindowInner::from_pub(app.window())
+                .active_popups()
+                .iter()
+                .map(|p| match &p.location {
+                    PopupWindowLocation::ChildWindow(at) => at.y,
+                    PopupWindowLocation::TopLevel(_) => panic!("a window of its own"),
+                })
+                .next_back()
+                .expect("the list up");
+            let tall = ElementHandle::find_by_element_id(&app, "IconChoice::rows")
+                .next()
+                .expect("its rows")
+                .size()
+                .height;
+            let said =
+                format!("{name} in {height}: {at} and {tall} tall, the button {top} to {foot}");
+            println!("{said}");
+            assert!(at >= 0.0 && at + tall <= height, "{said}");
+            assert!(tall >= 26.0, "{said}");
+            if at >= foot {
+                under += 1;
+                assert!(at - foot < 4.0, "{said}");
+            } else {
+                over += 1;
+                assert!((0.0..4.0).contains(&(top - at - tall)), "{said}");
+            }
+            crate::testing::press(&app, slint::platform::Key::Escape);
+            crate::testing::settle(&app);
+        }
+    }
+    assert!(under > 0 && over > 0, "{under} under, {over} over");
+}
+
+/// The picker sits folded under the lens in force: open for a frame
+/// with no profile, shut for one with, not decided while the lens is
+/// read, and a click on the line keeps its choice for the frame until
+/// another frame is opened.
+#[test]
+fn the_lens_picker_is_folded_under_the_lens_when_there_is_a_profile() {
+    use greycard_edit::LensChoice;
+    use i_slint_backend_testing::ElementHandle;
+    let app = lens_modes_window(greycard_engine::lens::Carries::ALL);
+    let shown = |app: &App| {
+        crate::testing::by_id(app, "LensSection::picker-head");
+        crate::testing::settle(app);
+        crate::testing::count_id(app, "LensSection::find-lens") > 0
+    };
+    let found = LensReport::Found {
+        lens: "Nikkor Z DX 16-50mm f/3.5-6.3 VR".into(),
+        camera: true,
+        smaller_sensor: false,
+        carries: greycard_engine::lens::Carries::ALL,
+    };
+    let open = |app: &App, report: &LensReport| {
+        show_lens_opened(report, &[], &LensChoice::FromFile, app, true);
+    };
+    open(&app, &found);
+    assert!(!app.get_lens_picker_open(), "a profile: shut");
+    assert!(!shown(&app));
+    open(&app, &LensReport::NoLensName);
+    assert!(app.get_lens_picker_open(), "no profile: open");
+    assert!(shown(&app));
+    // Read after it opened: the read decides.
+    open(&app, &LensReport::Unread);
+    assert!(app.get_lens_picker_open(), "left as it was while read");
+    show_lens(&found, &[], &LensChoice::FromFile, &app);
+    assert!(!app.get_lens_picker_open(), "read, with a profile");
+
+    // A click on the line opens it, and the frame shown again keeps it.
+    let head = ElementHandle::find_by_element_id(&app, "LensSection::picker-head")
+        .next()
+        .expect("the lens line");
+    assert_eq!(head.accessible_expanded(), Some(false));
+    head.invoke_accessible_default_action();
+    assert!(shown(&app));
+    assert_eq!(head.accessible_expanded(), Some(true));
+    show_lens(&found, &[], &LensChoice::FromFile, &app);
+    assert!(app.get_lens_picker_open(), "kept for the frame");
+    // Another frame with a profile: shut again.
+    open(&app, &found);
+    assert!(!shown(&app));
+}
+
+/// Each row of the LENS section shows the controls of the correction
+/// picked and no others, and what is picked is what the edit holds.
+#[test]
+fn a_lens_row_shows_only_the_picked_corrections_controls() {
+    use greycard_edit::LensMode;
+    let app = lens_modes_window(greycard_engine::lens::Carries::ALL);
+    let controls = |app: &App| {
+        [
+            "manual-slider",
+            "red-cyan-slider",
+            "blue-yellow-slider",
+            "scale-slider",
+            "radius-slider",
+        ]
+        .into_iter()
+        .filter(|id| lens_draws(app, id))
+        .collect::<Vec<_>>()
+    };
+    // A fresh raw: everything automatic, with the amounts on top.
+    let amounts = ["manual-slider", "red-cyan-slider", "blue-yellow-slider"];
+    for fault in ["distortion", "ca", "vignetting"] {
+        assert!(lens_mode_is(&app, fault, "auto"), "{fault}");
+    }
+    assert!(lens_mode_is(&app, "defringe", "off"));
+    assert_eq!(controls(&app), amounts);
+
+    pick_lens_mode(&app, "distortion", "manual");
+    assert!(!lens_read(&app).distortion);
+    pick_lens_mode(&app, "ca", "manual");
+    let read = lens_read(&app);
+    assert_eq!(read.ca_mode, Some(LensMode::Manual));
+    assert!(!read.measures_ca());
+    assert_eq!(controls(&app), amounts);
+
+    pick_lens_mode(&app, "vignetting", "off");
+    assert!(!lens_read(&app).vignetting);
+    let fit = |app: &App| {
+        crate::testing::by_id(app, "LensSection::scale-toggle");
+        i_slint_backend_testing::ElementHandle::find_by_element_id(
+            app,
+            "LensSection::scale-toggle",
+        )
+        .next()
+        .expect("the switch")
+        .invoke_accessible_default_action();
+        crate::testing::settle(app);
+    };
+    fit(&app);
+    assert!(!lens_read(&app).auto_scale);
+    crate::testing::by_id(&app, "LensSection::scale-slider");
+    fit(&app);
+    assert!(lens_read(&app).auto_scale && !lens_draws(&app, "scale-slider"));
+    pick_lens_mode(&app, "defringe", "on");
+    crate::testing::by_id(&app, "LensSection::radius-slider");
+    // Its colors are folded away until asked for.
+    assert!(!app.get_lens_defringe_advanced());
+    crate::testing::by_id(&app, "LensSection::advanced-fold");
+    assert!(!lens_draws(&app, "purple-center-slider"));
+    crate::testing::by_id(&app, "LensSection::advanced-fold");
+    i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "LensSection::advanced-fold")
+        .next()
+        .expect("the fold")
+        .invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    assert!(app.get_lens_defringe_advanced());
+    // The rest of its controls are further down: scrolled to.
+    for id in ["purple-center-slider", "green-amount-slider"] {
+        crate::testing::by_id(&app, &format!("LensSection::{id}"));
+    }
+    pick_lens_mode(&app, "defringe", "off");
+
+    // All back to automatic is the edit nobody touched.
+    for fault in ["distortion", "ca", "vignetting"] {
+        pick_lens_mode(&app, fault, "auto");
+    }
+    let (got, plain) = (lens_read(&app), greycard_edit::Lens::default());
+    assert_eq!(
+        (got.ca_mode, got.distortion),
+        (plain.ca_mode, plain.distortion)
+    );
+    assert!(got.chromatic_aberration && got.vignetting && got.profile);
+}
+
+/// Under Auto an amount is named as what it is, extra to the automatic
+/// correction; under Manual, by what it moves.
+#[test]
+fn a_lens_amount_is_extra_under_auto() {
+    let app = lens_modes_window(greycard_engine::lens::Carries::ALL);
+    let name = |id: &str| {
+        let id = format!("LensSection::{id}");
+        crate::testing::by_id(&app, &id);
+        i_slint_backend_testing::ElementHandle::find_by_element_id(&app, &id)
+            .next()
+            .and_then(|e| e.accessible_label())
+            .unwrap_or_else(|| panic!("no {id}"))
+            .to_string()
+    };
+    let names = || ["manual-slider", "red-cyan-slider", "blue-yellow-slider"].map(name);
+    assert_eq!(names(), ["Extra", "Extra red", "Extra blue"]);
+    pick_lens_mode(&app, "distortion", "manual");
+    pick_lens_mode(&app, "ca", "manual");
+    assert_eq!(names(), ["Amount", "Red / cyan", "Blue / yellow"]);
+}
+
+/// On a raw whose aberration is measured, Auto is picked and is there
+/// to leave, with a profile or without: Manual turns the measurement
+/// off.
+#[test]
+fn a_measured_aberration_can_be_turned_off() {
+    use greycard_edit::LensMode;
+    let app = lens_modes_window(greycard_engine::lens::Carries::NONE);
+    assert!(!lens_mode_is(&app, "ca", "auto"), "nothing automatic here");
+    app.set_lens_ca_measured(true);
+    assert!(lens_mode_is(&app, "ca", "auto"));
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
     app.on_develop_changed({
         let asked = asked.clone();
         move || asked.set(asked.get() + 1)
     });
-    // The file's lens: distortion and TCA, no vignetting.
-    let found = LensReport::Found {
-        lens: "Nikkor Z DX 16-50mm f/3.5-6.3 VR".into(),
-        camera: true,
-        smaller_sensor: false,
-        carries: Carries {
-            vignetting: false,
-            ..Carries::ALL
+    pick_lens_mode(&app, "ca", "manual");
+    assert!(lens_mode_is(&app, "ca", "manual"));
+    assert_eq!(lens_read(&app).ca_mode, Some(LensMode::Manual));
+    assert_eq!(asked.get(), 1, "a develop asked for");
+    pick_lens_mode(&app, "ca", "manual");
+    assert_eq!(asked.get(), 1, "picked already: no ask");
+    pick_lens_mode(&app, "ca", "auto");
+    assert!(lens_read(&app).measures_ca());
+    assert_eq!(asked.get(), 2);
+}
+
+/// A correction the profile has no data of reads Off, or Manual where
+/// there are amounts, and its Auto
+/// cannot be picked; the edit's setting is kept, and is Auto again on
+/// a lens that has it.
+#[test]
+fn a_lens_row_stands_down_for_what_the_profile_has_not() {
+    use greycard_engine::lens::Carries;
+    let app = lens_modes_window(Carries {
+        vignetting: false,
+        ..Carries::ALL
+    });
+    assert!(lens_mode_is(&app, "distortion", "auto"));
+    assert!(lens_mode_is(&app, "vignetting", "off"));
+    // Off to a screen reader too, which hears why.
+    let auto = lens_option(&app, "vignetting", "auto");
+    assert_eq!(auto.accessible_enabled(), Some(false));
+    assert_eq!(
+        auto.accessible_description().as_deref(),
+        Some("Not in the lens profile")
+    );
+    let usable = lens_option(&app, "distortion", "auto");
+    assert_eq!(usable.accessible_enabled(), Some(true));
+    assert_eq!(usable.accessible_description().as_deref(), Some(""));
+    pick_lens_mode(&app, "vignetting", "auto");
+    assert!(lens_mode_is(&app, "vignetting", "off"), "no data: no pick");
+    pick_lens_mode(&app, "vignetting", "off");
+    assert!(lens_read(&app).vignetting, "the setting kept");
+    show_found(&app, Carries::ALL);
+    assert!(lens_mode_is(&app, "vignetting", "auto"));
+
+    // No profile at all: the amounts by hand are there still.
+    show_lens(
+        &LensReport::NoLensName,
+        &[],
+        &greycard_edit::LensChoice::FromFile,
+        &app,
+    );
+    for (fault, mode) in [
+        ("distortion", "manual"),
+        ("ca", "manual"),
+        ("vignetting", "off"),
+    ] {
+        assert!(lens_mode_is(&app, fault, mode), "{fault}");
+    }
+    assert_eq!(app.get_lens_profile(), "the file names no lens");
+    let read = lens_read(&app);
+    assert!(
+        read.distortion && read.ca_mode.is_none(),
+        "the setting kept"
+    );
+    assert!(lens_draws(&app, "manual-slider"));
+}
+
+/// An edit from before the rows, its amounts beside the automatic
+/// corrections: it shows both and is not changed by being shown.
+/// Manual keeps the amount, and Auto again is the edit it was. With the
+/// profile off, Auto brings back the one correction picked.
+#[test]
+fn an_older_edits_amounts_show_beside_auto() {
+    use greycard_edit::Lens;
+    let app = lens_modes_window(greycard_engine::lens::Carries::ALL);
+    let old = Lens {
+        manual: 0.05,
+        ca_red: 0.002,
+        ..Lens::default()
+    };
+    show_edit_lens(&app, old.clone());
+    assert!(lens_mode_is(&app, "distortion", "auto") && lens_draws(&app, "manual-slider"));
+    assert!(lens_mode_is(&app, "ca", "auto") && lens_draws(&app, "red-cyan-slider"));
+    let was = lens_read(&app);
+    assert_eq!((was.distortion, was.ca_mode), (true, None));
+    pick_lens_mode(&app, "distortion", "manual");
+    let read = lens_read(&app);
+    assert!(!read.distortion && read.manual == 0.05);
+    pick_lens_mode(&app, "distortion", "auto");
+    assert_eq!(lens_read(&app), was);
+
+    show_edit_lens(
+        &app,
+        Lens {
+            profile: false,
+            ..old
         },
+    );
+    assert!(lens_mode_is(&app, "distortion", "manual"));
+    assert!(lens_mode_is(&app, "vignetting", "off"));
+    pick_lens_mode(&app, "distortion", "auto");
+    let read = lens_read(&app);
+    assert!(read.profile && read.distortion, "the profile on with it");
+    assert!(
+        read.vignetting && lens_mode_is(&app, "vignetting", "auto"),
+        "the others as they were"
+    );
+}
+
+/// The Profile switch turns every correction the profile drives off and
+/// on in one click: off, each row reads Manual (or Off) with its choice
+/// and its amounts kept in the edit; on again, the rows are as they
+/// were. The aberration measured on the mosaic needs no profile, and
+/// stays Auto.
+#[test]
+fn the_profile_switch_turns_the_profiles_corrections_off_and_on() {
+    use greycard_edit::Lens;
+    let app = lens_modes_window(greycard_engine::lens::Carries::ALL);
+    show_edit_lens(
+        &app,
+        Lens {
+            manual: 0.05,
+            ca_red: 0.002,
+            ..Lens::default()
+        },
+    );
+    let was = lens_read(&app);
+    assert!(was.profile && was.distortion && was.vignetting && was.chromatic_aberration);
+    let modes = |app: &App| {
+        ["distortion", "vignetting", "ca"].map(|fault| {
+            ["auto", "manual", "off"]
+                .into_iter()
+                .find(|mode| {
+                    (fault != "vignetting" || *mode != "manual")
+                        && (fault == "vignetting" || *mode != "off")
+                        && lens_mode_is(app, fault, mode)
+                })
+                .unwrap_or("none")
+        })
     };
-    show_lens(&found, &[], &LensChoice::FromFile, &app);
-    let switch = |id: &str| {
-        let id = format!("LensSection::{id}");
-        crate::testing::by_id(&app, &id);
-        let e = ElementHandle::find_by_element_id(&app, &id)
-            .next()
-            .unwrap_or_else(|| panic!("no {id}"));
-        assert_eq!(e.accessible_role(), Some(AccessibleRole::Switch), "{id}");
-        assert_eq!(e.accessible_checkable(), Some(true), "{id}");
-        e
-    };
+    assert_eq!(modes(&app), ["auto", "auto", "auto"]);
 
-    let distortion = switch("distortion-switch");
-    assert_eq!(distortion.accessible_enabled(), Some(true));
-    assert_eq!(distortion.accessible_checked(), Some(true));
-    let before = asked.get();
-    distortion.invoke_accessible_default_action();
-    assert!(!app.get_lens_distortion(), "the press flips it");
-    assert_eq!(asked.get(), before + 1, "and asks for a develop");
-    assert_eq!(distortion.accessible_checked(), Some(false), "and says so");
-    // The press took the keys, as a click does: Space flips it back.
-    crate::testing::press(&app, " ");
-    assert!(app.get_lens_distortion(), "Space after the press");
-    assert_eq!(asked.get(), before + 2);
-    assert_eq!(distortion.accessible_checked(), Some(true));
+    crate::testing::by_id(&app, "LensSection::profile-toggle");
+    crate::testing::click_switch_by_id(&app, "LensSection::profile-toggle");
+    crate::testing::settle(&app);
+    assert!(!app.get_lens_profile_on());
+    assert_eq!(modes(&app), ["manual", "off", "manual"]);
+    assert_eq!(
+        lens_read(&app),
+        Lens {
+            profile: false,
+            ..was.clone()
+        },
+        "each choice and amount kept"
+    );
+    assert!(lens_draws(&app, "manual-slider") && lens_draws(&app, "red-cyan-slider"));
 
-    // Greyed with its tip: the profile has no vignetting.
-    let vignetting = switch("vignetting-switch");
-    assert_eq!(vignetting.accessible_enabled(), Some(false));
-    assert_ne!(vignetting.accessible_description().as_deref(), Some(""));
-    vignetting.invoke_accessible_default_action();
-    assert!(app.get_lens_vignetting(), "greyed with a tip: no flip");
-    assert_eq!(asked.get(), before + 2, "greyed with a tip: no ask");
+    crate::testing::by_id(&app, "LensSection::profile-toggle");
+    crate::testing::click_switch_by_id(&app, "LensSection::profile-toggle");
+    crate::testing::settle(&app);
+    assert_eq!(modes(&app), ["auto", "auto", "auto"]);
+    assert_eq!(lens_read(&app), was);
 
-    // Greyed with none: the aberration measured from the picture.
+    // Measured on the mosaic, the aberration's Auto holds with it off.
     app.set_lens_ca_measured(true);
-    let ca = switch("ca-switch");
-    assert_eq!(ca.accessible_enabled(), Some(false));
-    assert_eq!(ca.accessible_description().as_deref(), Some(""));
-    ca.invoke_accessible_default_action();
-    assert!(app.get_lens_ca(), "greyed: no flip");
-    assert_eq!(asked.get(), before + 2, "greyed: no ask");
+    crate::testing::by_id(&app, "LensSection::profile-toggle");
+    crate::testing::click_switch_by_id(&app, "LensSection::profile-toggle");
+    crate::testing::settle(&app);
+    assert_eq!(modes(&app), ["manual", "off", "auto"]);
+
+    // With no profile the switch stands down.
+    show_lens(
+        &LensReport::NoLensName,
+        &[],
+        &greycard_edit::LensChoice::FromFile,
+        &app,
+    );
+    crate::testing::by_id(&app, "LensSection::profile-toggle");
+    assert_eq!(
+        i_slint_backend_testing::ElementHandle::find_by_element_id(
+            &app,
+            "LensSection::profile-toggle"
+        )
+        .next()
+        .and_then(|e| e.accessible_enabled()),
+        Some(false)
+    );
 }
 
 /// A picker's options: three makers' lenses and a profile.

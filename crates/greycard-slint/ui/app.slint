@@ -2725,21 +2725,28 @@ export component App inherits Window {
     in-out property <bool> lens-profile-on: true;
     in-out property <bool> lens-distortion: true;
     in-out property <bool> lens-ca: true;
-    // The frame's aberration is measured on its mosaic, and the
-    // profile's stands down: the switch has nothing to do.
+    // The frame's aberration can be measured on its mosaic: the
+    // automatic correction there, whatever the profile has.
     in property <bool> lens-ca-measured: false;
     in-out property <bool> lens-vignetting: true;
-    // Which corrections the profile picked has for the frame: a switch
-    // with nothing to apply stands down, its setting kept.
+    // Which corrections the profile picked has for the frame: Auto with
+    // nothing to apply cannot be picked, its setting kept.
     in property <bool> lens-has-distortion: true;
     in property <bool> lens-has-ca: true;
     in property <bool> lens-has-vignetting: true;
     in-out property <float> lens-manual: 0;
     in-out property <float> lens-ca-red: 0;
     in-out property <float> lens-ca-blue: 0;
+    // The aberration's corrections picked, auto or manual; empty for
+    // none picked, which is auto: the automatic one and the amounts.
+    in-out property <string> lens-ca-mode: "";
     in-out property <bool> lens-auto-scale: true;
     in-out property <float> lens-scale: 1;
     in-out property <bool> lens-defringe: false;
+    // Its hue windows shown: the window's, not the edit's.
+    in-out property <bool> lens-defringe-advanced: false;
+    in-out property <bool> lens-picker-open: true;
+    in-out property <bool> lens-picker-set: false;
     in-out property <float> lens-defringe-radius: 2;
     in-out property <float> lens-defringe-threshold: 13;
     // The two hue windows the pass is gated on: a center on the Oklab
@@ -6094,9 +6101,13 @@ export component App inherits Window {
                                     lens-manual <=> root.lens-manual;
                                     lens-ca-red <=> root.lens-ca-red;
                                     lens-ca-blue <=> root.lens-ca-blue;
+                                    lens-ca-mode <=> root.lens-ca-mode;
                                     lens-auto-scale <=> root.lens-auto-scale;
                                     lens-scale <=> root.lens-scale;
                                     lens-defringe <=> root.lens-defringe;
+                                    lens-defringe-advanced <=> root.lens-defringe-advanced;
+                                    lens-picker-open <=> root.lens-picker-open;
+                                    lens-picker-set <=> root.lens-picker-set;
                                     lens-defringe-radius <=> root.lens-defringe-radius;
                                     lens-defringe-threshold <=> root.lens-defringe-threshold;
                                     lens-defringe-purple-center <=> root.lens-defringe-purple-center;

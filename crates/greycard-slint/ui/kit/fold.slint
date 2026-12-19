@@ -1,0 +1,45 @@
+// A fold inside a section or a sheet, for what is wanted seldom.
+
+import { Theme } from "../theme.slint";
+
+/// A chevron and a word, a click on which shows what is under it and
+/// puts it away again.
+export component Fold inherits Rectangle {
+    in property <string> title;
+    in-out property <bool> open;
+    callback toggled();
+    function turn() {
+        root.open = !root.open;
+        root.toggled();
+    }
+    height: Theme.icon + Theme.space-1;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.turn(); }
+    accessible-action-expand => { if (!root.open) { root.turn(); } }
+    HorizontalLayout {
+        spacing: Theme.space-1;
+        alignment: start;
+        Image {
+            source: @image-url("../icons/chevron-down.svg");
+            colorize: head.has-hover ? Theme.text : Theme.text-secondary;
+            width: Theme.icon;
+            height: Theme.icon;
+            y: (parent.height - self.height) / 2;
+            transform-rotation: root.open ? 0deg : -90deg;
+            animate transform-rotation { duration: 120ms; easing: ease-out; }
+        }
+        Text {
+            text: root.title;
+            font-size: Theme.font-xs;
+            color: head.has-hover ? Theme.text : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+    head := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.turn(); }
+    }
+}

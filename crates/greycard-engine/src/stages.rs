@@ -3880,6 +3880,48 @@ mod tests {
         assert!(!s.ops().any(|o| matches!(o, Stage::Ca(_))));
     }
 
+    /// The aberration's mode says which corrections of it run: by
+    /// hand, the amounts alone, neither the measurement nor the
+    /// profile's; Auto, both, as with no mode. The profile's other corrections
+    /// stay through each, and a merge's frame follows it too.
+    #[test]
+    fn the_aberrations_mode_turns_the_measurement_off() {
+        use greycard_edit::LensMode;
+        let (db, shot) = rf50();
+        let mut facts = raw(0);
+        facts.identity.shot = shot;
+        let merge = Purpose::MergeInput(MergeInput {
+            white: None,
+            reconstruct: false,
+            denoiser: None,
+            ca: MergeCa::Own,
+            lens: Vec::new(),
+        });
+        let measures = |s: &Steps| s.ops().any(|o| matches!(o, Stage::Ca(_)));
+        for (mode, measured) in [
+            (None, true),
+            (Some(LensMode::Auto), true),
+            (Some(LensMode::Manual), false),
+        ] {
+            let mut edit = Edit::default();
+            edit.lens.ca_red = 0.001;
+            edit.lens.ca_mode = mode;
+            let s = stages(&edit, &Purpose::Viewport, &facts, Some(&db));
+            assert_eq!(measures(&s), measured, "{mode:?}");
+            let lens = s
+                .ops()
+                .find_map(|o| match o {
+                    Stage::Lens(c) => c.first().copied(),
+                    _ => None,
+                })
+                .expect("the profile's correction");
+            assert!(lens.distortion.is_some() && lens.vignetting.is_some());
+            assert_eq!(lens.chromatic_aberration, edit.lens.manual_ca(), "{mode:?}");
+            let s = stages(&edit, &merge, &facts, None);
+            assert_eq!(measures(&s), measured, "a merge's frame, {mode:?}");
+        }
+    }
+
     /// A file that corrects its own lens has the last word on it: under
     /// the file's own lens, its profile gives up the distortion to a
     /// warp, and the lateral aberration (the profile's and the automatic

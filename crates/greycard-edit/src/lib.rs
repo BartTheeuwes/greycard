@@ -71,7 +71,7 @@ pub use geometry::Geometry;
 pub use grading::Grading;
 pub use grain::{Grain, LocalGrain};
 pub use history::{describe, describe_step};
-pub use lens::{Lens, LensChoice};
+pub use lens::{Lens, LensChoice, LensMode};
 pub use lens_blur::LensBlur;
 pub use look::LookLut;
 pub use mask::Mask;

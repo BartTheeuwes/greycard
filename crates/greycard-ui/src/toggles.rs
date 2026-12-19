@@ -508,11 +508,7 @@ fn the_develop_switches_start_at_the_tracks() {
             "SharpenSection::auto-threshold-toggle",
             "SharpenSection::show-mask-toggle",
             "LensSection::profile-toggle",
-            "LensSection::distortion-switch",
-            "LensSection::ca-switch",
-            "LensSection::vignetting-switch",
-            "LensSection::auto-scale-toggle",
-            "LensSection::defringe-toggle",
+            "LensSection::scale-toggle",
         ] {
             let t = crate::testing::toggle_by_id(&app, id);
             assert_eq!(left(t.label), left(t.row), "{id}, wide {wide}: {t:?}");
@@ -520,18 +516,6 @@ fn the_develop_switches_start_at_the_tracks() {
                 left(t.switch),
                 left(t.row) + column,
                 "{id}, wide {wide}: {t:?}"
-            );
-        }
-        // The longest label wraps onto a second line, whole, at the
-        // default panel, where the column is narrowest: it keeps to its
-        // column, a gap short of the switch, and the row is as tall as
-        // its lines, which in a small face is the row's own height.
-        if !wide {
-            let ca = crate::testing::toggle_by_id(&app, "LensSection::ca-switch");
-            assert!(ca.row.1.height >= ROW_H, "Chromatic aberration: {ca:?}");
-            assert!(
-                right(ca.label) + GAP <= left(ca.switch),
-                "Chromatic aberration: {ca:?}"
             );
         }
     }

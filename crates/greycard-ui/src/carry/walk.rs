@@ -751,7 +751,7 @@ fn a_choice_with_no_option_found_rings_the_row_and_takes_no_arrow() {
 
 /// The files whose choices are the panel's, off the walk, and those
 /// whose choices are a sheet's, on it.
-const PANEL_FILES: [&str; 11] = [
+const PANEL_FILES: [&str; 12] = [
     "app.slint",
     "panel/crop.slint",
     "panel/folders.slint",
@@ -763,6 +763,7 @@ const PANEL_FILES: [&str; 11] = [
     "panel/color.slint",
     "panel/view-section.slint",
     "panel/edit.slint",
+    "panel/lens.slint",
 ];
 const SHEET_FILES: [&str; 9] = [
     "panel/lightroom-sheet.slint",
@@ -843,8 +844,9 @@ fn every_panel_choice_is_off_the_walk_in_the_source() {
             panic!("a choice in {file}, on neither list: {body}");
         }
     }
-    // The Negative section's film-type choice is one more.
-    assert_eq!(panel, 23, "the panel's choices");
+    // The Negative section's film-type choice is one more, and the lens
+    // section's another.
+    assert_eq!(panel, 24, "the panel's choices");
     assert!(uses.len() > panel + 20, "{} choices in all", uses.len());
 }
 

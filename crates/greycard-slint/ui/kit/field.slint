@@ -14,7 +14,9 @@ export component TextField inherits Rectangle {
     in property <string> placeholder-text;
     in property <InputType> input-type: InputType.text;
     in property <bool> enabled: true;
-    in property <length> font-size: Theme.input-font;
+    /// Lower, in smaller words, for a panel's rows.
+    in property <bool> compact: false;
+    in property <length> font-size: root.compact ? Theme.font-sm : Theme.input-font;
     /// Its name to a screen reader: the words beside it.
     in property <string> name;
     out property <bool> has-focus: input.has-focus;
@@ -27,14 +29,14 @@ export component TextField inherits Rectangle {
     public function clear-selection() { input.clear-selection(); }
     // The room each side of the words, and what the caret needs to
     // stay in sight at the field's end.
-    property <length> side: Theme.input-side;
+    property <length> side: root.compact ? Theme.space-2 : Theme.input-side;
     // The cross that empties the field: while it has the keys and holds
     // something, and not in a field too narrow to show both.
     property <length> cross: 14px;
     property <bool> clears: root.enabled && input.has-focus && input.text != ""
         && root.input-type != InputType.password && root.width >= 96px;
     forward-focus: input;
-    height: Theme.input-height;
+    height: root.compact ? Theme.input-height-compact : Theme.input-height;
     min-width: 48px;
     horizontal-stretch: 1;
     border-radius: Theme.radius-md;

@@ -193,9 +193,17 @@ pub const LEVELS: &[Level] = &[
         name: "look_lut.enabled",
         holds: |e| !e.look_lut.enabled && !e.look_lut.lut.is_none(),
     },
+    // 2026-12-16: a mode picked for the lateral aberration. An
+    // earlier build runs what the mode holds back, the aberration
+    // measured on the mosaic, and would drop the choice.
+    Level {
+        level: 29,
+        name: "Lens::ca_mode",
+        holds: |e| e.lens.ca_mode.is_some(),
+    },
     // 2026-12-18: a filter in front of the film's lens, the film on or
     // off. A build at 28 reads the edit without it, prints the frame
-    // unfiltered, and would drop it. 29, 30, and 31 are promised
+    // unfiltered, and would drop it. 30 and 31 are promised
     // (`PROMISED`, in the tests).
     Level {
         level: 32,
@@ -298,7 +306,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[23, 29, 30, 31];
+    const PROMISED: &[u32] = &[23, 30, 31];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and

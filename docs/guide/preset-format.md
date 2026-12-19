@@ -107,8 +107,8 @@ selects `edit.light.exposure`. The color-curve parts `red-green` and
 |---|---|
 | `lens.profile` | `profile`, `chosen`, `distortion` |
 | `lens.vignetting` | `vignetting` |
-| `lens.profile-chromatic-aberration` | `chromatic_aberration` |
-| `lens.manual-chromatic-aberration` | `ca_red`, `ca_blue` |
+| `lens.profile-chromatic-aberration` | `chromatic_aberration`, `ca_mode` |
+| `lens.manual-chromatic-aberration` | `ca_red`, `ca_blue`, `ca_mode` |
 | `lens.distortion` | `manual` |
 | `lens.scale` | `auto_scale`, `scale` |
 | `lens.defringe` | `defringe` and the radius, threshold, and purple and green window fields |
@@ -162,6 +162,7 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `sharpen.iterations` | `20` when omitted; a new edit starts at `10` and writes it | 5 to 50 |
 | `output_sharpen.amount`, `radius`, `threshold` | `0`, `1`, `0.01` | 0 to 2; 0.5 to 3 pixels; 0 to 0.1 |
 | `lens.manual`, `ca_red`, `ca_blue` | `0` each | Manual -0.5 to 0.5; CA -0.01 to 0.01 |
+| `lens.ca_mode` | left out | `auto` or `manual` |
 | `lens.chosen` | `from_file` | A database lens or LCP can be selected by name |
 | `lens.auto_scale`, `scale` | `true`, `1` | Scale 0.5 to 2 |
 | `lens.defringe_radius`, `defringe_threshold` | `2`, `13` | Radius 0.5 to 5 pixels; threshold 0 to 100 |
@@ -237,9 +238,10 @@ with; this build renders it using its own current rendering.
 
 | Key | Contents |
 |---|---|
-| `lens` | `enabled`, `profile`, `chosen`, `distortion`, `chromatic_aberration`, `vignetting`, `manual`, `ca_red`, `ca_blue`, `auto_scale`, `scale`, and the `defringe` fields below. |
+| `lens` | `enabled`, `profile`, `chosen`, `distortion`, `chromatic_aberration`, `vignetting`, `manual`, `ca_red`, `ca_blue`, `ca_mode`, `auto_scale`, `scale`, and the `defringe` fields below. |
 | `lens.chosen` | `from_file`, or an object such as `{"database":"lens name"}` or `{"lcp":"profile.lcp"}`. |
 | `lens.manual` | Manual distortion's polynomial coefficient; `ca_red` and `ca_blue` are radial scale changes relative to green. `scale` is magnification when `auto_scale` is off. |
+| `lens.ca_mode` | `auto` or `manual`: which corrections of the lateral chromatic aberration run. `auto` is the one measured on a raw, or else the profile's, with `ca_red` and `ca_blue` on top; `manual` is `ca_red` and `ca_blue` alone, and no correction when both are `0`. Left out is the same as `auto`, and is what the editor writes for it. |
 | `lens.defringe` | Boolean. Its settings are `defringe_radius`, `defringe_threshold`, and `defringe_purple_center`, `defringe_purple_width`, `defringe_purple_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_green_amount`. Centers and widths are Oklab hue degrees. |
 | `negative` | The film negative's conversion into a positive, after the lens and before the tone tools: `enabled`, `film_type` (`color-negative`, `black-white-negative`, or `slide`, which is shown as it is and adds no stage; an unknown film type reads as a color negative), `base` (the clear film's three linear working-space values) and `base_source` (`sampled`, `manual`, or `fallback`; an unknown base source reads as the fallback), `exposure` in stops, `balance` (three per-channel shifts in stops, plus brightening that channel in the positive), `black` and `white` (three density points each), `auto_black_white` (the points are measured from the frame while it is on), and `black_white_linked` (the channels share one black and one white point). A preset does not carry it by default: the base is one roll's. |
 | `camera` | `profile` is `embedded` or a DCP name; `look_table` and `tone_curve` are switches. Applying a named profile turns its look table on; the embedded profile has neither its own look table nor tone curve. |
@@ -559,7 +561,7 @@ denoising, and frame metadata are not preset controls.
 | `grading.midtones` | `hue`, `saturation` |
 | `grading.shadows` | `hue`, `saturation` |
 | `grain` | `amount`, `enabled`, `kind`, `roughness`, `size` |
-| `lens` | `auto_scale`, `ca_blue`, `ca_red`, `chosen`, `chromatic_aberration`, `defringe`, `defringe_green_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_purple_amount`, `defringe_purple_center`, `defringe_purple_width`, `defringe_radius`, `defringe_threshold`, `distortion`, `enabled`, `manual`, `profile`, `scale`, `vignetting` |
+| `lens` | `auto_scale`, `ca_blue`, `ca_mode`, `ca_red`, `chosen`, `chromatic_aberration`, `defringe`, `defringe_green_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_purple_amount`, `defringe_purple_center`, `defringe_purple_width`, `defringe_radius`, `defringe_threshold`, `distortion`, `enabled`, `manual`, `profile`, `scale`, `vignetting` |
 | `lens.chosen` | `database`, `lcp` |
 | `lens_blur` | `amount`, `boost`, `enabled`, `focus`, `range`, `shape` |
 | `light` | `enabled`, `exposure`, `tone` |

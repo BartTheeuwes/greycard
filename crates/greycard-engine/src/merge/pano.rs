@@ -416,7 +416,11 @@ fn laid(
     let mut raw_size = (0usize, 0usize);
     // The reference fits the CA once; every other frame takes its fit,
     // or fits its own where the reference made none.
-    let mut ca = MergeCa::Make;
+    let fits = super::CaFits::Once.under(edit);
+    let mut ca = match fits {
+        super::CaFits::Off => MergeCa::Off,
+        _ => MergeCa::Make,
+    };
     let mut ref_walked: Option<Walked> = None;
     // Each frame's tags, its samples let go: the reference's go into
     // the file.
@@ -511,6 +515,7 @@ fn laid(
         if k == anchor {
             ca = match &f.ca_fit {
                 Some(fit) => MergeCa::Take(CaFitRef(fit.clone())),
+                None if fits == super::CaFits::Off => MergeCa::Off,
                 None => MergeCa::Own,
             };
             size = (f.width, f.height);
@@ -1091,7 +1096,7 @@ fn laid(
         wholes,
         unread: None,
         recipe: Some(Recipe {
-            ca: super::CaFits::Once.name().into(),
+            ca: fits.name().into(),
             // The tier that ran: one asked that stood down did not.
             denoise: options
                 .denoiser
@@ -1187,7 +1192,7 @@ fn lens_of(
     let lens = edit
         .lens
         .over_file(facts.file_corrects())
-        .over_measured_ca(facts.measures_ca());
+        .over_measured_ca(edit.lens.measures_ca() && facts.measures_ca());
     let profile = crate::lens::profile_correction(
         size,
         Orientation::Normal,
@@ -1818,6 +1823,41 @@ mod tests {
                 .zip(&after)
                 .all(|(a, b)| a.to_bits() == b.to_bits())
         );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A panorama merged with the aberration by hand measures none, as
+    /// its recipe says, and is made again as it was under an edit at
+    /// Auto; one that measured it is made again so under one at Manual.
+    #[test]
+    fn a_panorama_made_again_keeps_its_recipes_ca() {
+        let (dir, files) = frames("again-ca", &[-0.45, 0.0, 0.45]);
+        let mut manual = Edit::default();
+        manual.lens.ca_mode = Some(greycard_edit::LensMode::Manual);
+        let auto = Edit::default();
+        for (made, since, ca) in [(&manual, &auto, "off"), (&auto, &manual, "once")] {
+            let report = pano(
+                &files,
+                made,
+                &options(),
+                &mut crate::walk::NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            let (before, tag) = samples_and_tag(&report.out);
+            assert_eq!(tag.recipe.as_ref().unwrap().ca, ca);
+            super::super::again(
+                &report.out,
+                &super::super::Overrides::default(),
+                since,
+                &mut crate::walk::NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            let (after, tag_after) = samples_and_tag(&report.out);
+            assert_eq!(tag_after, tag);
+            assert!(before == after, "{ca}");
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

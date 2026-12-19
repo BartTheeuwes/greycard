@@ -1174,6 +1174,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         manual: app.get_lens_manual(),
         ca_red: app.get_lens_ca_red(),
         ca_blue: app.get_lens_ca_blue(),
+        ca_mode: greycard_edit::LensMode::from_key(app.get_lens_ca_mode().as_str()),
         auto_scale: app.get_lens_auto_scale(),
         scale: app.get_lens_scale(),
         defringe: app.get_lens_defringe(),
@@ -1496,6 +1497,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_lens_manual(edit.lens.manual);
     app.set_lens_ca_red(edit.lens.ca_red);
     app.set_lens_ca_blue(edit.lens.ca_blue);
+    app.set_lens_ca_mode(greycard_edit::LensMode::key(edit.lens.ca_mode).into());
     app.set_lens_auto_scale(edit.lens.auto_scale);
     app.set_lens_scale(edit.lens.scale);
     app.set_lens_defringe(edit.lens.defringe);

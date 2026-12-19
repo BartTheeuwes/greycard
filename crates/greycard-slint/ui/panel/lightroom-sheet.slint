@@ -11,7 +11,7 @@
 
 import { Theme } from "../theme.slint";
 import { LoadingCard } from "loading.slint";
-import { PanelButton, Toggle, ScrollPane, Heading, Rule, Notice, PathText, NamedLine, TextField, Tally } from "../controls.slint";
+import { PanelButton, Toggle, ScrollPane, Heading, Rule, Notice, PathText, NamedLine, TextField, Tally, Fold } from "../controls.slint";
 import { LightroomRoot, ReportLine, Fact } from "../structs.slint";
 
 // A line of the details: its word in a column, then what it says.
@@ -33,43 +33,6 @@ component Line inherits HorizontalLayout {
         wrap: word-wrap;
         font-size: Theme.font-xs;
         color: Theme.text;
-    }
-}
-
-// Details' header: a chevron and the word, a click folding them away
-// and back.
-component Fold inherits Rectangle {
-    in-out property <bool> open;
-    height: Theme.icon + Theme.space-1;
-    accessible-role: button;
-    // Lightroom import sheet: the button that unfolds the report
-    accessible-label: @tr("Details");
-    accessible-expandable: true;
-    accessible-expanded: root.open;
-    accessible-action-default => { root.open = !root.open; }
-    accessible-action-expand => { root.open = true; }
-    HorizontalLayout {
-        spacing: Theme.space-1;
-        alignment: start;
-        Image {
-            source: @image-url("../icons/chevron-down.svg");
-            colorize: head.has-hover ? Theme.text : Theme.text-secondary;
-            width: Theme.icon;
-            height: Theme.icon;
-            y: (parent.height - self.height) / 2;
-            transform-rotation: root.open ? 0deg : -90deg;
-            animate transform-rotation { duration: 120ms; easing: ease-out; }
-        }
-        Text {
-            text: @tr("Details");
-            font-size: Theme.font-xs;
-            color: head.has-hover ? Theme.text : Theme.text-secondary;
-            vertical-alignment: center;
-        }
-    }
-    head := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.open = !root.open; }
     }
 }
 
@@ -201,6 +164,8 @@ export component LightroomSheet inherits Rectangle {
                     padding-left: root.lr-step == 0 ? Theme.space-4 : 0px;
                     spacing: root.shows-list ? Theme.space-2 : 0px;
                     if root.lr-step > 0 && root.lr-details.length > 0: details-fold := Fold {
+                        // Lightroom import sheet: the button that unfolds the report
+                        title: @tr("Details");
                         open <=> root.details-open;
                     }
 

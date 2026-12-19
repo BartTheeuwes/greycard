@@ -973,6 +973,55 @@ fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
     assert!(demosaic_fits(&preset, None));
 }
 
+/// A raw whose row shows Auto, the aberration measured, with the
+/// profile's switch off in an older edit: a sync and a paste of the
+/// aberration put a frame at Manual to Auto. From a raw with no mosaic
+/// the row shows Manual, and the frame keeps its own.
+#[test]
+fn an_auto_shown_for_a_measured_aberration_is_what_is_copied() {
+    use crate::panel::browser::OpenMosaic;
+    use greycard_core::raw::Mosaic;
+    use greycard_edit::LensMode;
+    let choice = Choice {
+        parts: vec![Part::LensChromaticAberration],
+        ..Choice::whole(&[])
+    };
+    for (mosaic, auto) in [
+        (OpenMosaic::Known(Mosaic::Bayer), true),
+        (OpenMosaic::Known(Mosaic::XTrans), true),
+        (OpenMosaic::NotMosaic, false),
+    ] {
+        for paste in [false, true] {
+            let app = window(2);
+            let (state, worker) = state_for(&app, folder(2));
+            {
+                let mut st = state.borrow_mut();
+                let mut older = Edit::default();
+                older.lens.chromatic_aberration = false;
+                st.sidecars[0].record(older);
+                let mut manual = Edit::default();
+                manual.lens.chromatic_aberration = false;
+                manual.lens.ca_mode = Some(LensMode::Manual);
+                st.sidecars[1].record(manual);
+                let path = st.path_of(0).clone();
+                st.develop.mosaics.insert(path, mosaic);
+            }
+            open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
+            let mut st = state.borrow_mut();
+            if paste {
+                copy_settings_of(&mut st, &app, 0);
+                paste_onto(&mut st, &app, &worker, &[1], &choice, &[], |_, _| None);
+            } else {
+                let modes = SyncShift::default();
+                sync_onto(&mut st, &app, 0, &[1], &choice, modes, &[], |_, _| None);
+            }
+            let lens = &st.sidecars[1].current().lens;
+            assert_eq!(lens.measures_ca(), auto, "{mosaic:?}, paste {paste}");
+            assert_eq!(lens.chromatic_aberration, auto);
+        }
+    }
+}
+
 /// The library's index says each file's mosaic, so a sync over
 /// frames never opened reads none of them: the files are gone from
 /// the disk here, and the demosaic still goes only where it fits.

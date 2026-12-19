@@ -752,6 +752,11 @@ impl Edit {
                 strength: Strength::Fixed(self.noise.strength),
                 ..Default::default()
             }),
+            // The automatic correction on the mosaic, off where the Lens
+            // section's mode says so.
+            chromatic_aberration: DevelopSettings::default()
+                .chromatic_aberration
+                .filter(|_| self.lens.measures_ca()),
             ..Default::default()
         }
     }

@@ -128,6 +128,17 @@ impl CaFits {
         }
     }
 
+    /// The fit a merge under `edit` makes: this, or none where the
+    /// edit's Lens section leaves the aberration unmeasured, so the
+    /// recipe says what ran.
+    pub fn under(self, edit: &Edit) -> CaFits {
+        if edit.lens.measures_ca() {
+            self
+        } else {
+            CaFits::Off
+        }
+    }
+
     /// The fit of that name.
     pub fn named(name: &str) -> Option<CaFits> {
         [CaFits::Once, CaFits::PerFrame, CaFits::Off]
@@ -655,6 +666,8 @@ pub fn hdr_of(
         of
     ];
 
+    let fits = options.ca.under(edit);
+
     // The reference, walked first and held.
     progress.step(Step::Frame { index: 1, of });
     let t = Instant::now();
@@ -666,7 +679,7 @@ pub fn hdr_of(
             white: None,
             reconstruct: reference == darkest,
             denoiser: options.denoiser,
-            ca: match options.ca {
+            ca: match fits {
                 CaFits::Once => MergeCa::Make,
                 CaFits::PerFrame => MergeCa::Own,
                 CaFits::Off => MergeCa::Off,
@@ -690,7 +703,7 @@ pub fn hdr_of(
     let ref_mask = r.mask;
     // Every other frame takes the reference's CA fit; where the
     // reference made none, as the reference was asked.
-    let ca = match (r.ca_fit, options.ca) {
+    let ca = match (r.ca_fit, fits) {
         (Some(fit), _) => MergeCa::Take(CaFitRef(fit)),
         (None, CaFits::Off) => MergeCa::Off,
         (None, _) => MergeCa::Own,
@@ -971,7 +984,7 @@ pub fn hdr_of(
         wholes,
         unread: None,
         recipe: Some(Recipe {
-            ca: options.ca.name().into(),
+            ca: fits.name().into(),
             // The tier that ran: one asked that stood down did not.
             denoise: options
                 .denoiser
@@ -1197,8 +1210,9 @@ pub fn can_denoise_again(file: &Path, tag: &merge::Tag) -> bool {
 /// were. The new file is written as a merge's is, under the hidden
 /// folder that holds the name, and renamed over the old one at the end;
 /// nothing else of it changes.
-/// `edit` is what the frames are walked under (their demosaic and
-/// CA), as the merge's caller gave it.
+/// `edit` is what the frames are walked under (their demosaic), as the
+/// merge's caller gave it; their CA is the recipe's, fitted or not,
+/// whatever `edit` says of it now.
 pub fn again(
     file: &Path,
     overrides: &Overrides,
@@ -1259,6 +1273,11 @@ pub fn again(
     };
     let ca = CaFits::named(&recipe.ca)
         .with_context(|| format!("the recipe's CA fit, {}, is not one we know", recipe.ca))?;
+    // The frames' edit may have had its aberration's mode changed since
+    // the merge: the recipe says what ran, so the edit is made to agree.
+    let mut edit = edit.clone();
+    edit.lens.ca_mode = (ca == CaFits::Off).then_some(greycard_edit::LensMode::Manual);
+    let edit = &edit;
     // A bracket written before the setting was kept was not deghosted:
     // read as off, so it is made again as it was.
     let deghost = match recipe.deghost.as_deref() {
@@ -2132,6 +2151,41 @@ mod tests {
             .filter(|n| n.starts_with('.') || n.ends_with("-1.dng"))
             .collect();
         assert!(hidden.is_empty(), "{hidden:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A bracket merged with the aberration by hand measures none, as its
+    /// recipe says, and is made again as it was under an edit at Auto;
+    /// one that measured it is made again so under an edit at Manual.
+    #[test]
+    fn a_bracket_made_again_keeps_its_recipes_ca() {
+        let (dir, files) = bracket("again-ca", [0; 3]);
+        let mut manual = Edit::default();
+        manual.lens.ca_mode = Some(greycard_edit::LensMode::Manual);
+        let auto = Edit::default();
+        for (made, since, ca) in [(&manual, &auto, "off"), (&auto, &manual, "once")] {
+            let report = hdr(
+                &files,
+                made,
+                &Options::default(),
+                &mut crate::walk::NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            let (before, tag) = samples_and_tag(&report.out);
+            assert_eq!(tag.recipe.as_ref().unwrap().ca, ca);
+            again(
+                &report.out,
+                &Overrides::default(),
+                since,
+                &mut crate::walk::NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            let (after, tag_after) = samples_and_tag(&report.out);
+            assert_eq!(tag_after, tag);
+            assert!(before == after, "{ca}");
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

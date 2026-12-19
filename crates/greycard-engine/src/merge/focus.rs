@@ -441,7 +441,7 @@ pub fn frames(
         // takes each band from another frame would show it. Made from
         // the reference's prepare alone when another frame is blended
         // first, and not at all when its list would make none.
-        if options.ca == CaFits::Once && walks.fit.is_none() && k != reference {
+        if options.ca.under(edit) == CaFits::Once && walks.fit.is_none() && k != reference {
             let head = heads.borrow()[reference]
                 .as_ref()
                 .map(|(f, _, _)| f.clone())
@@ -459,7 +459,7 @@ pub fn frames(
                 walks.noise = Some(noise);
             }
         }
-        let ca = match (options.ca, &walks.fit) {
+        let ca = match (options.ca.under(edit), &walks.fit) {
             (CaFits::Off, _) => MergeCa::Off,
             (CaFits::PerFrame, _) => MergeCa::Own,
             (CaFits::Once, None) => MergeCa::Make,
@@ -477,7 +477,7 @@ pub fn frames(
             models,
         )?;
         if k == reference {
-            if options.ca == CaFits::Once && walks.fit.is_none() {
+            if options.ca.under(edit) == CaFits::Once && walks.fit.is_none() {
                 walks.fit = Some(f.ca_fit.clone());
             }
             walks.noise = Some(f.noise);
@@ -596,7 +596,7 @@ pub fn frames(
         wholes,
         unread: None,
         recipe: Some(Recipe {
-            ca: options.ca.name().into(),
+            ca: options.ca.under(edit).name().into(),
             // The tier that ran: one asked that stood down did not.
             denoise: options
                 .denoiser
@@ -1090,7 +1090,8 @@ mod tests {
     /// at the corners), comes out with the fringes taken out by the
     /// reference's one fit: red and blue under seven tenths as far from the
     /// scene as the short develop a stack read before left them, and
-    /// as the same walk with the fit asked off leaves them.
+    /// as the same walk with the fit asked off leaves them. An edit with
+    /// the aberration by hand is that walk, whatever fit is asked.
     #[test]
     fn a_stack_corrects_its_frames_lateral_ca() {
         let smooth = |x: f32, y: f32| {
@@ -1104,9 +1105,11 @@ mod tests {
             &[
                 (Edit::default(), CaFits::Once),
                 (Edit::default(), CaFits::Off),
+                (by_hand(), CaFits::Once),
             ],
         );
         let (once, off) = (got[0], got[1]);
+        assert_eq!(got[2], off, "by hand");
         println!("once {once:?}\n off {off:?}\nshort {short:?}");
         for c in [0, 2] {
             assert!(once[c] < 0.7 * short[c], "{c}: {once:?} against {short:?}");
@@ -1288,6 +1291,51 @@ mod tests {
         let again = made(was.spill, Some(was.placed), "again.dng");
         assert!(bits(&samples(&again.out)) == bits(&samples(&old.out)));
         assert_eq!(stack(&again.out).spill, None);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The default edit with the lateral aberration by hand.
+    fn by_hand() -> Edit {
+        let mut edit = Edit::default();
+        edit.lens.ca_mode = Some(greycard_edit::LensMode::Manual);
+        edit
+    }
+
+    /// A stack merged with the aberration by hand measures none, as its
+    /// recipe says, and is made again as it was under an edit at Auto;
+    /// one that measured it is made again so under one at Manual.
+    #[test]
+    fn a_stack_made_again_keeps_its_recipes_ca() {
+        let dir = scratch("again-ca");
+        let files = frames_of(&dir, 3, 80);
+        let read = |p: &Path| {
+            let f = greycard_core::decode::decode_path(p).unwrap();
+            (bits(&f.samples.to_f32()), f.dng.merged.unwrap())
+        };
+        for (made, since, ca) in [
+            (by_hand(), Edit::default(), "off"),
+            (Edit::default(), by_hand(), "once"),
+        ] {
+            let report = stack(
+                &files,
+                &made,
+                &Options::default(),
+                &mut NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            let before = read(&report.out);
+            assert_eq!(before.1.recipe.as_ref().unwrap().ca, ca);
+            super::super::again(
+                &report.out,
+                &super::super::Overrides::default(),
+                &since,
+                &mut NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            assert!(read(&report.out) == before, "{ca}");
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
