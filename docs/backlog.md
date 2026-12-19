@@ -1325,6 +1325,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Masks, fill, and models
 
+- [ ] A model on the GPU waits while the remove's UNet opens ahead, 9 s
+      on an M5, and the wait cannot be canceled when the frame is left;
+      a runtime that hangs on a lost device holds the turn for good (§961)
+- [ ] `Gated::with` is public and can hand out a session outside its
+      turn; an owned output kept past its session would release it
+      ungated (§961)
 - [ ] The remove's fill of a window past 4096 is softer than its
       surround, made at 1024 and enlarged five to seven times: the
       remove in tiles, or a detail pass over the enlarged fill (§916)

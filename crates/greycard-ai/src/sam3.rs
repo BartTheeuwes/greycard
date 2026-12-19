@@ -69,8 +69,8 @@
 
 use std::collections::VecDeque;
 
+use ort::session::SessionInputValue;
 use ort::session::builder::GraphOptimizationLevel;
-use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor};
 use serde::{Deserialize, Serialize};
 
@@ -423,7 +423,11 @@ fn finite(presence: &[f32], scores: &[f32], boxes: &[f32], masks: &[f32]) -> Res
     Ok(())
 }
 
-fn run_decoder(session: &mut Session, encoding: &Encoding, phrase: &Phrase) -> Result<Found> {
+fn run_decoder(
+    session: &mut runtime::Gated,
+    encoding: &Encoding,
+    phrase: &Phrase,
+) -> Result<Found> {
     if phrase.mask.len() != CONTEXT || phrase.features.len() != CONTEXT * WIDTH {
         return Err(Error::Table(format!("{}: the wrong size", phrase.text)));
     }

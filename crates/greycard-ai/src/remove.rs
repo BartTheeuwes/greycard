@@ -69,14 +69,13 @@
 use std::time::Instant;
 
 use half::f16;
-use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{Tensor, TensorElementType};
 
 use crate::fill::{implausible, mirror};
 use crate::image::Rgbf;
 use crate::registry::{File, REMOVE, REMOVE_FAST};
-use crate::runtime::{self, Error, Provider, Result};
+use crate::runtime::{self, Error, Gated, Provider, Result};
 use crate::store::Store;
 
 mod held;
@@ -1633,7 +1632,7 @@ fn read_f16(path: &std::path::Path, len: usize) -> Result<Vec<f16>> {
 
 /// A one-input, one-output graph run on f32 data, taken to and from
 /// f16 where the graph wants it.
-fn run1(session: &mut Session, shape: [usize; 4], data: &[f32]) -> Result<Vec<f32>> {
+fn run1(session: &mut Gated, shape: [usize; 4], data: &[f32]) -> Result<Vec<f32>> {
     let f16_of = |t: Option<TensorElementType>| t == Some(TensorElementType::Float16);
     let input = session.inputs()[0].name().to_string();
     let output = session.outputs()[0].name().to_string();
@@ -1658,12 +1657,12 @@ fn run1(session: &mut Session, shape: [usize; 4], data: &[f32]) -> Result<Vec<f3
 /// [`UNET`].
 struct Resident {
     size: usize,
-    encoder: Option<Session>,
-    decoder: Option<Session>,
+    encoder: Option<Gated>,
+    decoder: Option<Gated>,
 }
 
 impl Resident {
-    fn slot(&mut self, part: Part) -> &mut Option<Session> {
+    fn slot(&mut self, part: Part) -> &mut Option<Gated> {
         match part {
             Part::Encoder => &mut self.encoder,
             Part::Decoder => &mut self.decoder,
@@ -1675,7 +1674,7 @@ impl Resident {
 /// The UNet held open between removals where the [`Memory`] mode keeps
 /// it, one a process, whichever [`Remove`] runs it: so the one opened
 /// ahead of the first removal ([`prepare`]) is the one it runs.
-static UNET: held::Slot<Session> = held::Slot::new();
+static UNET: held::Slot<Gated> = held::Slot::new();
 
 /// The side the UNet is opened at ahead of a removal ([`prepare`]),
 /// before its window is known: the larger, which every window past it
@@ -1696,7 +1695,7 @@ fn unet_path(store: &Store, steps: Steps, size: usize) -> std::path::PathBuf {
 /// but for [`Remove::load_on_cpu`]). No warm-up: with one provider
 /// there is nothing to fall through to, and a warm-up of the UNet is a
 /// step's time on every open.
-fn open_graph(path: &std::path::Path, provider: Provider) -> Result<Session> {
+fn open_graph(path: &std::path::Path, provider: Provider) -> Result<Gated> {
     let loaded = runtime::open(
         path,
         GraphOptimizationLevel::Level3,
@@ -2424,7 +2423,7 @@ impl Remove {
         &mut self,
         part: Part,
         size: usize,
-        f: impl FnOnce(&mut Session) -> Result<T>,
+        f: impl FnOnce(&mut Gated) -> Result<T>,
     ) -> Result<(T, f64)> {
         let keep = self
             .memory

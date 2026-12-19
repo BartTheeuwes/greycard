@@ -45,6 +45,7 @@ use ort::session::Session;
 use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 
 mod dylib;
+mod gate;
 pub(crate) mod on_card;
 pub(crate) mod record;
 
@@ -62,6 +63,7 @@ pub use on_card::{
 };
 
 pub use dylib::{FETCH_RUNTIME, LIBRARY, SHIPS, Unavailable, processor_name};
+pub use gate::Gated;
 
 /// An execution provider, in the order they are tried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1322,7 +1324,7 @@ fn init() -> std::result::Result<(), &'static Unavailable> {
 
 /// A session and the provider it settled on.
 pub struct Loaded {
-    pub session: Session,
+    pub session: Gated,
     pub provider: Provider,
 }
 
@@ -1823,7 +1825,7 @@ fn try_open(
     skip_warm: bool,
     timed: bool,
     warm: &mut impl FnMut(&mut Session) -> ort::Result<()>,
-) -> ort::Result<(Session, Option<f64>)> {
+) -> ort::Result<(Gated, Option<f64>)> {
     // The CPU takes its weights from ONNX Runtime's own maps of the
     // files, without a copy; handed over in memory they would be copied
     // onto the heap, 5.5 GB for the remove's UNet.
@@ -1832,17 +1834,22 @@ fn try_open(
     } else {
         ExternalWeights::beside(path)
     };
-    let mut session = build_session(path, level, provider, fixed, &weights)?;
-    drop(weights);
     let mut run = None;
-    if !skip_warm {
-        warm(&mut session)?;
-        if timed {
-            let t = std::time::Instant::now();
+    // Built and warmed in its turn on the device: a failure drops the
+    // session in it too.
+    let session = Gated::open(provider, || {
+        let mut session = build_session(path, level, provider, fixed, &weights)?;
+        drop(weights);
+        if !skip_warm {
             warm(&mut session)?;
-            run = Some(t.elapsed().as_secs_f64());
+            if timed {
+                let t = std::time::Instant::now();
+                warm(&mut session)?;
+                run = Some(t.elapsed().as_secs_f64());
+            }
         }
-    }
+        Ok::<_, ort::Error>(session)
+    })?;
     Ok((session, run))
 }
 

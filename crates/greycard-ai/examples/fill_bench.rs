@@ -10,8 +10,8 @@
 
 use std::time::Instant;
 
+use greycard_ai::runtime::Gated;
 use greycard_ai::{Provider, runtime};
-use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 
@@ -75,7 +75,7 @@ fn main() {
         t.elapsed().as_secs_f64()
     );
 
-    let run = |session: &mut Session| -> Vec<f32> {
+    let run = |session: &mut Gated| -> Vec<f32> {
         let image = Tensor::from_array(([1usize, 3, n, n], planes.clone())).unwrap();
         let m = Tensor::from_array(([1usize, 1, n, n], mask.clone())).unwrap();
         let out = session
