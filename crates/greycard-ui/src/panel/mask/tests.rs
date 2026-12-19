@@ -4846,12 +4846,7 @@ fn the_depth_shape_comes_from_its_button_and_reads_the_frames_map() {
         a.id
     };
     assert_eq!(app.get_component_kind(), "Depth");
-    for slider in [
-        "near-slider",
-        "near-fade-slider",
-        "far-slider",
-        "far-fade-slider",
-    ] {
+    for slider in ["depth-slider", "near-fade-slider", "far-fade-slider"] {
         crate::testing::by_id(&app, &format!("AdjustmentsSection::{slider}"));
     }
     let read = |app: &App| {
@@ -5038,6 +5033,114 @@ fn the_depth_shape_comes_from_its_button_and_reads_the_frames_map() {
         assert!(!st.develop.mask_tries.contains_key(&(id, 0)));
     }
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// The Depth shape's Range, one slider with Near and Far its ends: a
+/// screen reader meets each end as a slider of its own; an end dragged
+/// past the other pushes it along, either way; the keys step the
+/// focused end, and pushing works the same from them; and the edit
+/// reads the two ends as the two sliders wrote them, Near and Far.
+#[test]
+fn the_depth_range_pushes_one_end_along_the_other() {
+    use crate::testing::{click_id, press, press_shift, range_end, range_end_at};
+    use i_slint_backend_testing::{AccessibleRole, mock_elapsed_time};
+    use slint::platform::Key;
+    const RANGE: &str = "AdjustmentsSection::depth-slider";
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.set_depth_offered(true);
+    click_id(&app, "AdjustmentsSection::depth-button");
+    assert_eq!(app.get_component_kind(), "Depth");
+    let read = |app: &App| {
+        let st = state.borrow();
+        let Shape::Depth { near, far, .. } = read_edit(app, &st.develop.edit, st.develop.target)
+            .adjustments[0]
+            .mask
+            .components[0]
+            .shape
+        else {
+            panic!("a Depth shape")
+        };
+        (near, far)
+    };
+    let ends = || (app.get_depth_near(), app.get_depth_far());
+    let close =
+        |(a, b): (f32, f32), (c, d): (f32, f32)| (a - c).abs() < 1e-4 && (b - d).abs() < 1e-4;
+    let set = |near: f32, far: f32| {
+        app.set_depth_near(near);
+        app.set_depth_far(far);
+        // A press now is never the second of a double-click.
+        mock_elapsed_time(std::time::Duration::from_secs(2));
+    };
+    // A new shape's window, read as it is.
+    assert_eq!(ends(), (0.0, 0.3));
+    assert_eq!(read(&app), (0.0, 0.3));
+
+    // Each end a slider to a screen reader, named and valued as the
+    // two sliders were.
+    set(0.2, 0.6);
+    for (end, label, value) in [("low", "Near", "20"), ("high", "Far", "60")] {
+        let e = range_end(&app, RANGE, end);
+        assert_eq!(e.accessible_role(), Some(AccessibleRole::Slider), "{end}");
+        assert_eq!(e.accessible_label().as_deref(), Some(label));
+        assert_eq!(e.accessible_value().as_deref(), Some(value));
+        assert_eq!(e.accessible_value_minimum(), Some(0.0));
+        assert_eq!(e.accessible_value_maximum(), Some(1.0));
+        assert_eq!(e.accessible_value_step(), Some(0.01));
+        assert_eq!(e.accessible_enabled(), Some(true));
+    }
+    range_end(&app, RANGE, "high").invoke_accessible_increment_action();
+    assert!(close(ends(), (0.2, 0.61)), "{:?}", ends());
+    range_end(&app, RANGE, "low").invoke_accessible_decrement_action();
+    assert!(close(ends(), (0.19, 0.61)), "{:?}", ends());
+
+    // Near dragged past Far, to the track's far end: Far goes with it.
+    let (at, size) = crate::testing::by_id(&app, RANGE);
+    set(0.2, 0.6);
+    let (x, y) = range_end_at(&app, RANGE, "low");
+    crate::testing::drag(
+        &app,
+        &[(x, y), (x + 10.0, y), (at.x + size.width + 20.0, y)],
+    );
+    assert_eq!(ends(), (1.0, 1.0));
+    assert_eq!(read(&app), (1.0, 1.0));
+    // Far dragged past Near, to the start: Near goes with it.
+    set(0.4, 0.6);
+    let (x, y) = range_end_at(&app, RANGE, "high");
+    crate::testing::drag(&app, &[(x, y), (x - 10.0, y), (at.x - 20.0, y)]);
+    assert_eq!(ends(), (0.0, 0.0));
+    assert_eq!(read(&app), (0.0, 0.0));
+
+    // The keys: a press on Near's handle gives it them, moving nothing.
+    set(0.2, 0.6);
+    let (x, y) = range_end_at(&app, RANGE, "low");
+    click(&app, x, y);
+    assert_eq!(ends(), (0.2, 0.6));
+    // At Far, a step up pushes it; a step down leaves it.
+    app.set_depth_near(0.6);
+    press(&app, Key::UpArrow);
+    assert!(close(ends(), (0.61, 0.61)), "{:?}", ends());
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (0.6, 0.61)), "{:?}", ends());
+    press_shift(&app, Key::UpArrow);
+    assert!(close(ends(), (0.7, 0.7)), "{:?}", ends());
+    press(&app, "-");
+    assert!(close(ends(), (0.69, 0.7)), "{:?}", ends());
+    // Period gives Far the keys: a step down at Near pushes it down.
+    press(&app, ".");
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (0.69, 0.69)), "{:?}", ends());
+    press_shift(&app, Key::DownArrow);
+    assert!(close(ends(), (0.59, 0.59)), "{:?}", ends());
+    press(&app, "+");
+    assert!(close(ends(), (0.59, 0.6)), "{:?}", ends());
+    // Comma gives them back to Near.
+    press(&app, ",");
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (0.58, 0.6)), "{:?}", ends());
+    assert!(close(read(&app), ends()), "{:?}", read(&app));
 }
 
 /// A window holding `store` and the open edit's masks of `shapes`,

@@ -335,17 +335,25 @@ runs, not in the edit.
 
 ### Depth
 
-A depth shape takes the part of the picture between its **Near** and
-**Far** distance, fading out over **Near fade** nearer than Near and
+A depth shape takes the part of the picture between its Near and
+Far distance, fading out over **Near fade** nearer than Near and
 **Far fade** farther than Far. A new one takes 0 to 30, with a Far
 fade of 10: the near part of the picture, where a subject usually is.
+
+Near and Far are the two handles of one slider, **Range**: the left
+handle is Near, the right is Far, and each has its number beside its
+end of the track. Each handle works as any slider does: drag it,
+click the track to bring the nearer handle there, click its number
+to type one, or give it the keys and use the arrows. Double-click a
+handle to put it back where a new shape has it, or the word Range
+for both.
 
 The scale runs from 0, the nearest thing in the frame, to 100, the
 farthest; the sky is always 100. It is the frame's own: 50 is halfway
 through that frame's depth, not a distance, so the same numbers can
 take different things on two pictures. A Near of 0 takes in the
 nearest, and a Far of 100 everything out to the sky, whatever the
-fades. Dragging Near past Far pushes Far along, and the other way
+fades. Moving Near past Far pushes Far along, and the other way
 round.
 
 Depth uses a learned model, which reads one depth map for the whole

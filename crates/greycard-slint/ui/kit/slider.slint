@@ -718,3 +718,539 @@ export component EditSlider inherits Rectangle {
         }
     }
 }
+
+// A range on one track: two handles, a low end and a high one, with
+// the fill between them and each end's value beside its side of the
+// track. Either end is `EditSlider`'s in every way a hand meets it. A
+// press on a handle grabs it and a drag past the dead zone moves it,
+// Shift a tenth as far; a press on the track jumps the nearer end
+// there and drags on. Of two handles under one press, the drag's way
+// picks: left the low, right the high. An end moved past the other
+// pushes it along, so the low is never over the high, and with a
+// `gap` never nearer it than that. A double-click
+// on a handle or the track restores that end's default, and on the
+// label both. A click on a value types one.
+//
+// Each handle takes the keys as a slider does, and Tab goes from the
+// low to the high: the arrows, plus and minus nudge the focused end,
+// comma and period go on to the other end and then to the previous
+// and the next slider in the panel, Escape gives the keys back, and
+// any other key is the window's. The wheel moves the focused end, or
+// with Shift and neither focused the end nearer the pointer.
+export component RangeSlider inherits Rectangle {
+    in property <string> label;
+    // The ends' names: what a screen reader calls each handle and each
+    // value's field.
+    in property <string> low-label;
+    in property <string> high-label;
+    in property <string> low-text;
+    in property <string> high-text;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> low-default: 0;
+    in property <float> high-default: 1;
+    // A wheel's click, and the step a screen reader is told of.
+    in property <float> step: 0.01;
+    // Its line of `Steps`, for the keys.
+    in property <Nudge> steps;
+    in-out property <float> low: 0;
+    in-out property <float> high: 1;
+    // The least the high end stands over the low: an end moved nearer
+    // the other than this pushes it, as one moved past it does.
+    in property <float> gap: 0;
+    in property <bool> enabled: true;
+    // The shown numbers over the values, as `EditSlider.scale`.
+    in property <float> scale: 1;
+    // An end moved, or both: the low and the high as they are now.
+    callback changed(float, float);
+
+    height: Theme.control-height;
+    in property <length> label-width: LabelColumn.width;
+    property <length> value-width: 60px;
+    // The low end's value, at the foot of the label's column and
+    // clear of a handle at the track's start: four characters wide at
+    // rest, which leaves the label what it can, and wider over the
+    // label while it is typed in.
+    property <length> low-width: 28px;
+    property <length> low-typing-width: 44px;
+    property <length> low-gap: 10px;
+    property <length> track-left: label-width;
+    property <length> track-right: self.width - value-width;
+    property <length> track-width: track-right - track-left;
+    pure function fraction-of(v: float) -> float {
+        return (v - minimum) / (maximum - minimum);
+    }
+    property <float> low-fraction: root.fraction-of(root.low);
+    property <float> high-fraction: root.fraction-of(root.high);
+    property <length> low-x: track-left + root.low-fraction * track-width;
+    property <length> high-x: track-left + root.high-fraction * track-width;
+    property <bool> focused: low-fs.has-focus || high-fs.has-focus;
+    property <bool> active: enabled && (ta.has-hover || ta.pressed || root.focused);
+    property <length> handle-size: root.active ? 16px : 14px;
+    property <float> scroll-acc: 0;
+    property <length> scroll-delta;
+    property <float> notch: 40;
+    // The end a press, a key, or the wheel is moving: 0 the low, 1
+    // the high. The one with the keys, while either has them.
+    property <int> active-end: 0;
+    // As `EditSlider`'s: a press within a handle moves nothing until
+    // the pointer clears the dead zone.
+    property <length> drag-dead-zone: 4px;
+    property <bool> handle-grabbed: false;
+    // The press is on both handles, and the drag's way has yet to pick
+    // one.
+    property <bool> undecided: false;
+    property <bool> track-armed: false;
+    property <bool> dragging: false;
+    // An end being set, as `EditSlider.moving`.
+    out property <bool> moving: (root.dragging && ta.pressed) || root.stepped;
+    property <bool> stepped: false;
+    property <int> step-count: 0;
+    property <int> step-seen: 0;
+    Timer {
+        interval: 1s;
+        running: root.stepped;
+        triggered => {
+            if (root.step-count == root.step-seen) {
+                root.stepped = false;
+            } else {
+                root.step-seen = root.step-count;
+            }
+        }
+    }
+    property <length> press-x;
+    // The drag's anchor and Shift's fine drag, as `EditSlider`'s.
+    property <length> anchor-x;
+    property <float> anchor-fraction;
+    property <length> last-x;
+    property <bool> fine-drag: false;
+    property <bool> fine-held: false;
+
+    // An end set, within the range, the other pushed along when this
+    // one passes it.
+    function set(end: int, v: float) {
+        let to = clamp(v, minimum, maximum);
+        if (end == 0) {
+            low = to;
+            if (high < to + gap) { high = min(maximum, to + gap); }
+        } else {
+            high = to;
+            if (low > to - gap) { low = max(minimum, to - gap); }
+        }
+        changed(low, high);
+    }
+    function value-of(end: int) -> float {
+        return end == 0 ? root.low : root.high;
+    }
+    function set-fraction(end: int, f: float) {
+        root.set(end, minimum + clamp(f, 0, 1) * (maximum - minimum));
+    }
+    function drag-fraction(x: length) -> float {
+        return root.anchor-fraction + (x - root.anchor-x) / track-width * (root.fine-drag ? 0.1 : 1);
+    }
+    function begin-drag(x: length, fraction: float) {
+        root.dragging = true;
+        root.anchor-x = x;
+        root.anchor-fraction = fraction;
+        root.last-x = x;
+        root.fine-drag = root.fine-held;
+    }
+    function drag-to(x: length) {
+        if (root.fine-held != root.fine-drag) {
+            root.anchor-fraction = clamp(root.drag-fraction(root.last-x), 0, 1);
+            root.anchor-x = root.last-x;
+            root.fine-drag = root.fine-held;
+        }
+        root.last-x = x;
+        root.set-fraction(root.active-end, root.drag-fraction(x));
+    }
+    function nudge(end: int, by: float) {
+        if (!root.enabled) { return; }
+        root.step-count += 1;
+        root.stepped = true;
+        root.set(end, root.value-of(end) + by);
+    }
+    function bump(end: int, way: int, big: bool) {
+        root.nudge(end, way * (big ? root.steps.big : root.steps.small));
+    }
+    function wheel-step(fine: bool) -> float {
+        return fine ? min(root.step, root.steps.fine) : root.step;
+    }
+    // The end on the pointer's side of the middle between the two.
+    function nearer(x: length) -> int {
+        return x < (root.low-x + root.high-x) / 2 ? 0 : 1;
+    }
+    function focus-end() {
+        if (root.active-end == 0) { low-fs.focus(); } else { high-fs.focus(); }
+    }
+    function reset(end: int) {
+        root.set(end, end == 0 ? root.low-default : root.high-default);
+    }
+
+    // One slider among the panel's for `SliderKeys`, whichever end has
+    // the keys: reached from above at its low end and from below at
+    // its high.
+    property <int> number: 0;
+    function me() -> int {
+        if (root.number == 0) {
+            SliderKeys.count += 1;
+            root.number = SliderKeys.count;
+        }
+        return root.number;
+    }
+    function ask(way: int, field: bool) {
+        SliderKeys.asker = root.me();
+        SliderKeys.way = way;
+        SliderKeys.field = field;
+        SliderKeys.from-x = root.absolute-position.x;
+        SliderKeys.from-y = root.absolute-position.y;
+        SliderKeys.from-width = root.width;
+        SliderKeys.best = 0;
+        SliderKeys.asked += 1;
+    }
+    function reveal() {
+        SliderKeys.by-key = true;
+        root.show();
+    }
+    function show() {
+        SliderKeys.reveal-x = root.absolute-position.x + root.width / 2;
+        SliderKeys.reveal-y = root.absolute-position.y;
+        SliderKeys.reveal-height = root.height;
+        SliderKeys.reveal += 1;
+    }
+    changed focused => {
+        if (root.focused) {
+            SliderKeys.holder = root.me();
+        } else if (SliderKeys.holder == root.number) {
+            SliderKeys.holder = 0;
+        }
+    }
+    property <length> held-y: root.focused ? root.absolute-position.y : 0px;
+    changed held-y => {
+        if (root.focused) {
+            SliderKeys.by-key = false;
+            root.show();
+        }
+    }
+    property <int> asked: SliderKeys.asked;
+    changed asked => {
+        if (SliderKeys.asker == root.number) {
+            SliderKeys.settled += 1;
+            return;
+        }
+        if (!root.enabled) { return; }
+        let mid = root.absolute-position.x + root.width / 2;
+        if (abs(mid - (SliderKeys.from-x + SliderKeys.from-width / 2)) > SliderKeys.from-width / 2) { return; }
+        let y = root.absolute-position.y;
+        if (SliderKeys.way > 0 && y > SliderKeys.from-y + 1px
+            && (SliderKeys.best == 0 || y < SliderKeys.best-y)) {
+            SliderKeys.best = root.me();
+            SliderKeys.best-y = y;
+        }
+        if (SliderKeys.way < 0 && y < SliderKeys.from-y - 1px
+            && (SliderKeys.best == 0 || y > SliderKeys.best-y)) {
+            SliderKeys.best = root.me();
+            SliderKeys.best-y = y;
+        }
+    }
+    property <int> settled: SliderKeys.settled;
+    changed settled => {
+        if (SliderKeys.best != 0 && SliderKeys.best == root.number) {
+            root.active-end = SliderKeys.way > 0 ? 0 : 1;
+            if (!SliderKeys.field) {
+                root.focus-end();
+            } else if (root.active-end == 0) {
+                low-field.edit();
+            } else {
+                high-field.edit();
+            }
+            root.reveal();
+        } else if (SliderKeys.best == 0 && SliderKeys.asker == root.number && SliderKeys.field) {
+            low-field.finish();
+            high-field.finish();
+        }
+    }
+    // A focused end's key: whether it is taken. Tab alone is not, for
+    // Slint's own move to the next control.
+    function key(end: int, e: KeyEvent) -> bool {
+        if (e.text == Key.Escape) {
+            Typing.done += 1;
+            return true;
+        }
+        if (e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta) {
+            if (e.text == Key.UpArrow || e.text == Key.RightArrow) {
+                root.nudge(end, root.steps.fine);
+                return true;
+            }
+            if (e.text == Key.DownArrow || e.text == Key.LeftArrow) {
+                root.nudge(end, -root.steps.fine);
+                return true;
+            }
+        }
+        if (!e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta) {
+            if (e.text == Key.UpArrow || e.text == Key.RightArrow) {
+                root.bump(end, 1, e.modifiers.shift);
+                return true;
+            }
+            if (e.text == Key.DownArrow || e.text == Key.LeftArrow) {
+                root.bump(end, -1, e.modifiers.shift);
+                return true;
+            }
+            if (e.text == "+" || e.text == "=") { root.bump(end, 1, false); return true; }
+            if (e.text == "-" || e.text == "_") { root.bump(end, -1, false); return true; }
+            if (e.text == ",") {
+                if (end == 1) { low-fs.focus(); } else { root.ask(-1, false); }
+                return true;
+            }
+            if (e.text == ".") {
+                if (end == 0) { high-fs.focus(); } else { root.ask(1, false); }
+                return true;
+            }
+        }
+        if (e.text == Key.Tab || e.text == Key.Backtab) { return false; }
+        SliderKeys.passed-key = e;
+        SliderKeys.passed += 1;
+        return true;
+    }
+
+    label-words := Text {
+        // Said by the handles, which the ends' names name.
+        accessible-role: none;
+        x: 0;
+        width: label-width - root.low-gap - root.low-width - Theme.space-1;
+        text: root.label;
+        color: root.enabled ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+        height: 100%;
+    }
+    property <int> downs;
+    // This slider is the one `SliderHold` says is held.
+    property <bool> holding: false;
+    NameTip {
+        x: 0;
+        width: label-words.width;
+        height: 100%;
+        name: root.label;
+        cut: label-words.preferred-width > label-words.width;
+        row-hover: ta.has-hover;
+        hover: ta.has-hover && ta.mouse-x < label-words.width;
+        pointer-x: ta.mouse-x;
+        pointer-y: ta.mouse-y;
+        downs: root.downs;
+    }
+    track := Rectangle {
+        x: track-left;
+        width: track-width;
+        y: (root.height - self.height) / 2;
+        height: root.active ? 5px : 4px;
+        border-radius: self.height / 2;
+        background: root.enabled ? Theme.border-strong : Theme.border;
+        animate height { duration: Theme.quick; }
+        // Between the ends, which the handles cover.
+        Rectangle {
+            x: root.low-fraction * track.width;
+            width: max(0px, (root.high-fraction - root.low-fraction) * track.width);
+            height: 100%;
+            background: !root.enabled ? Theme.text-muted
+                : ta.pressed ? Theme.accent-pressed
+                : root.active ? Theme.accent-hover
+                : Theme.fill;
+        }
+    }
+    low-handle := Rectangle {
+        x: root.low-x - self.width / 2;
+        y: (root.height - self.height) / 2;
+        width: root.handle-size;
+        height: root.handle-size;
+        border-radius: self.width / 2;
+        background: !root.enabled ? Theme.text-muted
+            : ta.pressed && (root.undecided || root.active-end == 0) ? Theme.text-strong : Theme.text;
+        border-width: low-fs.has-focus ? 2px : 0;
+        border-color: Theme.focus-ring;
+        animate width, height { duration: Theme.quick; }
+        accessible-role: slider;
+        accessible-label: root.low-label;
+        accessible-value: root.low-text;
+        accessible-value-minimum: root.minimum;
+        accessible-value-maximum: root.maximum;
+        accessible-value-step: root.step;
+        accessible-enabled: root.enabled;
+        accessible-action-increment => { root.bump(0, 1, false); }
+        accessible-action-decrement => { root.bump(0, -1, false); }
+    }
+    // Over the low end's where the two meet.
+    high-handle := Rectangle {
+        x: root.high-x - self.width / 2;
+        y: (root.height - self.height) / 2;
+        width: root.handle-size;
+        height: root.handle-size;
+        border-radius: self.width / 2;
+        background: !root.enabled ? Theme.text-muted
+            : ta.pressed && (root.undecided || root.active-end == 1) ? Theme.text-strong : Theme.text;
+        border-width: high-fs.has-focus ? 2px : 0;
+        border-color: Theme.focus-ring;
+        animate width, height { duration: Theme.quick; }
+        accessible-role: slider;
+        accessible-label: root.high-label;
+        accessible-value: root.high-text;
+        accessible-value-minimum: root.minimum;
+        accessible-value-maximum: root.maximum;
+        accessible-value-step: root.step;
+        accessible-enabled: root.enabled;
+        accessible-action-increment => { root.bump(1, 1, false); }
+        accessible-action-decrement => { root.bump(1, -1, false); }
+    }
+    low-fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            return root.key(0, e) ? accept : reject;
+        }
+        focus-gained(reason) => {
+            root.active-end = 0;
+            // Reached by Tab from above or below the panel's view.
+            if (reason == FocusReason.tab-navigation) { root.reveal(); }
+        }
+    }
+    high-fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            return root.key(1, e) ? accept : reject;
+        }
+        focus-gained(reason) => {
+            root.active-end = 1;
+            if (reason == FocusReason.tab-navigation) { root.reveal(); }
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        pointer-event(e) => {
+            root.fine-held = e.modifiers.shift;
+            if (e.kind == PointerEventKind.down) { root.downs += 1; }
+            // The hold, for the history, let go as `EditSlider` lets
+            // go of its own.
+            if (root.holding && (e.kind == PointerEventKind.cancel
+                    || (e.kind == PointerEventKind.up && e.button == PointerEventButton.left))) {
+                root.holding = false;
+                if (SliderHold.held) {
+                    SliderHold.held = false;
+                    SliderHold.released();
+                }
+            }
+            if (e.button != PointerEventButton.left) { return; }
+            if (e.kind == PointerEventKind.down) {
+                root.holding = true;
+                SliderHold.held = true;
+                root.press-x = self.mouse-x;
+                root.dragging = false;
+                let on-low = abs(self.mouse-x - root.low-x) <= root.handle-size / 2;
+                let on-high = abs(self.mouse-x - root.high-x) <= root.handle-size / 2;
+                root.handle-grabbed = on-low || on-high;
+                root.undecided = on-low && on-high;
+                root.track-armed = !root.handle-grabbed
+                    && self.mouse-x >= track-left && self.mouse-x <= track-right;
+                if (root.track-armed) {
+                    // The nearer end jumps to the pointer, and a drag
+                    // goes on from there.
+                    root.active-end = root.nearer(self.mouse-x);
+                    root.begin-drag(self.mouse-x, (self.mouse-x - track-left) / track-width);
+                    root.set-fraction(root.active-end, (self.mouse-x - track-left) / track-width);
+                } else if (!root.undecided && root.handle-grabbed) {
+                    root.active-end = on-low ? 0 : 1;
+                }
+                // On both handles, on the label, or on a value's
+                // text: the end that last had the keys has them.
+                root.focus-end();
+            }
+        }
+        moved => {
+            if (!self.pressed) { return; }
+            if (root.handle-grabbed && !root.dragging) {
+                if (abs(self.mouse-x - root.press-x) <= root.drag-dead-zone) { return; }
+                if (root.undecided) {
+                    root.undecided = false;
+                    root.active-end = self.mouse-x < root.press-x ? 0 : 1;
+                    root.focus-end();
+                }
+                root.begin-drag(
+                    root.press-x + (self.mouse-x > root.press-x ? root.drag-dead-zone : -root.drag-dead-zone),
+                    root.fraction-of(root.value-of(root.active-end)));
+            }
+            if (root.dragging) {
+                root.drag-to(self.mouse-x);
+            }
+        }
+        // One end's default where the press was that end's: on its
+        // handle, or on the track, whose first click brought the end
+        // under the pointer. Both where it was neither's.
+        double-clicked => {
+            if (!root.undecided && (root.handle-grabbed || root.track-armed)) {
+                root.reset(root.active-end);
+            } else {
+                root.low = clamp(min(root.low-default, root.high-default), root.minimum, root.maximum);
+                root.high = clamp(max(root.low-default, root.high-default), root.minimum, root.maximum);
+                root.changed(root.low, root.high);
+            }
+        }
+        // The wheel, read as `EditSlider` reads it.
+        scroll-event(e) => {
+            if (!root.enabled || !(e.modifiers.shift || root.focused)) { return reject; }
+            let end = root.focused ? root.active-end : root.nearer(self.mouse-x);
+            let d = e.delta-y != 0 ? e.delta-y : (e.modifiers.shift ? e.delta-x : -e.delta-x);
+            root.scroll-delta = SliderKeys.natural ? -d : d;
+            if (abs(root.scroll-delta) >= root.notch * 1px) {
+                root.scroll-acc = 0;
+                root.nudge(end, (root.scroll-delta > 0 ? 1 : -1) * root.wheel-step(e.modifiers.control));
+                return accept;
+            }
+            root.scroll-acc += root.scroll-delta / 1px;
+            if (abs(root.scroll-acc) >= root.notch) {
+                root.nudge(end, (root.scroll-acc > 0 ? 1 : -1) * root.wheel-step(e.modifiers.control));
+                root.scroll-acc = 0;
+            }
+            return accept;
+        }
+    }
+    // Over the touch area, so a click on a value types one. Tab goes
+    // from the low value to the high and on to the next slider's.
+    low-field := ValueField {
+        x: track-left - root.low-gap - self.width;
+        width: self.editing ? root.low-typing-width : root.low-width;
+        y: (root.height - self.height) / 2;
+        height: Theme.control-height - 4px;
+        shown: root.low-text;
+        // Spoken by a screen reader: the typed value of the slider named {}
+        label: @tr("{} value", root.low-label);
+        enabled: root.enabled;
+        nudges: true;
+        nudged(way, big) => { root.bump(0, way, big); }
+        tabbed(way) => {
+            if (way > 0) { high-field.edit(); } else { root.ask(-1, true); }
+        }
+        committed(typed) => {
+            let entered = Typing.parse(typed, root.scale, root.minimum, root.maximum);
+            if (entered.ok) { root.set(0, entered.value); }
+        }
+    }
+    high-field := ValueField {
+        x: track-right + Theme.space-2;
+        width: value-width - Theme.space-2;
+        y: (root.height - self.height) / 2;
+        height: Theme.control-height - 4px;
+        shown: root.high-text;
+        // Spoken by a screen reader: the typed value of the slider named {}
+        label: @tr("{} value", root.high-label);
+        enabled: root.enabled;
+        nudges: true;
+        nudged(way, big) => { root.bump(1, way, big); }
+        tabbed(way) => {
+            if (way < 0) { low-field.edit(); } else { root.ask(1, true); }
+        }
+        committed(typed) => {
+            let entered = Typing.parse(typed, root.scale, root.minimum, root.maximum);
+            if (entered.ok) { root.set(1, entered.value); }
+        }
+    }
+}

@@ -6,7 +6,7 @@
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme, LabelColumn } from "../theme.slint";
-import { Tips, TipArea, Section, EditSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys, TextField, MaskModels } from "../controls.slint";
+import { Tips, TipArea, Section, EditSlider, RangeSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys, TextField, MaskModels } from "../controls.slint";
 
 // The list: Global, then each mask with its switch, the chosen one
 // with its bin; then New mask. It never scrolls with the sections
@@ -826,21 +826,23 @@ export component AdjustmentsSection inherits Section {
                     // end at 0 or 1 is open.
                     if root.component-kind == "Depth": VerticalLayout {
                         spacing: Theme.space-2;
-                        near-slider := EditSlider {
-                            label: @tr("Near");
+                        depth-slider := RangeSlider {
+                            // Depth range: the slider whose two handles are Near and Far
+                            label: @tr("Range");
+                            low-label: @tr("Near");
+                            high-label: @tr("Far");
                             minimum: 0;
                             maximum: 1;
-                            default: 0;
+                            low-default: 0;
+                            high-default: 0.3;
                             step: 0.01;
                             steps: Steps.percent;
-                            value <=> root.depth-near;
+                            low <=> root.depth-near;
+                            high <=> root.depth-far;
                             scale: 100;
-                            text: round(root.depth-near * 100);
-                            // Near pushes Far ahead of it.
-                            changed(v) => {
-                                if (root.depth-far < v) { root.depth-far = v; }
-                                root.view-changed();
-                            }
+                            low-text: round(root.depth-near * 100);
+                            high-text: round(root.depth-far * 100);
+                            changed(near, far) => { root.view-changed(); }
                         }
                         near-fade-slider := EditSlider {
                             // Depth range: the fade on the near side
@@ -854,21 +856,6 @@ export component AdjustmentsSection inherits Section {
                             scale: 100;
                             text: round(root.depth-near-feather * 100);
                             changed(v) => { root.view-changed(); }
-                        }
-                        far-slider := EditSlider {
-                            label: @tr("Far");
-                            minimum: 0;
-                            maximum: 1;
-                            default: 0.3;
-                            step: 0.01;
-                            steps: Steps.percent;
-                            value <=> root.depth-far;
-                            scale: 100;
-                            text: round(root.depth-far * 100);
-                            changed(v) => {
-                                if (root.depth-near > v) { root.depth-near = v; }
-                                root.view-changed();
-                            }
                         }
                         far-fade-slider := EditSlider {
                             // Depth range: the fade on the far side

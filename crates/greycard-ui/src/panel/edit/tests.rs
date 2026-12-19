@@ -2642,6 +2642,94 @@ fn negative_reads_and_shows_its_edit_and_opens_at_zero() {
     }
 }
 
+/// The negative's Points, one slider with Black and White its ends: a
+/// screen reader meets each end as a slider of its own; an end moved
+/// at or past the other, by a drag or a key, pushes it along and
+/// keeps White 0.05 over Black; and the edit reads the points as the
+/// two sliders wrote them.
+#[test]
+fn the_negatives_points_keep_their_gap() {
+    use crate::testing::{press, press_shift, range_end, range_end_at, settle};
+    use i_slint_backend_testing::{AccessibleRole, mock_elapsed_time};
+    use slint::platform::Key;
+    const POINTS: &str = "NegativeSection::points-slider";
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    for (_, _, set) in FOLDS {
+        set(&app, true);
+    }
+    app.set_collapsed_negative(false);
+    app.set_negative_enabled(true);
+    app.set_negative_film_type("color-negative".into());
+    app.set_negative_auto_black_white(false);
+    settle(&app);
+    let ends = || (app.get_negative_black(), app.get_negative_white());
+    let close =
+        |(a, b): (f32, f32), (c, d): (f32, f32)| (a - c).abs() < 1e-4 && (b - d).abs() < 1e-4;
+    let read = || {
+        let n = read_edit(&app, &Edit::default(), None).negative;
+        (n.black[0], n.white[0])
+    };
+    let set = |black: f32, white: f32| {
+        app.set_negative_black(black);
+        app.set_negative_white(white);
+        // A press now is never the second of a double-click.
+        mock_elapsed_time(std::time::Duration::from_secs(2));
+    };
+
+    set(0.5, 2.0);
+    for (end, label, value) in [("low", "Black", "0.5"), ("high", "White", "2")] {
+        let e = range_end(&app, POINTS, end);
+        assert_eq!(e.accessible_role(), Some(AccessibleRole::Slider), "{end}");
+        assert_eq!(e.accessible_label().as_deref(), Some(label));
+        assert_eq!(e.accessible_value().as_deref(), Some(value));
+        assert_eq!(e.accessible_value_minimum(), Some(0.0));
+        assert_eq!(e.accessible_value_maximum(), Some(4.0));
+        assert_eq!(e.accessible_value_step(), Some(0.05));
+        assert_eq!(e.accessible_enabled(), Some(true));
+    }
+    assert_eq!(read(), (0.5, 2.0));
+
+    // Black dragged past White: White stays a gap over it.
+    let (wx, _) = range_end_at(&app, POINTS, "high");
+    let (x, y) = range_end_at(&app, POINTS, "low");
+    crate::testing::drag(&app, &[(x, y), (x + 10.0, y), (wx + 30.0, y)]);
+    let (black, white) = ends();
+    assert!(black > 2.0, "{black}");
+    assert!(close((black, white), (black, black + 0.05)), "{:?}", ends());
+    assert!(close(read(), ends()), "{:?}", read());
+    // White dragged past Black: Black stays a gap under it.
+    set(1.5, 3.0);
+    let (bx, _) = range_end_at(&app, POINTS, "low");
+    let (x, y) = range_end_at(&app, POINTS, "high");
+    crate::testing::drag(&app, &[(x, y), (x - 10.0, y), (bx - 30.0, y)]);
+    let (black, white) = ends();
+    assert!(white < 1.5, "{white}");
+    assert!(close((black, white), (white - 0.05, white)), "{:?}", ends());
+    assert!(close(read(), ends()), "{:?}", read());
+
+    // The keys, Black's by a press on its handle, which moves nothing.
+    set(0.5, 2.0);
+    let (x, y) = range_end_at(&app, POINTS, "low");
+    crate::testing::click(&app, x, y);
+    assert_eq!(ends(), (0.5, 2.0));
+    set(1.0, 1.05);
+    press(&app, Key::UpArrow);
+    assert!(close(ends(), (1.05, 1.1)), "{:?}", ends());
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (1.0, 1.1)), "{:?}", ends());
+    press_shift(&app, Key::UpArrow);
+    assert!(close(ends(), (1.25, 1.3)), "{:?}", ends());
+    // White's, by period: a step down at the gap pushes Black down.
+    press(&app, ".");
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (1.2, 1.25)), "{:?}", ends());
+    press(&app, Key::UpArrow);
+    assert!(close(ends(), (1.2, 1.3)), "{:?}", ends());
+    assert!(close(read(), ends()), "{:?}", read());
+}
+
 /// What the window told the worker it shows of frame 0: at `zoom`, with
 /// the view at fit or not.
 fn showing(state: &Rc<Shared>, zoom: f32, fit: bool) {
