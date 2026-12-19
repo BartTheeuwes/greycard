@@ -675,6 +675,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Sigma X3F raws (the Merrills) listed in the Library by their
       embedded preview, though not developed, so a folder of them never
       looks empty (issue 706)
+- [ ] People, from issue 351's notes: face regions (MWG, box and name)
+      written into exports as an option, off by default, never the
+      raw's sidecar; a stable person ID behind the names; scanning
+      apart from labeling, unknown apart from unconfirmed, bulk
+      confirms that never freeze the window (issue 351, 2026-12-19)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -799,6 +804,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The Export menu kept off the picture or made movable: today it
       sits over the frame in the middle of the window, with no drag
       (Facebook, 2026-12-17)
+- [ ] Exported keywords also written where Immich reads tags
+      (TagsList, HierarchicalSubject, IPTC Keywords), checked against
+      Immich first (issue 351)
 
 ### Speed and memory
 
