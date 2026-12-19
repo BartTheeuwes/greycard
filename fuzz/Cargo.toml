@@ -178,3 +178,10 @@ path = "fuzz_targets/dng_preview_pieces.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "half_copy"
+path = "fuzz_targets/half_copy.rs"
+test = false
+doc = false
+bench = false

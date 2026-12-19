@@ -298,7 +298,8 @@ fn ends_in_zeros(tail: &[u8]) -> bool {
 const HALF_COPIED: &str = "the file ends in zeros where a finished one has data: \
      it looks half-copied, or still being copied";
 
-/// What a RAF whose header points past its end is told with.
+/// What a RAF whose header points past its end is told with, and a
+/// TIFF-based raw whose directories place its raw data past its end.
 const RAF_HALF_COPIED: &str = "the file's header names data past its end: \
      it looks half-copied, or still being copied";
 
@@ -451,9 +452,88 @@ fn refuse_a_half_copy(bytes: &[u8], shape: impl FnOnce() -> Option<RafShape>) ->
                 _ => refuse(why),
             },
         },
-        None if ends_in_zeros(&bytes[bytes.len().saturating_sub(TAIL)..]) => refuse(HALF_COPIED),
-        None => Ok(UpFront::Whole),
+        None => match half_copied_bytes(bytes) {
+            Some(why) => refuse(why),
+            None => Ok(UpFront::Whole),
+        },
     }
+}
+
+/// How much of a TIFF-based raw's main raw data's end is read to tell
+/// it was copied whole: a little, since compressed data ends in data,
+/// and a window all zeros only hands the call back to the file's tail.
+const RAW_TAIL: usize = 4 * 1024;
+
+/// How far a TIFF-based raw's main raw data may run past the file's
+/// end before the file is taken for cut short. rawler reads an ARW's,
+/// a PEF's, a CR2's, and others' to the end of the file whatever their
+/// byte counts say, so a whole file may claim a little more than it
+/// holds.
+const PAST_END_SLACK: u64 = 64 * 1024;
+
+/// What a TIFF-based raw's main raw data (see
+/// [`super::tiff_budget::raw_data`]) says of a copy, for a file that
+/// is no RAF: it runs more than [`PAST_END_SLACK`] past the file's
+/// end, so the file was cut short; or its last [`RAW_TAIL`] bytes
+/// hold data, so the raw data was copied whole, whatever zeros of the
+/// images named after it follow. A Nikon Z6III on firmware 2.01
+/// writes a small image of zeros after its raw data, ending the file
+/// in more than [`TAIL`] bytes of zeros. `None` when the raw data
+/// cannot be found, is shorter than [`RAW_TAIL`], ends in zeros
+/// itself, or runs past the end by no more than the slack, and when
+/// [`TAIL`] bytes or more follow every image named: the file's own
+/// tail then decides, as before. So no
+/// file is refused that was not before but one whose data runs well
+/// past its end, and data that ends in zeros (a black bottom edge
+/// stored uncompressed may) is refused only when the file does too,
+/// as it was.
+///
+/// Two copies cut short that the file's tail used to tell are now
+/// let through, with more than [`TAIL`] bytes after the raw data: one
+/// cut inside the raw data's last [`RAW_TAIL`] bytes, and one cut
+/// after the raw data's end, inside an image named after it (a
+/// preview, or the Z6III's zeros) or within [`TAIL`] bytes of the
+/// end of the last. The file's tail alone cannot tell either from a
+/// Z6III's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RawTail {
+    PastEnd,
+    Whole,
+}
+
+fn raw_tail(len: u64, mut piece: impl FnMut(u64, u64) -> Option<Vec<u8>>) -> Option<RawTail> {
+    let raw = super::tiff_budget::raw_data(len, &mut piece)?;
+    if raw.end > len {
+        return (raw.end - len > PAST_END_SLACK).then_some(RawTail::PastEnd);
+    }
+    // Zeros past every image the directories name are no image's:
+    // the file's tail judges them.
+    if raw.bytes < RAW_TAIL as u64 || len.saturating_sub(raw.images_end) >= TAIL as u64 {
+        return None;
+    }
+    let tail = piece(raw.end.checked_sub(RAW_TAIL as u64)?, RAW_TAIL as u64)?;
+    tail.iter().any(|&b| b != 0).then_some(RawTail::Whole)
+}
+
+/// [`half_copied`] for a file of `len` bytes read through `piece`
+/// (the `n` bytes at an offset, or `None`), a TIFF-based raw judged
+/// first by its [`raw_tail`].
+fn half_copied_in(
+    len: u64,
+    mut piece: impl FnMut(u64, u64) -> Option<Vec<u8>>,
+) -> Option<&'static str> {
+    let head = piece(0, len.min(RAF_HEAD as u64))?;
+    if raf_sections(&head).is_none() {
+        match raw_tail(len, &mut piece) {
+            Some(RawTail::PastEnd) => return Some(RAF_HALF_COPIED),
+            Some(RawTail::Whole) => return None,
+            None => {}
+        }
+    }
+    let tail = piece(len.saturating_sub(TAIL as u64), len.min(TAIL as u64))?;
+    half_copied(&head, len, &tail, |end| {
+        piece(end.checked_sub(TAIL as u64)?, TAIL as u64)
+    })
 }
 
 /// The decode's half of [`refuse_a_half_copy`]: refuse a frame left
@@ -493,36 +573,29 @@ fn last_row_unwritten(frame: &RawFrame) -> bool {
     }
 }
 
-/// [`half_copied`] for a file whose bytes are all at hand.
-fn half_copied_bytes(bytes: &[u8]) -> Option<&'static str> {
-    let tail = &bytes[bytes.len().saturating_sub(TAIL)..];
-    half_copied(bytes, bytes.len() as u64, tail, |end| {
-        let end = usize::try_from(end).ok()?;
-        Some(bytes.get(end.checked_sub(TAIL)?..end)?.to_vec())
+/// [`half_copied_in`] for a file whose bytes are all at hand.
+pub(crate) fn half_copied_bytes(bytes: &[u8]) -> Option<&'static str> {
+    half_copied_in(bytes.len() as u64, |at, n| {
+        super::tiff_budget::slice(bytes, at, n)
     })
 }
 
-/// [`half_copied`] for the file at `path`, reading its head, its last
-/// [`TAIL`] bytes, and for a RAF the last [`TAIL`] bytes of its CFA
+/// [`half_copied_in`] for the file at `path`, reading its head, its
+/// last [`TAIL`] bytes, its directories and the last [`TAIL`] bytes of
+/// its raw data, and for a RAF the last [`TAIL`] bytes of its CFA
 /// data; `None` when it cannot be read.
 pub(crate) fn half_copy_at(path: &Path) -> Option<&'static str> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    // The bytes from `from` up to `to`, or to the end before it.
-    let mut span = |from: u64, to: u64| {
-        file.seek(SeekFrom::Start(from)).ok()?;
-        let mut bytes = Vec::new();
-        (&mut file)
-            .take(to.saturating_sub(from))
-            .read_to_end(&mut bytes)
-            .ok()?;
+    half_copied_in(len, |at, n| {
+        if at.checked_add(n)? > len {
+            return None;
+        }
+        file.seek(SeekFrom::Start(at)).ok()?;
+        let mut bytes = vec![0; usize::try_from(n).ok()?];
+        file.read_exact(&mut bytes).ok()?;
         Some(bytes)
-    };
-    let head = span(0, RAF_HEAD as u64)?;
-    let tail = span(len.saturating_sub(TAIL as u64), len)?;
-    half_copied(&head, len, &tail, |end| {
-        span(end.checked_sub(TAIL as u64)?, end)
     })
 }
 
@@ -3163,6 +3236,449 @@ mod tests {
         let mut one = vec![0; TAIL];
         one[TAIL / 2] = 1;
         assert!(!ends_in_zeros(&one));
+    }
+
+    /// How [`a_tiff_raw`] lays out its raw data.
+    #[derive(Clone, Copy)]
+    struct TiffRaw {
+        little: bool,
+        tiles: bool,
+        /// Strips or tiles the raw data is cut into.
+        pieces: usize,
+        /// Bytes of zeros the second image names at the end.
+        aux: usize,
+        /// The second image's NewSubfileType, if it has one.
+        aux_subfile: Option<u16>,
+        /// Bytes of zeros after everything named.
+        appended: usize,
+        /// Bytes the piece ending last claims past the file's end.
+        past: u32,
+        /// The pieces listed last to first, out of file order.
+        reversed: bool,
+        /// Offsets, counts listed as SHORT rather than LONG.
+        short_offsets: bool,
+        short_counts: bool,
+        /// Counts left off the end of the counts list.
+        counts_dropped: usize,
+        /// Every count 0, as a Panasonic RW2's are.
+        zero_counts: bool,
+    }
+
+    const Z6III: TiffRaw = TiffRaw {
+        little: true,
+        tiles: false,
+        pieces: 1,
+        aux: 384 * 256 * 3 / 2,
+        aux_subfile: None,
+        appended: 0,
+        past: 0,
+        reversed: false,
+        short_offsets: false,
+        short_counts: false,
+        counts_dropped: 0,
+        zero_counts: false,
+    };
+
+    /// A TIFF-shaped raw as a Nikon Z6III on firmware 2.01 writes one:
+    /// a first directory (NewSubfileType 1) naming two sub-directories,
+    /// the raw's (NewSubfileType 0) and a second image's, then `raw` as
+    /// the raw's strips or tiles, the second image's zeros last. No
+    /// real raw's bytes: the shape alone.
+    fn a_tiff_raw(raw: &[u8], t: TiffRaw) -> Vec<u8> {
+        let w16 = |v: u16| {
+            if t.little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let w32 = |v: u32| {
+            if t.little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let (offsets_tag, counts_tag) = if t.tiles {
+            (0x0144, 0x0145)
+        } else {
+            (0x0111, 0x0117)
+        };
+        // Header 8, first directory 30, its list of two 8, the raw's
+        // directory 42, the second image's 42.
+        let (ifd0, list, sub_a, sub_b, arrays) = (8u32, 38u32, 46u32, 88u32, 130u32);
+        let n = t.pieces;
+        let list_bytes = |short: bool, n: usize| if short { 2 * n } else { 4 * n };
+        let off_bytes = list_bytes(t.short_offsets, n);
+        let cnt_n = n - t.counts_dropped;
+        let cnt_bytes = list_bytes(t.short_counts, cnt_n);
+        let outside = |b: usize| if b > 4 { b } else { 0 };
+        let data = (arrays as usize + outside(off_bytes) + outside(cnt_bytes) + 15) & !15;
+        let cut = raw.len() / n;
+        let mut starts: Vec<u32> = (0..n).map(|i| (data + i * cut) as u32).collect();
+        let mut lengths: Vec<u32> = (0..n)
+            .map(|i| if i + 1 == n { raw.len() - i * cut } else { cut } as u32)
+            .collect();
+        *lengths.last_mut().unwrap() += t.past;
+        if t.zero_counts {
+            lengths.fill(0);
+        }
+        if t.reversed {
+            starts.reverse();
+            lengths.reverse();
+        }
+        lengths.truncate(cnt_n);
+        let encode = |short: bool, vals: &[u32]| -> Vec<u8> {
+            vals.iter()
+                .flat_map(|&v| {
+                    if short {
+                        w16(u16::try_from(v).unwrap()).to_vec()
+                    } else {
+                        w32(v).to_vec()
+                    }
+                })
+                .collect()
+        };
+        let (off_list, cnt_list) = (
+            encode(t.short_offsets, &starts),
+            encode(t.short_counts, &lengths),
+        );
+        let mut cursor = arrays;
+        let mut place = |list: &[u8]| -> [u8; 4] {
+            if list.len() <= 4 {
+                let mut v = [0; 4];
+                v[..list.len()].copy_from_slice(list);
+                v
+            } else {
+                let at = cursor;
+                cursor += list.len() as u32;
+                w32(at)
+            }
+        };
+        let (off_value, cnt_value) = (place(&off_list), place(&cnt_list));
+        let kind = |short: bool| if short { 3 } else { 4 };
+        let aux_at = (data + raw.len()) as u32;
+        let mut f = Vec::new();
+        f.extend_from_slice(if t.little { b"II" } else { b"MM" });
+        f.extend_from_slice(&w16(42));
+        f.extend_from_slice(&w32(ifd0));
+        let dir = |f: &mut Vec<u8>, entries: &[(u16, u16, u32, [u8; 4])]| {
+            f.extend_from_slice(&w16(entries.len() as u16));
+            for &(tag, kind, count, value) in entries {
+                f.extend_from_slice(&w16(tag));
+                f.extend_from_slice(&w16(kind));
+                f.extend_from_slice(&w32(count));
+                f.extend_from_slice(&value);
+            }
+            f.extend_from_slice(&w32(0));
+        };
+        let short = |v: u16| {
+            let b = w16(v);
+            [b[0], b[1], 0, 0]
+        };
+        dir(
+            &mut f,
+            &[(0x00fe, 3, 1, short(1)), (0x014a, 4, 2, w32(list))],
+        );
+        f.extend_from_slice(&w32(sub_a));
+        f.extend_from_slice(&w32(sub_b));
+        dir(
+            &mut f,
+            &[
+                (0x00fe, 3, 1, short(0)),
+                (offsets_tag, kind(t.short_offsets), n as u32, off_value),
+                (counts_tag, kind(t.short_counts), cnt_n as u32, cnt_value),
+            ],
+        );
+        // Without a NewSubfileType, an ImageWidth in its place.
+        let first = match t.aux_subfile {
+            Some(v) => (0x00fe, 3, 1, short(v)),
+            None => (0x0100, 3, 1, short(384)),
+        };
+        dir(
+            &mut f,
+            &[
+                first,
+                (0x0111, 4, 1, w32(aux_at)),
+                (0x0117, 4, 1, w32(t.aux as u32)),
+            ],
+        );
+        assert_eq!(f.len(), arrays as usize);
+        for list in [&off_list, &cnt_list] {
+            if list.len() > 4 {
+                f.extend_from_slice(list);
+            }
+        }
+        f.resize(data, 0);
+        f.extend_from_slice(raw);
+        f.resize(f.len() + t.aux + t.appended, 0);
+        f
+    }
+
+    /// Where [`super::tiff_budget::raw_data`] finds `file`'s raw data
+    /// to end.
+    fn raw_end(file: &[u8]) -> Option<u64> {
+        crate::decode::tiff_budget::raw_data(file.len() as u64, |at, n| {
+            crate::decode::tiff_budget::slice(file, at, n)
+        })
+        .map(|r| r.end)
+    }
+
+    /// A half-copy judgment, up front, by bytes, and by path, which
+    /// must agree.
+    fn judged_in(dir: &Scratch, file: &[u8]) -> Option<&'static str> {
+        let path = dir.0.join("frame.NEF");
+        std::fs::write(&path, file).unwrap();
+        let up_front = match refuse_a_half_copy(file, || panic!("no RAF")) {
+            Ok(UpFront::Whole) => None,
+            Err(Error::Decode(why)) => Some(why),
+            other => panic!("{other:?}"),
+        };
+        let (bytes, at) = (half_copied_bytes(file), half_copy_at(&path));
+        assert_eq!(up_front.as_deref(), bytes);
+        assert_eq!(bytes, at);
+        bytes
+    }
+
+    /// Bytes of data, none of them zero.
+    fn raw_bytes(n: usize) -> Vec<u8> {
+        (0..n).map(|i| (i % 251) as u8 + 1).collect()
+    }
+
+    /// A TIFF-based raw is judged by its raw data's tail where its
+    /// directories place it, not the file's: a Z6III's file, its raw
+    /// data ending in data and a declared image of zeros after it, is
+    /// whole (issue 760); with the raw data's own tail zeros, or zeros
+    /// after everything named, it is refused as before; raw data that
+    /// runs past the end by more than [`PAST_END_SLACK`] is refused;
+    /// where no raw data can be found, or it is too short to say, the
+    /// file's tail decides. Strips or tiles, one or many, either byte
+    /// order; up front, by bytes, and by path alike.
+    #[test]
+    fn a_tiff_raw_is_judged_by_its_raw_datas_tail() {
+        let dir = Scratch::new("tiff-raw-tail");
+        let judged = |file: &[u8]| judged_in(&dir, file);
+        let data = raw_bytes(3 * TAIL);
+        let mut zero_tail = data.clone();
+        zero_tail[3 * TAIL - RAW_TAIL..].fill(0);
+        let shapes = [
+            Z6III,
+            TiffRaw { pieces: 7, ..Z6III },
+            TiffRaw {
+                tiles: true,
+                pieces: 4,
+                ..Z6III
+            },
+            TiffRaw {
+                little: false,
+                ..Z6III
+            },
+            TiffRaw {
+                little: false,
+                tiles: true,
+                pieces: 3,
+                ..Z6III
+            },
+            TiffRaw {
+                pieces: 7,
+                reversed: true,
+                ..Z6III
+            },
+            TiffRaw {
+                pieces: 7,
+                short_counts: true,
+                ..Z6III
+            },
+            TiffRaw {
+                little: false,
+                pieces: 7,
+                short_counts: true,
+                reversed: true,
+                ..Z6III
+            },
+        ];
+        for t in shapes {
+            let whole = a_tiff_raw(&data, t);
+            assert!(ends_in_zeros(&whole[whole.len() - TAIL..]), "the old rule");
+            assert_eq!(judged(&whole), None);
+            assert_eq!(judged(&a_tiff_raw(&zero_tail, t)), Some(HALF_COPIED));
+            let appended = TiffRaw {
+                aux: 0,
+                appended: TAIL,
+                ..t
+            };
+            assert_eq!(judged(&a_tiff_raw(&zero_tail, appended)), Some(HALF_COPIED));
+            assert_eq!(judged(&a_tiff_raw(&data, appended)), Some(HALF_COPIED));
+            // Zeros past the images named, short of a whole tail: the
+            // named image's zeros decide, as in a whole Z6III file.
+            let little_more = TiffRaw {
+                appended: TAIL - 1,
+                ..t
+            };
+            assert_eq!(judged(&a_tiff_raw(&data, little_more)), None);
+            // Raw data ending in zeros, the file in data: no more
+            // refused than before, as a black edge stored uncompressed
+            // may be zeros.
+            let aux = TiffRaw { aux: 0, ..t };
+            let mut ends_in_data = a_tiff_raw(&zero_tail, aux);
+            ends_in_data.extend_from_slice(&[9; 16]);
+            assert_eq!(judged(&ends_in_data), None);
+            // Past the end by more than the slack: refused; within it,
+            // the file's tail decides (zeros here). A SHORT count cannot
+            // claim so much.
+            if t.short_counts {
+                continue;
+            }
+            let past = TiffRaw {
+                past: (t.aux + t.appended) as u32 + PAST_END_SLACK as u32 + 1,
+                ..t
+            };
+            assert_eq!(judged(&a_tiff_raw(&data, past)), Some(RAF_HALF_COPIED));
+            let near = TiffRaw {
+                past: (t.aux + t.appended) as u32 + PAST_END_SLACK as u32,
+                ..t
+            };
+            assert_eq!(judged(&a_tiff_raw(&data, near)), Some(HALF_COPIED));
+        }
+
+        // A copy cut short mid-raw, its last bytes data: the old rule
+        // let it through, its directories name data past the end.
+        let aux = TiffRaw { aux: 0, ..Z6III };
+        let whole = a_tiff_raw(&data, aux);
+        let mid = &whole[..whole.len() - 3 * TAIL / 2];
+        assert_eq!(judged(mid), Some(RAF_HALF_COPIED));
+        // A whole file whose count overshoots a little, as rawler reads
+        // past for some formats: the file's tail decides, and it is data.
+        let short_by = &whole[..whole.len() - 100];
+        assert_eq!(judged(short_by), None);
+
+        // No raw data to be found (the first directory's SubIFDs point
+        // past the end), or too short to say: the file's tail decides.
+        let mut lost = a_tiff_raw(&data, Z6III);
+        lost[30..34].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(raw_end(&lost), None);
+        assert_eq!(judged(&lost), Some(HALF_COPIED));
+        let lost_len = lost.len();
+        lost[lost_len - 1] = 1;
+        assert_eq!(judged(&lost), None);
+        let appended = TiffRaw {
+            aux: 0,
+            appended: TAIL,
+            ..Z6III
+        };
+        let short = a_tiff_raw(&data[..RAW_TAIL - 1], appended);
+        assert_eq!(judged(&short), Some(HALF_COPIED));
+    }
+
+    /// The raw data is the largest image marked NewSubfileType 0 or not
+    /// marked: a larger one marked 1 (a preview) is passed over, a
+    /// larger unmarked one taken. The piece ending last gives the end,
+    /// wherever it is listed; SHORT lists read as LONG ones.
+    #[test]
+    fn the_raw_data_is_the_largest_full_image() {
+        let dir = Scratch::new("tiff-raw-pick");
+        let data = raw_bytes(3 * TAIL);
+        let big = TiffRaw {
+            aux: 4 * TAIL,
+            ..Z6III
+        };
+        let marked = a_tiff_raw(
+            &data,
+            TiffRaw {
+                aux_subfile: Some(1),
+                ..big
+            },
+        );
+        let raw_ends = (marked.len() - 4 * TAIL) as u64;
+        assert_eq!(raw_end(&marked), Some(raw_ends));
+        assert_eq!(judged_in(&dir, &marked), None);
+        let unmarked = a_tiff_raw(&data, big);
+        assert_eq!(raw_end(&unmarked), Some(unmarked.len() as u64));
+        assert_eq!(judged_in(&dir, &unmarked), Some(HALF_COPIED), "its zeros");
+        let zero_marked = a_tiff_raw(
+            &data,
+            TiffRaw {
+                aux_subfile: Some(0),
+                ..big
+            },
+        );
+        assert_eq!(raw_end(&zero_marked), Some(zero_marked.len() as u64));
+
+        let ends = |t: TiffRaw, raw: &[u8]| {
+            let file = a_tiff_raw(raw, t);
+            assert_eq!(raw_end(&file), Some((file.len() - t.aux) as u64));
+        };
+        let reversed = TiffRaw {
+            pieces: 7,
+            reversed: true,
+            ..Z6III
+        };
+        ends(reversed, &data);
+        // SHORT offsets need a raw near the head; inline when one.
+        let small = raw_bytes(40_000);
+        for (pieces, short_offsets, short_counts) in [
+            (4, true, true),
+            (4, true, false),
+            (4, false, true),
+            (1, true, true),
+            (2, true, true),
+        ] {
+            for little in [true, false] {
+                let t = TiffRaw {
+                    little,
+                    pieces,
+                    short_offsets,
+                    short_counts,
+                    aux_subfile: Some(1),
+                    ..Z6III
+                };
+                ends(t, &small);
+                assert_eq!(judged_in(&dir, &a_tiff_raw(&small, t)), None);
+            }
+        }
+    }
+
+    /// Strip lists of two lengths, or counts of 0 (a Panasonic RW2's),
+    /// name no raw data: the file's tail decides.
+    #[test]
+    fn a_raw_named_by_mismatched_or_empty_lists_falls_back() {
+        let dir = Scratch::new("tiff-raw-lists");
+        let data = raw_bytes(3 * TAIL);
+        let shape = TiffRaw {
+            aux_subfile: Some(1),
+            pieces: 4,
+            ..Z6III
+        };
+        // Matched, the raw's tail holds data and the file is whole.
+        assert_eq!(judged_in(&dir, &a_tiff_raw(&data, shape)), None);
+        for t in [
+            TiffRaw {
+                counts_dropped: 1,
+                ..shape
+            },
+            TiffRaw {
+                zero_counts: true,
+                ..shape
+            },
+        ] {
+            let file = a_tiff_raw(&data, t);
+            assert_eq!(raw_end(&file), None);
+            assert_eq!(judged_in(&dir, &file), Some(HALF_COPIED));
+        }
+    }
+
+    /// A strip list longer than the walk reads gives no raw data, and
+    /// the file's tail decides, without reading it.
+    #[test]
+    fn a_huge_strip_list_falls_back_to_the_files_tail() {
+        let data = vec![7u8; 3 * TAIL];
+        let mut file = a_tiff_raw(&data, Z6III);
+        // The raw's StripOffsets and StripByteCounts at 8M entries.
+        for entry in [46 + 2 + 12, 46 + 2 + 24] {
+            file[entry + 4..entry + 8].copy_from_slice(&(8u32 << 20).to_le_bytes());
+        }
+        assert_eq!(raw_end(&file), None);
+        assert_eq!(half_copied_bytes(&file), Some(HALF_COPIED));
     }
 
     /// The scrubbed fixture the library's tests keep (see its note

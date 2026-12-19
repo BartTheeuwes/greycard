@@ -29,6 +29,7 @@ crash.
 | `camera_frame`       | a raw's head to its camera frame: an ORF's, a DNG's mask     |
 | `dng_shape`          | a DNG's tags to its raw image's size, the read held to a cap |
 | `dng_preview_pieces` | a DNG's preview from its pieces, matched to the whole file's |
+| `half_copy`          | a raw's bytes to whether it looks half-copied, never a panic |
 
 The seeds in `corpus/<target>/seed-*` are taken from the crates' own
 tests and fixtures (`canon_modes`'s notes by the core's ignored

@@ -982,6 +982,12 @@ pub fn dng_shape_from(
     rawler_backend::dng_shape_from(file)
 }
 
+/// Whether a raw's bytes look half-copied, and in what words; see
+/// `rawler_backend::half_copied_bytes`. For the fuzz target.
+pub fn half_copied_from(bytes: &[u8]) -> Option<&'static str> {
+    rawler_backend::half_copied_bytes(bytes)
+}
+
 /// A DNG's preview found in its pieces from `file`, `len` bytes long,
 /// and the bytes read; `None` for a file read whole instead. A panic
 /// not caught (the fuzz target's); see

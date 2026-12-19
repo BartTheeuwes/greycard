@@ -192,7 +192,8 @@ pub(crate) fn gate_bytes(bytes: &[u8]) -> crate::error::Result<()> {
         .map_err(crate::error::Error::Decode)
 }
 
-fn slice(bytes: &[u8], at: u64, n: u64) -> Option<Vec<u8>> {
+/// The `n` bytes at `at` of `bytes`, as a walk reads a file held whole.
+pub(crate) fn slice(bytes: &[u8], at: u64, n: u64) -> Option<Vec<u8>> {
     let from = usize::try_from(at).ok()?;
     let to = from.checked_add(usize::try_from(n).ok()?)?;
     bytes.get(from..to).map(<[u8]>::to_vec)
@@ -204,7 +205,7 @@ pub(crate) fn judge_within(
     most: u64,
     piece: impl FnMut(u64, u64) -> Option<Vec<u8>>,
 ) -> std::result::Result<Held, String> {
-    let held = walk(len, piece);
+    let held = walk(len, piece, None);
     if held.long_list {
         return Err(format!(
             "its TIFF directories list over {MOST_LISTED} offsets to more; not read"
@@ -231,9 +232,126 @@ pub(crate) fn judge_within(
     Ok(held)
 }
 
+/// Where a TIFF-based raw's main raw data lies: the end of its last
+/// strip or tile, and the bytes of all of them; and where the last of
+/// every image the directories name ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RawData {
+    pub(crate) end: u64,
+    pub(crate) bytes: u64,
+    pub(crate) images_end: u64,
+}
+
+/// The images the directories of the chain and their sub-directories
+/// name, each its NewSubfileType and its strips' or tiles' (offset,
+/// length) pairs; `gave_up` once their lists came to more than
+/// [`MOST_PIECE_BYTES`].
+#[derive(Debug, Default)]
+struct Images {
+    found: Vec<(u64, Vec<(u64, u64)>)>,
+    budget_used: u64,
+    gave_up: bool,
+}
+
+/// The most bytes of strip and tile lists [`raw_data`] reads of one
+/// file. A real raw's come to a few KB (an uncompressed NEF's strip a
+/// row, some 64 KB); a damaged one may list millions.
+const MOST_PIECE_BYTES: u64 = 4 << 20;
+
+const NEW_SUBFILE_TYPE: u16 = 0x00fe;
+const STRIP_OFFSETS: u16 = 0x0111;
+const STRIP_COUNTS: u16 = 0x0117;
+const TILE_OFFSETS: u16 = 0x0144;
+const TILE_COUNTS: u16 = 0x0145;
+
+/// Where the main raw data of the TIFF-based file of `len` bytes lies:
+/// of the images its directories name with a NewSubfileType of 0 (or
+/// none), the one of the most bytes, as a NEF's raw, a CR2's fourth
+/// directory, or a DNG's main image is. Found by the same bounded
+/// walk as [`judge`]; `None` for a file with no TIFF at its head (a
+/// RAF, a CR3), or one where no such image is named whole with some
+/// bytes.
+pub(crate) fn raw_data(
+    len: u64,
+    mut piece: impl FnMut(u64, u64) -> Option<Vec<u8>>,
+) -> Option<RawData> {
+    let head = piece(0, 2)?;
+    if head != b"II" && head != b"MM" {
+        return None;
+    }
+    let mut images = Images::default();
+    walk(len, piece, Some(&mut images));
+    if images.gave_up {
+        return None;
+    }
+    let total = |pieces: &[(u64, u64)]| {
+        pieces
+            .iter()
+            .fold(0u64, |sum, &(_, n)| sum.saturating_add(n))
+    };
+    let (_, raw) = images
+        .found
+        .iter()
+        .filter(|(subfile, _)| *subfile == 0)
+        .max_by_key(|(_, pieces)| total(pieces))?;
+    let end = |pieces: &[(u64, u64)]| pieces.iter().map(|&(at, n)| at.saturating_add(n)).max();
+    Some(RawData {
+        end: end(raw)?,
+        bytes: total(raw),
+        images_end: images.found.iter().filter_map(|(_, p)| end(p)).max()?,
+    })
+}
+
+/// The SHORT or LONG values of an entry, read inline or where it
+/// points, counted against the [`Images`] budget; `None` for another
+/// type, none at all, or a list past the budget or the file.
+fn numbers_of(
+    dir: &Dir,
+    entry: &[u8; 12],
+    piece: &mut impl FnMut(u64, u64) -> Option<Vec<u8>>,
+    images: &mut Images,
+) -> Option<Vec<u64>> {
+    let size = match u16_of(&entry[2..4], dir.little) {
+        3 => 2,
+        4 => 4,
+        _ => return None,
+    };
+    let n = u32_of(&entry[4..8], dir.little);
+    let bytes = n.checked_mul(size)?;
+    if n == 0 {
+        return None;
+    }
+    let raw = if bytes <= 4 {
+        entry[8..8 + bytes as usize].to_vec()
+    } else {
+        images.budget_used = images.budget_used.saturating_add(bytes);
+        if images.budget_used > MOST_PIECE_BYTES {
+            images.gave_up = true;
+            return None;
+        }
+        piece(dir.base + u32_of(&entry[8..12], dir.little), bytes)?
+    };
+    Some(
+        raw.chunks_exact(size as usize)
+            .map(|c| {
+                if size == 2 {
+                    u64::from(u16_of(c, dir.little))
+                } else {
+                    u32_of(c, dir.little)
+                }
+            })
+            .collect(),
+    )
+}
+
 /// What rawler would hold of the file's directories; nothing for a
-/// file with no TIFF at its head and no RAF.
-fn walk(len: u64, mut piece: impl FnMut(u64, u64) -> Option<Vec<u8>>) -> Held {
+/// file with no TIFF at its head and no RAF. With `images`, the images
+/// the chain and its sub-directories name are gathered into it too.
+fn walk(
+    len: u64,
+    mut piece: impl FnMut(u64, u64) -> Option<Vec<u8>>,
+    mut images: Option<&mut Images>,
+) -> Held {
     let mut held = Held::default();
     let Some(head) = piece(0, 16) else {
         return held;
@@ -295,8 +413,27 @@ fn walk(len: u64, mut piece: impl FnMut(u64, u64) -> Option<Vec<u8>>) -> Held {
         let Some(entries) = piece(dir.at + 2, read.min(fits) as u64 * 12) else {
             continue;
         };
+        let (mut subfile, mut offsets, mut counts) = (0, None, None);
         for (i, entry) in entries.as_chunks::<12>().0.iter().enumerate() {
             let tag = u16_of(&entry[0..2], dir.little);
+            if let Some(images) = images.as_deref_mut()
+                && dir.kind != Kind::Note
+            {
+                match tag {
+                    NEW_SUBFILE_TYPE => {
+                        subfile = numbers_of(&dir, entry, &mut piece, images)
+                            .and_then(|v| v.first().copied())
+                            .unwrap_or(0)
+                    }
+                    STRIP_OFFSETS | TILE_OFFSETS => {
+                        offsets = numbers_of(&dir, entry, &mut piece, images)
+                    }
+                    STRIP_COUNTS | TILE_COUNTS => {
+                        counts = numbers_of(&dir, entry, &mut piece, images)
+                    }
+                    _ => {}
+                }
+            }
             let kind = u16_of(&entry[2..4], dir.little);
             let n = u32_of(&entry[4..8], dir.little);
             let known = if kind == 0 || kind > 13 { 7 } else { kind };
@@ -367,6 +504,22 @@ fn walk(len: u64, mut piece: impl FnMut(u64, u64) -> Option<Vec<u8>>) -> Held {
             }
             if dir.kind == Kind::Sub && tag == MAKER_NOTE && kind == 7 && bytes > 4 && inside {
                 queue.extend(note_dirs(&dir, value_at, &mut piece));
+            }
+        }
+        if let (Some(images), Some(offsets), Some(counts)) =
+            (images.as_deref_mut(), offsets, counts)
+            && offsets.len() == counts.len()
+        {
+            // A piece of no length names nothing (a Panasonic RW2's
+            // StripByteCounts are 0, its StripOffsets anything).
+            let pieces: Vec<_> = offsets
+                .iter()
+                .zip(&counts)
+                .filter(|&(_, &n)| n > 0)
+                .map(|(&at, &n)| (dir.base + at, n))
+                .collect();
+            if !pieces.is_empty() {
+                images.found.push((subfile, pieces));
             }
         }
         // rawler ends the chain at a directory it stopped short in.
@@ -607,7 +760,7 @@ pub(crate) mod tests {
         let holds = rawler_holds(&tiff);
         assert!(holds >= 200 * (256 << 10), "{holds}");
         assert!(holds > 150 * tiff.len() as u64, "{holds} of {}", tiff.len());
-        let held = walk(tiff.len() as u64, |at, n| slice(&tiff, at, n));
+        let held = walk(tiff.len() as u64, |at, n| slice(&tiff, at, n), None);
         assert!(held.values >= 200 * (256 << 10), "{held:?} against {holds}");
         assert!(judge_bytes(&tiff).is_err());
     }
