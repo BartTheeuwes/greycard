@@ -502,7 +502,7 @@ msgstr "중립"
 msgid "WHITE BALANCE"
 msgstr "화이트 밸런스"
 
-#. frame's own histogram, in the header so it takes no row.
+#. Perspective section: set the perspective from the picture's own lines
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Auto"
 msgstr "자동"
@@ -4931,6 +4931,18 @@ msgid "A mat of the canvas around the picture at Fit, or none"
 msgstr "맞춤에서 이미지 둘레의 캔버스 여백 표시 전환"
 
 #: crates/greycard-ui/src/keys.rs
+msgid "The next canvas: black, the three greys, or white"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "A white canvas, and back to the one before"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "A black canvas, and back to the one before"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "확대경에서 어두운 영역 및 밝은 영역 클리핑 경고"
 
@@ -6991,6 +7003,12 @@ msgstr "저장할 것이 없습니다: 필터가 모든 사진을 표시합니�
 #: crates/greycard-ui/src/panel/collections.rs
 msgid "a smart collection is saved from a root's view, not a collection's"
 msgstr "스마트 컬렉션은 컬렉션 보기가 아니라 루트 폴더 보기에서 저장합니다"
+
+#. Perspective section: Auto found nothing to set the perspective by
+#: crates/greycard-ui/src/panel/crop.rs
+msgid ""
+"perspective not set: no long straight lines found; trace them with Four lines"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/crop.rs
 msgid "the guide needs two different lines"

@@ -498,7 +498,7 @@ msgstr "中性色"
 msgid "WHITE BALANCE"
 msgstr "白平衡"
 
-#. frame's own histogram, in the header so it takes no row.
+#. Perspective section: set the perspective from the picture's own lines
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Auto"
 msgstr "自动"
@@ -4911,6 +4911,18 @@ msgid "A mat of the canvas around the picture at Fit, or none"
 msgstr "适合窗口时在图像周围加一圈画布衬边，或不加"
 
 #: crates/greycard-ui/src/keys.rs
+msgid "The next canvas: black, the three greys, or white"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "A white canvas, and back to the one before"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "A black canvas, and back to the one before"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "在放大视图中，阴影和高光修剪警告"
 
@@ -6909,6 +6921,12 @@ msgstr "没有可保存的内容：过滤条件显示所有照片"
 #: crates/greycard-ui/src/panel/collections.rs
 msgid "a smart collection is saved from a root's view, not a collection's"
 msgstr "智能收藏夹只能从根文件夹的视图保存，不能从收藏夹保存"
+
+#. Perspective section: Auto found nothing to set the perspective by
+#: crates/greycard-ui/src/panel/crop.rs
+msgid ""
+"perspective not set: no long straight lines found; trace them with Four lines"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/crop.rs
 msgid "the guide needs two different lines"

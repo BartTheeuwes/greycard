@@ -57,6 +57,7 @@ design note behind it.
 - **Hide panel arrows until hovered** is gone from Settings, since no arrow floats over the picture anymore (PR 680).
 - The app's words are held to one vocabulary: frame, folder, keyword, menu, panel, selected, delete, offline, and full words in place of contractions.
 - Escape with no tool in hand and no mask handles showing steps out of the mask to Global. Thanks to @BartTheeuwes (PR 747, issue 686)!
+- **Shift+L** steps the canvas through its shades, and **Ctrl+B** and **Ctrl+Shift+B** set white and black and go back on a second press (issue 569). Thanks to @jcl4e (PR 738, [§965](https://github.com/jessolmstead/greycard/blob/master/docs/notes/965-the-canvas-from-the-keys.md))!
 
 ### Develop
 
@@ -140,6 +141,7 @@ design note behind it.
   [§959](https://github.com/jessolmstead/greycard/blob/master/docs/notes/959-a-row-for-each-lens-fault.md))!
 - Saving an edit of the open frame holds up the next slider move for less time: its preview and thumbnails are shrunk on the graphics card first. Thanks to @jeffreycjohnson (PR 754,
   [§960](https://github.com/jessolmstead/greycard/blob/master/docs/notes/960-the-edits-pictures-shrunk-on-the-card.md))!
+- **Auto** in PERSPECTIVE sets the correction from the picture's own straight lines, upright and level (issue 630). Thanks to @jeffreycjohnson (PR 755, [§966](https://github.com/jessolmstead/greycard/blob/master/docs/notes/966-perspective-from-the-pictures-own-lines.md))!
 
 ### Library
 

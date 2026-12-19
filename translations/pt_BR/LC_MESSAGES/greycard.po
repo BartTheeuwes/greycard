@@ -506,7 +506,7 @@ msgstr "Neutro"
 msgid "WHITE BALANCE"
 msgstr "EQUILÍBRIO DE BRANCO"
 
-#. frame's own histogram, in the header so it takes no row.
+#. Perspective section: set the perspective from the picture's own lines
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Auto"
 msgstr "Auto"
@@ -4995,6 +4995,18 @@ msgid "A mat of the canvas around the picture at Fit, or none"
 msgstr "Uma moldura da tela de fundo em volta da foto em Ajustar, ou nenhuma"
 
 #: crates/greycard-ui/src/keys.rs
+msgid "The next canvas: black, the three greys, or white"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "A white canvas, and back to the one before"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "A black canvas, and back to the one before"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "Na Lupa, avisos de corte de sombras e realces"
 
@@ -7127,6 +7139,12 @@ msgstr "nada a salvar: o filtro mostra todas as fotos"
 msgid "a smart collection is saved from a root's view, not a collection's"
 msgstr ""
 "uma coleção inteligente é salva da vista de uma raiz, não de uma coleção"
+
+#. Perspective section: Auto found nothing to set the perspective by
+#: crates/greycard-ui/src/panel/crop.rs
+msgid ""
+"perspective not set: no long straight lines found; trace them with Four lines"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/crop.rs
 msgid "the guide needs two different lines"

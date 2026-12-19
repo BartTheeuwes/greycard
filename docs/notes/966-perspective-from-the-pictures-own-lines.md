@@ -1,4 +1,4 @@
-# Perspective from the picture's own lines
+# §966. Perspective from the picture's own lines
 
 The other half of issue 630, and the backlog's "perspective fit
 automatically from the picture's own lines, as darktable's rotate and

@@ -1,4 +1,4 @@
-# The canvas from the keys
+# §965. The canvas from the keys
 
 The five canvas shades (black, three greys, and white) were set only by
 MONITOR's swatches and Settings › Canvas. A picture meant for a white

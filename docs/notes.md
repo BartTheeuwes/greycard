@@ -976,3 +976,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§962. A DNG's gain map after the demosaic, and its tone curve alone](notes/962-a-dngs-gain-map-after-the-demosaic-and-its-tone-curve-alone.md) (2026-12-19)
 - [§963. The registration warp's rows out of the closure](notes/963-the-registration-warps-rows-out-of-the-closure.md) (2026-12-19)
 - [§964. The profiled denoise, read right](notes/964-the-profiled-denoise-read-right.md) (2026-12-19)
+- [§965. The canvas from the keys](notes/965-the-canvas-from-the-keys.md) (2026-12-19)
+- [§966. Perspective from the picture's own lines](notes/966-perspective-from-the-pictures-own-lines.md) (2026-12-19)

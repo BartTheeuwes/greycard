@@ -426,9 +426,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       selected frames (issue 106)
 - [ ] A strength for a preset, 0 to 100, taking each slider it carries
       part way from the frame's value (issue 222)
-- [ ] Perspective from four lines at once, both axes in one guide, or
-      detected lines with a choice of vertical, horizontal, or full
-      (issue 630)
 - [ ] While cropping at Free, the crop's current ratio shown and the
       nearest common one named, and more named ratios in the Aspect
       list, such as the golden ratio (discussion 588)
@@ -1082,9 +1079,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       through the window, with or beside the Mac's menu bar (issue 647)
 - [ ] Why V does nothing in Cull on Developed told to the user; new
       words (issue 643)
-- [ ] A key and a button that switch the canvas between the chosen
-      color and White, for checking an edit against a white page
-      (issue 569)
 - [ ] Cull as a mode of its own beside Library and Loupe, with the
       grid's double-click opening whichever the user picks (discussion
       602; PR 638 reworks this)
