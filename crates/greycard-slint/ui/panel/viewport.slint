@@ -93,6 +93,25 @@ component AlignGrid inherits Rectangle {
     }
 }
 
+// A line by its commands, in view pixels, with the same dark copy
+// under it when `halo`: a curved linear's.
+component Curve inherits Rectangle {
+    in property <string> commands;
+    in property <color> stroke;
+    in property <bool> halo;
+    for under in root.halo ? [true, false] : [false]: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        commands: root.commands;
+        stroke: under ? Halo.ink : root.stroke;
+        stroke-width: under ? Halo.width : 1px;
+    }
+}
+
 export component Viewport inherits Rectangle {
     /// A name is being typed in a panel's text box: the pointer
     /// crossing the picture leaves the keys where they are.
@@ -204,6 +223,14 @@ export component Viewport inherits Rectangle {
     // of the line through it along which the shape is level, which a
     // keystone tilts apart.
     in-out property <[float]> mask-line-angles;
+    // The same lines as a Path's commands when the linear is curved;
+    // empty for a straight one.
+    in-out property <[string]> mask-line-curves;
+    // The chosen linear's curvature, which the wheel over its middle
+    // handle moves as the panel's slider does; `mask-curved` says it
+    // has.
+    in-out property <float> mask-curvature;
+    callback mask-curved();
     in-out property <float> mask-rx;
     in-out property <float> mask-ry;
     in-out property <float> mask-feather-scale;
@@ -1496,15 +1523,22 @@ export component Viewport inherits Rectangle {
     }
     // The chosen mask shape: its outline and its handles.
     if root.mask-kind == "Linear" && root.mask-handles.length == 3 && !root.bare && !root.handles-down: Rectangle {
-        for h[i] in root.mask-handles: Rule {
+        for line[i] in root.mask-line-curves: Curve {
             stroke: i == 0 ? #ffffff60 : #ffffffcc;
             halo: i != 0;
-            property <float> dx: cos(root.mask-line-angles[i] * 1deg) * 4000;
-            property <float> dy: sin(root.mask-line-angles[i] * 1deg) * 4000;
-            x0: h.x - self.dx;
-            y0: h.y - self.dy;
-            x1: h.x + self.dx;
-            y1: h.y + self.dy;
+            commands: line;
+        }
+        if root.mask-line-curves.length == 0: Rectangle {
+            for h[i] in root.mask-handles: Rule {
+                stroke: i == 0 ? #ffffff60 : #ffffffcc;
+                halo: i != 0;
+                property <float> dx: cos(root.mask-line-angles[i] * 1deg) * 4000;
+                property <float> dy: sin(root.mask-line-angles[i] * 1deg) * 4000;
+                x0: h.x - self.dx;
+                y0: h.y - self.dy;
+                x1: h.x + self.dx;
+                y1: h.y + self.dy;
+            }
         }
     }
     if root.mask-kind == "Radial" && root.mask-handles.length == 5 && !root.bare && !root.handles-down: Rectangle {
@@ -1600,6 +1634,33 @@ export component Viewport inherits Rectangle {
             grabbed(k) => { root.mask-grabbed(k, self.press-modifiers.shift); }
             dragged(k, dx, dy) => { root.mask-dragged(k, dx, dy, self.alt, self.shift); }
             dropped => { root.mask-dropped(); }
+            // Over a linear's middle handle the wheel bends it, a step
+            // a click: a twentieth of the way from straight to the
+            // most, or with Shift a hundredth, as Shift makes a
+            // slider's drag fine. Read as a slider's wheel is: one
+            // event of a click's size is one step, a touchpad's small
+            // deltas add up to steps, Shift's sideways delta on a Mac
+            // is the vertical it was, and natural scrolling is turned
+            // back. Ctrl still zooms, and every other handle leaves
+            // the wheel to the picture. Each step lands on a whole unit
+            // of the slider's, so as many back end at exactly zero, the
+            // straight gradient.
+            property <float> curve-acc;
+            scroll-event(e) => {
+                if (i != 0 || root.mask-kind != "Linear" || e.modifiers.control) { return reject; }
+                let d = e.delta-y != 0 || !e.modifiers.shift ? e.delta-y : e.delta-x;
+                let dy = (SliderKeys.natural ? -d : d) / 1px;
+                if (self.curve-acc * dy < 0 || abs(dy) >= 40) { self.curve-acc = 0; }
+                self.curve-acc += dy;
+                if (abs(self.curve-acc) >= 40) {
+                    let way = self.curve-acc > 0 ? 1 : -1;
+                    self.curve-acc = 0;
+                    let units = round(root.mask-curvature * 50) + way * (e.modifiers.shift ? 1 : 5);
+                    root.mask-curvature = clamp(units / 50, -2, 2);
+                    root.mask-curved();
+                }
+                return accept;
+            }
             middle(e, x, y) => { root.middle-at(e, x, y); }
         }
     }

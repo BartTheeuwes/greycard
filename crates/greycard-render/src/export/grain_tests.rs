@@ -33,6 +33,7 @@ fn ramp() -> Mask {
             shape: Shape::Linear {
                 from: [0.33, 0.0],
                 to: [0.5, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],
@@ -47,6 +48,7 @@ fn whole() -> Mask {
             shape: Shape::Linear {
                 from: [-1.0, 0.0],
                 to: [-2.0, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],
@@ -130,7 +132,7 @@ fn weights(mask: &Mask, image: &WorkingImage, ew: usize, eh: usize) -> Vec<f32> 
     };
     let (sw, sh) = (image.width as f32, image.height as f32);
     let rasters = finish::rasterize(&a.mask, sh / sw, |_| None);
-    let local = finish::Local::of(&a, rasters, None);
+    let local = finish::Local::of(&a, 1.0, rasters, None);
     (0..ew * eh)
         .map(|i| {
             let (x, y) = (i % ew, i / ew);
@@ -343,7 +345,7 @@ fn one_rule_says_whether_a_mask_acts_on_the_grain() {
         a.look.grain.amount = amount;
         change(&mut a);
         let rasters = finish::rasterize(&a.mask, 0.5, |_| None);
-        vec![finish::Local::of(&a, rasters, None)]
+        vec![finish::Local::of(&a, 1.0, rasters, None)]
     };
     let acts = |picture: f32, l: &[finish::Local]| finish::masks_act_on_grain(picture, l);
     let none = |_: &mut Adjustment| {};

@@ -1298,8 +1298,23 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         }
         let which = app.get_component().max(0) as usize;
         if let Some(c) = a.mask.components.get_mut(which) {
-            if let Shape::Radial { feather, .. } = &mut c.shape {
-                *feather = app.get_mask_feather().clamp(0.0, 1.0);
+            match &mut c.shape {
+                Shape::Radial { feather, .. } => {
+                    *feather = app.get_mask_feather().clamp(0.0, 1.0);
+                }
+                // Not held to the slider's range, which the slider and
+                // the wheel keep themselves: one past it, from a file,
+                // is no edit by being looked at. Moved to where the
+                // slider shows 0 (under half its unit, a fiftieth), it
+                // is exactly 0: a hair off it would be a curved
+                // gradient, which an older build opens read-only.
+                Shape::Linear { curvature, .. } => {
+                    let moved = app.get_mask_curvature();
+                    if moved != *curvature {
+                        *curvature = if moved.abs() < 0.01 { 0.0 } else { moved };
+                    }
+                }
+                _ => {}
             }
             crate::panel::mask::read_range(&mut c.shape, app);
         }

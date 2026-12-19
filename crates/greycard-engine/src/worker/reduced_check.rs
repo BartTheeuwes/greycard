@@ -133,6 +133,7 @@ fn drawn(seed: u64, k: u64, looks: &[String]) -> Edit {
             Shape::Linear {
                 from: [r.range(0.0, 1.0), r.range(0.0, 0.7)],
                 to: [r.range(0.0, 1.0), r.range(0.0, 0.7)],
+                curvature: 0.0,
             }
         };
         let mut a = greycard_edit::Adjustment {
@@ -625,6 +626,7 @@ fn a_masks_detail_measured() {
             shape: Shape::Linear {
                 from: [0.5, 10.0],
                 to: [0.5, 11.0],
+                curvature: 0.0,
             },
             ..Default::default()
         });
@@ -796,6 +798,7 @@ fn whole_mask(detail: greycard_edit::Detail) -> greycard_edit::Adjustment {
         shape: Shape::Linear {
             from: [0.5, 10.0],
             to: [0.5, 11.0],
+            curvature: 0.0,
         },
         ..Default::default()
     });

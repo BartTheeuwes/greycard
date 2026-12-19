@@ -1,3 +1,10 @@
+//! The Masks tab: the shapes, their handles and outlines on the view, and
+//! the masks baked for the viewport.
+//!
+//! The curvature model of the linear gradient (edge distance
+//! `d = y0 - c * x0^2`) is the idea used by darktable's gradient mask;
+//! the formula alone, no code of it.
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -5,7 +12,9 @@ use std::sync::Arc;
 
 use crate::tr;
 use greycard_edit::brush::{Op, Raster, Stroke};
-use greycard_edit::mask::{Component, MIN_RADIUS, Mask, Mode, Pick, Shape, on_angle_step};
+use greycard_edit::mask::{
+    Component, LinearRamp, MIN_RADIUS, Mask, Mode, Pick, Pos, Shape, on_angle_step,
+};
 use greycard_edit::retouch::{Method as RetouchMethod, Patch};
 use greycard_edit::{Adjustment, Edit, Look};
 use greycard_render::refine::MaskPicture;
@@ -18,7 +27,7 @@ use crate::panel::cull::leave_cull;
 use crate::panel::edit::{develop_soon, read_edit, show_edit, show_names};
 use crate::panel::retouch::show_patches;
 use crate::panel::viewport::{
-    ViewMap, source_known, source_to_view, view_on_picture, view_to_source,
+    ViewMap, source_aspect, source_known, source_to_view, view_on_picture, view_to_source,
 };
 use crate::worker::{Job, Worker};
 use crate::{App, Pt, Shared, State, WORKER};
@@ -65,6 +74,59 @@ fn ellipse_of(a: (f32, f32), b: (f32, f32)) -> (f32, f32, f32) {
     }
 }
 
+/// How many stretches a curved guide line is drawn in, each a quadratic
+/// Bezier: exact but under a keystone, which bends one a little
+/// otherwise, so they are short.
+const CURVE_PIECES: usize = 64;
+
+/// A curved linear gradient's lines on the view, one a handle in the
+/// handles' order, as a Path's commands: the parabolas its mask is
+/// level along (`d = y0 - c * x0^2`, the idea used by darktable's
+/// gradient mask), where they cross the picture. None for a straight
+/// one, whose lines are drawn by their angles.
+fn curves_of(
+    map: &ViewMap,
+    (from, to, curvature): (Pos, Pos, f32),
+    aspect: f32,
+) -> Vec<slint::SharedString> {
+    use std::fmt::Write;
+    let Some(ramp) = LinearRamp::new(from, to, curvature, aspect).filter(|r| r.bend != 0.0) else {
+        return Vec::new();
+    };
+    // Along the edge, as far as the picture's corners reach.
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let along = [(0.0, 0.0), (1.0, 0.0), (0.0, aspect), (1.0, aspect)]
+        .map(|(u, v)| ((u - from[0]) * dy - (v - from[1]) * dx) / dx.hypot(dy));
+    let low = along.iter().copied().fold(f32::INFINITY, f32::min);
+    let high = along.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let at = |i: usize| low + (high - low) * i as f32 / CURVE_PIECES as f32;
+    let on_picture = |(u, v): (f32, f32)| (0.0..=1.0).contains(&u) && (0.0..=aspect).contains(&v);
+    [0.5, 0.0, 1.0]
+        .map(|t| {
+            let mut path = String::new();
+            let mut drawing = false;
+            for (a, b) in (0..CURVE_PIECES).map(|i| (at(i), at(i + 1))) {
+                let (p, q) = (ramp.point(t, a), ramp.point(t, b));
+                let c = ramp.control(t, a, b);
+                let [vp, vc, vq] = [p, c, q].map(|p| map.to_view(p.0, p.1));
+                let finite = [vp, vc, vq]
+                    .iter()
+                    .all(|p| p.0.is_finite() && p.1.is_finite());
+                if !finite || !(on_picture(p) || on_picture(q)) {
+                    drawing = false;
+                    continue;
+                }
+                if !drawing {
+                    let _ = write!(path, "M{:.1} {:.1} ", vp.0, vp.1);
+                }
+                let _ = write!(path, "Q{:.1} {:.1} {:.1} {:.1} ", vc.0, vc.1, vq.0, vq.1);
+                drawing = true;
+            }
+            path.into()
+        })
+        .into()
+}
+
 /// The chosen shape's handles and outline on the view, at every frame.
 ///
 /// None until the open frame's size is known ([`source_known`]).
@@ -86,8 +148,13 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
         .collect();
     let (mut angle, mut rx, mut ry) = (0.0f32, 0.0f32, 0.0f32);
     let mut lines = Vec::new();
+    let mut curves = Vec::new();
     match component.shape {
-        Shape::Linear { from, to } => {
+        Shape::Linear {
+            from,
+            to,
+            curvature,
+        } => {
             // The shape is level along lines square to it in the
             // source; each handle's line is the view's picture of the
             // one through it, which a keystone tilts off square on the
@@ -109,6 +176,7 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
                 })
                 .collect();
             angle = lines[0];
+            curves = curves_of(&map, (from, to, curvature), source_aspect(st));
         }
         Shape::Radial { .. } => {
             let (cx, cy) = (handles[0].x, handles[0].y);
@@ -145,6 +213,7 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
         Shape::Linear { .. } => {
             app.set_mask_angle(angle);
             crate::panel::startup::sync_rows(&st.develop.mask_line_angles, lines);
+            crate::panel::startup::sync_rows(&st.develop.mask_line_curves, curves);
         }
         Shape::Radial { feather, .. } => {
             app.set_mask_angle(angle);
@@ -374,6 +443,10 @@ pub(crate) fn show_component(mask: &Mask, app: &App) {
             };
             app.set_has_feather(feather.is_some());
             app.set_mask_feather(feather.unwrap_or(0.5));
+            app.set_mask_curvature(match c.shape {
+                Shape::Linear { curvature, .. } => curvature,
+                _ => 0.0,
+            });
             show_range(&c.shape, app);
             app.set_component_kind(c.shape.name().into());
             app.set_component_heading(component_heading(mask, i).into());
@@ -778,7 +851,7 @@ pub(crate) fn bake_locals(
                     Some(RasterRef(raster.clone()))
                 })
                 .collect();
-            Local::of(a, rasters, white)
+            Local::of(a, aspect, rasters, white)
         })
         .collect();
     rasters.retain(|k, _| live.contains(k));
@@ -1822,6 +1895,7 @@ pub(crate) fn lit_shape(
             }],
             ..Default::default()
         },
+        aspect: of.aspect,
         enabled: true,
         opacity: 1.0,
         rasters: vec![of.rasters.get(shape).cloned().flatten().map(touched)],
@@ -2527,6 +2601,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 Shape::Linear { .. } => Shape::Linear {
                     from: [at.0, at.1],
                     to: [at.0, at.1],
+                    curvature: 0.0,
                 },
                 Shape::Radial { feather, .. } => Shape::Radial {
                     center: [at.0, at.1],
@@ -2795,7 +2870,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 .get(placing.index)
                 .and_then(|a| a.mask.components.get(which))
                 .is_some_and(|c| match c.shape {
-                    Shape::Linear { from, to } => {
+                    Shape::Linear { from, to, .. } => {
                         (to[0] - from[0]).hypot(to[1] - from[1]) > MIN_RADIUS
                     }
                     Shape::Radial { radius, .. } => {
@@ -2972,7 +3047,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             else {
                 return false;
             };
-            view_on_picture(&st, &app, x, y) && shape.on_body(view_to_source(&st, &app, x, y))
+            view_on_picture(&st, &app, x, y)
+                && shape.on_body(view_to_source(&st, &app, x, y), source_aspect(&st))
         });
     }
     {

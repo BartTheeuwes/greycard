@@ -1067,7 +1067,7 @@ mod tests {
             let mut a = greycard_edit::Adjustment::default();
             a.mask.components.push(Default::default());
             a.look.detail.output_sharpen = share;
-            crate::finish::Local::of(&a, vec![None], None)
+            crate::finish::Local::of(&a, 1.0, vec![None], None)
         };
         assert_eq!(Plan::finishing(&off, &[]), None);
         assert_eq!(Plan::finishing(&off, &[masked(-0.5)]), None);
@@ -1167,7 +1167,7 @@ mod tests {
         a.look.detail.output_sharpen = share;
         a.look.detail.output_sharpen_radius = radius;
         a.look.detail.output_sharpen_threshold = threshold;
-        crate::finish::Local::of(&a, vec![None], None)
+        crate::finish::Local::of(&a, 1.0, vec![None], None)
     }
 
     /// Which term each mask's share goes to: a take, a share with no
@@ -1224,7 +1224,7 @@ mod tests {
         a.look.detail.output_sharpen = 1.0;
         a.look.detail.output_sharpen_radius = Some(3.0);
         a.look.detail.enabled = false;
-        let off = crate::finish::Local::of(&a, vec![None], None);
+        let off = crate::finish::Local::of(&a, 1.0, vec![None], None);
         assert_eq!(Plan::finishing(&picture.with_off(), &[off]), None);
     }
 

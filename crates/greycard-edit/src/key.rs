@@ -725,6 +725,7 @@ mod tests {
             shape: Shape::Linear {
                 from: [0.0, 0.0],
                 to: [0.3, 0.2],
+                curvature: 0.0,
             },
             ..Default::default()
         });

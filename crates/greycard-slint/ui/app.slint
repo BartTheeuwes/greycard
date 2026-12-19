@@ -1797,6 +1797,9 @@ export component App inherits Window {
     in-out property <float> mask-opacity: 1;
     in-out property <bool> has-feather: false;
     in-out property <float> mask-feather: 0.5;
+    // The chosen linear's curvature (`mask::Shape::Linear`), the
+    // slider's and the wheel's over its middle handle.
+    in-out property <float> mask-curvature: 0;
     // The chosen shape's window when it is a luminance or a color
     // range: Oklab lightness 0 to 1; Oklch hue and widths in degrees,
     // chroma in Oklab's units (`mask::Shape`).
@@ -2288,6 +2291,7 @@ export component App inherits Window {
     in-out property <[PersonBox]> person-boxes: [];
     in-out property <float> mask-angle: 0;
     in-out property <[float]> mask-line-angles: [];
+    in-out property <[string]> mask-line-curves: [];
     in-out property <float> mask-rx: 0;
     in-out property <float> mask-ry: 0;
     in-out property <float> mask-feather-scale: 0.5;
@@ -5197,6 +5201,9 @@ export component App inherits Window {
                     all-people => { root.all-people(); }
                     mask-angle <=> root.mask-angle;
                     mask-line-angles <=> root.mask-line-angles;
+                    mask-line-curves <=> root.mask-line-curves;
+                    mask-curvature <=> root.mask-curvature;
+                    mask-curved => { root.view-changed(); }
                     mask-rx <=> root.mask-rx;
                     mask-ry <=> root.mask-ry;
                     mask-feather-scale <=> root.mask-feather-scale;
@@ -5625,6 +5632,7 @@ export component App inherits Window {
                                     mask-opacity <=> root.mask-opacity;
                                     has-feather <=> root.has-feather;
                                     mask-feather <=> root.mask-feather;
+                                    mask-curvature <=> root.mask-curvature;
                                     lum-low <=> root.lum-low;
                                     lum-high <=> root.lum-high;
                                     lum-low-feather <=> root.lum-low-feather;

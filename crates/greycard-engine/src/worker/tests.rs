@@ -299,6 +299,7 @@ fn a_panic_in_a_job_is_the_failure_that_job_was_waited_on_for() {
         shape: Shape::Linear {
             from: [0.0, 0.0],
             to: [1.0, 1.0],
+            curvature: 0.0,
         },
         model: None,
     };
@@ -862,6 +863,7 @@ fn an_export_makes_a_masks_white_balance_from_its_own_develop() {
                 shape: Shape::Linear {
                     from: [0.5, 10.0],
                     to: [0.5, 11.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             }],
@@ -936,6 +938,7 @@ fn a_masks_offset_follows_the_global_and_its_light_does_not() {
                 shape: Shape::Linear {
                     from: [0.5, 10.0],
                     to: [0.5, 11.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             }],
@@ -6061,6 +6064,7 @@ fn edit_without_its_models() -> Edit {
                     shape: Shape::Linear {
                         from: [0.55, 0.3],
                         to: [0.549, 0.3],
+                        curvature: 0.0,
                     },
                     ..Component::default()
                 },
@@ -6397,6 +6401,7 @@ fn the_edits_pictures_are_refined() {
                 shape: Shape::Linear {
                     from: [0.51, 0.3],
                     to: [0.5, 0.3],
+                    curvature: 0.0,
                 },
                 ..Component::default()
             }],
@@ -6504,6 +6509,7 @@ fn masked_sharpen(sharpen: f32, global: bool) -> Edit {
         shape: greycard_edit::mask::Shape::Linear {
             from: [0.5, 10.0],
             to: [0.5, 11.0],
+            curvature: 0.0,
         },
         ..Default::default()
     });
@@ -7451,6 +7457,7 @@ fn rounds_whose_fill_fails_each_time_end() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });
@@ -7477,6 +7484,7 @@ fn leaving_the_editor_pauses_the_fills() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });
@@ -7525,6 +7533,7 @@ fn the_worker_gives_the_card_back_when_its_fills_are_done() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });
@@ -7548,6 +7557,7 @@ fn the_worker_gives_the_card_back_when_its_fills_are_done() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });
@@ -7597,6 +7607,7 @@ fn on_unified_memory_the_removals_are_let_go_only_when_needed() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     };
@@ -7712,6 +7723,7 @@ fn on_unified_memory_a_frame_switch_lets_go_only_when_needed() {
             shape: Shape::Linear {
                 from: [0.2, 0.5],
                 to: [0.8, 0.5],
+                curvature: 0.0,
             },
             model: None,
         });
@@ -7734,6 +7746,7 @@ fn on_unified_memory_a_frame_switch_lets_go_only_when_needed() {
             shape: Shape::Linear {
                 from: [0.2, 0.5],
                 to: [0.8, 0.5],
+                curvature: 0.0,
             },
             model: None,
         });
@@ -7900,6 +7913,7 @@ fn fills_said_at(
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     };
@@ -8552,6 +8566,7 @@ fn a_fill_job_lets_go_for_a_removal_and_clears_it_after() {
             shape: Shape::Linear {
                 from: [0.2, 0.5],
                 to: [0.8, 0.5],
+                curvature: 0.0,
             },
             model: None,
         });
@@ -11152,6 +11167,7 @@ fn the_worker_waits_for_the_windows_pictures_before_its_next_job() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });

@@ -1265,8 +1265,11 @@ fn shift_or_space_held_over_a_tool_pans_rather_than_paints() {
     shift(false);
     assert_eq!(center(), before, "no pan");
     let st = state.borrow();
-    let greycard_edit::mask::Shape::Linear { from, to } =
-        st.develop.edit.adjustments[0].mask.components[0].shape
+    let greycard_edit::mask::Shape::Linear {
+        from,
+        to,
+        curvature: 0.0,
+    } = st.develop.edit.adjustments[0].mask.components[0].shape
     else {
         panic!("a linear placed")
     };
@@ -1890,7 +1893,7 @@ fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
             .shape
             .clone()
     };
-    let Shape::Linear { from, to } = shape(0) else {
+    let Shape::Linear { from, to, .. } = shape(0) else {
         panic!("a linear placed")
     };
     let angle = (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees();
@@ -1920,7 +1923,7 @@ fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
         .iter()
         .flat_map(|a| a.mask.components.iter())
         .filter_map(|c| match c.shape {
-            Shape::Linear { from, to } => Some((from, to)),
+            Shape::Linear { from, to, .. } => Some((from, to)),
             _ => None,
         })
         .collect();
@@ -2255,8 +2258,11 @@ fn a_shift_placed_linear_is_level_on_a_straightened_view() {
     drag(&app, &[(600.0, 400.0), (620.0, 400.0), (800.0, 410.0)]);
     shift(false);
     let st = state.borrow();
-    let greycard_edit::mask::Shape::Linear { from, to } =
-        st.develop.edit.adjustments[0].mask.components[0].shape
+    let greycard_edit::mask::Shape::Linear {
+        from,
+        to,
+        curvature: 0.0,
+    } = st.develop.edit.adjustments[0].mask.components[0].shape
     else {
         panic!("a linear placed")
     };

@@ -457,7 +457,7 @@ mod tests {
             a.look.detail.output_sharpen = share;
             a.look.detail.output_sharpen_radius = radius;
             a.look.detail.output_sharpen_threshold = threshold;
-            Local::of(&a, vec![None], None)
+            Local::of(&a, 1.0, vec![None], None)
         };
         let mut v = view(2.0, 1.0, 1.0);
         v.locals = vec![

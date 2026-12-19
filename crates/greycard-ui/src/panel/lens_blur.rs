@@ -107,6 +107,7 @@ pub(crate) fn focus_shown(
             }],
             ..Mask::default()
         },
+        aspect: raster.0.aspect,
         enabled: true,
         opacity: 0.0,
         rasters: vec![Some(raster)],

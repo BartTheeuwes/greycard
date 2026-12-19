@@ -1146,6 +1146,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_mask_line_angles(ModelRc::from(
         state.borrow().develop.mask_line_angles.clone(),
     ));
+    app.set_mask_line_curves(ModelRc::from(
+        state.borrow().develop.mask_line_curves.clone(),
+    ));
     app.set_mask_boxes(ModelRc::from(state.borrow().develop.mask_boxes.clone()));
     app.set_mask_picks(ModelRc::from(state.borrow().develop.mask_picks.clone()));
     app.set_person_boxes(ModelRc::from(state.borrow().develop.person_boxes.clone()));

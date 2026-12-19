@@ -1488,6 +1488,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.5, 0.0],
                         to: [0.5, 0.4],
+                        curvature: 0.0,
                     },
                     ..Default::default()
                 }],

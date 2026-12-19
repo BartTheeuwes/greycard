@@ -130,6 +130,7 @@ fn neutral_edits() -> Vec<(&'static str, Edit)> {
                 shape: greycard_edit::mask::Shape::Linear {
                     from: [0.2, 0.0],
                     to: [0.8, 0.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             });
@@ -184,6 +185,7 @@ fn toned() -> Vec<(&'static str, WorkingImage, Edit)> {
                                 shape: Shape::Linear {
                                     from: [from, 0.0],
                                     to: [to, 0.0],
+                                    curvature: 0.0,
                                 },
                                 ..Default::default()
                             }],

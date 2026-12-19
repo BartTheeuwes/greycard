@@ -35,6 +35,7 @@ pub(crate) fn everything() -> Edit {
                 shape(Shape::Linear {
                     from: [0.1, 0.2],
                     to: [0.4, 0.9],
+                    curvature: 0.0,
                 }),
                 shape(Shape::Radial {
                     center: [0.48, 0.42],

@@ -352,7 +352,7 @@ guided filter; it is a setting, not a stored refined raster.
 
 | Kind | Fields |
 |---|---|
-| `linear` | `from` and `to`: two points defining the gradient. |
+| `linear` | `from` and `to`: two points defining the gradient; and an optional `curvature`, usually from `-2` to `2`, that bends it into a parabola (`0`, the default, is straight). |
 | `radial` | `center`, `radius` (two radii), `angle` in degrees, and `feather` from `0` to `1`. |
 | `brush` | `strokes`: an ordered array of brush strokes. |
 | `subject`, `background` | No additional fields. |
@@ -388,6 +388,7 @@ and `refine: 0`. A component defaults to `enabled: true`,
 `[0,1]`. A stroke defaults to no points, `radius: 0.05`,
 `feather: 0.5`, `flow: 1`, and `op: "add"`. A sky's omitted `picks`
 and an omitted `person` are respectively an empty array and `null`.
+An omitted `curvature` is `0`, a straight gradient.
 Other shape fields shown in the table are required for that kind; a
 known `kind` missing a required field causes the whole preset to be
 refused. An unknown `kind` reads as an unknown shape and is dropped on
@@ -533,7 +534,7 @@ denoising, and frame metadata are not preset controls.
 | `adjustments[].mask.components[].shape{color}` | `chroma`, `chroma_feather`, `hue`, `hue_feather`, `kind`, `width` |
 | `adjustments[].mask.components[].shape{depth}` | `far`, `far_feather`, `kind`, `near`, `near_feather` |
 | `adjustments[].mask.components[].shape{landscape}` | `group`, `kind` |
-| `adjustments[].mask.components[].shape{linear}` | `from`, `kind`, `to` |
+| `adjustments[].mask.components[].shape{linear}` | `curvature`, `from`, `kind`, `to` |
 | `adjustments[].mask.components[].shape{luminance}` | `high`, `high_feather`, `kind`, `low`, `low_feather` |
 | `adjustments[].mask.components[].shape{object}` | `boxes`, `kind`, `picks` |
 | `adjustments[].mask.components[].shape{object}.picks[]` | `pos`, `positive` |

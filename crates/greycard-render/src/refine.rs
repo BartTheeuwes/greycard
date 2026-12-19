@@ -214,8 +214,8 @@ pub fn refined(
             });
             let raster = |i: usize| rasters.get(i).and_then(|r| r.as_ref());
             mask.at_cut(
-                u,
-                v,
+                (u, v),
+                picture.aspect,
                 s,
                 depth.map(|d| d.at(u, v)),
                 |i, u, v| raster(i).map_or(0.0, |r| r.0.at(u, v)),
@@ -267,6 +267,7 @@ mod tests {
                 shape: Shape::Linear {
                     from: [u + 1e-4, 0.3],
                     to: [u - 1e-4, 0.3],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             }],
@@ -418,7 +419,7 @@ mod tests {
             ..Default::default()
         };
         a.mask.invert = true;
-        let mut local = crate::finish::Local::of(&a, vec![None], None);
+        let mut local = crate::finish::Local::of(&a, 400.0 / 600.0, vec![None], None);
         local.refine(&picture, 400.0 / 600.0, 0.0, 0.0);
         let r = local.refined.clone().expect("refined");
         for (u, v) in [(0.1, 0.2), (0.49, 0.33), (0.9, 0.6)] {

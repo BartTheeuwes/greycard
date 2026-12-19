@@ -2781,6 +2781,7 @@ fn a_drag_on_a_linears_band_moves_the_gradient() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, base) = body_setup(linear);
     let press = shown_at(&app, &state, base, 0.15, 0.375);
@@ -2789,7 +2790,7 @@ fn a_drag_on_a_linears_band_moves_the_gradient() {
         &app,
         &[press, (press.0, press.1 + 10.0), (press.0, press.1 + 40.0)],
     );
-    let Shape::Linear { from, to } = the_shape(&state) else {
+    let Shape::Linear { from, to, .. } = the_shape(&state) else {
         panic!("still a linear");
     };
     // Forty view pixels at zoom one on a 400 wide source.
@@ -2803,6 +2804,198 @@ fn a_drag_on_a_linears_band_moves_the_gradient() {
         was_center,
         "the picture panned"
     );
+}
+
+/// The wheel at `at` in the window, `delta` of it, with Shift held or
+/// not.
+fn wheel(app: &App, at: (f32, f32), delta: (f32, f32), shift: bool) {
+    use slint::platform::{Key, WindowEvent};
+    let text: slint::SharedString = Key::Shift.into();
+    if shift {
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    }
+    app.window().dispatch_event(WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(at.0, at.1),
+        delta_x: delta.0,
+        delta_y: delta.1,
+    });
+    if shift {
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+}
+
+/// The wheel over a linear's middle handle and its Curvature slider are
+/// one value, read into the mask: a click a step, Shift's a finer one
+/// (sideways too, as a Mac sends it), a touchpad's small deltas added
+/// up, held at the ends. Over an end handle the wheel is the picture's,
+/// and choosing the shape again shows its curvature on the slider.
+#[test]
+fn the_wheel_on_a_linears_middle_handle_bends_it_with_the_slider() {
+    let linear = Shape::Linear {
+        from: [0.5, 0.2],
+        to: [0.5, 0.55],
+        curvature: 0.0,
+    };
+    let (app, state, _worker, base) = body_setup(linear);
+    {
+        let st = state.borrow();
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+        show_shape(&st, &app, &st.develop.edit);
+    }
+    let read = || {
+        let st = state.borrow();
+        let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+        let Shape::Linear { curvature, .. } = edit.adjustments[0].mask.components[0].shape else {
+            panic!("still a linear");
+        };
+        assert_eq!(curvature, app.get_mask_curvature(), "the slider's value");
+        curvature
+    };
+    let near = |want: f32| {
+        let got = read();
+        assert!((got - want).abs() < 1e-5, "{got} for {want}");
+    };
+    assert_eq!(app.get_component_kind(), "Linear");
+    assert_eq!(read(), 0.0);
+    let middle = shown_at(&app, &state, base, 0.5, 0.375);
+    wheel(&app, middle, (0.0, 60.0), false);
+    near(0.1);
+    assert_eq!(state.borrow().develop.zoom, 1.0, "and not a zoom too");
+    wheel(&app, middle, (0.0, 60.0), true);
+    near(0.12);
+    wheel(&app, middle, (60.0, 0.0), true);
+    near(0.14);
+    wheel(&app, middle, (0.0, -15.0), false);
+    wheel(&app, middle, (0.0, -15.0), false);
+    near(0.14);
+    wheel(&app, middle, (0.0, -15.0), false);
+    near(0.04);
+    // As many steps back as out end at zero itself: straight.
+    wheel(&app, middle, (0.0, -60.0), true);
+    wheel(&app, middle, (0.0, -60.0), true);
+    for way in [60.0, -60.0] {
+        for _ in 0..7 {
+            wheel(&app, middle, (0.0, way), false);
+        }
+    }
+    assert_eq!(read(), 0.0, "not a hair off it");
+    for _ in 0..30 {
+        wheel(&app, middle, (0.0, -60.0), false);
+    }
+    near(-greycard_edit::mask::MAX_CURVATURE);
+    let end = shown_at(&app, &state, base, 0.5, 0.2);
+    wheel(&app, end, (0.0, 60.0), false);
+    near(-greycard_edit::mask::MAX_CURVATURE);
+    assert!(
+        state.borrow().develop.zoom > 1.0,
+        "an end handle's wheel is the picture's"
+    );
+    // The slider's side of it, and the shape shown again from the edit.
+    app.set_mask_curvature(0.6);
+    app.invoke_view_changed();
+    near(0.6);
+    let mut edit = {
+        let st = state.borrow();
+        read_edit(&app, &st.develop.edit, st.develop.target)
+    };
+    app.set_mask_curvature(0.0);
+    show_edit(&state.borrow(), &edit, &app, Some(0));
+    assert_eq!(app.get_mask_curvature(), 0.6, "shown from the mask");
+    edit.adjustments[0].mask.components[0].shape = a_radial(0.2, 0.1);
+    show_edit(&state.borrow(), &edit, &app, Some(0));
+    assert_eq!(app.get_mask_curvature(), 0.0, "another shape has none");
+}
+
+/// A slider let go where it shows 0, a hair off it, makes a straight
+/// gradient, not one curved by nothing anybody sees; a value that small
+/// in a file is no edit by being looked at.
+#[test]
+fn a_curvature_moved_to_where_it_shows_zero_is_zero() {
+    let bent = |curvature: f32| Shape::Linear {
+        from: [0.5, 0.2],
+        to: [0.5, 0.55],
+        curvature,
+    };
+    let (app, state, _worker, _base) = body_setup(bent(0.5));
+    let shown = |curvature: f32| {
+        state.borrow_mut().develop.edit.adjustments[0]
+            .mask
+            .components[0]
+            .shape = bent(curvature);
+        let st = state.borrow();
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+    };
+    let read = || {
+        let st = state.borrow();
+        read_edit(&app, &st.develop.edit, st.develop.target).adjustments[0]
+            .mask
+            .components[0]
+            .shape
+            .clone()
+    };
+    shown(0.5);
+    for (moved, want) in [(-1.2e-7, 0.0), (0.009, 0.0), (0.02, 0.02), (-0.02, -0.02)] {
+        app.set_mask_curvature(moved);
+        assert_eq!(read(), bent(want), "moved to {moved}");
+        assert_eq!(read().is_curved(), want != 0.0);
+    }
+    shown(0.005);
+    assert_eq!(read(), bent(0.005), "as the file has it");
+}
+
+/// A curved linear's guide is three curves where the mask is level, on
+/// the view, through its handles; a straight one's is its lines as
+/// ever, with no curve.
+#[test]
+fn a_curved_linears_guide_is_three_curves_through_its_handles() {
+    let shape = |curvature: f32| Shape::Linear {
+        from: [0.5, 0.3],
+        to: [0.5, 0.45],
+        curvature,
+    };
+    let (app, state, _worker, _base) = body_setup(shape(0.0));
+    app.set_mask_line_curves(ModelRc::from(
+        state.borrow().develop.mask_line_curves.clone(),
+    ));
+    let show = |curvature: f32| {
+        state.borrow_mut().develop.edit.adjustments[0]
+            .mask
+            .components[0]
+            .shape = shape(curvature);
+        let st = state.borrow();
+        show_shape(&st, &app, &st.develop.edit);
+        app.get_mask_line_curves().iter().collect::<Vec<_>>()
+    };
+    assert!(show(0.0).is_empty(), "straight");
+    for case in GEOMETRIES {
+        set_geometry(&app, &state, case);
+        for curvature in [0.4, -2.0] {
+            let curves = show(curvature);
+            assert_eq!(curves.len(), 3, "{case:?}");
+            let bent = shape(curvature);
+            for (curve, want) in curves.iter().zip([0.5, 1.0, 0.0]) {
+                // Every end of a stretch, back from the view.
+                let ends: Vec<(f32, f32)> = curve
+                    .split(['M', 'Q'])
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| {
+                        let n: Vec<f32> =
+                            s.split_whitespace().map(|n| n.parse().unwrap()).collect();
+                        (n[n.len() - 2], n[n.len() - 1])
+                    })
+                    .collect();
+                assert!(ends.len() > 8, "{case:?}: {curve}");
+                for (x, y) in ends {
+                    let (u, v) = view_to_source(&state.borrow(), &app, x, y);
+                    let got = bent.at(u, v, 0.75);
+                    assert!((got - want).abs() < 0.02, "{case:?}: {got} for {want}");
+                }
+            }
+        }
+    }
+    assert!(show(0.0).is_empty(), "straight again");
 }
 
 /// The angle on the view, degrees modulo a half turn, from `a` to `b`.
@@ -2838,7 +3031,7 @@ fn lines_drawn_level(app: &App, state: &Rc<Shared>, shape: &Shape, case: &str) -
         .components[0]
         .shape = shape.clone();
     show_shape(&state.borrow(), app, &state.borrow().develop.edit);
-    let Shape::Linear { from, to } = *shape else {
+    let Shape::Linear { from, to, .. } = *shape else {
         unreachable!()
     };
     let map = ViewMap::of(&state.borrow(), app);
@@ -2866,7 +3059,7 @@ fn half_upright_through(app: &App, state: &Rc<Shared>, shape: &Shape, mid: (f32,
     let (mx, my) = source_to_view(&state.borrow(), app, mid.0, mid.1);
     for dy in [-80.0, -30.0, 30.0, 80.0] {
         let (u, v) = view_to_source(&state.borrow(), app, mx, my + dy);
-        let value = shape.at(u, v);
+        let value = shape.at(u, v, 1.0);
         assert!(
             (value - 0.5).abs() < 2e-3,
             "{case}: {value} at {dy} view pixels from the middle"
@@ -2908,6 +3101,7 @@ fn a_linear_on_a_keystoned_picture_shows_its_lines_where_it_acts() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     for g in GEOMETRIES {
@@ -2925,6 +3119,7 @@ fn a_linear_on_a_keystoned_picture_shows_its_lines_where_it_acts() {
         let held = Shape::Linear {
             from: [2.0 * mid.0 - p.0, 2.0 * mid.1 - p.1],
             to: [p.0, p.1],
+            curvature: 0.0,
         };
         half_upright_through(&app, &state, &held, mid, &case);
         let drawn = lines_drawn_level(&app, &state, &held, &case);
@@ -2940,6 +3135,7 @@ fn a_linear_on_a_keystoned_picture_shows_its_lines_where_it_acts() {
         let shape = Shape::Linear {
             from: [0.6, 0.1],
             to: [far, 0.1],
+            curvature: 0.0,
         };
         lines_drawn_level(&app, &state, &shape, &format!("40 degrees, to {far}"));
     }
@@ -2954,6 +3150,7 @@ fn shift_holds_a_linears_middle_line_placing_and_dragging_alike() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     for g in GEOMETRIES {
@@ -2970,6 +3167,7 @@ fn shift_holds_a_linears_middle_line_placing_and_dragging_alike() {
         let placed = Shape::Linear {
             from: [from.0, from.1],
             to: [to.0, to.1],
+            curvature: 0.0,
         };
         let mid = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
         half_upright_through(&app, &state, &placed, mid, &format!("{case} placed"));
@@ -2979,7 +3177,7 @@ fn shift_holds_a_linears_middle_line_placing_and_dragging_alike() {
             let dragged = placed.dragged_held(2, to, alt, |a, q| {
                 on_view_step(&state.borrow(), &app, a, q, !alt)
             });
-            let Shape::Linear { from: f, to: t } = dragged else {
+            let Shape::Linear { from: f, to: t, .. } = dragged else {
                 unreachable!()
             };
             assert!(
@@ -3001,6 +3199,7 @@ fn shift_on_a_flat_picture_steps_as_it_always_has() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     for g in GEOMETRIES.into_iter().filter(|g| g.3 == 0.0 && g.4 == 0.0) {
@@ -3035,6 +3234,7 @@ fn shift_on_a_strong_keystone_keeps_the_end_near_the_pointer() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     let draws = [
@@ -3120,6 +3320,7 @@ fn a_linear_of_no_length_draws_its_lines_upright() {
     let linear = Shape::Linear {
         from: [0.4, 0.3],
         to: [0.4, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     show_shape(&state.borrow(), &app, &state.borrow().develop.edit);
@@ -3139,6 +3340,7 @@ fn a_linears_lines_shown_again_unchanged_keep_their_model() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.35],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     app.set_geo_vertical(15.0);
@@ -3412,7 +3614,7 @@ fn shift_on_a_placed_shapes_handle_holds_it() {
     assert_eq!(held[0], held[1], "a circle: {held:?}");
 
     let degrees = |s: &Shape| {
-        let Shape::Linear { from, to } = *s else {
+        let Shape::Linear { from, to, .. } = *s else {
             panic!("{s:?}")
         };
         (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees()
@@ -3424,6 +3626,7 @@ fn shift_on_a_placed_shapes_handle_holds_it() {
     let linear = Shape::Linear {
         from: [0.4, 0.3],
         to: [0.6, 0.45],
+        curvature: 0.0,
     };
     assert!(off_step(degrees(&linear)) > 1.0, "placed off a step");
     let held = run(linear.clone(), 2, (17.0, -6.0), true);
@@ -3457,6 +3660,7 @@ fn a_drag_off_the_body_still_pans() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, base) = body_setup(linear.clone());
     let press = shown_at(&app, &state, base, 0.15, 0.6);
@@ -3581,6 +3785,7 @@ fn the_grey_around_the_picture_is_not_the_body() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, base) = body_setup(linear.clone());
     state.borrow_mut().develop.zoom = 0.25;
@@ -4338,6 +4543,7 @@ fn a_straightened_frame_draws_its_linear_only_once_its_size_is_known() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     {
@@ -4380,6 +4586,7 @@ fn esc_puts_a_shapes_handles_down_and_its_row_brings_them_back() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, base) = body_setup(linear);
     {
@@ -4443,6 +4650,7 @@ fn esc_steps_out_of_a_mask_to_global() {
     let shape = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(shape.clone());
     {
@@ -4525,6 +4733,7 @@ fn a_drag_on_a_shapes_body_pans_once_esc_put_its_handles_down() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     for (shape, on_body) in [
         (linear, [(0.15, 0.375), (0.5, 0.375)]),
@@ -4782,7 +4991,7 @@ fn a_shift_drag_holds_a_linear_to_steps_and_a_radial_to_a_circle() {
         (placed, shape(), steps)
     };
     let degrees = |s: &Shape| {
-        let Shape::Linear { from, to } = *s else {
+        let Shape::Linear { from, to, .. } = *s else {
             panic!("{s:?}")
         };
         (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees()

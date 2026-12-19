@@ -34,6 +34,7 @@ fn ramp() -> Mask {
             shape: Shape::Linear {
                 from: [0.33, 0.0],
                 to: [0.5, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],
@@ -48,6 +49,7 @@ fn whole() -> Mask {
             shape: Shape::Linear {
                 from: [-1.0, 0.0],
                 to: [-2.0, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],
@@ -128,7 +130,7 @@ fn weights(mask: &Mask, image: &WorkingImage, ew: usize, eh: usize) -> Vec<f32> 
     };
     let (sw, sh) = (image.width as f32, image.height as f32);
     let rasters = finish::rasterize(&a.mask, sh / sw, |_| None);
-    let local = finish::Local::of(&a, rasters, None);
+    let local = finish::Local::of(&a, 1.0, rasters, None);
     (0..ew * eh)
         .map(|i| {
             let (x, y) = (i % ew, i / ew);
@@ -342,7 +344,7 @@ fn finish_shares(edit: &Edit) -> bool {
     let locals: Vec<finish::Local> = edit
         .adjustments
         .iter()
-        .map(|a| finish::Local::of(a, vec![None; a.mask.components.len()], None))
+        .map(|a| finish::Local::of(a, 1.0, vec![None; a.mask.components.len()], None))
         .collect();
     crate::output_sharpen::Plan::finishing(&edit.output_sharpen, &locals).is_some()
 }
@@ -660,6 +662,7 @@ fn two_masks_at_their_own_radii_compose() {
             shape: Shape::Linear {
                 from: [0.5, 0.0],
                 to: [0.6, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],
@@ -670,6 +673,7 @@ fn two_masks_at_their_own_radii_compose() {
             shape: Shape::Linear {
                 from: [0.4, 0.0],
                 to: [0.3, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],

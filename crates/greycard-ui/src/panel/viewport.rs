@@ -1382,6 +1382,11 @@ pub(crate) fn source_known(st: &State) -> bool {
     st.develop.source_size.0 > 0 && st.develop.source_size.1 > 0
 }
 
+/// The open frame's height over its width, its size known.
+pub(crate) fn source_aspect(st: &State) -> f32 {
+    st.develop.source_size.1 as f32 / st.develop.source_size.0 as f32
+}
+
 pub(crate) fn source_to_view(st: &State, app: &App, u: f32, v: f32) -> (f32, f32) {
     ViewMap::of(st, app).to_view(u, v)
 }

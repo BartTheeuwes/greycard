@@ -8,6 +8,10 @@
 //! thing and does not survive on its own: it re-orients the
 //! developed picture itself, so the picture under a shape has moved.
 //! [`Turned`] is the map that carries a shape with it.
+//!
+//! The curvature model of the linear gradient (edge distance
+//! `d = y0 - c * x0^2`) is the idea used by darktable's gradient mask;
+//! the formula alone, no code of it.
 
 use serde::{Deserialize, Serialize};
 
@@ -161,6 +165,97 @@ pub fn on_angle_step(anchor: (f32, f32), p: (f32, f32)) -> (f32, f32) {
     (anchor.0 + reach * c, anchor.1 + reach * s)
 }
 
+/// The most a linear gradient's curvature is set to, either way: at a
+/// quarter of the picture's diagonal from its axis an edge has moved by
+/// an eighth of the diagonal, and at half of it by a half.
+pub const MAX_CURVATURE: f32 = 2.0;
+
+fn is_straight(curvature: &f32) -> bool {
+    *curvature == 0.0
+}
+
+/// A linear gradient's ramp: where a point lies between its two ends,
+/// 0 on the line through `from`, 1 on the one through `to`.
+///
+/// The curvature model (edge distance `d = y0 - c * x0^2`) is the idea
+/// used by darktable's gradient mask. `x0` runs along the edge and `y0`
+/// across it, toward `to`, both from the middle of the gradient and in
+/// units of the picture's diagonal; `c` is the curvature. The ramp reads
+/// `d` where the straight one reads `y0`, so the fade follows the curve
+/// and is as long along the axis everywhere; square to a steep stretch
+/// of the curve it is narrower. The diagonal, unlike the width, is the
+/// same before and after a quarter turn, so a turned picture keeps its
+/// curvature.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LinearRamp {
+    from: Pos,
+    axis: Pos,
+    len2: f32,
+    /// What the square of a point's cross product with the axis takes
+    /// off the straight ramp: the curvature, brought from the diagonal
+    /// to the masks' units and over the gradient's length. Exactly zero
+    /// for a straight one. The viewport's shader is handed this number.
+    pub bend: f32,
+}
+
+impl LinearRamp {
+    /// The ramp on a picture `aspect` (height over width) tall; none for
+    /// a gradient of no length.
+    pub fn new(from: Pos, to: Pos, curvature: f32, aspect: f32) -> Option<Self> {
+        let axis = [to[0] - from[0], to[1] - from[1]];
+        let len2 = axis[0] * axis[0] + axis[1] * axis[1];
+        if len2 < 1e-12 {
+            return None;
+        }
+        let bend = if is_straight(&curvature) {
+            0.0
+        } else {
+            curvature / (1f32.hypot(aspect) * len2 * len2.sqrt())
+        };
+        Some(Self {
+            from,
+            axis,
+            len2,
+            bend,
+        })
+    }
+
+    /// Where (u, v) lies on the ramp, past 0 and 1 beyond its ends.
+    pub fn at(&self, u: f32, v: f32) -> f32 {
+        let (x, y) = (u - self.from[0], v - self.from[1]);
+        let t = (x * self.axis[0] + y * self.axis[1]) / self.len2;
+        if self.bend == 0.0 {
+            return t;
+        }
+        let cross = x * self.axis[1] - y * self.axis[0];
+        t - self.bend * cross * cross
+    }
+
+    /// The point `along` the edge from the axis, in the picture's width,
+    /// on the line where the ramp reads `t`: what the guide lines draw.
+    pub fn point(&self, t: f32, along: f32) -> (f32, f32) {
+        let len = self.len2.sqrt();
+        let cross = along * len;
+        self.off_axis(t + self.bend * cross * cross, along)
+    }
+
+    /// The control point of the quadratic Bezier that is the same line
+    /// between `a` and `b` along the edge: a stretch of a parabola is
+    /// one exactly.
+    pub fn control(&self, t: f32, a: f32, b: f32) -> (f32, f32) {
+        self.off_axis(t + self.bend * a * b * self.len2, (a + b) / 2.0)
+    }
+
+    /// The point `t` of the way along the axis and `along` square to it.
+    fn off_axis(&self, t: f32, along: f32) -> (f32, f32) {
+        let k = along / self.len2.sqrt();
+        (
+            self.from[0] + t * self.axis[0] + k * self.axis[1],
+            self.from[1] + t * self.axis[1] - k * self.axis[0],
+        )
+    }
+}
+
 /// A shape's value at a point, 0 to 1.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -168,8 +263,17 @@ pub enum Shape {
     /// One on the `from` side of the line through `from` at right
     /// angles to `from`-`to`, nothing beyond the like line through
     /// `to`, Hermite's step between: half at the middle line, flat at
-    /// both ends.
-    Linear { from: Pos, to: Pos },
+    /// both ends. `curvature` bends all three lines alike into
+    /// parabolas about the gradient's own axis ([`LinearRamp`]),
+    /// positive with their arms toward `to`; left out of the sidecar
+    /// at zero, the straight gradient, so one written before it reads
+    /// and writes as it did.
+    Linear {
+        from: Pos,
+        to: Pos,
+        #[serde(default, skip_serializing_if = "is_straight")]
+        curvature: f32,
+    },
     /// One inside an ellipse turned by `angle` degrees, fading over
     /// the outer `feather` (0 to 1) of its radii to nothing at the
     /// edge.
@@ -511,7 +615,7 @@ impl Shape {
             return;
         }
         match self {
-            Shape::Linear { from, to } => {
+            Shape::Linear { from, to, .. } => {
                 *from = t.pos(*from);
                 *to = t.pos(*to);
             }
@@ -825,6 +929,7 @@ impl Default for Component {
             shape: Shape::Linear {
                 from: [0.0, 0.0],
                 to: [0.0, 1.0],
+                curvature: 0.0,
             },
             mode: Mode::Add,
             invert: false,
@@ -904,6 +1009,7 @@ impl Shape {
             _ => Shape::Linear {
                 from: [0.0, 0.0],
                 to: [0.0, 0.0],
+                curvature: 0.0,
             },
         }
     }
@@ -925,7 +1031,7 @@ impl Shape {
             | Shape::Color { .. }
             | Shape::Depth { .. }
             | Shape::Unknown => Vec::new(),
-            Shape::Linear { from, to } => vec![
+            Shape::Linear { from, to, .. } => vec![
                 ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0),
                 (from[0], from[1]),
                 (to[0], to[1]),
@@ -951,19 +1057,18 @@ impl Shape {
     /// Whether `p`, in the masks' units, lies on the shape's body: the
     /// part a press can take hold of to move the whole. For a radial
     /// gradient the ellipse at its radii, the feather's outer edge; for
-    /// a linear one the band between its two lines, where it fades. A
-    /// shape with no handles has no body to hold.
-    pub fn on_body(&self, p: (f32, f32)) -> bool {
+    /// a linear one the band between its two lines, where it fades,
+    /// curved as they are on a picture `aspect` (height over width)
+    /// tall. A shape with no handles has no body to hold.
+    pub fn on_body(&self, p: (f32, f32), aspect: f32) -> bool {
         match *self {
-            Shape::Linear { from, to } => {
-                let (ax, ay) = (to[0] - from[0], to[1] - from[1]);
-                let length = ax * ax + ay * ay;
-                if length <= f32::EPSILON {
-                    return false;
-                }
-                let t = ((p.0 - from[0]) * ax + (p.1 - from[1]) * ay) / length;
-                (0.0..=1.0).contains(&t)
-            }
+            Shape::Linear {
+                from,
+                to,
+                curvature,
+            } => LinearRamp::new(from, to, curvature, aspect)
+                .filter(|r| r.len2 > f32::EPSILON)
+                .is_some_and(|r| (0.0..=1.0).contains(&r.at(p.0, p.1))),
             Shape::Radial {
                 center,
                 radius,
@@ -1007,7 +1112,11 @@ impl Shape {
             | Shape::Color { .. }
             | Shape::Depth { .. }
             | Shape::Unknown => self.clone(),
-            Shape::Linear { from, to } => match handle {
+            Shape::Linear {
+                from,
+                to,
+                curvature,
+            } => match handle {
                 1 | 2 => {
                     // An end line: the center is the pivot. The other
                     // end mirrors the dragged one through it.
@@ -1023,11 +1132,13 @@ impl Shape {
                         Shape::Linear {
                             from: [near.0, near.1],
                             to: [far.0, far.1],
+                            curvature,
                         }
                     } else {
                         Shape::Linear {
                             from: [far.0, far.1],
                             to: [near.0, near.1],
+                            curvature,
                         }
                     }
                 }
@@ -1037,6 +1148,7 @@ impl Shape {
                     Shape::Linear {
                         from: [from[0] + dx, from[1] + dy],
                         to: [to[0] + dx, to[1] + dy],
+                        curvature,
                     }
                 }
             },
@@ -1082,18 +1194,34 @@ impl Shape {
     /// `dragged`.
     pub fn dragged_free(&self, handle: usize, p: (f32, f32)) -> Self {
         match (self, handle) {
-            (Shape::Linear { from, to }, 1) => {
+            (
+                Shape::Linear {
+                    from,
+                    to,
+                    curvature,
+                },
+                1,
+            ) => {
                 let near = toward_at_least((to[0], to[1]), p, (from[0], from[1]));
                 Shape::Linear {
                     from: [near.0, near.1],
                     to: *to,
+                    curvature: *curvature,
                 }
             }
-            (Shape::Linear { from, to }, 2) => {
+            (
+                Shape::Linear {
+                    from,
+                    to,
+                    curvature,
+                },
+                2,
+            ) => {
                 let near = toward_at_least((from[0], from[1]), p, (to[0], to[1]));
                 Shape::Linear {
                     from: *from,
                     to: [near.0, near.1],
+                    curvature: *curvature,
                 }
             }
             _ => self.dragged(handle, p),
@@ -1121,7 +1249,7 @@ impl Shape {
             }
         };
         match (self, handle) {
-            (Shape::Linear { from, to }, 1 | 2) => {
+            (Shape::Linear { from, to, .. }, 1 | 2) => {
                 let anchor = match (free, handle) {
                     (false, _) => ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0),
                     (true, 1) => (to[0], to[1]),
@@ -1185,6 +1313,11 @@ impl Shape {
         )
     }
 
+    /// Whether the shape is a linear gradient bent off its straight line.
+    pub fn is_curved(&self) -> bool {
+        matches!(self, Shape::Linear { curvature, .. } if !is_straight(curvature))
+    }
+
     pub fn is_brush(&self) -> bool {
         matches!(self, Shape::Brush { .. })
     }
@@ -1217,9 +1350,14 @@ impl Shape {
         )
     }
 
-    /// The value at (u, v); nothing for a raster shape, whose raster
-    /// the caller has, or a range shape, whose sample it has.
-    pub fn at(&self, u: f32, v: f32) -> f32 {
+    /// The value at (u, v) of a picture `aspect` (height over width)
+    /// tall, which only a curved linear gradient reads; nothing for a
+    /// raster shape, whose raster the caller has, or a range shape,
+    /// whose sample it has.
+    ///
+    /// The curvature model (edge distance `d = y0 - c * x0^2`) is the
+    /// idea used by darktable's gradient mask ([`LinearRamp`]).
+    pub fn at(&self, u: f32, v: f32, aspect: f32) -> f32 {
         match *self {
             Shape::Brush { .. }
             | Shape::Subject {}
@@ -1232,17 +1370,18 @@ impl Shape {
             | Shape::Color { .. }
             | Shape::Depth { .. }
             | Shape::Unknown => 0.0,
-            Shape::Linear { from, to } => {
-                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-                let len2 = dx * dx + dy * dy;
-                if len2 < 1e-12 {
+            Shape::Linear {
+                from,
+                to,
+                curvature,
+            } => {
+                let Some(ramp) = LinearRamp::new(from, to, curvature, aspect) else {
                     return 0.0;
-                }
-                let d = ((u - from[0]) * dx + (v - from[1]) * dy) / len2;
+                };
                 // Eased as the radial's feather is: a straight ramp's
                 // kink where it meets the flat shows as a Mach band, a
                 // dark line along the 0% end when the look brightens.
-                1.0 - smoothstep(0.0, 1.0, d)
+                1.0 - smoothstep(0.0, 1.0, ramp.at(u, v))
             }
             Shape::Radial {
                 center,
@@ -1264,7 +1403,9 @@ impl Shape {
 
 impl Mask {
     /// The mask's value at (u, v) with its brushes counted as
-    /// nothing; `at_with` gives them their rasters.
+    /// nothing; `at_with` gives them their rasters. Both, and
+    /// `at_sampled`, on a square picture, whose shape only a curved
+    /// linear gradient reads; `at_cut` is given it.
     pub fn at(&self, u: f32, v: f32) -> f32 {
         self.at_with(u, v, |_, _, _| 0.0)
     }
@@ -1293,7 +1434,7 @@ impl Mask {
         sample: Option<Sample>,
         raster: impl Fn(usize, f32, f32) -> f32,
     ) -> f32 {
-        self.at_cut(u, v, sample, None, raster, |_, _, _| 0.0)
+        self.at_cut((u, v), 1.0, sample, None, raster, |_, _, _| 0.0)
     }
 
     /// `at_sampled`, a brush's cut given by `cut` as its paint is by
@@ -1302,11 +1443,12 @@ impl Mask {
     /// is without its raster. A brush that paints on the mask
     /// ([`Component::paints_on_mask`]) takes `acc` to
     /// `acc + p(1 - acc) - c acc`, its paint `p` and its cut `c`: the
-    /// Add join where nothing is cut.
+    /// Add join where nothing is cut. `aspect` is the picture's height
+    /// over its width, for a linear gradient's curvature.
     pub fn at_cut(
         &self,
-        u: f32,
-        v: f32,
+        (u, v): (f32, f32),
+        aspect: f32,
         sample: Option<Sample>,
         depth: Option<f32>,
         raster: impl Fn(usize, f32, f32) -> f32,
@@ -1324,7 +1466,7 @@ impl Mask {
             } else if c.shape.is_depth() {
                 depth.map_or(0.0, |d| c.shape.of_depth(d))
             } else {
-                c.shape.at(u, v)
+                c.shape.at(u, v, aspect)
             };
             if c.paints_on_mask() {
                 acc = (acc + s - acc * s - cut(i, u, v) * acc).clamp(0.0, 1.0);
@@ -1425,6 +1567,196 @@ mod tests {
         assert_eq!(serde_json::from_str::<Mask>(&json).unwrap(), mask);
     }
 
+    /// A gradient down a picture four by three, whose diagonal is 1.25
+    /// of its width: full to 0.2, half at 0.3, nothing from 0.4.
+    fn bent(curvature: f32) -> Shape {
+        Shape::Linear {
+            from: [0.5, 0.2],
+            to: [0.5, 0.4],
+            curvature,
+        }
+    }
+
+    /// With no curvature the mask is, to the bit, the one from before
+    /// there was any, whatever the picture's shape.
+    #[test]
+    fn a_linear_with_no_curvature_is_the_old_one_to_the_bit() {
+        // `Shape::at` as it stood for a linear.
+        let was = |from: Pos, to: Pos, u: f32, v: f32| {
+            let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+            let len2 = dx * dx + dy * dy;
+            if len2 < 1e-12 {
+                return 0.0;
+            }
+            let d = ((u - from[0]) * dx + (v - from[1]) * dy) / len2;
+            1.0 - smoothstep(0.0, 1.0, d)
+        };
+        for (from, to) in [
+            ([0.5, 0.2], [0.5, 0.4]),
+            ([0.13, 0.71], [0.62, 0.05]),
+            ([-0.3, 0.4], [1.7, 0.9]),
+            ([0.3, 0.3], [0.301, 0.3]),
+            ([0.4, 0.4], [0.4, 0.4]),
+        ] {
+            for curvature in [0.0, -0.0] {
+                let shape = Shape::Linear {
+                    from,
+                    to,
+                    curvature,
+                };
+                for aspect in [0.75, 1.0, 1.5] {
+                    for k in 0..101 * 101 {
+                        let (u, v) = ((k % 101) as f32 / 100.0, (k / 101) as f32 / 67.0);
+                        assert_eq!(
+                            shape.at(u, v, aspect).to_bits(),
+                            was(from, to, u, v).to_bits(),
+                            "{from:?} {to:?} at {u}, {v}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The formula by hand. Half a width from the axis `x0` is
+    /// 0.5 / 1.25 = 0.4 of the diagonal, so at a curvature of one the
+    /// edge has moved 0.16 of it, 0.2 of the width: half at 0.5 there,
+    /// full to 0.4, nothing from 0.6; at minus one as far the other way.
+    #[test]
+    fn a_curved_linear_is_the_formula_by_hand() {
+        let near = |shape: &Shape, u: f32, v: f32, want: f32| {
+            let got = shape.at(u, v, 0.75);
+            assert!((got - want).abs() < 1e-5, "{got} for {want} at {u}, {v}");
+        };
+        for (c, half) in [(1.0, 0.5), (-1.0, 0.1), (0.5, 0.4), (-0.5, 0.2)] {
+            let shape = bent(c);
+            for u in [0.0, 1.0] {
+                near(&shape, u, half - 0.1, 1.0);
+                // A quarter of the way: one less 0.25^2 (3 - 0.5).
+                near(&shape, u, half - 0.05, 0.84375);
+                near(&shape, u, half, 0.5);
+                near(&shape, u, half + 0.1, 0.0);
+            }
+            // On the axis it is where it was.
+            near(&shape, 0.5, 0.3, 0.5);
+        }
+        // Across the picture: 0.25 down, `x0` is 0.2 and the edge has
+        // moved 0.04 of the diagonal, 0.05 of the width.
+        let across = Shape::Linear {
+            from: [0.2, 0.5],
+            to: [0.4, 0.5],
+            curvature: 1.0,
+        };
+        near(&across, 0.35, 0.75, 0.5);
+        near(&across, 0.35, 0.25, 0.5);
+    }
+
+    /// A quarter turn of the picture carries the curve with it, its
+    /// curvature the same number: it is in the picture's diagonals.
+    #[test]
+    fn a_curved_linear_turns_with_the_picture() {
+        let shape = Shape::Linear {
+            from: [0.3, 0.2],
+            to: [0.5, 0.45],
+            curvature: -0.8,
+        };
+        for quarters in 1..4 {
+            let t = Turned::new(quarters, 4.0 / 3.0);
+            let aspect = if quarters % 2 == 1 { 4.0 / 3.0 } else { 0.75 };
+            let mut turned = shape.clone();
+            turned.turn(t);
+            for k in 0..400 {
+                let p = [(k % 20) as f32 / 19.0, (k / 20) as f32 / 19.0 * 0.75];
+                let q = t.pos(p);
+                let (a, b) = (shape.at(p[0], p[1], 0.75), turned.at(q[0], q[1], aspect));
+                assert!((a - b).abs() < 1e-4, "{quarters}: {a} and {b} at {p:?}");
+            }
+        }
+    }
+
+    /// The guide's points lie on the line they are asked for, and each
+    /// stretch's Bezier is that line between its ends too.
+    #[test]
+    fn a_curves_guide_is_where_the_mask_is_level() {
+        for c in [MAX_CURVATURE, 0.3, -MAX_CURVATURE] {
+            let ramp = LinearRamp::new([0.3, 0.2], [0.5, 0.45], c, 0.75).unwrap();
+            for t in [0.0, 0.5, 1.0] {
+                for (a, b) in [(-0.6, -0.5), (-0.1, 0.1), (0.4, 0.55)] {
+                    let (p, q, m) = (ramp.point(t, a), ramp.point(t, b), ramp.control(t, a, b));
+                    let middle = ((p.0 + 2.0 * m.0 + q.0) / 4.0, (p.1 + 2.0 * m.1 + q.1) / 4.0);
+                    for at in [p, q, middle] {
+                        let got = ramp.at(at.0, at.1);
+                        assert!((got - t).abs() < 1e-4, "{got} for {t} at {at:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The body a drag takes hold of is the curved band, and no drag of
+    /// a handle moves the curvature.
+    #[test]
+    fn a_curved_linears_body_is_its_band_and_a_drag_keeps_its_curvature() {
+        let shape = bent(1.0);
+        assert!(shape.on_body((0.5, 0.3), 0.75));
+        assert!(!shape.on_body((1.0, 0.3), 0.75), "the straight band");
+        assert!(shape.on_body((1.0, 0.5), 0.75));
+        for handle in 0..3 {
+            for moved in [
+                shape.dragged(handle, (0.7, 0.1)),
+                shape.dragged_free(handle, (0.7, 0.1)),
+                shape.dragged_held(handle, (0.7, 0.1), true, on_angle_step),
+            ] {
+                assert!(
+                    matches!(moved, Shape::Linear { curvature: 1.0, .. }),
+                    "{moved:?}"
+                );
+            }
+        }
+    }
+
+    /// The curvature goes round a sidecar; a straight gradient writes
+    /// none, so it writes what it did before there was one; and a
+    /// sidecar from before it reads as straight.
+    #[test]
+    fn a_curvature_round_trips_and_an_old_sidecar_reads_as_straight() {
+        let side = |shape: Shape| {
+            let mut s = crate::Sidecar::default();
+            s.record(crate::Edit {
+                adjustments: vec![crate::Adjustment {
+                    id: 1,
+                    mask: Mask {
+                        components: vec![Component {
+                            shape,
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            s.to_json()
+        };
+        let read = |text: &str| {
+            let s = crate::Sidecar::from_json(text, &crate::Edit::default()).unwrap();
+            assert!(!s.read_only());
+            s.current().adjustments[0].mask.components[0].shape.clone()
+        };
+        let straight = side(bent(0.0));
+        assert!(!straight.contains("curvature"), "{straight}");
+        assert_eq!(read(&straight), bent(0.0));
+        for c in [0.35, -2.0] {
+            let text = side(bent(c));
+            assert!(text.contains("\"curvature\""), "{text}");
+            assert_eq!(read(&text), bent(c));
+        }
+        let old = r#"{"floors": {"read": 10, "write": 10}, "current": {"version": 10,
+            "adjustments": [{"id": 1, "mask": {"components": [{"shape":
+            {"kind": "linear", "from": [0.5, 0.2], "to": [0.5, 0.4]}}]}}]}}"#;
+        assert_eq!(read(old), bent(0.0));
+    }
+
     #[test]
     fn a_radial_body_is_its_turned_ellipse() {
         let radial = Shape::Radial {
@@ -1434,16 +1766,19 @@ mod tests {
             feather: 0.5,
         };
         // Turned a quarter, its long axis runs down the picture.
-        assert!(radial.on_body((0.5, 0.4)));
-        assert!(radial.on_body((0.5, 0.59)));
-        assert!(radial.on_body((0.59, 0.4)));
-        assert!(!radial.on_body((0.5, 0.61)));
-        assert!(!radial.on_body((0.65, 0.4)), "the long axis is not across");
+        assert!(radial.on_body((0.5, 0.4), 1.0));
+        assert!(radial.on_body((0.5, 0.59), 1.0));
+        assert!(radial.on_body((0.59, 0.4), 1.0));
+        assert!(!radial.on_body((0.5, 0.61), 1.0));
+        assert!(
+            !radial.on_body((0.65, 0.4), 1.0),
+            "the long axis is not across"
+        );
         // Just inside every axis end, and just beyond each.
         for (u, v) in radial.handles() {
             let toward = |k: f32| (0.5 + (u - 0.5) * k, 0.4 + (v - 0.4) * k);
-            assert!(radial.on_body(toward(0.99)));
-            assert!(u == 0.5 && v == 0.4 || !radial.on_body(toward(1.01)));
+            assert!(radial.on_body(toward(0.99), 1.0));
+            assert!(u == 0.5 && v == 0.4 || !radial.on_body(toward(1.01), 1.0));
         }
     }
 
@@ -1452,28 +1787,30 @@ mod tests {
         let linear = Shape::Linear {
             from: [0.5, 0.2],
             to: [0.5, 0.4],
+            curvature: 0.0,
         };
-        assert!(linear.on_body((0.5, 0.3)));
+        assert!(linear.on_body((0.5, 0.3), 1.0));
         // The band runs the whole width, however far from the handles.
-        assert!(linear.on_body((0.0, 0.25)));
-        assert!(linear.on_body((3.0, 0.39)));
-        assert!(!linear.on_body((0.5, 0.19)));
-        assert!(!linear.on_body((0.5, 0.41)));
+        assert!(linear.on_body((0.0, 0.25), 1.0));
+        assert!(linear.on_body((3.0, 0.39), 1.0));
+        assert!(!linear.on_body((0.5, 0.19), 1.0));
+        assert!(!linear.on_body((0.5, 0.41), 1.0));
         let flat = Shape::Linear {
             from: [0.5, 0.5],
             to: [0.5, 0.5],
+            curvature: 0.0,
         };
-        assert!(!flat.on_body((0.5, 0.5)));
+        assert!(!flat.on_body((0.5, 0.5), 1.0));
     }
 
     #[test]
     fn a_shape_without_handles_has_no_body() {
-        assert!(!Shape::Subject {}.on_body((0.5, 0.5)));
+        assert!(!Shape::Subject {}.on_body((0.5, 0.5), 1.0));
         assert!(
             !Shape::Brush {
                 strokes: Vec::new()
             }
-            .on_body((0.5, 0.5))
+            .on_body((0.5, 0.5), 1.0)
         );
     }
 
@@ -1491,12 +1828,13 @@ mod tests {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
+            curvature: 0.0,
         };
         let handles = line.handles();
         assert_eq!(handles[0], (0.3, 0.2));
         // The middle moves the whole; an end pivots the line about
         // the center.
-        let Shape::Linear { from, to } = line.dragged(0, (0.5, 0.5)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(0, (0.5, 0.5)) else {
             panic!()
         };
         for (got, want) in [from[0], from[1], to[0], to[1]]
@@ -1508,7 +1846,7 @@ mod tests {
         // An end line rotates and widens about the fixed center: the
         // opposite end mirrors the drag through the midpoint (0.3, 0.2)
         // rather than staying put.
-        let Shape::Linear { from, to } = line.dragged(2, (0.9, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(2, (0.9, 0.2)) else {
             panic!()
         };
         for (got, want) in [from[0], from[1], to[0], to[1]]
@@ -1565,6 +1903,7 @@ mod tests {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
+            curvature: 0.0,
         };
         let mid = (0.3_f32, 0.2_f32);
 
@@ -1574,7 +1913,7 @@ mod tests {
         // unmoved end.
         for handle in [1, 2] {
             for p in [(0.9, 0.6), (0.0, -0.5), (0.31, 0.19), (-1.0, 2.0)] {
-                let Shape::Linear { from, to } = line.dragged(handle, p) else {
+                let Shape::Linear { from, to, .. } = line.dragged(handle, p) else {
                     panic!()
                 };
                 let end = if handle == 1 { from } else { to };
@@ -1591,7 +1930,7 @@ mod tests {
         // pointer onto what was the "from" side, and "from" mirrors
         // it onto what was the "to" side — the labels follow the
         // handle, not a side of the line.
-        let Shape::Linear { from, to } = line.dragged(2, (-0.4, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(2, (-0.4, 0.2)) else {
             panic!()
         };
         assert!((to[0] - -0.4).abs() < 1e-5 && (to[1] - 0.2).abs() < 1e-5);
@@ -1603,7 +1942,7 @@ mod tests {
         // length instead of collapsing toward the center — no dead
         // zone that snaps to the old side until the pointer clears it.
         let tiny = MIN_RADIUS * 0.3;
-        let Shape::Linear { from, to } = line.dragged(1, (mid.0 + tiny, mid.1)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(1, (mid.0 + tiny, mid.1)) else {
             panic!()
         };
         assert!((from[0] - (mid.0 + MIN_RADIUS)).abs() < 1e-5 && (from[1] - mid.1).abs() < 1e-6);
@@ -1614,7 +1953,7 @@ mod tests {
         // produce NaN, and it keeps the shape's press-time direction
         // rather than an arbitrary one.
         for handle in [1, 2] {
-            let Shape::Linear { from, to } = line.dragged(handle, mid) else {
+            let Shape::Linear { from, to, .. } = line.dragged(handle, mid) else {
                 panic!()
             };
             assert!(from[0].is_finite() && from[1].is_finite());
@@ -1631,16 +1970,17 @@ mod tests {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
+            curvature: 0.0,
         };
         // Alt's reading of an end drag: only the dragged end moves,
         // the other stays exactly where it was — for pinning one edge
         // on the horizon and lengthening only the fade.
-        let Shape::Linear { from, to } = line.dragged_free(1, (0.9, 0.7)) else {
+        let Shape::Linear { from, to, .. } = line.dragged_free(1, (0.9, 0.7)) else {
             panic!()
         };
         assert_eq!(from, [0.9, 0.7]);
         assert_eq!(to, [0.4, 0.2]);
-        let Shape::Linear { from, to } = line.dragged_free(2, (-0.3, -0.1)) else {
+        let Shape::Linear { from, to, .. } = line.dragged_free(2, (-0.3, -0.1)) else {
             panic!()
         };
         assert_eq!(from, [0.2, 0.2]);
@@ -1670,17 +2010,19 @@ mod tests {
         let line = Shape::Linear {
             from: [0.2, 0.5],
             to: [0.6, 0.5],
+            curvature: 0.0,
         };
         let t = 20f32.to_radians();
         let p = (0.4 + 0.3 * t.cos(), 0.5 + 0.3 * t.sin());
-        let Shape::Linear { from, to } = line.dragged_held(2, p, false, on_angle_step) else {
+        let Shape::Linear { from, to, .. } = line.dragged_held(2, p, false, on_angle_step) else {
             panic!()
         };
         let a = deg((from[0], from[1]), (to[0], to[1]));
         assert!((a - 15.0).abs() < 1e-3, "{a}");
         assert!((from[0] + to[0] - 0.8).abs() < 1e-5, "the center holds");
         // Free, about the far end, which stays.
-        let Shape::Linear { from, to } = line.dragged_held(1, (0.25, 0.42), true, on_angle_step)
+        let Shape::Linear { from, to, .. } =
+            line.dragged_held(1, (0.25, 0.42), true, on_angle_step)
         else {
             panic!()
         };
@@ -1713,11 +2055,12 @@ mod tests {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
+            curvature: 0.0,
         };
         // Dragging "from" onto "to" exactly: no direction from the
         // pointer, so it keeps "from"'s press-time side rather than
         // landing on "to" and making a zero-length line.
-        let Shape::Linear { from, to } = line.dragged_free(1, (0.4, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged_free(1, (0.4, 0.2)) else {
             panic!()
         };
         assert_eq!(to, [0.4, 0.2]);
@@ -1728,14 +2071,14 @@ mod tests {
         // A pointer just past "to", on "from"'s original side, still
         // follows that side, only held out to MIN_RADIUS.
         let tiny = MIN_RADIUS * 0.3;
-        let Shape::Linear { from, to } = line.dragged_free(1, (0.4 - tiny, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged_free(1, (0.4 - tiny, 0.2)) else {
             panic!()
         };
         assert!((from[0] - (0.4 - MIN_RADIUS)).abs() < 1e-5 && (from[1] - 0.2).abs() < 1e-6);
         assert_eq!(to, [0.4, 0.2]);
 
         // Symmetric for the "to" handle dragged onto "from".
-        let Shape::Linear { from, to } = line.dragged_free(2, (0.2, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged_free(2, (0.2, 0.2)) else {
             panic!()
         };
         assert_eq!(from, [0.2, 0.2]);
@@ -1748,24 +2091,26 @@ mod tests {
         let g = Shape::Linear {
             from: [0.2, 0.5],
             to: [0.6, 0.5],
+            curvature: 0.0,
         };
-        assert_eq!(g.at(0.0, 0.1), 1.0);
-        assert_eq!(g.at(0.2, 0.9), 1.0);
-        assert!((g.at(0.4, 0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(g.at(0.0, 0.1, 1.0), 1.0);
+        assert_eq!(g.at(0.2, 0.9, 1.0), 1.0);
+        assert!((g.at(0.4, 0.5, 1.0) - 0.5).abs() < 1e-6);
         // Eased: past three quarters at a quarter of the way.
-        assert!((g.at(0.3, 0.5) - 0.84375).abs() < 1e-6);
-        assert!((g.at(0.5, 0.5) - 0.15625).abs() < 1e-6);
-        assert_eq!(g.at(0.6, 0.5), 0.0);
-        assert_eq!(g.at(0.9, 0.5), 0.0);
+        assert!((g.at(0.3, 0.5, 1.0) - 0.84375).abs() < 1e-6);
+        assert!((g.at(0.5, 0.5, 1.0) - 0.15625).abs() < 1e-6);
+        assert_eq!(g.at(0.6, 0.5, 1.0), 0.0);
+        assert_eq!(g.at(0.9, 0.5, 1.0), 0.0);
         // Along the line's own direction only: sideways changes nothing.
-        assert_eq!(g.at(0.3, 0.0), g.at(0.3, 1.0));
+        assert_eq!(g.at(0.3, 0.0, 1.0), g.at(0.3, 1.0, 1.0));
         // A collapsed gradient is nothing.
         assert_eq!(
             Shape::Linear {
                 from: [0.5, 0.5],
-                to: [0.5, 0.5]
+                to: [0.5, 0.5],
+                curvature: 0.0,
             }
-            .at(0.1, 0.1),
+            .at(0.1, 0.1, 1.0),
             0.0
         );
     }
@@ -1780,8 +2125,9 @@ mod tests {
         let g = Shape::Linear {
             from: [0.1, 0.5],
             to: [0.9, 0.5],
+            curvature: 0.0,
         };
-        let along = |t: f32| g.at(0.1 + 0.8 * t, 0.5);
+        let along = |t: f32| g.at(0.1 + 0.8 * t, 0.5, 1.0);
         assert_eq!(along(0.0), 1.0);
         assert_eq!(along(1.0), 0.0);
         assert!((along(0.5) - 0.5).abs() < 1e-6);
@@ -1818,12 +2164,12 @@ mod tests {
             angle: 0.0,
             feather: 0.5,
         };
-        assert_eq!(r.at(0.5, 0.3), 1.0);
-        assert_eq!(r.at(0.55, 0.3), 1.0);
-        assert!(r.at(0.65, 0.3) > 0.0 && r.at(0.65, 0.3) < 1.0);
-        assert_eq!(r.at(0.71, 0.3), 0.0);
+        assert_eq!(r.at(0.5, 0.3, 1.0), 1.0);
+        assert_eq!(r.at(0.55, 0.3, 1.0), 1.0);
+        assert!(r.at(0.65, 0.3, 1.0) > 0.0 && r.at(0.65, 0.3, 1.0) < 1.0);
+        assert_eq!(r.at(0.71, 0.3, 1.0), 0.0);
         // The short axis is the short one.
-        assert_eq!(r.at(0.5, 0.41), 0.0);
+        assert_eq!(r.at(0.5, 0.41, 1.0), 0.0);
         // Turned a quarter, the axes swap.
         let turned = Shape::Radial {
             center: [0.5, 0.3],
@@ -1831,11 +2177,11 @@ mod tests {
             angle: 90.0,
             feather: 0.0,
         };
-        assert_eq!(turned.at(0.5, 0.49), 1.0);
-        assert_eq!(turned.at(0.69, 0.3), 0.0);
+        assert_eq!(turned.at(0.5, 0.49, 1.0), 1.0);
+        assert_eq!(turned.at(0.69, 0.3, 1.0), 0.0);
         // No feather is a hard edge.
-        assert_eq!(turned.at(0.5, 0.499), 1.0);
-        assert_eq!(turned.at(0.5, 0.501), 0.0);
+        assert_eq!(turned.at(0.5, 0.499, 1.0), 1.0);
+        assert_eq!(turned.at(0.5, 0.501, 1.0), 0.0);
     }
 
     #[test]
@@ -1928,7 +2274,7 @@ mod tests {
         let background = Shape::Background {};
         assert!(background.is_raster() && background.is_learned());
         assert!(background.handles().is_empty());
-        assert_eq!(background.at(0.5, 0.5), 0.0);
+        assert_eq!(background.at(0.5, 0.5, 1.0), 0.0);
         assert_eq!(background.name(), "Background");
         assert_eq!(Shape::of_kind("Background"), Shape::Background {});
         assert_ne!(Shape::Background {}, Shape::Subject {});
@@ -1947,7 +2293,7 @@ mod tests {
         };
         assert!(sky.is_raster() && sky.is_learned());
         assert!(sky.handles().is_empty());
-        assert_eq!(sky.at(0.5, 0.5), 0.0);
+        assert_eq!(sky.at(0.5, 0.5, 1.0), 0.0);
         assert_eq!(sky.name(), "Sky");
         assert_eq!(Shape::of_kind("Sky"), Shape::Sky { picks: Vec::new() });
         let json = serde_json::to_string(&sky).unwrap();
@@ -1982,7 +2328,7 @@ mod tests {
         assert_eq!(lips, lips_of(None));
         assert!(lips.is_raster() && lips.is_learned());
         assert!(lips.handles().is_empty());
-        assert_eq!(lips.at(0.5, 0.5), 0.0);
+        assert_eq!(lips.at(0.5, 0.5, 1.0), 0.0);
         assert_eq!(lips.name(), "Lips");
         assert_eq!(
             Shape::of_kind("Part:iris of the eye"),
@@ -2098,8 +2444,8 @@ mod tests {
                 }
             );
             assert!(shape.is_raster() && shape.is_learned() && !shape.is_unknown());
-            assert!(shape.handles().is_empty() && !shape.on_body((0.5, 0.5)));
-            assert_eq!(shape.at(0.5, 0.5), 0.0);
+            assert!(shape.handles().is_empty() && !shape.on_body((0.5, 0.5), 1.0));
+            assert_eq!(shape.at(0.5, 0.5, 1.0), 0.0);
             assert_eq!(shape.name(), group.label());
             let json = serde_json::to_string(&shape).unwrap();
             assert_eq!(
@@ -2410,7 +2756,7 @@ mod tests {
         assert_eq!(Shape::LUMINANCE.of_sample(lab(1.0, 0.0, 0.0)), 1.0);
         assert_eq!(Shape::LUMINANCE.of_sample(lab(0.5, 0.0, 0.0)), 0.0);
         // A place means nothing to it.
-        assert_eq!(w.at(0.5, 0.5), 0.0);
+        assert_eq!(w.at(0.5, 0.5, 1.0), 0.0);
         assert!(w.is_range() && !w.is_raster());
     }
 
@@ -2490,6 +2836,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.0, 0.0],
                         to: [0.0, 0.5],
+                        curvature: 0.0,
                     },
                     ..Default::default()
                 },
@@ -2691,8 +3038,8 @@ mod tests {
                 move |i: usize, u: f32, v: f32| rasters[i].as_ref().map_or(0.0, |r| plane(r, u, v))
             };
             mask.at_cut(
-                u,
-                v,
+                (u, v),
+                1.0,
                 None,
                 None,
                 read(crate::brush::Raster::at),
@@ -2852,7 +3199,7 @@ mod tests {
             for y in 0..40 {
                 for x in 0..60 {
                     let (u, v) = ((x as f32 + 0.5) / 60.0, (y as f32 + 0.5) / 60.0);
-                    let lin = a.mask.components[0].shape.at(u, v);
+                    let lin = a.mask.components[0].shape.at(u, v, 1.0);
                     let s = old.at(u, v);
                     let s = if invert { 1.0 - s } else { s };
                     let was = match mode {
@@ -3027,7 +3374,7 @@ mod depth_tests {
         assert_eq!(hard.of_depth(0.4), 1.0);
         assert_eq!(hard.of_depth(0.6), 1.0);
         // A place and a sample mean nothing to it.
-        assert_eq!(w.at(0.5, 0.5), 0.0);
+        assert_eq!(w.at(0.5, 0.5, 1.0), 0.0);
         assert_eq!(w.of_sample(Sample::default()), 0.0);
     }
 
@@ -3097,8 +3444,14 @@ mod depth_tests {
             ..Default::default()
         };
         let none = |_: usize, _: f32, _: f32| 0.0;
-        assert_eq!(mask.at_cut(0.5, 0.5, None, Some(0.1), none, none), 1.0);
-        assert_eq!(mask.at_cut(0.5, 0.5, None, Some(0.9), none, none), 0.0);
-        assert_eq!(mask.at_cut(0.5, 0.5, None, None, none, none), 0.0);
+        assert_eq!(
+            mask.at_cut((0.5, 0.5), 1.0, None, Some(0.1), none, none),
+            1.0
+        );
+        assert_eq!(
+            mask.at_cut((0.5, 0.5), 1.0, None, Some(0.9), none, none),
+            0.0
+        );
+        assert_eq!(mask.at_cut((0.5, 0.5), 1.0, None, None, none, none), 0.0);
     }
 }

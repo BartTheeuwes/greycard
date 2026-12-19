@@ -37,6 +37,7 @@ fn populated() -> Edit {
                 shape: Shape::Linear {
                     from: [0.0, 0.0],
                     to: [1.0, 1.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             }],

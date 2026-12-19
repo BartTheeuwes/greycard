@@ -152,12 +152,14 @@ fn masks_sharpen_grain_and_a_turn_are_blocks_too() {
                 shape: greycard_edit::mask::Shape::Linear {
                     from: [0.2, 0.0],
                     to: [0.8, 0.0],
+                    curvature: 0.0,
                 },
                 mode: Mode::Add,
                 ..Default::default()
             }],
             ..Default::default()
         },
+        aspect: 1.0,
         enabled: true,
         rasters: Vec::new(),
         refined: None,
@@ -286,12 +288,14 @@ fn whole_zooms_are_blocks_and_fractions_smooth() {
                             shape: greycard_edit::mask::Shape::Linear {
                                 from: [0.2, 0.0],
                                 to: [0.8, 0.0],
+                                curvature: 0.0,
                             },
                             mode: Mode::Add,
                             ..Default::default()
                         }],
                         ..Default::default()
                     },
+                    aspect: 1.0,
                     enabled: true,
                     rasters: Vec::new(),
                     refined: None,

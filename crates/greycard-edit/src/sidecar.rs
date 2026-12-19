@@ -3620,6 +3620,7 @@ mod before_versions {
             Shape::Linear {
                 from: [0.1, 0.2],
                 to: [0.3, 0.9],
+                curvature: 0.0,
             },
             Shape::Radial {
                 center: [0.48, 0.42],

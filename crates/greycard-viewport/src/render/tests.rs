@@ -162,6 +162,7 @@ pub(super) fn local_of(shapes: Vec<(Shape, Mode)>) -> Local {
             invert: false,
             ..Default::default()
         },
+        aspect: 1.0,
         enabled: true,
         rasters: Vec::new(),
         refined: None,
@@ -307,6 +308,7 @@ fn range_locals() -> Vec<Local> {
                 Shape::Linear {
                     from: [0.0, 0.7],
                     to: [0.0, 0.0],
+                    curvature: 0.0,
                 },
                 Mode::Add,
             ),
@@ -317,6 +319,7 @@ fn range_locals() -> Vec<Local> {
                 Shape::Linear {
                     from: [0.0, 0.0],
                     to: [0.0, 0.8],
+                    curvature: 0.0,
                 },
                 Mode::Add,
             ),
@@ -439,6 +442,7 @@ fn the_weighted_scopes_are_the_cpus() {
             Shape::Linear {
                 from: [0.2, 0.0],
                 to: [0.8, 0.0],
+                curvature: 0.0,
             },
             Mode::Add,
         )]),
@@ -584,6 +588,7 @@ fn the_overlay_and_the_selection_follow_a_masks_opacity() {
             Shape::Linear {
                 from: [0.2, 0.0],
                 to: [0.8, 0.0],
+                curvature: 0.0,
             },
             Mode::Add,
         )]);
@@ -807,6 +812,7 @@ fn the_color_under_the_pointer_is_in_the_scopes_bins() {
         Shape::Linear {
             from: [0.3, 0.0],
             to: [0.7, 0.0],
+            curvature: 0.0,
         },
         Mode::Add,
     )])];
@@ -1203,6 +1209,45 @@ fn wide_rasters_beside_narrow_ones_are_the_cpus() {
     assert!(mean <= 0.5 / 255.0, "mean {mean}");
 }
 
+/// A curved linear gradient on the GPU is the CPU's, bent mildly, to
+/// the most and the other way, down the picture and across it at a
+/// slant; a straight one hands the shader no bend.
+#[test]
+fn a_curved_linear_is_the_cpus() {
+    let image = field();
+    let aspect = image.height as f32 / image.width as f32;
+    let curved = |from: [f32; 2], to: [f32; 2], curvature: f32| {
+        let mut l = local_of(vec![(
+            Shape::Linear {
+                from,
+                to,
+                curvature,
+            },
+            Mode::Add,
+        )]);
+        l.aspect = aspect;
+        l
+    };
+    let most = greycard_edit::mask::MAX_CURVATURE;
+    let locals = vec![
+        curved([0.5, 0.1], [0.5, 0.4], 0.4),
+        curved([0.5, 0.1], [0.5, 0.3], most),
+        curved([0.4, 0.5], [0.5, 0.35], -most),
+        curved([0.2, 0.2], [0.7, 0.5], -0.7),
+        curved([0.2, 0.2], [0.7, 0.5], 0.0),
+    ];
+    let packed = super::locals::locals_gpu(&locals, 8192, None);
+    assert!(packed.shapes[..4].iter().all(|s| s.b[0] != 0.0));
+    assert_eq!(packed.shapes[4].b, [0.0; 4]);
+    let Some((device, queue)) = device("the curved linear's GPU check") else {
+        return;
+    };
+    let (worst, mean) = gpu_against_cpu(&device, &queue, &image, &locals, 0.0, true);
+    eprintln!("curved linears, GPU against CPU: max {worst:.4}, mean {mean:.5}");
+    assert!(worst <= 3.0 / 255.0, "max {worst}");
+    assert!(mean <= 0.5 / 255.0, "mean {mean}");
+}
+
 /// A brush that cuts: its paint and its cut in two layers, joined on
 /// the GPU as on the CPU, over a gradient it adds to and takes from;
 /// and the same strokes in a brush joined by Intersect, which reads
@@ -1228,6 +1273,7 @@ fn a_brushs_cut_is_the_cpus() {
     let gradient = Shape::Linear {
         from: [0.0, 0.0],
         to: [1.0, 0.6],
+        curvature: 0.0,
     };
     let with = |mode: Mode| {
         let mut l = local_of(vec![
@@ -1281,7 +1327,16 @@ fn a_linear_gradients_ease_is_the_cpus() {
         ([0.2, 0.1], [0.7, 0.5]),
     ]
     .into_iter()
-    .map(|(from, to)| local_of(vec![(Shape::Linear { from, to }, Mode::Add)]))
+    .map(|(from, to)| {
+        local_of(vec![(
+            Shape::Linear {
+                from,
+                to,
+                curvature: 0.0,
+            },
+            Mode::Add,
+        )])
+    })
     .collect();
     let Some((device, queue)) = device("the linear gradient's GPU check") else {
         return;
@@ -1858,6 +1913,7 @@ fn midtones_on_the_gpu_is_the_cpus() {
                         shape: Shape::Linear {
                             from,
                             to: [from[0] + 0.1, 0.0],
+                            curvature: 0.0,
                         },
                         ..Default::default()
                     }],
@@ -1871,7 +1927,7 @@ fn midtones_on_the_gpu_is_the_cpus() {
         let locals: Vec<Local> = edit
             .adjustments
             .iter()
-            .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+            .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
             .collect();
         let global = Baked::global(&edit, source);
         let view = View {
@@ -2005,6 +2061,7 @@ fn the_output_sharpen_on_the_gpu_is_the_cpus() {
                         shape: Shape::Linear {
                             from: [0.45, 0.0],
                             to: [0.55, 0.0],
+                            curvature: 0.0,
                         },
                         ..Default::default()
                     }],
@@ -2018,7 +2075,7 @@ fn the_output_sharpen_on_the_gpu_is_the_cpus() {
         let locals: Vec<Local> = edit
             .adjustments
             .iter()
-            .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+            .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
             .collect();
         let global = Baked::global(&edit, source);
         let shown = draw(&mut renderer, &edit, &locals);
@@ -2296,6 +2353,7 @@ fn the_output_sharpen_holds_at_the_windows_edge_at_any_zoom() {
                             shape: Shape::Linear {
                                 from: [-1.0, 0.0],
                                 to: [-2.0, 0.0],
+                                curvature: 0.0,
                             },
                             ..Default::default()
                         }],
@@ -2304,7 +2362,7 @@ fn the_output_sharpen_holds_at_the_windows_edge_at_any_zoom() {
                     look,
                     ..Default::default()
                 };
-                greycard_render::finish::Local::of(&a, vec![None], None)
+                greycard_render::finish::Local::of(&a, 1.0, vec![None], None)
             })
             .collect()
     };
@@ -2568,6 +2626,7 @@ fn a_masks_output_sharpen_on_the_gpu_is_the_cpus() {
             shape: Shape::Linear {
                 from: [0.45, 0.0],
                 to: [0.55, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],
@@ -2614,7 +2673,7 @@ fn a_masks_output_sharpen_on_the_gpu_is_the_cpus() {
         let locals: Vec<Local> = edit
             .adjustments
             .iter()
-            .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+            .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
             .collect();
         let global = Baked::global(&edit, Source::SCENE);
         let mut plain = edit.clone();
@@ -2623,7 +2682,7 @@ fn a_masks_output_sharpen_on_the_gpu_is_the_cpus() {
         let plain_locals: Vec<Local> = plain
             .adjustments
             .iter()
-            .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+            .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
             .collect();
         for zoom in [1.0f32, 0.5] {
             let (vw, vh, picture) = if zoom == 1.0 {
@@ -2930,7 +2989,7 @@ fn a_masks_grain_on_the_gpu_is_the_cpus() {
     let locals_of = |edit: &greycard_edit::Edit| -> Vec<Local> {
         edit.adjustments
             .iter()
-            .map(|a| Local::of(a, vec![None; a.mask.components.len()], None))
+            .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], None))
             .collect()
     };
     // What the viewport shows of `edit` at `zoom`, a view `vw` by `vh`
@@ -3161,6 +3220,7 @@ fn masks_own_output_sharpen_on_the_gpu_is_the_cpus() {
             shape: Shape::Linear {
                 from: [from, 0.0],
                 to: [to, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],
@@ -3248,7 +3308,7 @@ fn masks_own_output_sharpen_on_the_gpu_is_the_cpus() {
         let locals_of = |e: &greycard_edit::Edit| -> Vec<Local> {
             e.adjustments
                 .iter()
-                .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+                .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
                 .collect()
         };
         let locals = locals_of(&edit);
@@ -3366,6 +3426,7 @@ fn the_cost_of_own_radii_in_the_window() {
             shape: Shape::Linear {
                 from: [-1.0, 0.0],
                 to: [-2.0, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],
@@ -3391,7 +3452,7 @@ fn the_cost_of_own_radii_in_the_window() {
         let locals: Vec<Local> = edit
             .adjustments
             .iter()
-            .map(|a| Local::of(a, vec![None], None))
+            .map(|a| Local::of(a, 1.0, vec![None], None))
             .collect();
         let view = View {
             zoom: 1.0,
@@ -3438,7 +3499,11 @@ fn a_masks_output_sharpen_holds_past_one_turned_and_panned() {
     let shift = greycard_render::testing::white_shift();
     let linear = |from: [f32; 2], to: [f32; 2]| Mask {
         components: vec![Component {
-            shape: Shape::Linear { from, to },
+            shape: Shape::Linear {
+                from,
+                to,
+                curvature: 0.0,
+            },
             ..Default::default()
         }],
         ..Default::default()
@@ -3480,7 +3545,7 @@ fn a_masks_output_sharpen_holds_past_one_turned_and_panned() {
             let locals: Vec<Local> = edit
                 .adjustments
                 .iter()
-                .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+                .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
                 .collect();
             let view = View {
                 zoom,
@@ -3585,7 +3650,7 @@ fn a_masks_output_sharpen_holds_past_one_turned_and_panned() {
             let locals: Vec<Local> = edit
                 .adjustments
                 .iter()
-                .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+                .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
                 .collect();
             let view = View {
                 zoom,
@@ -3687,7 +3752,7 @@ fn the_output_sharpen_comes_on_with_its_amount() {
         let locals: Vec<Local> = edit
             .adjustments
             .iter()
-            .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+            .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
             .collect();
         let view = View {
             center: (w as f32 / 2.0, h as f32 / 2.0),
@@ -3715,6 +3780,7 @@ fn the_output_sharpen_comes_on_with_its_amount() {
                 shape: Shape::Linear {
                     from: [-2.0, 0.0],
                     to: [-1.0, 0.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             }],
@@ -3961,7 +4027,7 @@ fn the_output_sharpens_targets_are_kept_by_size_and_let_go_of() {
         locals: edit
             .adjustments
             .iter()
-            .map(|a| greycard_render::finish::Local::of(a, vec![None], None))
+            .map(|a| greycard_render::finish::Local::of(a, 1.0, vec![None], None))
             .collect(),
         ..view(edit)
     };
@@ -4911,7 +4977,7 @@ fn wide_view(
         locals: edit
             .adjustments
             .iter()
-            .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+            .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
             .collect(),
         ..View::with_look(edit)
     }
@@ -6671,6 +6737,7 @@ fn random_mask(
                 Shape::Linear {
                     from: [rng.range(-0.2, 1.2), rng.range(-0.2, aspect + 0.2)],
                     to: [rng.range(-0.2, 1.2), rng.range(-0.2, aspect + 0.2)],
+                    curvature: 0.0,
                 },
                 None,
             ),
@@ -7360,7 +7427,7 @@ fn both_sides_on(
     let locals: Vec<Local> = edit
         .adjustments
         .iter()
-        .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+        .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
         .collect();
     renderer.upload(&Halves::from_image(image, None));
     renderer.set_detail(planes);
@@ -7476,7 +7543,7 @@ fn a_masks_detail_timed_on_the_gpu() {
         let locals: Vec<Local> = edit
             .adjustments
             .iter()
-            .map(|a| Local::of(a, vec![None], None))
+            .map(|a| Local::of(a, 1.0, vec![None], None))
             .collect();
         let (vw, vh) = (2000u32, 1333u32);
         let view = View {
@@ -7689,6 +7756,7 @@ fn a_masks_opacity_on_both_sides() {
                 shape: Shape::Linear {
                     from: [0.3, 0.0],
                     to: [0.7, 0.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             }],
@@ -7896,6 +7964,7 @@ fn a_masks_white_balance_agrees_on_both_sides() {
                 shape: Shape::Linear {
                     from: [0.3, 0.0],
                     to: [0.7, 0.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             }],
@@ -8040,7 +8109,7 @@ fn a_masks_white_balance_holds_under_a_moving_global() {
     let locals: Vec<Local> = edit
         .adjustments
         .iter()
-        .map(|a| Local::of(a, vec![None], Some(&shift)))
+        .map(|a| Local::of(a, 1.0, vec![None], Some(&shift)))
         .collect();
     let mut renderer = Renderer::new(&device, &queue);
     renderer.upload(&Halves::from_image(&image, None));
@@ -8387,7 +8456,7 @@ fn parity_sweep(seed: u64, ks: &[u64], skip: u32, replay: bool) {
             // Refined as `export::render` refines them.
             .map(|(a, rasters)| {
                 let white = (case.source.is_scene()).then_some(&shift);
-                let mut local = Local::of(a, rasters.clone(), white);
+                let mut local = Local::of(a, 1.0, rasters.clone(), white);
                 if local.enabled {
                     local.refine(&picture, aspect, global.light.exposure, stops);
                 }
@@ -10618,7 +10687,7 @@ fn a_checkerboard_at_a_quarter_is_its_flat_mean() {
     let locals: Vec<Local> = edit
         .adjustments
         .iter()
-        .map(|a| Local::of(a, vec![None], None))
+        .map(|a| Local::of(a, 1.0, vec![None], None))
         .collect();
     let sharpened = View {
         locals,
@@ -11137,6 +11206,7 @@ fn the_histogram_before_the_curves_is_unmoved_by_them() {
         Shape::Linear {
             from: [0.2, 0.0],
             to: [0.8, 0.0],
+            curvature: 0.0,
         },
         Mode::Add,
     )])];
@@ -11497,6 +11567,7 @@ fn the_curve_taps_are_the_scopes_where_nothing_follows_them() {
         Shape::Linear {
             from: [0.2, 0.0],
             to: [0.8, 0.0],
+            curvature: 0.0,
         },
         Mode::Add,
     )]);
@@ -11727,6 +11798,7 @@ fn depth_locals(map: &Arc<greycard_edit::brush::Raster16>) -> Vec<Local> {
     let line = Shape::Linear {
         from: [0.2, 0.0],
         to: [0.8, 0.0],
+        curvature: 0.0,
     };
     let mut inverted = local_of(vec![
         (disc, Mode::Add),

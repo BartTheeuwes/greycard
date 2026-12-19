@@ -1980,9 +1980,9 @@ fn a_real_frames_depth_map_puts_the_sky_far_and_the_foreground_near() {
     ai.set_patience(None);
     assert!(!ai.holds_sessions());
     // The window over the near part: the foreground in, the sky out.
-    let local = greycard_render::finish::Local::of(&edit.adjustments[0], vec![None], None)
-        .with_depth(Some(&map));
     let aspect = map.aspect;
+    let local = greycard_render::finish::Local::of(&edit.adjustments[0], aspect, vec![None], None)
+        .with_depth(Some(&map));
     assert_eq!(local.weight_sampled(0.5, 0.05 * aspect, None), 0.0);
     assert!(local.weight_sampled(0.5, 0.98 * aspect, None) > 0.9);
     // An export of the frame draws the same map, read from the disk.

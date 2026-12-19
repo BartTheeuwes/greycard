@@ -12,7 +12,7 @@ use crate::Rgba8;
 use crate::scope::{self, Scope};
 use greycard_core::lut;
 use greycard_edit::curve::LUT_SIZE;
-use greycard_edit::mask::Shape;
+use greycard_edit::mask::{LinearRamp, Shape};
 use greycard_edit::{
     BlackWhite, Color, CurveLut, Grain, Light, Mixer, OutputSharpen, Tint, Vignette,
 };

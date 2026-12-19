@@ -1240,7 +1240,8 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
         .take(finish::MAX_LOCALS)
         .map(|a| {
             let rasters = finish::rasterize(&a.mask, sh / sw, |i| learned.get(&(a.id, i)).cloned());
-            let mut local = finish::Local::of(a, rasters, white).with_depth(learned.depth.as_ref());
+            let mut local =
+                finish::Local::of(a, sh / sw, rasters, white).with_depth(learned.depth.as_ref());
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {
@@ -3001,6 +3002,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.2, 0.0],
                         to: [0.6, 0.0],
+                        curvature: 0.0,
                     },
                     ..Component::default()
                 }],

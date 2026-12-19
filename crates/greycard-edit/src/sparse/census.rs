@@ -58,7 +58,11 @@ use crate::{
     Adjustment, BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Edit, Effects,
     Grading, HotPixels, Learned, Lens, LensChoice, LensMode, Light, LocalGrain, LocalWhite, Look,
     LookLut, Mixer, Noise, OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette,
-    WhiteBalance, camera::ProfileChoice, grading::Wheel, grain::Grain, levels::NEGATIVE_LEVEL,
+    WhiteBalance,
+    camera::ProfileChoice,
+    grading::Wheel,
+    grain::Grain,
+    levels::{CURVATURE_LEVEL, NEGATIVE_LEVEL},
     look::LutChoice,
 };
 
@@ -136,6 +140,11 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum LensMode::Auto", 29, "variant"),
     ("enum LensMode::Manual", 29, "variant"),
     ("own_tone_curve", 30, "false"),
+    (
+        "adjustments[].mask.components[].shape{linear}.curvature",
+        CURVATURE_LEVEL,
+        "0.0",
+    ),
     ("enum LensFilter::None", 32, "variant"),
     ("enum LensFilter::Yellow", 32, "variant"),
     ("enum LensFilter::Orange", 32, "variant"),
@@ -995,7 +1004,18 @@ fn component_tree(c: &Component) -> Value {
 fn shape_tree(s: &Shape) -> Value {
     note(shape_enum(), s);
     match s {
-        Shape::Linear { from, to } => tagged(s, [("from", leaf(from)), ("to", leaf(to))]),
+        Shape::Linear {
+            from,
+            to,
+            curvature,
+        } => tagged(
+            s,
+            [
+                ("from", leaf(from)),
+                ("to", leaf(to)),
+                ("curvature", leaf(curvature)),
+            ],
+        ),
         Shape::Radial {
             center,
             radius,
@@ -1250,6 +1270,9 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         } = &mut c.shape
         {
             p.picture = Some("a picture".into());
+        }
+        if let Shape::Linear { curvature, .. } = &mut c.shape {
+            *curvature = -0.6;
         }
     }
     let shape = |shape| Component {
@@ -2163,6 +2186,15 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.hot_pixels = HotPixels::Normal;
         e.look_lut.enabled = true;
         e.vignette.center = crate::vignette::MIDDLE;
+        for c in e
+            .adjustments
+            .iter_mut()
+            .flat_map(|a| &mut a.mask.components)
+        {
+            if let Shape::Linear { curvature, .. } = &mut c.shape {
+                *curvature = 0.0;
+            }
+        }
         // The census's own edit holds the Negative level on its own;
         // this test is about the lift, so it goes out with it.
         e.negative = Default::default();

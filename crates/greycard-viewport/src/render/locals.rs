@@ -1,3 +1,9 @@
+//! The local adjustments and their masks' shapes as the shader takes them.
+//!
+//! The curvature model of the linear gradient (edge distance
+//! `d = y0 - c * x0^2`) is the idea used by darktable's gradient mask;
+//! the formula alone, no code of it.
+
 use super::*;
 
 /// What of the picture the view's masks read, as `Params::range.x`
@@ -55,7 +61,9 @@ pub(super) struct LocalGpu {
     tone: [f32; 4],
 }
 
-/// A mask's shape as the shader has it. A brush is a layer of the
+/// A mask's shape as the shader has it. A linear gradient has its ends
+/// in `a` and its bend in `b.x` (`LinearRamp::bend`, after the idea of
+/// darktable's gradient mask). A brush is a layer of the
 /// brush texture array (kind 2), with its raster's aspect in `b.x`;
 /// a brush that paints on the mask and has cut anything is kind 6,
 /// its paint in its layer and its cut in the next (`Mask::at_cut`);
@@ -76,7 +84,7 @@ pub(super) struct ShapeGpu {
     /// narrow ones'.
     wide: u32,
     a: [f32; 4],
-    b: [f32; 4],
+    pub(super) b: [f32; 4],
 }
 
 impl ShapeGpu {
@@ -98,7 +106,7 @@ impl ShapeGpu {
             far_feather,
         } = c.shape.clone().normalized()
         else {
-            return Self::of(c, None, 0, false, most);
+            return Self::of(c, 1.0, None, 0, false, most);
         };
         let (w, h) = size_within(d.0.width, d.0.height, most);
         Self {
@@ -111,8 +119,10 @@ impl ShapeGpu {
         }
     }
 
+    /// `aspect` is the picture's, which a linear's curvature reads.
     fn of(
         c: &greycard_edit::mask::Component,
+        aspect: f32,
         raster: Option<&RasterRef>,
         layer: u32,
         wide: bool,
@@ -132,13 +142,24 @@ impl ShapeGpu {
         }
         let flags = c.mode as u32 | ((c.invert as u32) << 2);
         match &c.shape {
-            Shape::Linear { from, to } => Self {
+            Shape::Linear {
+                from,
+                to,
+                curvature,
+            } => Self {
                 kind: 0,
                 flags,
                 layer: 0,
                 wide: 0,
                 a: [from[0], from[1], to[0], to[1]],
-                b: [0.0; 4],
+                // What the square of a point's cross product with the
+                // axis takes off the ramp: nothing for a straight one.
+                b: [
+                    LinearRamp::new(*from, *to, *curvature, aspect).map_or(0.0, |r| r.bend),
+                    0.0,
+                    0.0,
+                    0.0,
+                ],
             },
             Shape::Radial {
                 center,
@@ -427,7 +448,14 @@ pub(super) fn locals_gpu(
             let raster = local.rasters.get(i).and_then(|r| r.as_ref());
             let is_wide = raster.is_some_and(|r| is_wide(&r.0));
             let layer = if is_wide { wide.len() } else { rasters.len() };
-            shapes.push(ShapeGpu::of(c, raster, layer as u32, is_wide, most));
+            shapes.push(ShapeGpu::of(
+                c,
+                local.aspect,
+                raster,
+                layer as u32,
+                is_wide,
+                most,
+            ));
             if c.shape.is_raster()
                 && let Some(r) = raster
             {
@@ -728,6 +756,7 @@ mod tests {
             baked: Baked::of(&Look::default()),
             rasters: vec![None; mask.components.len()],
             mask,
+            aspect: 1.0,
             enabled: true,
             refined: None,
             depth: None,
@@ -791,6 +820,7 @@ mod tests {
                 baked: Baked::of(&Look::default()),
                 rasters: vec![None; mask.components.len()],
                 mask,
+                aspect: 1.0,
                 enabled: true,
                 refined: None,
                 depth: None,
@@ -836,6 +866,7 @@ mod tests {
             // The subject's raster is not made yet; the brush's is.
             rasters: vec![None, Some(RasterRef(painted))],
             mask,
+            aspect: 1.0,
             enabled: true,
             refined: None,
             depth: None,
@@ -961,6 +992,7 @@ mod tests {
                     invert: false,
                     ..Default::default()
                 },
+                aspect: 1.0,
                 enabled: true,
                 rasters: vec![Some(raster)],
                 refined: None,
@@ -1013,6 +1045,7 @@ mod tests {
             baked: Baked::of(&Look::default()),
             rasters: vec![None; mask.components.len()],
             mask,
+            aspect: 1.0,
             enabled: true,
             refined: None,
             depth: None,

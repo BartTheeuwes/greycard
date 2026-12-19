@@ -331,6 +331,7 @@ fn a_picture_past_the_devices_textures_draws_reduced_in_its_own_geometry() {
             }],
             ..Default::default()
         },
+        aspect: 1.0,
         enabled: true,
         rasters: Vec::new(),
         refined: None,
@@ -474,6 +475,7 @@ fn a_tall_frames_raster_goes_up_within_every_devices_textures() {
             }],
             ..Default::default()
         },
+        aspect: 1.0,
         enabled: true,
         rasters: vec![Some(raster)],
         refined: None,
@@ -624,6 +626,7 @@ fn a_picture_that_fits_draws_byte_for_byte_as_before() {
                         .collect(),
                     ..Default::default()
                 },
+                aspect: 1.0,
                 enabled: true,
                 rasters: Vec::new(),
                 refined: None,

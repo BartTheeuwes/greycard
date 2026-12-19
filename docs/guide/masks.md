@@ -139,6 +139,12 @@ moves the picture. Hold **Shift** during the drag, placing it or
 moving an end, to keep its angle to steps of 15 degrees.
 Pressing the **middle button** during the drag does the same.
 
+**Curvature** (0 to start, from -100 to +100) bends the gradient into
+an arc, to follow a hill or a shoreline, and the fade follows the
+curve. Or point at the middle handle and turn the scroll wheel; hold
+**Shift** for finer steps. A negative value bends it the other way. On
+a steep curve the fade looks slightly narrower.
+
 ### Radial
 
 Press at the center and drag outward. Drag anywhere inside the

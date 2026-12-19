@@ -23,6 +23,10 @@
 // DNG specification describes for `ProfileToneCurve` (Adobe's); the
 // code is ours, written from the specification, as `profile_tone.rs`
 // and `tone_curve.rs` are.
+//
+// The curvature model of the linear gradient in `shape_at` (edge
+// distance d = y0 - c * x0^2) is the idea used by darktable's gradient
+// mask; the formula alone, no code of it.
 
 struct Params {
     view: vec2<f32>,
@@ -339,7 +343,7 @@ struct Local {
 };
 
 // A mask's shape, as `mask.rs` has it: kind 0 is linear (a: from,
-// to), kind 1 radial (a: center, radii; b: angle in radians,
+// to; b.x its bend, zero when straight), kind 1 radial (a: center, radii; b: angle in radians,
 // feather), kind 2 a brush (its layer of `brushes`, or of
 // `wide_rasters` where `wide` says so, its raster's aspect in b.x and
 // its size in texels in b.yz), kind 3 a raster not made yet; kind 4 a
@@ -1543,7 +1547,16 @@ fn shape_at(sh: Shape, uv: vec2<f32>, sample: vec3<f32>) -> f32 {
         let d = sh.a.zw - sh.a.xy;
         let len2 = dot(d, d);
         if (len2 >= 1e-12) {
-            s = 1.0 - step_up(0.0, 1.0, dot(uv - sh.a.xy, d) / len2);
+            let q = uv - sh.a.xy;
+            var t = dot(q, d) / len2;
+            // Curved, the ramp reads the distance from a parabola
+            // (d = y0 - c * x0^2, the idea used by darktable's gradient
+            // mask), as `LinearRamp::at` in `mask.rs`.
+            if (sh.b.x != 0.0) {
+                let across = q.x * d.y - q.y * d.x;
+                t = t - sh.b.x * across * across;
+            }
+            s = 1.0 - step_up(0.0, 1.0, t);
         }
     } else if (sh.kind == 2u) {
         s = raster_at(sh.wide, sh.layer, sh.b.yz, uv.x, uv.y / sh.b.x);

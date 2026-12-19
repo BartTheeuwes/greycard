@@ -42,6 +42,9 @@ pub struct Level {
 /// stage, so an older build shows the identical picture.
 pub const NEGATIVE_LEVEL: u32 = 24;
 
+/// The level of a linear gradient's curvature.
+pub const CURVATURE_LEVEL: u32 = 31;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -214,10 +217,22 @@ pub const LEVELS: &[Level] = &[
         name: "own_tone_curve",
         holds: |e| e.own_tone_curve,
     },
+    // 2026-12-18: a linear gradient bent, in a mask switched off or not.
+    // A build before it draws the gradient straight and would drop the
+    // curvature. A straight one holds nothing.
+    Level {
+        level: CURVATURE_LEVEL,
+        name: "Shape::Linear.curvature",
+        holds: |e| {
+            e.adjustments
+                .iter()
+                .flat_map(|a| &a.mask.components)
+                .any(|c| c.shape.is_curved())
+        },
+    },
     // 2026-12-18: a filter in front of the film's lens, the film on or
     // off. A build at 28 reads the edit without it, prints the frame
-    // unfiltered, and would drop it. 31 is promised
-    // (`PROMISED`, in the tests).
+    // unfiltered, and would drop it.
     Level {
         level: 32,
         name: "film.filter",
@@ -327,7 +342,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[31];
+    const PROMISED: &[u32] = &[];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and
@@ -635,6 +650,33 @@ mod tests {
         edit.geometry.angle = 5.0;
         edit.geometry.crop = Some(crate::geometry::Crop::of([0.1, 0.1, 0.5, 0.5]));
         assert_eq!(write_floor([&edit]), 13);
+    }
+
+    /// A curved linear gradient holds the curvature's level, switched
+    /// off or not and bent either way; a straight one holds none.
+    #[test]
+    fn a_curved_linear_holds_its_level_and_a_straight_one_none() {
+        let mut edit = Edit::default();
+        edit.adjustments.push(crate::Adjustment {
+            mask: crate::mask::Mask {
+                components: vec![crate::mask::Component::default()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert_eq!(write_floor([&edit]), VERSION);
+        for bent in [0.5, -0.01] {
+            for enabled in [true, false] {
+                let c = &mut edit.adjustments[0].mask.components[0];
+                c.enabled = enabled;
+                c.shape = crate::mask::Shape::Linear {
+                    from: [0.5, 0.2],
+                    to: [0.5, 0.4],
+                    curvature: bent,
+                };
+                assert_eq!(write_floor([&edit]), CURVATURE_LEVEL);
+            }
+        }
     }
 
     /// An edit with the Negative section on holds its level, even

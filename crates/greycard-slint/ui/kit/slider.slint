@@ -162,6 +162,8 @@ export global Steps {
     // Shown as a percent, 0 to 100, ±100, or 0 to 200 (a 0 to 1, ±1,
     // or 0 to 2 value): 1 and 10.
     out property <Nudge> percent: { small: 0.01, big: 0.1, fine: 0.01 };
+    // A linear mask's curvature, a fiftieth a unit shown.
+    out property <Nudge> curvature: { small: 0.02, big: 0.2, fine: 0.02 };
     // Shown to two places: a radius, a grain's size.
     out property <Nudge> hundredths: { small: 0.01, big: 0.1, fine: 0.01 };
     // Shown to two places over a range of a few: the black and white

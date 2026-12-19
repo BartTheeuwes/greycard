@@ -298,6 +298,7 @@ export component AdjustmentsSection inherits Section {
     in-out property <float> mask-opacity;
     in-out property <bool> has-feather;
     in-out property <float> mask-feather;
+    in-out property <float> mask-curvature;
     in-out property <float> lum-low;
     in-out property <float> lum-high;
     in-out property <float> lum-low-feather;
@@ -727,11 +728,11 @@ export component AdjustmentsSection inherits Section {
             // The chosen shape's own settings, reached by choosing its
             // row above; its invert is there already, not repeated
             // here. Nothing shown for a shape whose only setting is
-            // its own invert (Linear, Brush, Subject, Background, Sky,
+            // its own invert (Brush, Subject, Background, Sky,
             // Object) — a card with nothing in it but the row's own
             // name would say it twice.
             if root.component-kind != ""
-                && (root.has-feather || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth"): Rectangle {
+                && (root.has-feather || root.component-kind == "Linear" || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth"): Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.base;
                 border-width: 1px;
@@ -757,6 +758,22 @@ export component AdjustmentsSection inherits Section {
                         value <=> root.mask-feather;
                         scale: 100;
                         text: round(root.mask-feather * 100) + "%";
+                        changed(v) => { root.view-changed(); }
+                    }
+                    // A linear gradient's bend, -2 to 2 shown as -100 to
+                    // +100 (`mask::MAX_CURVATURE`); the wheel over its
+                    // middle handle moves the same value.
+                    if root.component-kind == "Linear": curvature-slider := EditSlider {
+                        // Linear mask: how far the gradient is bent into an arc
+                        label: @tr("Curvature");
+                        minimum: -2;
+                        maximum: 2;
+                        default: 0;
+                        step: 0.02;
+                        steps: Steps.curvature;
+                        value <=> root.mask-curvature;
+                        scale: 50;
+                        text: (root.mask-curvature >= 0 ? "+" : "") + round(root.mask-curvature * 50);
                         changed(v) => { root.view-changed(); }
                     }
                     // A luminance window: the lightness it takes in full, from

@@ -176,6 +176,45 @@ fn the_develop_after_a_drag_is_the_one_without_it() {
     }
 }
 
+/// The same with a curved linear mask in the edit, its curvature moved
+/// between the drags: the mask is the finish's alone, so the drag is
+/// still drawn reduced, and the develop after it is to the bit the one
+/// of a session without a drag, and the one of the edit without a mask.
+#[test]
+fn a_curved_mask_leaves_the_develop_after_a_drag_as_it_was() {
+    use greycard_edit::mask::{Component, Shape};
+    let curved = |clarity: f32, curvature: f32| {
+        let mut edit = detail(clarity, 0.0);
+        let mut a = greycard_edit::Adjustment::default();
+        a.look.light.exposure = -0.7;
+        a.mask.components.push(Component {
+            shape: Shape::Linear {
+                from: [0.5, 0.1],
+                to: [0.5, 0.4],
+                curvature,
+            },
+            ..Default::default()
+        });
+        edit.adjustments.push(a);
+        edit
+    };
+    assert!(may_reduce_held(&curved(0.3, 1.2)));
+    let Some(mut dragged) = Open::new("a drag with a curved mask") else {
+        return;
+    };
+    let mut plain = Open::new("as the first").expect("as the first");
+    for open in [&mut dragged, &mut plain] {
+        open.full(&curved(0.2, 0.0));
+    }
+    for (clarity, curvature) in [(0.3, 0.0), (0.5, 1.2), (0.6, -2.0)] {
+        dragged.held(&curved(clarity, curvature), 2);
+    }
+    let last = curved(0.7, -2.0);
+    let after = dragged.full(&last);
+    assert!(same(&after, &plain.full(&last)), "with no drag");
+    assert!(same(&after, &plain.full(&detail(0.7, 0.0))), "with no mask");
+}
+
 /// A held move's picture is the ops run by hand on the CPU, the
 /// reference: the picture the Detail section starts from, reduced, then
 /// the local contrast and the dehaze at that size, and nothing after.

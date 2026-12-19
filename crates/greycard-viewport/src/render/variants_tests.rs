@@ -236,7 +236,7 @@ fn case_view(case: &Case, full: (u32, u32), zoom: f32) -> View {
         .edit
         .adjustments
         .iter()
-        .map(|a| Local::of(a, vec![None; a.mask.components.len()], None))
+        .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], None))
         .collect();
     View {
         zoom,

@@ -2944,6 +2944,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 white_profile: _,
                 mask_handles: _,
                 mask_line_angles: _,
+                mask_line_curves: _,
                 mask_boxes: _,
                 mask_picks: _,
                 person_boxes: _,

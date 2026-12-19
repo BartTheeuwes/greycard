@@ -76,6 +76,7 @@ fn the_whites_hold_off_the_pole_under_a_profile_curve_on_the_gpu() {
             shape: Shape::Linear {
                 from: [-1.0, 0.0],
                 to: [-2.0, 0.0],
+                curvature: 0.0,
             },
             ..Default::default()
         }],
@@ -111,7 +112,7 @@ fn the_whites_hold_off_the_pole_under_a_profile_curve_on_the_gpu() {
             let locals: Vec<Local> = edit
                 .adjustments
                 .iter()
-                .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+                .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
                 .collect();
             let view = View {
                 center: (w as f32 / 2.0, h as f32 / 2.0),

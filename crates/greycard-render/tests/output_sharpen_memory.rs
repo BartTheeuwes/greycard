@@ -60,12 +60,13 @@ fn peak_memory_of_a_45_mp_finish() {
                 shape: greycard_edit::mask::Shape::Linear {
                     from: [-1.0, 0.0],
                     to: [-2.0, 0.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             });
             a.look.detail.output_sharpen = 0.5;
             a.look.detail.output_sharpen_radius = *radius;
-            greycard_render::finish::Local::of(&a, vec![None], None)
+            greycard_render::finish::Local::of(&a, 1.0, vec![None], None)
         })
         .collect();
     let global = Baked::global(&edit, Source::SCENE);
