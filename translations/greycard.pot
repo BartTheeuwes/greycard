@@ -2562,6 +2562,11 @@ msgstr ""
 msgid "Remove this shape"
 msgstr ""
 
+#. Linear mask: how far the gradient is bent into an arc
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Curvature"
+msgstr ""
+
 #. Luminance range: the fade at the dark end
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Low fade"

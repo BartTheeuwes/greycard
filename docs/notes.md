@@ -985,3 +985,6 @@ in its section; the roadmap and the changelog only point at it.
 - [§971. Geotagging: the preview, after a day's walk](notes/971-geotagging-the-preview-after-a-days-walk.md) (2026-12-19)
 - [§972. greycard's own exports told from a camera's JPEG](notes/972-greycards-own-exports-told-from-a-cameras-jpeg.md) (2026-12-19)
 - [§973. Keyword paths in XMP and exports](notes/973-keyword-paths-in-xmp-and-exports.md) (2026-12-19)
+- [§974. A curvature on the Linear mask](notes/974-a-curvature-on-the-linear-mask.md) (2026-12-19)
+- [§975. A range slider, for a Depth shape and a negative's points](notes/975-a-range-slider.md) (2026-12-19)
+- [§976. The comment guard](notes/976-the-comment-guard.md) (2026-12-19)

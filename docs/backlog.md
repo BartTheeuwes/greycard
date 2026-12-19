@@ -207,10 +207,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A large generative fill beside film grain: scaled into the
       1024 window and back, it comes out softer than the scan around
       it (discussion 59, 2026-11-23)
-- [ ] A Curvature on the Linear mask that bends the gradient into an arc
-      with the fade following it, set by a slider or the wheel over the
-      middle handle, zero as today, as darktable's gradient mask has
-      (issue 512)
 - [ ] A Remove for each downloaded model in Settings, Models, to free
       its space (issue 378)
 - [ ] A Cancel for a model download under way, which today cannot be

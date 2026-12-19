@@ -62,6 +62,8 @@ design note behind it.
 
 ### Develop
 
+- The Linear mask has a **Curvature** that bends its gradient into an arc, by its slider or the wheel over the middle handle (issue 512). Thanks to @haecksenwerk (PR 743, [§974](https://github.com/jessolmstead/greycard/blob/master/docs/notes/974-a-curvature-on-the-linear-mask.md))!
+- A Depth shape's Near and Far are one **Range** row with two handles, and the Negative section's Black and White one **Points** row. Thanks to @TobiasGrothmann (PR 751, [§975](https://github.com/jessolmstead/greycard/blob/master/docs/notes/975-a-range-slider.md))!
 - A Nikon Z6III raw from firmware 2.01 opens: its file ends in a block of zeros that was taken for a half-copied file (issue 760).
 - Develop has a Negative section that turns a camera scan of a color or black and white negative into a positive, from a sampled film base. Thanks to @nickwoo (PR 690, [§937](https://github.com/jessolmstead/greycard/blob/master/docs/notes/937-negative-conversion.md))!
 - **Four lines** in Perspective straightens uprights and levels at once, setting the angle, both tilts, and the shear (issue 630). Thanks to @jeffreycjohnson (PR 722, [§944](https://github.com/jessolmstead/greycard/blob/master/docs/notes/944-a-guide-of-four-lines.md))!

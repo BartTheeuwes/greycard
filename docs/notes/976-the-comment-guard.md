@@ -1,4 +1,4 @@
-# The comment guard
+# §976. The comment guard
 
 On #756 a throwaway account answered a camera report with a "ClickFix"
 lure: a believable cause for the bug, then Win+X, PowerShell, and a

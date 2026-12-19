@@ -1721,6 +1721,13 @@ msgstr "平衡"
 msgid "Balance blue"
 msgstr "平衡"
 
+#. Negative: the slider whose two handles are the black and the white point
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+#| msgid "Point"
+msgid "Points"
+msgstr "點"
+
 #: crates/greycard-slint/ui/panel/edit.slint
 #, fuzzy
 msgid "Auto black and white points"
@@ -2635,6 +2642,13 @@ msgstr "反轉此形狀"
 msgid "Remove this shape"
 msgstr "移除此形狀"
 
+#. Linear mask: how far the gradient is bent into an arc
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Curves"
+msgid "Curvature"
+msgstr "曲線"
+
 #. Luminance range: the fade at the dark end
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Low fade"
@@ -2645,20 +2659,27 @@ msgstr "暗部過渡"
 msgid "High fade"
 msgstr "亮部過渡"
 
+#. Depth range: the slider whose two handles are Near and Far
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Orange"
+msgid "Range"
+msgstr "橙色"
+
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Near"
 msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Far"
+msgstr "羽化"
 
 #. Depth range: the fade on the near side
 #: crates/greycard-slint/ui/panel/mask.slint
 #, fuzzy
 msgid "Near fade"
 msgstr "色相過渡"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-msgid "Far"
-msgstr "羽化"
 
 #. Depth range: the fade on the far side
 #: crates/greycard-slint/ui/panel/mask.slint

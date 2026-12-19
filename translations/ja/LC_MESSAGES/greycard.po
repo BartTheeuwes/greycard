@@ -1725,6 +1725,13 @@ msgstr "バランス"
 msgid "Balance blue"
 msgstr "バランス"
 
+#. Negative: the slider whose two handles are the black and the white point
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+#| msgid "Point"
+msgid "Points"
+msgstr "ポイント"
+
 #: crates/greycard-slint/ui/panel/edit.slint
 #, fuzzy
 msgid "Auto black and white points"
@@ -2643,6 +2650,13 @@ msgstr "このシェイプを反転"
 msgid "Remove this shape"
 msgstr "このシェイプを削除"
 
+#. Linear mask: how far the gradient is bent into an arc
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Curves"
+msgid "Curvature"
+msgstr "カーブ"
+
 #. Luminance range: the fade at the dark end
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Low fade"
@@ -2653,20 +2667,27 @@ msgstr "暗部側のぼかし"
 msgid "High fade"
 msgstr "明部側のぼかし"
 
+#. Depth range: the slider whose two handles are Near and Far
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Orange"
+msgid "Range"
+msgstr "オレンジ"
+
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Near"
 msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Far"
+msgstr "ぼかし"
 
 #. Depth range: the fade on the near side
 #: crates/greycard-slint/ui/panel/mask.slint
 #, fuzzy
 msgid "Near fade"
 msgstr "色相のぼかし"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-msgid "Far"
-msgstr "ぼかし"
 
 #. Depth range: the fade on the far side
 #: crates/greycard-slint/ui/panel/mask.slint

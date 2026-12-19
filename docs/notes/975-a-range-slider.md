@@ -1,4 +1,4 @@
-# A range slider, for a Depth shape and a negative's points
+# §975. A range slider, for a Depth shape and a negative's points
 
 A Depth shape's Near and Far were two sliders with a fade's slider
 between them, each pushing the other when it passed it. They are one

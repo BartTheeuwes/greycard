@@ -1,4 +1,4 @@
-# A curvature on the Linear mask
+# §974. A curvature on the Linear mask
 
 A Linear shape has a Curvature, which bends its gradient into an arc to
 follow a hill, a shoreline, or a curved horizon (issue 512). At zero,
