@@ -1,4 +1,4 @@
-# Geotagging from a GPX track (2026-12-06)
+# §969. Geotagging from a GPX track (2026-12-06)
 
 Asked for in issue 318 by a tester leaving digiKam and darktable for
 greycard: frames placed on a GPX track by when they were taken, the

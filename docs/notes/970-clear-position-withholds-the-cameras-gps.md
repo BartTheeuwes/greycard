@@ -1,6 +1,6 @@
-# Clear position withholds the camera's GPS (2026-12-11)
+# §970. Clear position withholds the camera's GPS (2026-12-11)
 
-[The GPX note](geotagging-from-a-gpx-track.md) left a gap: Clear position took off a position set here, and then
+[§969](969-geotagging-from-a-gpx-track.md) left a gap: Clear position took off a position set here, and then
 the camera's own GPS, or another tool's in the XMP beside the frame,
 showed again and went into every export. A frame could not be made to
 say nowhere short of Metadata: None, which drops the author, the
@@ -33,7 +33,7 @@ say which of the three it meant, which the compiler then checked.
 
 The `.gcd` writes a withheld position as `"position": "withheld"`
 beside the place's `{"lat": .., "lon": ..}`. It holds the same level
-as a place (file level 23, [the GPX note](geotagging-from-a-gpx-track.md)), which no released build has, so no
+as a place (file level 23, [§969](969-geotagging-from-a-gpx-track.md)), which no released build has, so no
 level was added. A word this build cannot read is no position, as before.
 
 The XMP writes `greycard:Position` as `none`. Our own GPS tags, the
@@ -45,7 +45,7 @@ that tool. Whether the tags are ours is read from the file's
 over our `none` does not take theirs. Read back, `none` is withheld,
 and `gps_beside` gives no position for such a file. Theirs that a
 place of ours went over before the clear are written back from
-`greycard:OtherGPS` ([the GPX note](geotagging-from-a-gpx-track.md)), so a clear after a paste leaves the
+`greycard:OtherGPS` ([§969](969-geotagging-from-a-gpx-track.md)), so a clear after a paste leaves the
 file with their word as it was before the paste.
 
 ## In an export

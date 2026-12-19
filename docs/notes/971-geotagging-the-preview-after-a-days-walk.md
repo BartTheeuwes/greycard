@@ -1,6 +1,6 @@
-# Geotagging: the preview, after a day's walk (2026-12-11)
+# §971. Geotagging: the preview, after a day's walk (2026-12-11)
 
-Asks from the tester of [the GPX note](geotagging-from-a-gpx-track.md)'s sheet, after using it on a day's walk,
+Asks from the tester of [§969](969-geotagging-from-a-gpx-track.md)'s sheet, after using it on a day's walk,
 and a second round after trying the first.
 
 ## A frame left as it is

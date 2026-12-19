@@ -980,3 +980,6 @@ in its section; the roadmap and the changelog only point at it.
 - [§966. Perspective from the picture's own lines](notes/966-perspective-from-the-pictures-own-lines.md) (2026-12-19)
 - [§967. One setting a history step](notes/967-one-setting-a-history-step.md) (2026-12-19)
 - [§968. The monitor's profile on Windows](notes/968-the-monitors-profile-on-windows.md) (2026-12-19)
+- [§969. Geotagging from a GPX track](notes/969-geotagging-from-a-gpx-track.md) (2026-12-19)
+- [§970. Clear position withholds the camera's GPS](notes/970-clear-position-withholds-the-cameras-gps.md) (2026-12-19)
+- [§971. Geotagging: the preview, after a day's walk](notes/971-geotagging-the-preview-after-a-days-walk.md) (2026-12-19)

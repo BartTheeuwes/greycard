@@ -538,13 +538,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A click that zooms to 1:1 in Cull's loupe and compare, as it
       does in Develop (asked by a tester); in compare a click chooses
       the frame today, so the zoom needs a gesture of its own there
-- [ ] Geotagging from a GPX track: the camera's UTC offset, a manual
-      offset for a clock left on the wrong time, a matching tolerance,
-      the position written to the sidecar and the XMP, as digiKam and
-      darktable do; a preview of the matches before anything is
-      written, the position shown in the info panel, and a position
-      copied to other frames from the frame menu; no map at first
-      (issue 318)
 - [ ] The sidecar written at the oldest schema that holds the edit,
       so an older build reads a newer build's file until a field it
       lacks is used; today a newer version is refused outright
