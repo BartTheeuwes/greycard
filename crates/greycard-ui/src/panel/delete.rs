@@ -5,6 +5,7 @@
 //! done takes the frames out of the list, their rows out of the index
 //! and their pictures out of the cache.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -50,6 +51,12 @@ pub(crate) struct Asked {
     pub(crate) allowed: Vec<PathBuf>,
     /// What the sheet offered; an answer it did not offer is none.
     pub(crate) offer: Offer,
+    /// Each raw's companions as the sheet found them, with their sizes
+    /// and times then, and whether the JPEGs were apart then: the
+    /// confirm takes them again rather than asking the folders on the
+    /// window's thread twice, and asks again of any that changed
+    /// ([`delete::still_companions`]).
+    pub(crate) companions: (HashMap<PathBuf, Vec<(PathBuf, delete::Stamp)>>, bool),
 }
 
 /// A delete handed to its thread: everything it needs, read on the
@@ -500,7 +507,13 @@ fn ask_sheet(st: &mut State, app: &App, which: Which, over: Over) {
         links,
         archived,
     } = over;
-    let plan = delete::plan(&frames, &st.files, &allowed, st.views.jpegs_apart);
+    // What the index knows of the frames' folders, so the JPEGs beside
+    // the raws are told from exports of ours by their rows rather than
+    // by a read of each on this thread.
+    let marks = delete::marks_of(st.views.index_reader.as_ref(), &frames);
+    let companions =
+        delete::companions_known(&frames, &st.files, st.views.jpegs_apart, marks.as_ref());
+    let plan = delete::plan_with(&frames, companions.clone(), &allowed);
     if plan.frames.is_empty() {
         let why = plan
             .refused
@@ -608,6 +621,7 @@ fn ask_sheet(st: &mut State, app: &App, which: Which, over: Over) {
         frames: planned,
         allowed,
         offer,
+        companions: (delete::stamped(companions), st.views.jpegs_apart),
     });
     app.set_delete_open(true);
 }
@@ -656,12 +670,21 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
     // A batch of sidecars still out lands first: renamed after the
     // delete, a sidecar would be put back beside a frame that is gone.
     crate::panel::saves::finish(st, None);
-    let plan = delete::plan(
-        &asked.frames,
-        &st.files,
-        &asked.allowed,
-        st.views.jpegs_apart,
-    );
+    // The sheet's companions, but for a JPEG listed as a frame of its
+    // own since or changed since and now ours; all asked again if the
+    // JPEGs' setting moved.
+    let (companions, apart) = asked.companions;
+    let plan = if apart == st.views.jpegs_apart {
+        let companions = delete::still_companions(companions, &st.files);
+        delete::plan_with(&asked.frames, companions, &asked.allowed)
+    } else {
+        delete::plan(
+            &asked.frames,
+            &st.files,
+            &asked.allowed,
+            st.views.jpegs_apart,
+        )
+    };
     let n = plan.frames.len();
     st.sheets.deleting = Some(plan.frames.iter().map(|d| d.frame.clone()).collect());
     app.set_status(tr!("deleting {n} frame..." | "deleting {n} frames..." % n).into());

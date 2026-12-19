@@ -739,15 +739,21 @@ pub struct Inside {
     /// else of its meta: its rating is [`Self::stars`], and the rest is
     /// not taken from inside a file.
     pub words: Meta,
+    /// The file is an export of ours: the name of the frame it was made
+    /// from, as its packet's `greycard:Source` says ([`made_from`]).
+    /// None for any other file.
+    pub made_from: Option<String>,
 }
 
-/// [`Inside`] of what a file embeds: the packet parsed once for both,
-/// a packet that will not parse giving no words and the tag's stars.
+/// [`Inside`] of what a file embeds: the packet parsed once for all
+/// three, a packet that will not parse giving no words, no mark, and
+/// the tag's stars.
 pub fn inside(found: &greycard_core::decode::CameraRating) -> Inside {
-    let packet = found.packet.as_deref().and_then(|bytes| {
-        let text = String::from_utf8_lossy(bytes);
-        read(text.trim_end_matches(['\0', ' ', '\t', '\r', '\n'])).ok()
+    let text = found.packet.as_deref().map(String::from_utf8_lossy);
+    let doc = text.as_deref().and_then(|text| {
+        roxmltree::Document::parse(text.trim_end_matches(['\0', ' ', '\t', '\r', '\n'])).ok()
     });
+    let packet = doc.as_ref().map(read_doc);
     let stars = packet
         .as_ref()
         .and_then(Packet::camera_stars)
@@ -756,7 +762,36 @@ pub fn inside(found: &greycard_core::decode::CameraRating) -> Inside {
     if let Some(packet) = &packet {
         words.fill_words(&packet.meta);
     }
-    Inside { stars, words }
+    Inside {
+        stars,
+        words,
+        made_from: doc.as_ref().and_then(made_from),
+    }
+}
+
+/// The frame an export of ours was made from, by the packet it embeds:
+/// `greycard:Source`, which the export writes under every metadata
+/// setting but None (`greycard_core::exif::xmp`), as an element of a
+/// top-level description or, rewritten by another program, an attribute
+/// of one. What tells a picture we made from the camera's JPEG of the
+/// same name: the pairs never take it for one. None for a packet with
+/// no such property.
+pub fn made_from(doc: &roxmltree::Document<'_>) -> Option<String> {
+    descriptions(doc).find_map(|desc| {
+        let attribute = desc
+            .attributes()
+            .find(|a| a.namespace() == Some(GREYCARD) && a.name() == "Source")
+            .map(|a| a.value().trim().to_string());
+        attribute.or_else(|| {
+            desc.children()
+                .find(|n| {
+                    n.is_element()
+                        && n.tag_name().namespace() == Some(GREYCARD)
+                        && n.tag_name().name() == "Source"
+                })
+                .map(|n| n.text().unwrap_or_default().trim().to_string())
+        })
+    })
 }
 
 /// The meta an XMP packet holds. Every field falls back to its
@@ -1963,9 +1998,12 @@ pub fn shares_short_xmp(entry: &Path) -> bool {
 /// from beside its `.ORI`; a `.RAF` beside its `.DNG`; an `.ORI` is
 /// answered by [`short_of`] before any listing).
 /// When the raw owns them beside other raws (an `.ORF` beside its
-/// `.ORI`), those share nothing. Names only, so the folder is read and
-/// nothing in it is stat'ed: one pass, one folded stem an entry, and
-/// the rule asked of the stem's few names.
+/// `.ORI`), those share nothing, and nor does an export of ours beside
+/// a raw (`crate::ours::marked_beside`), the raw's own work, even named
+/// as the camera's JPEG is. Names only, so the folder is read and
+/// nothing in it is stat'ed but a picture of the stem beside a raw,
+/// whose packet is read for the mark where it was written apart: one pass, one folded stem an entry, and the rule
+/// asked of the stem's few names.
 fn stem_sharers(frame: &Path) -> Option<Vec<PathBuf>> {
     let raw = greycard_core::decode::is_raw_path(frame);
     let (Some(dir), Some(stem), Some(name)) =
@@ -1990,9 +2028,21 @@ fn stem_sharers(frame: &Path) -> Option<Vec<PathBuf>> {
         return None;
     }
     same.retain(|entry| {
-        entry.as_os_str() != name && !(raw && greycard_core::decode::is_raw_path(entry))
+        entry.as_os_str() != name
+            && !(raw && greycard_core::decode::is_raw_path(entry))
+            && !(raw && crate::ours::marked_beside(frame, &dir.join(entry)))
     });
     Some(same)
+}
+
+/// Whether `entry`, a file of a raw's stem beside it, shares the stem's
+/// short XMP with the raw: a picture ([`shares_short_xmp`]) that is not
+/// an export of ours made from it (`crate::ours::marked_beside`), which
+/// is the raw's own work and no claim on its `IMG.xmp`, as
+/// [`stem_sharers`] has it. The packet is read only for a picture of the
+/// stem written apart from the raw.
+pub fn shares_short_xmp_with_raw(raw: &Path, entry: &Path) -> bool {
+    shares_short_xmp(entry) && !crate::ours::marked_beside(raw, entry)
 }
 
 fn modified(path: &Path) -> Option<std::time::SystemTime> {
@@ -4065,6 +4115,40 @@ mod tests {
         std::fs::write(&bare, culled("")).unwrap();
         std::fs::rename(&jpeg, dir.join("img_0001.JPG")).unwrap();
         assert_eq!(shared_of(&raw), Some(bare.clone()));
+        assert_eq!(write_path(&raw, true), Some(long_path(&raw)));
+    }
+
+    /// An export of ours named as the camera's JPEG beside its raw is
+    /// no claim on the raw's `IMG.xmp`: it stays the raw's own, read and
+    /// written as such, where the camera's JPEG makes it the pair's. The
+    /// export itself owns nothing of the raw's stem.
+    #[test]
+    fn an_export_of_ours_beside_its_raw_leaves_the_short_xmp_the_raws() {
+        use greycard_core::testing::{Scratch, exports};
+        let dir = Scratch::new("xmp-export-stem");
+        let raw = dir.join("IMG_0001.CR3");
+        std::fs::write(&raw, b"raw").unwrap();
+        let short = dir.join("IMG_0001.xmp");
+        std::fs::write(&short, THEIRS).unwrap();
+        let jpeg = dir.join("IMG_0001.jpg");
+        exports::write_later(&jpeg, &exports::marked_jpeg("IMG_0001.CR3"));
+        assert_eq!(path_of(&raw), Some(short.clone()));
+        assert_eq!(write_path(&raw, true), Some(short.clone()));
+        assert_eq!(paths_of(&raw), std::slice::from_ref(&short));
+        assert_eq!(path_of(&jpeg), None, "the raw's, not the export's");
+        // A TIFF export of ours, and a PNG, the same.
+        std::fs::remove_file(&jpeg).unwrap();
+        for (name, bytes) in [
+            ("IMG_0001.tif", exports::marked_tiff("IMG_0001.CR3")),
+            ("IMG_0001.png", exports::marked_png("IMG_0001.CR3")),
+        ] {
+            exports::write_later(&dir.join(name), &bytes);
+            assert_eq!(path_of(&raw), Some(short.clone()), "{name}");
+            std::fs::remove_file(dir.join(name)).unwrap();
+        }
+        // The camera's JPEG of the stem: the pair's, not the raw's alone.
+        std::fs::write(&jpeg, exports::plain_jpeg()).unwrap();
+        assert_eq!(path_of(&raw), None);
         assert_eq!(write_path(&raw, true), Some(long_path(&raw)));
     }
 

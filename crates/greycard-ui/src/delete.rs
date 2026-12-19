@@ -226,8 +226,19 @@ pub fn sidecars_of(frame: &Path, folders: &mut Folders) -> Vec<PathBuf> {
 /// folder holds them now, but for a JPEG `listed` (the window's files),
 /// which is a frame of its own there.
 pub fn plan(frames: &[PathBuf], listed: &[PathBuf], allowed: &[PathBuf], apart: bool) -> Plan {
+    plan_with(frames, companions_of(frames, listed, apart), allowed)
+}
+
+/// [`plan`] with each raw's companions as an earlier [`companions_of`]
+/// found them: the sheet's, at its confirm, so the folders' JPEGs are
+/// not asked again on the window's thread whether they are ours. The
+/// sidecars are looked for again, as saves may have written them since.
+pub fn plan_with(
+    frames: &[PathBuf],
+    mut pairs: HashMap<PathBuf, Vec<PathBuf>>,
+    allowed: &[PathBuf],
+) -> Plan {
     let mut plan = Plan::default();
-    let mut pairs = companions_of(frames, listed, apart);
     let mut folders = Folders::default();
     for frame in frames {
         if let Err(why) = deletable(frame, allowed) {
@@ -264,25 +275,120 @@ pub fn plan(frames: &[PathBuf], listed: &[PathBuf], allowed: &[PathBuf], apart: 
 
 /// The camera's JPEGs beside each of `raws` that go where it goes, as
 /// their folders hold them now, each folder read once: none when the
-/// JPEGs are listed `apart`, and none that `listed` names, which is a
-/// frame of its own.
+/// JPEGs are listed `apart`, none that `listed` names, which is a
+/// frame of its own, and never an export of ours named as the camera's
+/// JPEG is (`greycard_library::pairs::companions_carried`).
 pub fn companions_of(
     raws: &[PathBuf],
     listed: &[PathBuf],
     apart: bool,
 ) -> HashMap<PathBuf, Vec<PathBuf>> {
-    if apart {
-        return HashMap::new();
-    }
-    let listed: HashSet<&PathBuf> = listed.iter().collect();
-    greycard_library::pairs::companions_of(raws)
+    companions_known(raws, listed, apart, None)
+}
+
+/// A companion's size and time as the sheet found it; none for one that
+/// would not stat.
+pub type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+/// The size and time of the file at `path` now.
+fn stamp(path: &Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+/// Each raw's companions ([`companions_known`]) with their size and time
+/// now, for the confirm to tell which changed since ([`still_companions`]).
+pub fn stamped(
+    companions: HashMap<PathBuf, Vec<PathBuf>>,
+) -> HashMap<PathBuf, Vec<(PathBuf, Stamp)>> {
+    companions
         .into_iter()
         .map(|(raw, with)| {
-            let with: Vec<PathBuf> = with.into_iter().filter(|c| !listed.contains(c)).collect();
+            let with = with
+                .into_iter()
+                .map(|c| {
+                    let s = stamp(&c);
+                    (c, s)
+                })
+                .collect();
+            (raw, with)
+        })
+        .collect()
+}
+
+/// The companions the sheet found ([`stamped`]) as the confirm takes
+/// them: none listed as a frame of its own since (in `listed`), and each
+/// whose size or time changed since asked again
+/// ([`greycard_edit_io::ours::export_of`]), so a JPEG written over with
+/// an export of ours while the sheet was open stays.
+pub fn still_companions(
+    found: HashMap<PathBuf, Vec<(PathBuf, Stamp)>>,
+    listed: &[PathBuf],
+) -> HashMap<PathBuf, Vec<PathBuf>> {
+    let listed: HashSet<&PathBuf> = listed.iter().collect();
+    found
+        .into_iter()
+        .map(|(raw, with)| {
+            let with: Vec<PathBuf> = with
+                .into_iter()
+                .filter(|(c, _)| !listed.contains(c))
+                .filter(|(c, then)| {
+                    stamp(c) == *then || !greycard_edit_io::ours::export_of(&raw, c)
+                })
+                .map(|(c, _)| c)
+                .collect();
             (raw, with)
         })
         .filter(|(_, with)| !with.is_empty())
         .collect()
+}
+
+/// What `lib`, the library's index, last knew of the folders `frames`
+/// are in ([`greycard_library::Library::marks_in`]), for
+/// [`companions_known`]; none with no library, or one that will not
+/// answer (said in the log).
+pub fn marks_of(
+    lib: Option<&greycard_library::Library>,
+    frames: &[PathBuf],
+) -> Option<HashMap<PathBuf, greycard_library::Mark>> {
+    let lib = lib?;
+    let folders: Vec<PathBuf> = frames
+        .iter()
+        .filter_map(|f| f.parent())
+        .collect::<HashSet<&Path>>()
+        .into_iter()
+        .map(greycard_library::key_folder)
+        .collect();
+    lib.marks_in(&folders)
+        .map_err(|e| tracing::warn!("library: {e}"))
+        .ok()
+}
+
+/// [`companions_of`] with what the index last knew of the raws' folders
+/// (`marks`, [`greycard_library::Library::marks_in`]): a JPEG and a raw
+/// it knows as they are now are told apart from its rows, with no head
+/// or sidecar read (`greycard_library::pairs::companions_carried_known`).
+pub fn companions_known(
+    raws: &[PathBuf],
+    listed: &[PathBuf],
+    apart: bool,
+    marks: Option<&HashMap<PathBuf, greycard_library::Mark>>,
+) -> HashMap<PathBuf, Vec<PathBuf>> {
+    if apart {
+        return HashMap::new();
+    }
+    let listed: HashSet<&PathBuf> = listed.iter().collect();
+    match marks {
+        Some(marks) => greycard_library::pairs::companions_carried_known(raws, marks),
+        None => greycard_library::pairs::companions_carried(raws),
+    }
+    .into_iter()
+    .map(|(raw, with)| {
+        let with: Vec<PathBuf> = with.into_iter().filter(|c| !listed.contains(c)).collect();
+        (raw, with)
+    })
+    .filter(|(_, with)| !with.is_empty())
+    .collect()
 }
 
 /// The names in each folder asked about, each folder read once.
@@ -308,7 +414,8 @@ impl Folders {
 /// there, the raw owns its stem's short names among what is in the
 /// folder (`greycard_core::decode::owns_short_names`: alone, or an
 /// `.ORF` there beside its `.ORI`), and no other picture of its stem
-/// ([`greycard_edit_io::xmp::shares_short_xmp`]) is there but raws it
+/// ([`greycard_edit_io::xmp::shares_short_xmp_with_raw`]: an export of
+/// ours is none) is there but raws it
 /// owns them over: the pair's, which goes where the
 /// pair goes, though it is neither file's alone
 /// ([`greycard_edit_io::xmp::paths_of`]).
@@ -328,10 +435,10 @@ pub fn shared_xmp(raw: &Path, companions: &[PathBuf], folders: &mut Folders) -> 
         let same = p
             .file_stem()
             .is_some_and(|s| s.to_string_lossy().to_lowercase() == stem);
-        same && greycard_edit_io::xmp::shares_short_xmp(&p)
-            && p != raw
+        same && p != raw
             && !companions.contains(&p)
             && !greycard_core::decode::is_raw_path(&p)
+            && greycard_edit_io::xmp::shares_short_xmp_with_raw(raw, &p)
     });
     (!others).then_some(short)
 }
@@ -593,8 +700,227 @@ pub fn remove_if_empty(dir: &Path) {
     let _ = std::fs::remove_dir(dir);
 }
 
+/// What the tests of a delete, a move, and a move to the rejects share
+/// for telling exports of ours from the camera's JPEGs: shoots built in
+/// code, their times put back past [`greycard_library::pairs::SETTLING`],
+/// the index's rows of them, and the reads counted.
+#[cfg(test)]
+pub(crate) mod known {
+    use super::*;
+    use greycard_core::testing::exports;
+
+    /// A day ago: long settled.
+    pub(crate) fn yesterday() -> std::time::SystemTime {
+        std::time::SystemTime::now() - std::time::Duration::from_secs(86_400)
+    }
+
+    /// Give `path` the time `at`.
+    pub(crate) fn set_time(path: &Path, at: std::time::SystemTime) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_modified(at))
+            .unwrap();
+    }
+
+    /// Give every file under `dir`, its hidden folder's too, the time
+    /// `at`.
+    pub(crate) fn set_times(dir: &Path, at: std::time::SystemTime) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.file_type().unwrap().is_dir() {
+                set_times(&e.path(), at);
+            } else {
+                set_time(&e.path(), at);
+            }
+        }
+    }
+
+    /// Every file under `dir`, by its path below it, sorted.
+    pub(crate) fn names_under(dir: &Path) -> Vec<String> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if e.file_type().unwrap().is_dir() {
+                    walk(root, &p, out);
+                } else {
+                    let below = p.strip_prefix(root).unwrap();
+                    out.push(below.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    /// `raw`'s `.gcd`, wherever it is.
+    pub(crate) fn gcd(raw: &Path) -> PathBuf {
+        [Placement::Beside, Placement::Folder]
+            .into_iter()
+            .map(|p| Sidecar::path_in(raw, p))
+            .find(|p| p.exists())
+            .expect("a sidecar")
+    }
+
+    /// `n` of the camera's pairs in `dir`, each raw with a sidecar, a
+    /// day old: the raws and the JPEGs.
+    pub(crate) fn camera_pairs(dir: &Path, n: usize) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let camera = exports::plain_jpeg();
+        let (mut raws, mut jpegs) = (Vec::new(), Vec::new());
+        for i in 0..n {
+            let raw = dir.join(format!("P{i:04}.CR3"));
+            std::fs::write(&raw, b"x").unwrap();
+            Sidecar::default().save(&raw).unwrap();
+            let jpeg = dir.join(format!("P{i:04}.JPG"));
+            std::fs::write(&jpeg, &camera).unwrap();
+            raws.push(raw);
+            jpegs.push(jpeg);
+        }
+        set_times(dir, yesterday());
+        (raws, jpegs)
+    }
+
+    /// The bytes of an export with no packet of ours, as under Metadata
+    /// None, recorded in `raw`'s sidecar as written to `out`; the
+    /// sidecar saved.
+    pub(crate) fn recorded_export(raw: &Path, out: &Path, tag: &[u8]) -> Vec<u8> {
+        let mut bytes = exports::plain_jpeg();
+        bytes.extend(tag);
+        let mut sidecar = Sidecar::load_as_file(raw)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let edit = sidecar.current().clone();
+        assert!(sidecar.record_export(
+            &edit,
+            greycard_edit::Exported {
+                file: out.to_string_lossy().into_owned(),
+                preset: None,
+                at: 1,
+                fingerprint: None,
+                bytes: Some(bytes.len() as u64),
+                hash: Some(blake3::hash(&bytes).to_hex().to_string()),
+            }
+        ));
+        sidecar.save(raw).unwrap();
+        bytes
+    }
+
+    /// A shoot copied with its exports by a copy that keeps no times:
+    /// `P.jpg` an export of ours by its packet, `Q.JPG` the camera's,
+    /// `R.jpg` an export with no packet that `R.CR3`'s sidecar records,
+    /// every file of one time a day ago. The raws.
+    pub(crate) fn copied_shoot(dir: &Path) -> [PathBuf; 3] {
+        for name in ["P.CR3", "Q.CR3", "R.CR3"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::write(dir.join("P.jpg"), exports::marked_jpeg("P.CR3")).unwrap();
+        std::fs::write(dir.join("Q.JPG"), exports::plain_jpeg()).unwrap();
+        let out = dir.join("R.jpg");
+        let bytes = recorded_export(&dir.join("R.CR3"), &out, b"R");
+        std::fs::write(&out, &bytes).unwrap();
+        set_times(dir, yesterday());
+        ["P.CR3", "Q.CR3", "R.CR3"].map(|n| dir.join(n))
+    }
+
+    /// A library at `db` with `dirs` indexed, and its rows of them.
+    pub(crate) fn indexed(
+        db: &Path,
+        dirs: &[&Path],
+    ) -> (
+        greycard_library::Library,
+        HashMap<PathBuf, greycard_library::Mark>,
+    ) {
+        let mut lib = greycard_library::Library::open(db).unwrap();
+        for dir in dirs {
+            lib.index_folder(dir, &mut |_| {}).unwrap();
+        }
+        let folders: Vec<PathBuf> = dirs
+            .iter()
+            .map(|d| greycard_library::key_folder(d))
+            .collect();
+        let marks = lib.marks_in(&folders).unwrap();
+        (lib, marks)
+    }
+
+    /// Issue 469: an export of ours alone in `dir` as a library from
+    /// before schema 37 has its row (its words read, its mark never
+    /// looked for), and then a raw of its stem come beside it with no
+    /// pass since. The library, its rows of `dir`, the raw, and the
+    /// export.
+    pub(crate) fn export_from_before_the_step(
+        db: &Path,
+        dir: &Path,
+    ) -> (
+        greycard_library::Library,
+        HashMap<PathBuf, greycard_library::Mark>,
+        PathBuf,
+        PathBuf,
+    ) {
+        let (raw, export) = (dir.join("IMG_1.CR3"), dir.join("IMG_1.jpg"));
+        std::fs::write(&export, exports::marked_jpeg("IMG_1.CR3")).unwrap();
+        set_times(dir, yesterday());
+        drop(indexed(db, &[dir]));
+        rusqlite::Connection::open(db)
+            .unwrap()
+            .execute_batch("UPDATE files SET made_from = NULL")
+            .unwrap();
+        std::fs::write(&raw, b"x").unwrap();
+        set_time(&raw, yesterday());
+        let (lib, marks) = {
+            let lib = greycard_library::Library::open(db).unwrap();
+            let marks = lib.marks_in(&[greycard_library::key_folder(dir)]).unwrap();
+            (lib, marks)
+        };
+        (lib, marks, raw, export)
+    }
+
+    /// A raw whose `.gcd` will not parse (`broken`) or that a newer
+    /// build wrote speaking of exports, beside a JPEG with no packet (an
+    /// export under Metadata None the sidecar may record), all a day old
+    /// and indexed. The library, its rows of `dir`, the raw, and the JPEG.
+    pub(crate) fn unsure_sidecar(
+        db: &Path,
+        dir: &Path,
+        broken: bool,
+    ) -> (
+        greycard_library::Library,
+        HashMap<PathBuf, greycard_library::Mark>,
+        PathBuf,
+        PathBuf,
+    ) {
+        let (raw, jpeg) = (dir.join("IMG_1.CR3"), dir.join("IMG_1.JPG"));
+        std::fs::write(&raw, b"x").unwrap();
+        std::fs::write(&jpeg, exports::plain_jpeg()).unwrap();
+        Sidecar::default().save(&raw).unwrap();
+        let body = if broken {
+            "{ not a sidecar".to_string()
+        } else {
+            r#"{"floors":{"read":1,"write":999999},"exports_elsewhere":[{"file":"IMG_1.JPG"}]}"#
+                .to_string()
+        };
+        std::fs::write(gcd(&raw), body).unwrap();
+        set_times(dir, yesterday());
+        let (lib, marks) = indexed(db, &[dir]);
+        (lib, marks, raw, jpeg)
+    }
+
+    /// The raws under `dir` whose sidecars were asked for an export
+    /// record, each time one was.
+    pub(crate) fn sidecars_read(dir: &Path) -> usize {
+        greycard_edit_io::ours::RECORD_READS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|p| p.starts_with(dir))
+            .count()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::known::*;
     use super::*;
     use greycard_edit::meta::Flag;
 
@@ -833,6 +1159,379 @@ mod tests {
         greycard_render::testing::remove_dir_retry(&dir);
     }
 
+    /// Issue 469: an export of ours named as the camera's JPEG beside
+    /// its raw is no companion. A delete of the raw leaves it, and takes
+    /// the raw's short XMP, which the export makes no claim on; one with
+    /// no packet that the raw's sidecar records is left too. The camera's
+    /// JPEG beside another raw goes with it as ever.
+    #[test]
+    fn a_raw_leaves_an_export_of_ours_named_as_its_jpeg() {
+        use greycard_core::testing::exports;
+        let dir = scratch("export");
+        for name in ["P.CR3", "P.xmp", "Q.CR3", "R.CR3"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        exports::write_later(&dir.join("P.jpg"), &exports::marked_jpeg("P.CR3"));
+        std::fs::write(dir.join("Q.JPG"), exports::plain_jpeg()).unwrap();
+        // R's exported with no packet, as under Metadata None, and on
+        // record in its sidecar.
+        let (r, out) = (dir.join("R.CR3"), dir.join("R.jpg"));
+        let mut bytes = exports::plain_jpeg();
+        bytes.extend(b"R");
+        exports::write_later(&out, &bytes);
+        let mut sidecar = Sidecar::default();
+        let edit = sidecar.current().clone();
+        assert!(sidecar.record_export(
+            &edit,
+            greycard_edit::Exported {
+                file: out.to_string_lossy().into_owned(),
+                preset: None,
+                at: 1,
+                fingerprint: None,
+                bytes: Some(bytes.len() as u64),
+                hash: Some(blake3::hash(&bytes).to_hex().to_string()),
+            }
+        ));
+        sidecar.save(&r).unwrap();
+        let ok = allowed(std::slice::from_ref(&dir));
+        let chosen = [dir.join("P.CR3"), dir.join("Q.CR3"), r.clone()];
+        let p = plan(&chosen, &[], &ok, false);
+        assert!(p.refused.is_empty(), "{:?}", p.refused);
+        assert!(p.frames[0].companions.is_empty());
+        assert_eq!(p.frames[0].sidecars, [dir.join("P.xmp")]);
+        assert_eq!(p.frames[1].companions, [dir.join("Q.JPG")]);
+        assert!(p.frames[2].companions.is_empty());
+        delete(&p, How::Permanent, &ok, never);
+        assert_eq!(all(&dir), ["P.jpg", "R.jpg"]);
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// What a delete of 2,000 of the camera's pairs, each raw with a
+    /// sidecar, reads on the window's thread to tell the JPEGs from
+    /// exports of ours. With the library's rows of the folder: no head
+    /// and no sidecar, a stat of each JPEG and of each raw's `.gcd`
+    /// only. Without them: each JPEG's head once, kept for the next
+    /// plan, and each raw's sidecar, since a JPEG with no packet of ours
+    /// may be an export under Metadata None that the sidecar records.
+    #[test]
+    fn a_plan_over_the_cameras_pairs_reads_each_head_once_and_none_the_index_knows() {
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        const PAIRS: usize = 2000;
+        let root = scratch("camera-pairs");
+        let dir = root.join("shoot");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (raws, jpegs) = camera_pairs(&dir, PAIRS);
+        let (lib, marks) = indexed(&root.join("library.sqlite"), &[&dir]);
+        let ok = allowed(std::slice::from_ref(&dir));
+        let heads = || jpegs.iter().map(|j| reads_of(j)).sum::<u64>();
+        watch_reads_under(&dir, std::time::Duration::ZERO);
+        let known = plan_with(
+            &raws,
+            companions_known(&raws, &[], false, Some(&marks)),
+            &ok,
+        );
+        let by_index = (heads(), sidecars_read(&dir));
+        let p = plan(&raws, &[], &ok, false);
+        let first = (heads(), sidecars_read(&dir));
+        let again = plan(&raws, &[], &ok, false);
+        let second = (heads(), sidecars_read(&dir));
+        unwatch_reads_under(&dir);
+        assert_eq!(by_index, (0, 0), "the index's rows, nothing read");
+        assert_eq!(first, (PAIRS as u64, PAIRS), "each head and sidecar once");
+        assert_eq!(second, (PAIRS as u64, 2 * PAIRS), "the heads kept");
+        assert_eq!(p.companions(), PAIRS);
+        assert_eq!(known, p);
+        assert_eq!(again, p);
+        drop(lib);
+        greycard_render::testing::remove_dir_retry(&root);
+    }
+
+    /// Issue 469, a shoot copied with its exports by a copy that keeps
+    /// no times: a raw and an export of ours of one time. A delete of
+    /// the raw leaves the export, by its packet, and leaves one with no
+    /// packet that the raw's sidecar records; the camera's JPEG of the
+    /// same time goes with its raw. With the index's rows too, a JPEG
+    /// written over since the index read it is read again.
+    #[test]
+    fn a_raw_copied_with_its_export_leaves_it_whatever_the_times() {
+        use greycard_core::testing::exports;
+        let root = scratch("copied");
+        let dir = root.join("shoot");
+        std::fs::create_dir_all(&dir).unwrap();
+        let chosen = copied_shoot(&dir);
+        let ok = allowed(std::slice::from_ref(&dir));
+        let check = |p: &Plan| {
+            assert!(p.refused.is_empty(), "{:?}", p.refused);
+            assert!(p.frames[0].companions.is_empty(), "the export stays");
+            assert_eq!(p.frames[1].companions, [dir.join("Q.JPG")]);
+            assert!(p.frames[2].companions.is_empty(), "the recorded one stays");
+        };
+        check(&plan(&chosen, &[], &ok, false));
+        let (lib, marks) = indexed(&root.join("library.sqlite"), &[&dir]);
+        let known = |chosen: &[PathBuf]| {
+            plan_with(
+                chosen,
+                companions_known(chosen, &[], false, Some(&marks)),
+                &ok,
+            )
+        };
+        check(&known(&chosen));
+        // The camera's JPEG written over with an export since the pass:
+        // its row is stale, so it is read, and stays.
+        exports::write_later(&dir.join("Q.JPG"), &exports::marked_jpeg("Q.CR3"));
+        assert!(known(&chosen).frames[1].companions.is_empty());
+        let p = plan(&chosen, &[], &ok, false);
+        delete(&p, How::Permanent, &ok, never);
+        assert_eq!(all(&dir), ["P.jpg", "Q.JPG", "R.jpg"]);
+        drop(lib);
+        greycard_render::testing::remove_dir_retry(&root);
+    }
+
+    /// Issue 469: a raw whose `.gcd` will not parse, or a newer build
+    /// wrote speaking of exports, keeps the JPEG beside it with the
+    /// index's rows too: the row says the `.gcd` is not to be taken at
+    /// its word, so the sidecar is asked, and fails safe.
+    #[test]
+    fn a_raw_whose_sidecar_will_not_read_leaves_its_jpeg() {
+        for broken in [true, false] {
+            let root = scratch(if broken { "broken-gcd" } else { "newer-gcd" });
+            let dir = root.join("shoot");
+            std::fs::create_dir_all(&dir).unwrap();
+            let (lib, marks, raw, jpeg) =
+                unsure_sidecar(&root.join("library.sqlite"), &dir, broken);
+            let row = &marks[&greycard_library::key_folder(&dir).join("IMG_1.CR3")];
+            assert!(row.sidecar_unsure && !row.exported, "{row:?}");
+            let ok = allowed(std::slice::from_ref(&dir));
+            let chosen = std::slice::from_ref(&raw);
+            let p = plan_with(
+                chosen,
+                companions_known(chosen, &[], false, Some(&marks)),
+                &ok,
+            );
+            assert!(p.frames[0].companions.is_empty(), "broken {broken}");
+            delete(&p, How::Permanent, &ok, never);
+            assert!(jpeg.is_file());
+            drop(lib);
+            greycard_render::testing::remove_dir_retry(&root);
+        }
+    }
+
+    /// Issue 469: a JPEG the index cannot vouch for, whose head will not
+    /// read, stays with the index's rows as without them.
+    #[test]
+    fn a_jpeg_whose_head_will_not_read_stays_with_the_index_too() {
+        use greycard_core::testing::exports;
+        let root = scratch("head-fails");
+        let dir = root.join("shoot");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (raws, jpegs) = camera_pairs(&dir, 1);
+        let (lib, marks) = indexed(&root.join("library.sqlite"), &[&dir]);
+        // Written over since the pass, and not to be read.
+        let mut other = exports::plain_jpeg();
+        other.extend(b"since");
+        std::fs::write(&jpegs[0], &other).unwrap();
+        set_time(&jpegs[0], yesterday());
+        greycard_edit_io::ours::fail_reads_of(&jpegs[0]);
+        let ok = allowed(std::slice::from_ref(&dir));
+        let known = plan_with(
+            &raws,
+            companions_known(&raws, &[], false, Some(&marks)),
+            &ok,
+        );
+        let blind = plan(&raws, &[], &ok, false);
+        greycard_edit_io::ours::read_again(&jpegs[0]);
+        assert!(known.frames[0].companions.is_empty());
+        assert!(blind.frames[0].companions.is_empty());
+        drop(lib);
+        greycard_render::testing::remove_dir_retry(&root);
+    }
+
+    /// Issue 469: a raw come beside an export of ours whose row is from
+    /// before schema 37 (its mark never looked for) leaves the export:
+    /// the row vouches for nothing, so the export is read.
+    #[test]
+    fn a_raw_come_beside_an_export_from_before_the_step_leaves_it() {
+        let root = scratch("before-step");
+        let dir = root.join("shoot");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (lib, marks, raw, export) =
+            export_from_before_the_step(&root.join("library.sqlite"), &dir);
+        let row = &marks[&greycard_library::key_folder(&dir).join("IMG_1.jpg")];
+        assert!(!row.read && row.made_from.is_none());
+        let ok = allowed(std::slice::from_ref(&dir));
+        let chosen = std::slice::from_ref(&raw);
+        let p = plan_with(
+            chosen,
+            companions_known(chosen, &[], false, Some(&marks)),
+            &ok,
+        );
+        assert!(p.frames[0].companions.is_empty(), "{:?}", p.frames[0]);
+        delete(&p, How::Permanent, &ok, never);
+        assert!(export.is_file());
+        drop(lib);
+        greycard_render::testing::remove_dir_retry(&root);
+    }
+
+    /// Issue 469: a camera's JPEG written over with an export of ours
+    /// while the delete's sheet is open stays at the confirm; another
+    /// companion, unchanged, goes as the sheet said.
+    #[test]
+    fn a_jpeg_written_over_while_the_sheet_is_open_is_asked_again() {
+        use greycard_core::testing::exports;
+        let dir = scratch("confirm");
+        for n in ["P", "Q"] {
+            std::fs::write(dir.join(format!("{n}.CR3")), b"x").unwrap();
+            std::fs::write(dir.join(format!("{n}.JPG")), exports::plain_jpeg()).unwrap();
+        }
+        let raws = [dir.join("P.CR3"), dir.join("Q.CR3")];
+        let found = stamped(companions_known(&raws, &[], false, None));
+        assert_eq!(found.len(), 2);
+        exports::write_later(&dir.join("P.JPG"), &exports::marked_jpeg("P.CR3"));
+        let at_confirm = still_companions(found, &[]);
+        assert!(!at_confirm.contains_key(&raws[0]), "{at_confirm:?}");
+        assert_eq!(at_confirm[&raws[1]], [dir.join("Q.JPG")]);
+        let ok = allowed(std::slice::from_ref(&dir));
+        let p = plan_with(&raws, at_confirm, &ok);
+        delete(&p, How::Permanent, &ok, never);
+        assert_eq!(all(&dir), ["P.JPG"]);
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// Issue 469: the index's row is taken for a file only while it can
+    /// vouch for the file as it is on disk now; in every other case the
+    /// file is read. Each case a pair of its own, against a pass a day
+    /// old, said by whether the JPEG goes with its raw and what was
+    /// read: the JPEG's head, the raw's sidecar.
+    #[test]
+    fn a_row_the_disk_has_moved_on_from_is_read_past() {
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        use greycard_core::testing::exports;
+        let root = scratch("stale");
+        let dir = root.join("shoot");
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = [
+            "Fresh", "Replaced", "SameTime", "Recorded", "Coarse", "Grown", "JpegGone", "GcdGone",
+        ];
+        for n in names {
+            std::fs::write(dir.join(format!("{n}.CR3")), b"x").unwrap();
+            std::fs::write(dir.join(format!("{n}.JPG")), exports::plain_jpeg()).unwrap();
+            Sidecar::default()
+                .save(&dir.join(format!("{n}.CR3")))
+                .unwrap();
+        }
+        // Coarse: a sidecar padded to the length it will have once it
+        // records an export, so the record changes neither its size nor,
+        // on a coarse clock, its time: only that it was written a moment
+        // ago says the row may be behind.
+        let (raw, jpg) = (dir.join("Coarse.CR3"), dir.join("Coarse.JPG"));
+        let plain = std::fs::read(gcd(&raw)).unwrap();
+        let bytes = recorded_export(&raw, &jpg, b"C");
+        let recording = std::fs::read(gcd(&raw)).unwrap();
+        let mut padded = plain.clone();
+        padded.resize(recording.len(), b' ');
+        std::fs::write(gcd(&raw), &padded).unwrap();
+        std::fs::write(&jpg, &bytes).unwrap();
+        let day = yesterday();
+        set_times(&dir, day);
+        let now = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+        set_time(&gcd(&raw), now);
+        let (lib, marks) = indexed(&root.join("library.sqlite"), &[&dir]);
+
+        // Since the pass:
+        // Replaced: the JPEG written over with an export of ours.
+        let older = day - std::time::Duration::from_secs(3600);
+        std::fs::write(
+            dir.join("Replaced.JPG"),
+            exports::marked_jpeg("Replaced.CR3"),
+        )
+        .unwrap();
+        set_time(&dir.join("Replaced.JPG"), older);
+        // SameTime: the same, given back the time the row has.
+        std::fs::write(
+            dir.join("SameTime.JPG"),
+            exports::marked_jpeg("SameTime.CR3"),
+        )
+        .unwrap();
+        set_time(&dir.join("SameTime.JPG"), day);
+        let row = |n: &str| &marks[&greycard_library::key_folder(&dir).join(n)];
+        assert_eq!(
+            greycard_library::mtime_of(&std::fs::metadata(dir.join("SameTime.JPG")).unwrap()),
+            row("SameTime.JPG").mtime
+        );
+        // Recorded: the JPEG an export with no packet, now on record in
+        // the raw's sidecar, both of another time than the row's.
+        let (raw, jpg) = (dir.join("Recorded.CR3"), dir.join("Recorded.JPG"));
+        let bytes = recorded_export(&raw, &jpg, b"R");
+        std::fs::write(&jpg, &bytes).unwrap();
+        set_time(&jpg, older);
+        set_time(&gcd(&raw), older);
+        // Coarse: the record written over the padding, of the same size
+        // and the time the row has.
+        let raw = dir.join("Coarse.CR3");
+        std::fs::write(gcd(&raw), &recording).unwrap();
+        set_time(&gcd(&raw), now);
+        assert_eq!(row("Coarse.CR3").sidecar_size, Some(recording.len() as u64));
+        assert!(!row("Coarse.CR3").exported, "the pass saw no record");
+        // Grown: the same, of the time the row has and another size.
+        let (raw, jpg) = (dir.join("Grown.CR3"), dir.join("Grown.JPG"));
+        let at = std::fs::metadata(gcd(&raw)).unwrap().modified().unwrap();
+        let bytes = recorded_export(&raw, &jpg, b"G");
+        std::fs::write(&jpg, &bytes).unwrap();
+        set_time(&jpg, older);
+        set_time(&gcd(&raw), at);
+        // JpegGone and GcdGone: a file the row is of, removed.
+        std::fs::remove_file(dir.join("JpegGone.JPG")).unwrap();
+        std::fs::remove_file(gcd(&dir.join("GcdGone.CR3"))).unwrap();
+
+        let raws: Vec<PathBuf> = names.iter().map(|n| dir.join(format!("{n}.CR3"))).collect();
+        watch_reads_under(&dir, std::time::Duration::ZERO);
+        let before = sidecars_read(&dir);
+        let found = companions_known(&raws, &[], false, Some(&marks));
+        let asked: Vec<PathBuf> = greycard_edit_io::ours::RECORD_READS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.starts_with(&dir))
+            .skip(before)
+            .cloned()
+            .collect();
+        let heads: Vec<u64> = names
+            .iter()
+            .map(|n| reads_of(&dir.join(format!("{n}.JPG"))))
+            .collect();
+        unwatch_reads_under(&dir);
+        let goes = |n: &str| {
+            found
+                .get(&dir.join(format!("{n}.CR3")))
+                .is_some_and(|c| c.contains(&dir.join(format!("{n}.JPG"))))
+        };
+        let read = |n: &str| asked.contains(&dir.join(format!("{n}.CR3")));
+        // (goes with its raw, head read, sidecar read)
+        let said = |n: &str, i: usize| (goes(n), heads[i] > 0, read(n));
+        assert_eq!(said("Fresh", 0), (true, false, false), "the row vouches");
+        assert_eq!(said("Replaced", 1), (false, true, false), "another time");
+        assert_eq!(said("SameTime", 2), (false, true, false), "another size");
+        assert_eq!(said("Recorded", 3), (false, true, true), "another .gcd");
+        assert_eq!(
+            said("Coarse", 4),
+            (false, false, true),
+            "a .gcd just written"
+        );
+        assert_eq!(
+            said("Grown", 5),
+            (false, true, true),
+            "a .gcd of another size"
+        );
+        assert_eq!(
+            said("JpegGone", 6),
+            (false, false, false),
+            "nothing to ask of"
+        );
+        assert_eq!(said("GcdGone", 7), (true, false, true), "the .gcd gone");
+        drop(lib);
+        greycard_render::testing::remove_dir_retry(&root);
+    }
+
     /// Issue 229: another program's sidecar of the stem (`P.on1`) is no
     /// picture. A raw's short XMP beside one goes with the raw, and so
     /// does the one a raw and its JPEG share; the `.on1` stays.
@@ -919,6 +1618,14 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
+        // A JPEG and a sidecar that read: one that will not is left as
+        // an export of ours may be.
+        std::fs::write(
+            dir.join("P.JPG"),
+            greycard_core::testing::exports::plain_jpeg(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("P.ORF.gcd"), b"{}").unwrap();
         let ok = allowed(std::slice::from_ref(&dir));
         let ori = plan(&[dir.join("P.ORI")], &[], &ok, false);
         assert!(ori.frames[0].companions.is_empty());

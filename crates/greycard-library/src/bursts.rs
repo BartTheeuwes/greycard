@@ -354,6 +354,9 @@ pub struct Row {
     /// Whether the index has read the maker's tags, the sequence among
     /// them; a row not read yet keeps none.
     pub style_read: bool,
+    /// The file is an export of ours (`made_from`): beside a raw of its
+    /// stem it is in no burst and splits none ([`bursts_in`]).
+    pub export: bool,
 }
 
 impl Row {
@@ -384,7 +387,7 @@ impl Library {
         let sql = format!(
             "SELECT files.path, files.hash, files.mtime, files.taken_at, looks.signature, \
              coalesce({}, looks.focus), files.camera, files.bracket, files.shot, \
-             files.style_read FROM files \
+             files.style_read, coalesce(files.made_from, '') <> '' FROM files \
              LEFT JOIN looks ON looks.file = files.id AND looks.mtime = files.mtime \
              WHERE files.folder = ?1 AND files.missing_since IS NULL{} ORDER BY files.name",
             crate::FOCUS_SQL,
@@ -409,6 +412,7 @@ impl Library {
                 camera: r.get(6)?,
                 sequence: crate::sequence_of_columns(r.get(7)?, r.get(8)?),
                 style_read: r.get::<_, i64>(9)? != 0,
+                export: r.get(10)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -472,6 +476,25 @@ pub fn bursts_in(
         .iter()
         .map(|r| crate::pairs::stem_key(&r.path))
         .collect();
+    // An export of ours beside a raw of its stem, named as the camera's
+    // JPEG is: the raw's picture made again, of its time and its look,
+    // and no shot of a burst. In none, and splitting none, as a frame
+    // with no time is; no look is made for it.
+    let raw_stems: HashSet<&str> = rows
+        .iter()
+        .zip(&stems)
+        .filter(|(r, _)| greycard_core::decode::is_raw_path(&r.path))
+        .filter_map(|(_, s)| s.as_deref())
+        .collect();
+    let aside: Vec<bool> = rows
+        .iter()
+        .zip(&stems)
+        .map(|(r, s)| {
+            r.export
+                && !greycard_core::decode::is_raw_path(&r.path)
+                && s.as_deref().is_some_and(|s| raw_stems.contains(s))
+        })
+        .collect();
     let shots: Vec<bool> = rows
         .iter()
         .map(|r| r.sequence.is_some() && !leave(&r.path))
@@ -487,6 +510,7 @@ pub fn bursts_in(
             rows[i].look.is_none()
                 && rows[i].sequence.is_none()
                 && !leave(&rows[i].path)
+                && !aside[i]
                 && !beside_a_shot(shots[i], stems[i].as_deref(), &shot_stems)
         })
         .collect();
@@ -502,11 +526,15 @@ pub fn bursts_in(
     }
     let frames: Vec<Frame> = rows
         .iter()
-        .map(|r| {
+        .zip(&aside)
+        .map(|(r, &aside)| {
             let mut f = r.frame();
             if leave(&r.path) {
                 f.look = None;
                 f.shot = None;
+            }
+            if aside {
+                f.taken = None;
             }
             f
         })
@@ -926,6 +954,74 @@ mod tests {
         assert_eq!(beats.load(Ordering::Relaxed), 5);
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Issue 469: an export of ours named as the camera's JPEG beside its
+    /// raw, of the raw's time and look, is a frame the index lists, in
+    /// no burst and splitting none; the raws either side of it are one.
+    #[test]
+    fn an_export_of_ours_beside_its_raw_joins_no_burst() {
+        use greycard_core::testing::exports;
+        let dir = crate::index::tests::scratch("bursts-export");
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        for name in ["P1.CR3", "P2.CR3"] {
+            std::fs::write(shoot.join(name), b"not a raw").unwrap();
+        }
+        exports::write_later(&shoot.join("P1.jpg"), &exports::marked_jpeg("P1.CR3"));
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        lib.index_tree(&shoot, &mut |_| {}).unwrap();
+        lib.conn
+            .execute_batch("UPDATE files SET taken = '2026-12-09 10:00:00';")
+            .unwrap();
+        let rows = lib.burst_rows(&shoot).unwrap();
+        let names: Vec<String> = rows
+            .iter()
+            .map(|r| r.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["P1.CR3", "P1.jpg", "P2.CR3"], "the export a frame");
+        assert!(rows[1].export);
+        // One look for all three, as the export of the first would have.
+        let looks: Vec<(PathBuf, i64, Look)> = rows
+            .iter()
+            .map(|r| {
+                let look = Look {
+                    signature: sig(0),
+                    focus: 1.0,
+                };
+                (r.path.clone(), r.mtime, look)
+            })
+            .collect();
+        lib.keep_looks(&looks).unwrap();
+        let found = bursts_in(&mut lib, &shoot, &|_| false, &|| {}, 2).unwrap();
+        let names: Vec<Vec<String>> = found
+            .bursts
+            .iter()
+            .map(|b| {
+                b.iter()
+                    .map(|r| r.path.file_name().unwrap().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(names, [["P1.CR3", "P2.CR3"]]);
+        assert_eq!(found.looked, 0);
+        // A raw with the mark on its row (a DNG of ours) is a raw still,
+        // and a shot of the burst.
+        lib.conn
+            .execute_batch("UPDATE files SET made_from = 'P1.CR3' WHERE name = 'P2.CR3';")
+            .unwrap();
+        let found = bursts_in(&mut lib, &shoot, &|_| false, &|| {}, 2).unwrap();
+        let names: Vec<Vec<String>> = found
+            .bursts
+            .iter()
+            .map(|b| {
+                b.iter()
+                    .map(|r| r.path.file_name().unwrap().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(names, [["P1.CR3", "P2.CR3"]], "the marked raw a shot");
+        drop(lib);
     }
 
     /// Five shots of a bracket far apart, whose heads hold no preview:

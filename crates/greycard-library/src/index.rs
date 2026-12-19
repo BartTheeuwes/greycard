@@ -435,6 +435,9 @@ struct Row {
     mtime: i64,
     sidecar: Option<Vec<u8>>,
     sidecar_hash: Option<String>,
+    /// The length of the `.gcd` the row was read from; NULL in a row
+    /// from before schema 37.
+    sidecar_size: Option<u64>,
     missing: bool,
     /// Whether the maker's tags have been read into the row.
     style_read: bool,
@@ -458,6 +461,10 @@ struct Row {
     /// The words the file's packet gives, as `camera_words` holds them;
     /// `None` until read (a row from a build before them, schema 29).
     camera_words: Option<Meta>,
+    /// The frame the file is an export of ours from, as `made_from`
+    /// holds it: read with the words, and saying something only where
+    /// they are read.
+    made_from: Option<String>,
     /// The row says its sidecar holds a develop.
     edited: bool,
     /// The develop key of its edit, as last read; `None` until a pass
@@ -1247,7 +1254,7 @@ impl Library {
                 }
             }
         }
-        let existing = rows_in_folder(self.conn_mut(), &folder)?;
+        let mut existing = rows_in_folder(self.conn_mut(), &folder)?;
         // A HEIF in PQ or HLG is no frame (no decode here takes it), told
         // by its head: not asked of a HEIF whose live row has its size
         // and time, since a row is a file found readable when it came,
@@ -1269,6 +1276,7 @@ impl Library {
                     .unwrap_or(false)
         };
         let files: Vec<PathBuf> = files.into_iter().filter(|p| !hdr(p)).collect();
+        unread_marks_beside_raws(&mut existing, &files);
         let skipped = self.given_up_for_pass(&dir, &files, given_up, far);
         let live_before: HashSet<Vec<u8>> = existing
             .iter()
@@ -1916,14 +1924,48 @@ fn row_from(r: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<Row> {
         camera_words: r
             .get::<_, Option<String>>(from + 15)?
             .map(|j| crate::words_of_column(&j)),
+        made_from: r.get(from + 16)?,
+        sidecar_size: r.get::<_, Option<i64>>(from + 17)?.map(|n| n as u64),
     })
+}
+
+/// A picture's row whose mark was never looked for (`made_from` NULL,
+/// from before schema 37) with a raw of its stem among `files` now: its
+/// words taken as unread for this pass, so its head is read once, the
+/// mark with them, as the step from schema 36 does for the pictures
+/// with such a raw then. A raw come beside an export of ours since the
+/// step (moved back, copied in) leaves it no companion in the listing.
+fn unread_marks_beside_raws(existing: &mut HashMap<Vec<u8>, Row>, files: &[PathBuf]) {
+    let raws: HashSet<String> = files
+        .iter()
+        .filter(|p| greycard_core::decode::is_raw_path(p))
+        .filter_map(|p| crate::pairs::stem_key(p))
+        .collect();
+    if raws.is_empty() {
+        return;
+    }
+    for (key, row) in existing.iter_mut() {
+        if row.made_from.is_some() || row.camera_words.is_none() || row.missing {
+            continue;
+        }
+        let path = path_from_bytes(key);
+        let picture = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .is_some_and(|e| matches!(e.as_str(), "jpg" | "jpeg" | "tif" | "tiff" | "png"));
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+        if picture && stem.is_some_and(|s| raws.contains(&s)) {
+            row.camera_words = None;
+        }
+    }
 }
 
 fn rows_in_folder(conn: &Connection, folder: &[u8]) -> Result<HashMap<Vec<u8>, Row>> {
     let mut stmt = conn.prepare_cached(
         "SELECT path, id, size, mtime, sidecar, sidecar_hash, missing_since, style_read, \
          edited, develop_key, hash, mosaic IS NOT NULL, lift IS NOT NULL, camera_stars, \
-         style_failed, exif_unread, camera_words FROM files WHERE folder = ?",
+         style_failed, exif_unread, camera_words, made_from, sidecar_size \
+         FROM files WHERE folder = ?",
     )?;
     let rows = stmt.query_map(params![folder], |r| {
         Ok((r.get::<_, Vec<u8>>(0)?, row_from(r, 1)?))
@@ -1937,7 +1979,8 @@ fn row_at(conn: &Connection, path: &[u8]) -> Result<Option<Row>> {
         .prepare_cached(
             "SELECT id, size, mtime, sidecar, sidecar_hash, missing_since, style_read, \
              edited, develop_key, hash, mosaic IS NOT NULL, lift IS NOT NULL, camera_stars, \
-             style_failed, exif_unread, camera_words FROM files WHERE path = ?",
+             style_failed, exif_unread, camera_words, made_from, sidecar_size \
+             FROM files WHERE path = ?",
         )?
         .query_row(params![path], |r| row_from(r, 0))
         .optional()?)
@@ -1955,6 +1998,7 @@ struct SidecarNow {
     hash: String,
     /// The `.gcd`'s mtime, else the XMP's.
     mtime: i64,
+    /// The `.gcd`'s bytes, and so its length.
     json: Option<Vec<u8>>,
     /// The XMP beside the frame, as `xmp::path_of` picks it.
     xmp: Option<PathBuf>,
@@ -2134,6 +2178,18 @@ enum Probe {
 /// says nothing, so its row is left to read them again at a later pass.
 type CameraRead = Option<greycard_edit_io::xmp::Inside>;
 
+/// What a read of a file's head found, with the mark said looked for:
+/// `made_from` the frame named, or empty for none found. A row's
+/// `made_from` is NULL only where no head was read for it under this
+/// schema (a row from before schema 37), which a delete or a move takes
+/// as a file it must read itself ([`crate::Mark::read`]).
+fn looked(read: CameraRead) -> CameraRead {
+    read.map(|mut inside| {
+        inside.made_from.get_or_insert_with(String::new);
+        inside
+    })
+}
+
 /// What a file's summary knows of what it says inside it (the stars its
 /// camera wrote, the words in its packet), before its sidecar is looked
 /// at.
@@ -2166,7 +2222,7 @@ impl Stars {
             Stars::Unprobed => {}
         }
         disk_call();
-        greycard_edit_io::on_disk::inside_read(path)
+        looked(greycard_edit_io::on_disk::inside_read(path))
     }
 
     /// What `row` knows of what its file says inside it: both its stars
@@ -2176,6 +2232,7 @@ impl Stars {
         Some(greycard_edit_io::xmp::Inside {
             stars: (stars > 0).then_some(stars),
             words,
+            made_from: row.made_from.clone(),
         })
     }
 
@@ -2306,9 +2363,15 @@ impl Row {
     /// Whether the sidecar beside the frame is the one the row mirrors,
     /// so nothing of it need be read again. An edited row with no
     /// develop key yet (from before schema 9) is read again whatever
-    /// its hash, once, to fill it.
+    /// its hash, once, to fill it, and so is one with a `.gcd` and no
+    /// length of it (from before schema 37).
     fn same_sidecar(&self, now: Option<&SidecarNow>) -> bool {
         if now.is_some() && self.edited && self.develop_key.is_none() {
+            return false;
+        }
+        if let Some(json) = now.and_then(|s| s.json.as_ref())
+            && self.sidecar_size != Some(json.len() as u64)
+        {
             return false;
         }
         match now {
@@ -3328,7 +3391,11 @@ fn write_looked(
                 // read for them stays unread.
                 let stars_read = row.camera_stars.is_none() && seen.summary.camera_stars.is_some();
                 let words_read = row.camera_words.is_none() && seen.summary.camera_words.is_some();
-                if (stars_read || words_read) && !keep && !wrote_since(&snapshot, &row) {
+                // A mark never looked for, read now (a raw come beside
+                // the picture, `unread_marks_beside_raws`).
+                let mark_read = row.made_from.is_none() && seen.summary.made_from.is_some();
+                if (stars_read || words_read || mark_read) && !keep && !wrote_since(&snapshot, &row)
+                {
                     write_meta(tx, row.id, seen)?;
                 }
                 settle_same(tx, &snapshot, row, seen, keep, report)?;
@@ -3352,8 +3419,17 @@ fn write_looked(
                 let no_gcd = seen.sidecar.is_none_or(|s| s.path.is_none());
                 let inside_read = seen.summary.camera_words.is_some();
                 if no_gcd && !inside_read && !keep {
-                    tx.prepare_cached("UPDATE files SET camera_words = NULL WHERE id = ?")?
-                        .execute(params![row.id])?;
+                    tx.prepare_cached(
+                        "UPDATE files SET camera_words = NULL, made_from = NULL WHERE id = ?",
+                    )?
+                    .execute(params![row.id])?;
+                }
+                // The mark is the file's own, as its hash is, whatever
+                // its `.gcd` says or whether its meta is written below:
+                // a file written over is ours, or no longer, at once.
+                if inside_read {
+                    tx.prepare_cached("UPDATE files SET made_from = ? WHERE id = ?")?
+                        .execute(params![seen.summary.made_from, row.id])?;
                 }
                 if !keep
                     && !wrote_since(&snapshot, &row)
@@ -4160,7 +4236,7 @@ fn probe_now(path: &Path, report: &mut Report) -> Probed {
             };
             return (
                 exif,
-                rating.map(|r| greycard_edit_io::xmp::inside(&r)),
+                looked(rating.map(|r| greycard_edit_io::xmp::inside(&r))),
                 Probe::Read,
             );
         }
@@ -4186,7 +4262,7 @@ fn probe_now(path: &Path, report: &mut Report) -> Probed {
     }
     (
         Exif::default(),
-        greycard_edit_io::on_disk::inside_read(path),
+        looked(greycard_edit_io::on_disk::inside_read(path)),
         Probe::Failed,
     )
 }
@@ -4482,6 +4558,9 @@ pub(crate) struct Summary {
     pub(crate) turns: u8,
     /// The sidecar records an export.
     pub(crate) exported: bool,
+    /// The `.gcd` would not read whole, or a newer build wrote it: a
+    /// delete asks it of its exports itself (`sidecar_unsure`).
+    pub(crate) sidecar_unsure: bool,
     /// The edit's learned blend when the sidecar has an edit to read it
     /// from, judged against the frame's ISO when the row is written
     /// (`edited` leaves it out).
@@ -4510,6 +4589,9 @@ pub(crate) struct Summary {
     /// (`camera_words`), known as the stars are and `None` where they
     /// are.
     pub(crate) camera_words: Option<Meta>,
+    /// The frame the file is an export of ours from, read with the words
+    /// and kept with them (`made_from`): written where `camera_words` is.
+    pub(crate) made_from: Option<String>,
 }
 
 /// What a row of the `versions` table mirrors of one version in a
@@ -4554,6 +4636,10 @@ struct Parsed {
     /// The file, or its edit, could not be read: there is something
     /// in it, whatever it is.
     unreadable: bool,
+    /// The file would not parse, or a newer build wrote it past what
+    /// this one knows: what it records of exports is not to be taken
+    /// from what this build read of it.
+    unsure: bool,
     /// Each version's line, read as version 0's is.
     versions: Vec<ParsedVersion>,
 }
@@ -4650,6 +4736,7 @@ fn parsed(json: Option<&[u8]>, sidecar: &Path) -> Parsed {
             log::warn!("{}: {e}", sidecar.display());
             Parsed {
                 unreadable: true,
+                unsure: true,
                 ..Parsed::default()
             }
         }
@@ -4702,8 +4789,22 @@ fn parsed_value(value: &serde_json::Value, sidecar: &Path, edits: bool) -> Parse
         stepped: count("snapshots") > 0,
         exported: records_export(value),
         unreadable,
+        unsure: past_known(value),
         versions: parsed_versions(value, sidecar, edits),
     }
+}
+
+/// Whether a newer build wrote the sidecar `value`: a floor past the one
+/// this build knows ([`greycard_edit::Floors::KNOWN`]).
+fn past_known(value: &serde_json::Value) -> bool {
+    let floor = |k: &str| {
+        value
+            .get("floors")
+            .and_then(|f| f.get(k))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+    };
+    floor("read").max(floor("write")) > u64::from(greycard_edit::Floors::KNOWN)
 }
 
 /// Whether a sidecar's JSON records an export: the frame's
@@ -4736,6 +4837,12 @@ fn summary_with(now: Option<&SidecarNow>, raw: &Path, stars: &Stars) -> Summary 
     {
         summary.camera_stars = Some(known.stars.unwrap_or(0));
         summary.camera_words = Some(known.words);
+        summary.made_from = known.made_from;
+    }
+    // The mark is a picture's: a raw that carries one (a DNG of ours)
+    // is still a raw, and never an export to be kept from a pair.
+    if greycard_core::decode::is_raw_path(raw) {
+        summary.made_from = None;
     }
     summary
 }
@@ -4772,8 +4879,12 @@ fn summary_of(
         read
     };
     let kept = |got: Option<greycard_edit_io::xmp::Inside>| match got {
-        Some(inside) => (Some(inside.stars.unwrap_or(0)), Some(inside.words)),
-        None => (None, None),
+        Some(inside) => (
+            Some(inside.stars.unwrap_or(0)),
+            Some(inside.words),
+            inside.made_from,
+        ),
+        None => (None, None, None),
     };
     let Some(now) = now else {
         let mut meta = Meta::default();
@@ -4783,11 +4894,12 @@ fn summary_of(
             }
             meta.fill_words(&inside.words);
         }
-        let (camera_stars, camera_words) = kept(got.into_inner());
+        let (camera_stars, camera_words, made_from) = kept(got.into_inner());
         return Summary {
             meta,
             camera_stars,
             camera_words,
+            made_from,
             ..Summary::default()
         };
     };
@@ -4916,6 +5028,10 @@ fn summary_of(
     };
     // Each version by the rules version 0 is read by.
     let lenses = crate::lens_database();
+    // A `.gcd` whose exports this build may not all see: one that would
+    // not parse, a newer build's, or one with an edit it could not read.
+    let sidecar_unsure =
+        now.path.is_some() && (p.unsure || p.unreadable || p.versions.iter().any(|v| v.unreadable));
     let versions = p
         .versions
         .into_iter()
@@ -4961,7 +5077,7 @@ fn summary_of(
             }
         })
         .collect();
-    let (camera_stars, camera_words) = kept(got.into_inner());
+    let (camera_stars, camera_words, made_from) = kept(got.into_inner());
     // Said of an edit read; the mark of one unread takes no frame.
     let uncropped = p.current.is_some() && sidecar.current().geometry.crop.is_none();
     let by_ratio = matches!(
@@ -4972,6 +5088,7 @@ fn summary_of(
         meta: sidecar.meta,
         edited,
         exported: p.exported,
+        sidecar_unsure,
         blend: p.current.as_ref().map(|c| c.noise.learned_strength),
         turns: crate::pack_turns(sidecar.line.current().geometry.shown_turns(sidecar.turn)),
         develop_key,
@@ -4980,6 +5097,7 @@ fn summary_of(
         versions,
         camera_stars,
         camera_words,
+        made_from,
     }
 }
 
@@ -5029,15 +5147,21 @@ fn write_meta(tx: &Transaction<'_>, id: i64, seen: Seen<'_>) -> Result<()> {
         .or(edited.then_some(0))
         .map(|k| k as i64);
     tx.prepare_cached(
-        "UPDATE files SET sidecar = ?, sidecar_hash = ?, sidecar_mtime = ?, rating = ?, \
+        "UPDATE files SET sidecar = ?, sidecar_hash = ?, sidecar_mtime = ?, sidecar_size = ?, \
+         sidecar_unsure = ?, rating = ?, \
          flag = ?, label = ?, keywords = ?, edited = ?, turns = ?, exported = ?, \
          develop_key = ?, shift = ?, camera_stars = COALESCE(?, camera_stars), \
-         camera_words = COALESCE(?, camera_words) WHERE id = ?",
+         camera_words = COALESCE(?, camera_words), \
+         made_from = CASE WHEN ? THEN ? ELSE made_from END WHERE id = ?",
     )?
     .execute(params![
         sidecar.and_then(|s| s.path.as_deref().map(path_bytes)),
         sidecar.map(|s| s.hash.as_str()),
         sidecar.map(|s| s.mtime),
+        sidecar
+            .and_then(|s| s.json.as_ref())
+            .map(|j| j.len() as i64),
+        i64::from(summary.sidecar_unsure),
         i64::from(meta.rating),
         filter::flag_name(meta.flag),
         filter::label_name(meta.label),
@@ -5052,6 +5176,9 @@ fn write_meta(tx: &Transaction<'_>, id: i64, seen: Seen<'_>) -> Result<()> {
             .camera_words
             .as_ref()
             .map(|w| serde_json::to_string(w).unwrap_or_else(|_| "{}".into())),
+        // The mark goes where the words it was read with go.
+        summary.camera_words.is_some(),
+        summary.made_from,
         id
     ])?;
     tx.prepare_cached("DELETE FROM keywords WHERE file = ?")?
@@ -7876,6 +8003,391 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// What the index keeps of each file: the frame its packet says it
+    /// is an export of ours from, NULL for any other.
+    fn made_from_of(lib: &Library) -> Vec<(String, Option<String>)> {
+        lib.conn
+            .prepare("SELECT name, nullif(made_from, '') FROM files ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// Issue 469: exports of ours named as the camera's JPEG beside their
+    /// raw (a JPEG, a TIFF, and a PNG, each marked by its packet) are
+    /// frames of their own. The index keeps what each was made from, every
+    /// listing and count shows it, no raw takes it, and the rule in hand
+    /// says the same; the camera's JPEG beside the other raw still pairs.
+    #[test]
+    fn an_export_of_ours_beside_its_raw_is_a_frame_of_its_own() {
+        use crate::fixture::write_mosaic_dng;
+        use greycard_core::testing::exports;
+        let dir = scratch("pairs-exports");
+        write_mosaic_dng(&dir.join("IMG_1.dng"), "RGGB");
+        write_mosaic_dng(&dir.join("IMG_2.dng"), "RGGB");
+        exports::write_later(&dir.join("IMG_1.jpg"), &exports::marked_jpeg("IMG_1.dng"));
+        exports::write_later(&dir.join("IMG_1.tif"), &exports::marked_tiff("IMG_1.dng"));
+        exports::write_later(&dir.join("IMG_1.png"), &exports::marked_png("IMG_1.dng"));
+        std::fs::write(dir.join("IMG_2.JPG"), exports::plain_jpeg()).unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let ours = Some("IMG_1.dng".to_string());
+        let row = |name: &str, made: &Option<String>| (name.to_string(), made.clone());
+        assert_eq!(
+            made_from_of(&lib),
+            [
+                row("IMG_1.dng", &None),
+                row("IMG_1.jpg", &ours),
+                row("IMG_1.png", &ours),
+                row("IMG_1.tif", &ours),
+                row("IMG_2.JPG", &None),
+                row("IMG_2.dng", &None),
+            ]
+        );
+        let frames = [
+            "IMG_1.dng",
+            "IMG_1.jpg",
+            "IMG_1.png",
+            "IMG_1.tif",
+            "IMG_2.dng",
+        ];
+        let listed: Vec<String> = lib
+            .rows_in_canonical(&dir, crate::Order::NAME)
+            .unwrap()
+            .iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(listed, frames);
+        assert_eq!(lib.count_in_canonical(&dir).unwrap(), 5);
+        assert_eq!(lib.count(&Filter::default()).unwrap(), 5);
+        assert_eq!(
+            lib.companions_in(std::slice::from_ref(&dir.to_path_buf()))
+                .unwrap(),
+            [(dir.join("IMG_2.dng"), vec![dir.join("IMG_2.JPG")])]
+        );
+        // The rule in SQL is the rule in hand.
+        let mut on_disk: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        on_disk.sort();
+        let by_hand: Vec<String> = crate::pairs::pair(on_disk, false)
+            .frames
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(by_hand, frames);
+        // Passed again, read for nothing, and kept.
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(made_from_of(&lib)[1], row("IMG_1.jpg", &ours));
+        // Rated here, so with a `.gcd` of its own, then written over with
+        // the camera's JPEG: no longer ours, and paired, whatever the
+        // `.gcd` says.
+        let mut rated = Sidecar::default();
+        rated.meta.set_rating(3);
+        rated.save(&dir.join("IMG_1.jpg")).unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(made_from_of(&lib)[1], row("IMG_1.jpg", &ours));
+        std::fs::write(dir.join("IMG_1.jpg"), exports::plain_jpeg()).unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(made_from_of(&lib)[1], row("IMG_1.jpg", &None));
+        assert_eq!(lib.count_in_canonical(&dir).unwrap(), 4);
+    }
+
+    /// A raw whose packet carries the mark (a DNG we wrote) is a raw:
+    /// the index keeps no `made_from` for it, so nothing that keeps an
+    /// export of ours from a pair or a burst takes it for one.
+    #[test]
+    fn a_raw_that_carries_our_mark_keeps_none() {
+        use greycard_core::testing::exports;
+        let dir = scratch("made-from-raw");
+        exports::write_later(&dir.join("IMG_3.dng"), &exports::marked_tiff("IMG_3.CR3"));
+        exports::write_later(&dir.join("IMG_3.tif"), &exports::marked_tiff("IMG_3.CR3"));
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(
+            made_from_of(&lib),
+            [
+                ("IMG_3.dng".to_string(), None),
+                ("IMG_3.tif".to_string(), Some("IMG_3.CR3".to_string())),
+            ]
+        );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A library from before the mark (schema 36) comes up in place: the
+    /// column added, and its pictures' words marked unread, so the next
+    /// pass over the folder reads each picture's packet once, and the
+    /// export beside its raw is a frame of its own from then on. Until
+    /// that pass it is paired as it was.
+    #[test]
+    fn a_schema_36_library_reads_its_pictures_for_the_mark_once() {
+        use crate::fixture::write_mosaic_dng;
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        use greycard_core::testing::exports;
+        let dir = scratch("made-from-step");
+        let db = dir.join("library.sqlite");
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let (raw, export, tiff, camera) = (
+            shoot.join("IMG_1.dng"),
+            shoot.join("IMG_1.jpg"),
+            shoot.join("IMG_1.tif"),
+            shoot.join("IMG_2.jpg"),
+        );
+        write_mosaic_dng(&raw, "RGGB");
+        Sidecar::default().save(&raw).unwrap();
+        exports::write_later(&export, &exports::marked_jpeg("IMG_1.dng"));
+        exports::write_later(&tiff, &exports::marked_tiff("IMG_1.dng"));
+        std::fs::write(&camera, exports::plain_jpeg()).unwrap();
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch(
+                    "ALTER TABLE files DROP COLUMN made_from; \
+                     ALTER TABLE files DROP COLUMN sidecar_size; ALTER TABLE files DROP COLUMN sidecar_unsure; PRAGMA user_version = 36;",
+                )
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        assert!(made_from_of(&lib).iter().all(|(_, m)| m.is_none()));
+        let unread: Vec<String> = lib
+            .conn
+            .prepare("SELECT name FROM files WHERE camera_words IS NULL ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            unread,
+            ["IMG_1.jpg", "IMG_1.tif"],
+            "the pictures of a raw's stem; the raw's, and a picture with no raw beside it, left as they were"
+        );
+        assert_eq!(
+            lib.count_in_canonical(&shoot).unwrap(),
+            3,
+            "paired as before"
+        );
+        watch_reads_under(&shoot, Duration::ZERO);
+        lib.index_folder(&shoot, &mut quiet()).unwrap();
+        let reads = || {
+            [&export, &tiff, &camera, &raw]
+                .into_iter()
+                .map(|p| reads_of(p))
+                .collect::<Vec<_>>()
+        };
+        let first = reads();
+        lib.index_folder(&shoot, &mut quiet()).unwrap();
+        let again = reads();
+        unwatch_reads_under(&shoot);
+        assert_eq!(
+            first,
+            [1, 1, 0, 0],
+            "one head read a picture of the raw's stem, none of the rest"
+        );
+        assert_eq!(again, first, "read once");
+        // The raw's `.gcd`, read by every pass to hash it, has its length
+        // kept by the first pass after the step.
+        let gcd = [Placement::Beside, Placement::Folder]
+            .into_iter()
+            .map(|p| Sidecar::path_in(&raw, p))
+            .find(|p| p.exists())
+            .unwrap();
+        let kept: Option<i64> = lib
+            .conn
+            .query_row(
+                "SELECT sidecar_size FROM files WHERE name = 'IMG_1.dng'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, Some(std::fs::metadata(&gcd).unwrap().len() as i64));
+        let ours = Some("IMG_1.dng".to_string());
+        assert_eq!(
+            made_from_of(&lib),
+            [
+                ("IMG_1.dng".to_string(), None),
+                ("IMG_1.jpg".to_string(), ours.clone()),
+                ("IMG_1.tif".to_string(), ours),
+                ("IMG_2.jpg".to_string(), None),
+            ]
+        );
+        assert_eq!(lib.count_in_canonical(&shoot).unwrap(), 4);
+    }
+
+    /// A library from before the GPS (schema 35) walks both steps in
+    /// one open: the GPS columns and the mark's added, every row's EXIF
+    /// marked unread, and the pictures of a raw's stem marked for their
+    /// packet, so one pass learns the mark.
+    #[test]
+    fn a_schema_35_library_walks_both_steps_to_the_mark() {
+        use crate::fixture::write_mosaic_dng;
+        use greycard_core::testing::exports;
+        let dir = scratch("made-from-two-steps");
+        let db = dir.join("library.sqlite");
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let raw = shoot.join("IMG_1.dng");
+        write_mosaic_dng(&raw, "RGGB");
+        exports::write_later(&shoot.join("IMG_1.jpg"), &exports::marked_jpeg("IMG_1.dng"));
+        std::fs::write(shoot.join("IMG_2.jpg"), exports::plain_jpeg()).unwrap();
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch(
+                    "ALTER TABLE files DROP COLUMN made_from; \
+                     ALTER TABLE files DROP COLUMN sidecar_size; \
+                     ALTER TABLE files DROP COLUMN sidecar_unsure; \
+                     ALTER TABLE files DROP COLUMN gps_lat; ALTER TABLE files DROP COLUMN gps_lon; \
+                     ALTER TABLE files DROP COLUMN gps_alt; PRAGMA user_version = 35;",
+                )
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        let column = |name: &str| -> bool {
+            lib.conn
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM pragma_table_info('files') WHERE name = ?)",
+                    [name],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        for name in [
+            "gps_lat",
+            "gps_lon",
+            "gps_alt",
+            "made_from",
+            "sidecar_size",
+            "sidecar_unsure",
+        ] {
+            assert!(column(name), "{name} added");
+        }
+        let exif_unread: i64 = lib
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE exif_unread = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(exif_unread, 3, "the GPS step marks every row's EXIF");
+        let unread: Vec<String> = lib
+            .conn
+            .prepare("SELECT name FROM files WHERE camera_words IS NULL ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(unread, ["IMG_1.jpg"], "the mark's step, after the GPS's");
+        lib.index_folder(&shoot, &mut quiet()).unwrap();
+        assert_eq!(
+            made_from_of(&lib),
+            [
+                ("IMG_1.dng".to_string(), None),
+                ("IMG_1.jpg".to_string(), Some("IMG_1.dng".to_string())),
+                ("IMG_2.jpg".to_string(), None),
+            ]
+        );
+        assert_eq!(lib.count_in_canonical(&shoot).unwrap(), 3);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Issue 469: an export of ours alone in its folder under schema 36
+    /// keeps its words read through the step, its mark never looked for
+    /// (NULL): the index vouches for nothing of it ([`crate::Mark`]).
+    /// A raw of its stem come beside it later has the first pass that
+    /// finds the raw read the export's head once, so the listing keeps
+    /// it a frame of its own and no companion; the camera's JPEG beside
+    /// another raw come with it is read the same once, and folded.
+    #[test]
+    fn a_raw_come_beside_an_export_from_before_the_step_leaves_it_a_frame() {
+        use crate::fixture::write_mosaic_dng;
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        use greycard_core::testing::exports;
+        let dir = scratch("made-from-later");
+        let db = dir.join("library.sqlite");
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let (export, camera, raw, other) = (
+            shoot.join("IMG_1.jpg"),
+            shoot.join("IMG_2.jpg"),
+            shoot.join("IMG_1.dng"),
+            shoot.join("IMG_2.dng"),
+        );
+        exports::write_later(&export, &exports::marked_jpeg("IMG_1.dng"));
+        exports::write_later(&camera, &exports::plain_jpeg());
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch(
+                    "ALTER TABLE files DROP COLUMN made_from; \
+                     ALTER TABLE files DROP COLUMN sidecar_size; ALTER TABLE files DROP COLUMN sidecar_unsure; PRAGMA user_version = 36;",
+                )
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        let folder = crate::key_folder(&shoot);
+        let marks = lib.marks_in(std::slice::from_ref(&folder)).unwrap();
+        let mark = &marks[&folder.join("IMG_1.jpg")];
+        assert!(!mark.read, "a mark never looked for vouches for nothing");
+        let words: Option<String> = lib
+            .conn
+            .query_row(
+                "SELECT camera_words FROM files WHERE name = 'IMG_1.jpg'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(words.is_some(), "the step left its words read");
+        write_mosaic_dng(&raw, "RGGB");
+        write_mosaic_dng(&other, "RGGB");
+        watch_reads_under(&shoot, Duration::ZERO);
+        lib.index_folder(&shoot, &mut quiet()).unwrap();
+        let first = (reads_of(&export), reads_of(&camera));
+        lib.index_folder(&shoot, &mut quiet()).unwrap();
+        let again = (reads_of(&export), reads_of(&camera));
+        unwatch_reads_under(&shoot);
+        assert_eq!(first, (1, 1), "each picture a raw came beside, once");
+        assert_eq!(again, first);
+        let marks = lib.marks_in(std::slice::from_ref(&folder)).unwrap();
+        let mark = &marks[&folder.join("IMG_1.jpg")];
+        assert!(mark.read);
+        assert_eq!(mark.made_from.as_deref(), Some("IMG_1.dng"));
+        assert_eq!(
+            lib.count_in_canonical(&shoot).unwrap(),
+            3,
+            "two raws and the export; the camera's JPEG folded"
+        );
+        let companions = lib.companions_in(std::slice::from_ref(&folder)).unwrap();
+        assert!(
+            companions
+                .iter()
+                .flat_map(|(_, c)| c)
+                .all(|c| c.file_name().unwrap() != "IMG_1.jpg"),
+            "{companions:?}"
+        );
+    }
+
     /// An Olympus or OM System High Res Shot: the merge as `.ORF`, one
     /// of its frames as `.ORI`. Two raw rows, each with its own hash
     /// and sidecar; the camera's JPEG is the ORF's; and the one gone
@@ -8443,6 +8955,8 @@ pub(crate) mod tests {
                      ALTER TABLE files DROP COLUMN bracket; ALTER TABLE files DROP COLUMN shot; \
                      ALTER TABLE files DROP COLUMN gps_lat; ALTER TABLE files DROP COLUMN gps_lon; \
                      ALTER TABLE files DROP COLUMN gps_alt; \
+                     ALTER TABLE files DROP COLUMN made_from; \
+                     ALTER TABLE files DROP COLUMN sidecar_size; ALTER TABLE files DROP COLUMN sidecar_unsure; \
                      PRAGMA user_version = 21;",
                 )
                 .unwrap();
@@ -9353,6 +9867,7 @@ pub(crate) mod tests {
             mtime: mtime_of(&m),
             sidecar: None,
             sidecar_hash: None,
+            sidecar_size: None,
             missing: false,
             style_read: false,
             style_failed: false,
@@ -9361,6 +9876,7 @@ pub(crate) mod tests {
             lift_read: true,
             camera_stars: Some(0),
             camera_words: Some(Meta::default()),
+            made_from: None,
             edited: false,
             develop_key: None,
             hash: String::new(),
@@ -13549,10 +14065,12 @@ pub(crate) mod tests {
         assert_eq!(s.meta.rating, 4);
         assert!(s.edited);
         assert_eq!(crate::unpack_turns(s.turns), (1, false));
+        assert!(s.sidecar_unsure, "its exports not this build's to say");
         // Nothing but meta: no develop, and a raw's default is the
         // raw's.
         let s = summary_from_json(br#"{"meta": {"rating": 1}}"#, Path::new("x.gcd"), None);
         assert_eq!((s.meta.rating, s.edited, s.turns), (1, false, 0));
+        assert!(!s.sidecar_unsure);
         // Not JSON at all: there is something in it, and it counts as
         // a develop; nothing else is known of it.
         let s = summary_from_json(b"not json", Path::new("x.gcd"), None);
@@ -13563,6 +14081,7 @@ pub(crate) mod tests {
                 // The mark for a develop whose edit cannot be read: the
                 // row is not read again for a key every pass.
                 develop_key: Some(0),
+                sidecar_unsure: true,
                 ..Summary::default()
             }
         );

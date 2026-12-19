@@ -5,6 +5,7 @@
 //! which the core's tests run too.
 
 pub mod dcp;
+pub mod exports;
 pub mod heif;
 pub mod own_render;
 pub mod panorama;

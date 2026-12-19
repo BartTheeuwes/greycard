@@ -27,7 +27,8 @@ pub use greycard_engine::camera::camera_picture;
 pub(crate) use greycard_engine::camera::{turn_rgb8, turned_size};
 // The rejects' move, in the library beside the archive's.
 pub use crate::rejects::{
-    Moved, Orphans, REJECTS, above_rejects, move_back, move_rejects_as, rejects_dir,
+    Moved, Orphans, REJECTS, above_rejects, move_back, move_back_known, move_rejects_as,
+    move_rejects_known, rejects_dir,
 };
 
 pub mod lightbox;

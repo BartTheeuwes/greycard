@@ -983,3 +983,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§969. Geotagging from a GPX track](notes/969-geotagging-from-a-gpx-track.md) (2026-12-19)
 - [§970. Clear position withholds the camera's GPS](notes/970-clear-position-withholds-the-cameras-gps.md) (2026-12-19)
 - [§971. Geotagging: the preview, after a day's walk](notes/971-geotagging-the-preview-after-a-days-walk.md) (2026-12-19)
+- [§972. greycard's own exports told from a camera's JPEG](notes/972-greycards-own-exports-told-from-a-cameras-jpeg.md) (2026-12-19)

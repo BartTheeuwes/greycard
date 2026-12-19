@@ -2641,6 +2641,20 @@ impl Line {
         })
     }
 
+    /// Every export record on this line written under the file name
+    /// `name`, in any folder and any case, the record written on any
+    /// system ([`file_name_of`]): a folder renamed or copied since keeps
+    /// its exports' names, and which record wrote a file is its size and
+    /// hash's to say ([`Exported::hash`]).
+    pub fn exports_named<'a>(
+        &'a self,
+        name: &'a std::ffi::OsStr,
+    ) -> impl Iterator<Item = &'a Exported> + 'a {
+        let name = name.to_string_lossy().to_lowercase();
+        self.all_exports()
+            .filter(move |e| file_name_of(&e.file).to_lowercase() == name)
+    }
+
     /// The state at `index` among [`Self::states`], oldest first.
     pub fn state(&self, index: usize) -> Option<&Edit> {
         self.state_and_label(index).map(|(edit, _)| edit)
@@ -3160,9 +3174,59 @@ fn switches_only(a: &Edit, b: &Edit) -> bool {
     a != b && same_but_switches(Some(&a), Some(&b))
 }
 
+/// The file name a recorded path ends in, the path written on any
+/// system: after its last `/` or `\`, so a record a Windows machine
+/// wrote names its file on macOS or Linux, and one written there names
+/// it on Windows.
+pub fn file_name_of(recorded: &str) -> &str {
+    recorded.rsplit(['/', '\\']).next().unwrap_or(recorded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 469: a record's file is named by what follows its last
+    /// separator of either system, so a record written on Windows is
+    /// found on macOS or Linux and one written there on Windows.
+    #[test]
+    fn a_record_names_its_file_whichever_system_wrote_it() {
+        assert_eq!(file_name_of(r"C:\shoot\R.jpg"), "R.jpg");
+        assert_eq!(file_name_of("/Users/me/shoot/R.jpg"), "R.jpg");
+        assert_eq!(file_name_of(r"\\nas\photos/shoot\R.jpg"), "R.jpg");
+        assert_eq!(file_name_of("R.jpg"), "R.jpg");
+        let mut line = Line::of(Edit::default(), 0).unwrap();
+        let edit = line.current().clone();
+        for (file, at) in [(r"C:\shoot\R.jpg", 1), ("/Users/me/shoot/S.JPG", 2)] {
+            assert!(line.record_export(
+                &edit,
+                Exported {
+                    file: file.into(),
+                    preset: None,
+                    at,
+                    fingerprint: None,
+                    bytes: Some(1),
+                    hash: Some("h".into()),
+                }
+            ));
+        }
+        let named = |n: &str| {
+            line.exports_named(std::ffi::OsStr::new(n))
+                .map(|e| e.file.clone())
+                .collect::<std::collections::HashSet<String>>()
+        };
+        assert_eq!(
+            named("R.jpg"),
+            [r"C:\shoot\R.jpg".to_string()].into(),
+            "Windows's"
+        );
+        assert_eq!(
+            named("s.jpg"),
+            ["/Users/me/shoot/S.JPG".to_string()].into(),
+            "any case"
+        );
+        assert!(named("shoot").is_empty());
+    }
     use crate::testing::{exposed, scratch};
     use crate::{
         Adjustment, Preset, Section, Sidecar, WhiteBalance, apply_preset_into, baseline, describe,

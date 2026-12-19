@@ -294,6 +294,9 @@ pub fn stars_of(
         (Some(s), Some(words)) => CameraStars::Given(Box::new(greycard_edit_io::xmp::Inside {
             stars: (s > 0).then_some(s),
             words: words.clone(),
+            // What an open takes from inside the file, the stars and the
+            // words; the mark is the index's to keep.
+            made_from: None,
         })),
         _ => CameraStars::Read,
     }

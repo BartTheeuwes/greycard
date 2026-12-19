@@ -57,23 +57,46 @@ pub fn list_files(path: &Path, apart: bool) -> Result<Vec<PathBuf>> {
 }
 
 /// A folder's frames as [`list_files`] lists them, by their names
-/// alone: a HEIF in PQ or HLG is among them, since no head is read.
-/// For a count that may be one off, never for what opens.
+/// alone: a HEIF in PQ or HLG is among them, and an export of ours
+/// named as the camera's JPEG is folded under its raw, since no head is
+/// read. For a count that may be one off, never for what opens.
 pub fn frames_by_name(dir: &Path, apart: bool) -> Result<Vec<PathBuf>> {
     Ok(folder(dir, apart, false)?.frames)
 }
 
 /// The frames of the folder `dir`, each raw with the camera's JPEGs
-/// beside it; a HEIF in PQ or HLG left out where `heads` says to read
-/// the heads.
+/// beside it; where `heads` says to read the heads, a HEIF in PQ or HLG
+/// left out and an export of ours named as the camera's JPEG a frame of
+/// its own (`greycard_edit_io::ours::marked_beside_seen`, by the stats
+/// the listing made: only a JPEG written apart from its raw is read).
+/// By names alone, every JPEG of a raw's stem is its companion.
 fn folder(dir: &Path, apart: bool, heads: bool) -> Result<crate::pairs::Paired> {
+    use std::collections::HashMap;
+    use std::time::SystemTime;
+    let mut seen: HashMap<PathBuf, (u64, Option<SystemTime>)> = HashMap::new();
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| crate::is_indexed_path(p) && p.is_file())
+        .filter(|p| crate::is_indexed_path(p))
+        .filter(|p| match std::fs::metadata(p) {
+            Ok(m) if m.is_file() => {
+                seen.insert(p.clone(), (m.len(), m.modified().ok()));
+                true
+            }
+            _ => false,
+        })
         .filter(|p| !heads || !greycard_core::picture::is_hdr_heif_file(p))
         .collect();
     files.sort();
-    Ok(crate::pairs::pair(files, apart))
+    if !heads {
+        return Ok(crate::pairs::pair_where(files, apart, |_, _| false));
+    }
+    let ours = |raw: &Path, jpeg: &Path| {
+        let (Some(&(_, raw_at)), Some(&(len, at))) = (seen.get(raw), seen.get(jpeg)) else {
+            return greycard_edit_io::ours::marked_beside(raw, jpeg);
+        };
+        greycard_edit_io::ours::marked_beside_seen(raw_at, jpeg, len, at)
+    };
+    Ok(crate::pairs::pair_where(files, apart, ours))
 }
 
 /// What `path` names, as the editor opens it: a folder's frames, or
@@ -478,5 +501,55 @@ mod tests {
         let dir_gcd = PathBuf::from("/path/to/IMG_0001.CR3.gcd");
         let dir_expected = PathBuf::from("/path/to/IMG_0001.CR3");
         assert_eq!(sidecar_to_raw(dir_gcd), dir_expected);
+    }
+
+    /// The heads read of `files` since their folder was watched.
+    fn heads_read(files: &[PathBuf]) -> u64 {
+        files.iter().map(|f| greycard_core::kept::reads_of(f)).sum()
+    }
+
+    /// Issue 469 on a share: a folder of the camera's pairs, each JPEG
+    /// written with its raw, is listed without a head read; a count by
+    /// names reads none either. A folder of 5,000 JPEGs written apart
+    /// from their raws is read once, and a second listing reads nothing:
+    /// what was read is kept past the folder's size.
+    #[test]
+    fn a_listing_reads_no_head_of_the_cameras_pairs_nor_twice_of_any() {
+        use greycard_core::kept::{unwatch_reads_under, watch_reads_under};
+        use greycard_core::testing::exports;
+        let camera = exports::plain_jpeg();
+
+        let dir = scratch_dir("list-pairs-together");
+        let mut jpegs = Vec::new();
+        for i in 0..200 {
+            std::fs::write(dir.join(format!("P{i:04}.CR3")), b"not a raw").unwrap();
+            let jpeg = dir.join(format!("P{i:04}.JPG"));
+            std::fs::write(&jpeg, &camera).unwrap();
+            jpegs.push(jpeg);
+        }
+        watch_reads_under(&dir, std::time::Duration::ZERO);
+        assert_eq!(frames_by_name(&dir, false).unwrap().len(), 200);
+        assert_eq!(list_files(&dir, false).unwrap().len(), 200);
+        assert_eq!(heads_read(&jpegs), 0, "written together, none read");
+        unwatch_reads_under(&dir);
+        greycard_core::testing::remove_dir_retry(&dir);
+
+        let dir = scratch_dir("list-pairs-apart");
+        let mut jpegs = Vec::new();
+        for i in 0..5000 {
+            std::fs::write(dir.join(format!("P{i:04}.CR3")), b"not a raw").unwrap();
+            let jpeg = dir.join(format!("P{i:04}.JPG"));
+            exports::write_later(&jpeg, &camera);
+            jpegs.push(jpeg);
+        }
+        watch_reads_under(&dir, std::time::Duration::ZERO);
+        assert_eq!(frames_by_name(&dir, false).unwrap().len(), 5000);
+        assert_eq!(heads_read(&jpegs), 0, "by names, none read");
+        assert_eq!(list_files(&dir, false).unwrap().len(), 5000);
+        assert_eq!(heads_read(&jpegs), 5000, "each read once");
+        assert_eq!(list_files(&dir, false).unwrap().len(), 5000);
+        assert_eq!(heads_read(&jpegs), 5000, "and none read again");
+        unwatch_reads_under(&dir);
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 }

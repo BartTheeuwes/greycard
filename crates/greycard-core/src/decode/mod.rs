@@ -328,8 +328,9 @@ pub fn index_read_path(path: impl AsRef<Path>) -> Result<rawler_backend::IndexRe
 /// for a reader that has not the index's read of it: from the pieces a
 /// metadata read on this thread kept ([`crate::kept`]), and otherwise
 /// from the file, its head and the few pieces the rating is in. The
-/// packet a JPEG or a TIFF picture embeds is read the same way, for the
-/// words another program wrote into it ([`embeds_packet`]). Nothing for
+/// packet a JPEG, a TIFF, or a PNG picture embeds is read the same way,
+/// for the words another program wrote into it and the mark of an export
+/// of ours ([`embeds_packet`]). Nothing for
 /// any other file, or one that will not open.
 pub fn camera_rating_path(path: impl AsRef<Path>) -> CameraRating {
     camera_rating_read(path).unwrap_or_default()
@@ -368,12 +369,12 @@ pub fn camera_rating_read(path: impl AsRef<Path>) -> std::io::Result<CameraRatin
 }
 
 /// Whether the file at `path` may embed an XMP packet where
-/// [`camera_rating_read`] looks: a raw, a JPEG, or a TIFF picture. A
-/// PNG's `iTXt` chunk and a HEIF's item are not read.
+/// [`camera_rating_read`] looks: a raw, a JPEG, a TIFF, or a PNG
+/// picture. A HEIF's item is not read.
 pub fn embeds_packet(path: &Path) -> bool {
     is_raw_path(path)
         || path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-            ["jpg", "jpeg", "tif", "tiff"].contains(&e.to_ascii_lowercase().as_str())
+            ["jpg", "jpeg", "tif", "tiff", "png"].contains(&e.to_ascii_lowercase().as_str())
         })
 }
 

@@ -419,6 +419,9 @@ pub(crate) struct Job {
     dest: PathBuf,
     apart: bool,
     far: bool,
+    /// What the index knew of the frames' folders when the move was
+    /// asked for.
+    marks: Option<HashMap<PathBuf, greycard_library::Mark>>,
     cancel: Arc<AtomicBool>,
     done: Arc<AtomicUsize>,
     bytes: Arc<AtomicU64>,
@@ -442,6 +445,7 @@ impl Job {
             bytes: Some(&self.bytes),
             beat,
             on_moved,
+            marks: self.marks.as_ref(),
             ..MoveOptions::default()
         };
         move_frames::move_into(
@@ -547,6 +551,7 @@ pub(crate) fn start_move(
     app.set_status(tr!("moving {n} frame..." | "moving {n} frames..." % n).into());
 
     let job = Job {
+        marks: crate::delete::marks_of(st.views.index_reader.as_ref(), &frames),
         chosen: frames,
         listed: st.files.clone(),
         dest,

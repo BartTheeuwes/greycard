@@ -148,6 +148,7 @@ design note behind it.
 
 ### Library
 
+- An export written beside its raw is told from the camera's JPEG, so pairing, delete, and move treat it as an export (issue 469, [§972](https://github.com/jessolmstead/greycard/blob/master/docs/notes/972-greycards-own-exports-told-from-a-cameras-jpeg.md)).
 - **Geotag from GPX** on the frame menu places the selected frames from a GPS track, with a preview of every match first; positions can be copied, pasted, and cleared (issue 318). Thanks to @arnold-c (PR 619, [§969](https://github.com/jessolmstead/greycard/blob/master/docs/notes/969-geotagging-from-a-gpx-track.md))!
 - A DNG's thumbnail and preview read only the preview's part of the file, about a twentieth of it, which is quicker over a network share
   ([§952](https://github.com/jessolmstead/greycard/blob/master/docs/notes/952-a-dngs-preview-read-by-its-pieces.md)).

@@ -12,6 +12,7 @@ pub mod key;
 pub mod lightroom;
 pub mod looks;
 pub mod on_disk;
+pub mod ours;
 pub mod pp3;
 pub mod preset;
 pub mod profiles;

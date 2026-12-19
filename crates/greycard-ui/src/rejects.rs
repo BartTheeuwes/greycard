@@ -4,6 +4,7 @@
 //! over. Pure over the disk and the paths handed in, so the culling
 //! window and the archive's rejects run it alike.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::{delete, tr};
@@ -62,6 +63,19 @@ pub fn move_rejects_as(
     orphans: Orphans,
     apart: bool,
 ) -> anyhow::Result<Moved> {
+    move_rejects_known(files, rejected, orphans, apart, None)
+}
+
+/// [`move_rejects_as`] with what the index last knew of the shoots'
+/// folders (`marks`), so the JPEGs it can vouch for are told from
+/// exports of ours with no read ([`delete::companions_known`]).
+pub fn move_rejects_known(
+    files: &[PathBuf],
+    rejected: &[usize],
+    orphans: Orphans,
+    apart: bool,
+    marks: Option<&HashMap<PathBuf, greycard_library::Mark>>,
+) -> anyhow::Result<Moved> {
     let mut moved = Moved::default();
     // Each frame into the rejects folder of its own folder: a list
     // from more than one (the library's all-roots view) sends each
@@ -102,7 +116,7 @@ pub fn move_rejects_as(
                 .extend(group.iter().map(|&i| (i, why.clone())));
             continue;
         }
-        move_into(files, &group, &dir, orphans, apart, &mut moved);
+        move_into(files, &group, &dir, orphans, apart, marks, &mut moved);
     }
     Ok(moved)
 }
@@ -121,6 +135,17 @@ pub fn move_rejects_as(
 /// rejects folder is left and said. The camera's JPEG beside a raw goes
 /// back with it unless the JPEGs are listed `apart`.
 pub fn move_back(files: &[PathBuf], chosen: &[usize], apart: bool) -> Moved {
+    move_back_known(files, chosen, apart, None)
+}
+
+/// [`move_back`] with what the index last knew of the rejects folders
+/// (`marks`), as [`move_rejects_known`] has it.
+pub fn move_back_known(
+    files: &[PathBuf],
+    chosen: &[usize],
+    apart: bool,
+    marks: Option<&HashMap<PathBuf, greycard_library::Mark>>,
+) -> Moved {
     let mut moved = Moved::default();
     let mut by_folder: Vec<(PathBuf, Vec<usize>)> = Vec::new();
     for &i in chosen {
@@ -139,7 +164,15 @@ pub fn move_back(files: &[PathBuf], chosen: &[usize], apart: bool) -> Moved {
         }
     }
     for (above, group) in by_folder {
-        move_into(files, &group, &above, Orphans::WriteOver, apart, &mut moved);
+        move_into(
+            files,
+            &group,
+            &above,
+            Orphans::WriteOver,
+            apart,
+            marks,
+            &mut moved,
+        );
     }
     moved
 }
@@ -164,7 +197,9 @@ pub fn above_rejects(raw: &Path) -> Option<PathBuf> {
 /// or nobody's. Stems are matched without regard to case, as the disks
 /// of two of the three platforms match them, and only a picture answers
 /// ([`greycard_edit_io::xmp::shares_short_xmp`]): a sidecar of ours or
-/// another program's, a note, or a file part-written (`.tmp`) is none.
+/// another program's, a note, or a file part-written (`.tmp`) is none,
+/// and beside a raw so is an export of ours
+/// ([`greycard_edit_io::xmp::shares_short_xmp_with_raw`]).
 /// A folder that cannot be
 /// read is taken to hold one. Only the short name has this question:
 /// a `.gcd` and the long XMP name (`IMG.CR3.xmp`) carry their raw's
@@ -213,8 +248,15 @@ pub(crate) fn stem_owner(
         let same = path
             .file_stem()
             .is_some_and(|s| s.to_string_lossy().to_lowercase() == stem);
-        (same && greycard_edit_io::xmp::shares_short_xmp(path))
-            .then(|| name.to_string_lossy().into_owned())
+        // An export of ours there is no claim on a raw's short XMP.
+        let shares = |p: &Path| {
+            if greycard_core::decode::is_raw_path(raw) {
+                greycard_edit_io::xmp::shares_short_xmp_with_raw(raw, &dir.join(p))
+            } else {
+                greycard_edit_io::xmp::shares_short_xmp(p)
+            }
+        };
+        (same && shares(path)).then(|| name.to_string_lossy().into_owned())
     })
 }
 
@@ -237,6 +279,7 @@ fn move_into(
     dir: &Path,
     orphans: Orphans,
     apart: bool,
+    marks: Option<&HashMap<PathBuf, greycard_library::Mark>>,
     moved: &mut Moved,
 ) {
     // The raws this call has moved into `dir` so far.
@@ -246,7 +289,7 @@ fn move_into(
         .iter()
         .filter_map(|&i| files.get(i).cloned())
         .collect();
-    let mut pairs = delete::companions_of(&raws, files, apart);
+    let mut pairs = delete::companions_known(&raws, files, apart, marks);
     let mut folders = delete::Folders::default();
     for &i in group {
         let Some(raw) = files.get(i) else {
@@ -545,6 +588,100 @@ mod tests {
         assert!(!raw.exists() && !jpg.exists());
         assert!(!dir.join("IMG.CR3.gcd").exists() && !dir.join("IMG.xmp").exists());
         greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// Issue 469: an export of ours named as the camera's JPEG beside a
+    /// reject stays where it is when the reject moves, and the raw's own
+    /// short XMP, which the export makes no claim on, goes with the raw.
+    #[test]
+    fn an_export_of_ours_stays_when_its_raw_moves_to_the_rejects() {
+        use greycard_core::testing::exports;
+        let dir = shoot("export");
+        let raw = dir.join("IMG.CR3");
+        let export = dir.join("IMG.jpg");
+        std::fs::write(&raw, b"raw").unwrap();
+        exports::write_later(&export, &exports::marked_jpeg("IMG.CR3"));
+        std::fs::write(dir.join("IMG.xmp"), b"xmp").unwrap();
+        let there = rejects_dir(&dir);
+        std::fs::create_dir_all(&there).unwrap();
+        let moved = crate::cull::move_rejects(std::slice::from_ref(&raw), &[0]).unwrap();
+        assert_eq!(moved.files, vec![0]);
+        assert!(moved.companions.is_empty(), "{:?}", moved.companions);
+        assert!(there.join("IMG.CR3").exists() && there.join("IMG.xmp").exists());
+        assert!(export.is_file() && !there.join("IMG.jpg").exists());
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// Issue 469: a move to the rejects of 2,000 of the camera's pairs,
+    /// each raw with a sidecar, fed the index's rows of their folder,
+    /// reads no JPEG's head and no sidecar to tell them from exports of
+    /// ours, and moves just what a move with no rows moves.
+    #[test]
+    fn a_move_to_the_rejects_of_pairs_the_index_knows_reads_nothing() {
+        use crate::delete::known::*;
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        const PAIRS: usize = 2000;
+        let root = shoot("known-pairs");
+        let a = root.join("a");
+        let b = root.join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let (a_raws, a_jpegs) = camera_pairs(&a, PAIRS);
+        let (b_raws, _) = camera_pairs(&b, PAIRS);
+        let all: Vec<usize> = (0..PAIRS).collect();
+        let (lib, marks) = indexed(&root.join("library.sqlite"), &[&a]);
+        watch_reads_under(&a, std::time::Duration::ZERO);
+        let before = sidecars_read(&a);
+        let known =
+            move_rejects_known(&a_raws, &all, Orphans::WriteOver, false, Some(&marks)).unwrap();
+        let heads: u64 = a_jpegs.iter().map(|j| reads_of(j)).sum();
+        let sidecars = sidecars_read(&a) - before;
+        unwatch_reads_under(&a);
+        let blind = move_rejects_as(&b_raws, &all, Orphans::WriteOver, false).unwrap();
+        assert_eq!((heads, sidecars), (0, 0), "the index's rows, nothing read");
+        assert_eq!(known.files, all);
+        assert_eq!(known.companions.len(), PAIRS);
+        assert_eq!(known.companions.len(), blind.companions.len());
+        assert_eq!(names_under(&a), names_under(&b));
+        drop(lib);
+        greycard_render::testing::remove_dir_retry(&root);
+    }
+
+    /// Issue 469, a shoot copied with its exports by a copy that keeps
+    /// no times: a move of the raws to the rejects leaves the export of
+    /// ours by its packet and the one the sidecar records, and takes the
+    /// camera's JPEG, with the index's rows and without.
+    #[test]
+    fn a_raw_copied_with_its_export_goes_to_the_rejects_without_it() {
+        use crate::delete::known::*;
+        let root = shoot("copied");
+        let mut out = Vec::new();
+        for by_index in [false, true] {
+            let at = root.join(if by_index { "known" } else { "blind" });
+            let dir = at.join("shoot");
+            std::fs::create_dir_all(&dir).unwrap();
+            let raws = copied_shoot(&dir);
+            let (lib, marks) = indexed(&at.join("library.sqlite"), &[&dir]);
+            let moved = move_rejects_known(
+                &raws,
+                &[0, 1, 2],
+                Orphans::WriteOver,
+                false,
+                by_index.then_some(&marks),
+            )
+            .unwrap();
+            assert_eq!(moved.files, [0, 1, 2]);
+            let names = names_under(&dir);
+            for stays in ["P.jpg", "R.jpg"] {
+                assert!(names.contains(&stays.to_string()), "{names:?}");
+            }
+            let q = format!("{REJECTS}/Q.JPG");
+            assert!(names.contains(&q), "{names:?}");
+            out.push(names);
+            drop(lib);
+        }
+        assert_eq!(out[0], out[1]);
+        greycard_render::testing::remove_dir_retry(&root);
     }
 
     /// A companion whose rename fails for a reason other than being gone

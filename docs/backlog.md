@@ -709,8 +709,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       `.greycard` where nothing there would be mistaken for it or
       written over, or by a setting (issues 343 and 468). Such a
       JPEG beside its raw is then one frame with it under Raw + JPEG's
-      One frame, which pairs by name alone: the pairing has to tell
-      an export from the camera's JPEG first (issue 469)
+      One frame, which pairs by name alone; the pairing tells an
+      export from the camera's JPEG since §972 (issue 469)
 - [ ] Edit in with a set of frames, for an outside focus stacker
       (Helicon Focus, Shine Stacker), and its result back beside them
       as a merge's DNG is (asked by a tester; a small audience)

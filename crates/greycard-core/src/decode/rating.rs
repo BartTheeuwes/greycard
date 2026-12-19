@@ -11,6 +11,7 @@
 //! | TIFF (CR2, NEF, ARW, DNG, ORF, RW2, PEF, a TIFF picture) | IFD0's `XMLPacket` (700) and its `Rating` |
 //! | RAF | the embedded JPEG's XMP segment, after its EXIF |
 //! | JPEG | its XMP segment (APP1), the standard packet alone: an ExtendedXMP's segments are passed over |
+//! | PNG | its uncompressed `iTXt` chunk keyed `XML:com.adobe.xmp`, before the image data |
 //!
 //! What the packet says is not read here: that is for a reader of XMP,
 //! and this one only finds the bytes. Every length and offset is the file's word and is
@@ -179,7 +180,51 @@ pub(crate) fn read<P: Pieces>(file: &mut P) -> CameraRating {
     if head.starts_with(b"II") || head.starts_with(b"MM") {
         return tiff(file).unwrap_or_default();
     }
+    if head.starts_with(PNG) {
+        return CameraRating {
+            packet: png(file),
+            tag: None,
+        };
+    }
     CameraRating::default()
+}
+
+/// What a PNG opens with.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// What opens a PNG's XMP chunk's data: an `iTXt` keyword, then the
+/// compression flag and method, and the language and the translated
+/// keyword, both empty in the packet's chunk as XMP's spec writes it.
+const PNG_XMP: &[u8] = b"XML:com.adobe.xmp\0";
+
+/// A PNG's chunks, walked to its XMP `iTXt` chunk; none at the image
+/// data, which comes after every chunk a packet may be in, and none for
+/// a packet compressed, which no exporter of ours writes.
+fn png<P: Pieces>(file: &mut P) -> Option<Vec<u8>> {
+    let mut at = PNG.len() as u64;
+    for _ in 0..MAX_SEGMENTS {
+        let header = file.piece(at, 8).ok()?;
+        let n = u64::from(u32::from_be_bytes(header[..4].try_into().ok()?));
+        let kind: [u8; 4] = header[4..8].try_into().ok()?;
+        if matches!(&kind, b"IDAT" | b"IEND") {
+            return None;
+        }
+        let body = at + 8;
+        let end = body.checked_add(n)?;
+        if end > file.size() {
+            return None;
+        }
+        let lead = PNG_XMP.len() as u64 + 4;
+        if &kind == b"iTXt"
+            && n >= lead
+            && file.piece(body, lead).ok()? == [PNG_XMP, b"\0\0\0\0"].concat()
+        {
+            return packet(file, body + lead, n - lead);
+        }
+        // The chunk, its type and length, and its CRC.
+        at = end + 4;
+    }
+    None
 }
 
 /// A CR3's top-level boxes, walked to the XMP box; none past `mdat`,
@@ -640,15 +685,71 @@ pub(crate) mod tests {
         assert!(plain.failed().is_some());
     }
 
-    /// Which files are read for a packet: raws, JPEGs, and TIFFs; never
-    /// a PNG or a HEIF.
+    /// A PNG's packet is its `iTXt` chunk's, as an export of ours writes
+    /// it after the header; one after the image data, one compressed,
+    /// and a chunk that runs past the file give none.
     #[test]
-    fn a_packet_is_looked_for_in_raws_jpegs_and_tiffs() {
+    fn a_png_gives_up_its_itxt_packet() {
+        let three = canon_packet("3");
+        let chunk = |kind: &[u8], data: &[u8]| {
+            let mut c = (data.len() as u32).to_be_bytes().to_vec();
+            c.extend(kind);
+            c.extend(data);
+            c.extend([0; 4]);
+            c
+        };
+        let xmp = |flag: u8| {
+            let mut d = PNG_XMP.to_vec();
+            d.extend([flag, 0, 0, 0]);
+            d.extend(&three);
+            chunk(b"iTXt", &d)
+        };
+        let png = |middle: &[Vec<u8>]| {
+            let mut f = PNG.to_vec();
+            f.extend(chunk(b"IHDR", &[0; 13]));
+            for c in middle {
+                f.extend(c);
+            }
+            f.extend(chunk(b"IEND", &[]));
+            f
+        };
+        let idat = chunk(b"IDAT", &[1; 64]);
+        let phys = chunk(b"pHYs", &[0; 9]);
+        assert_eq!(
+            of(&png(&[xmp(0), idat.clone()])).packet,
+            Some(three.clone())
+        );
+        assert_eq!(
+            of(&png(&[phys.clone(), xmp(0), idat.clone()])).packet,
+            Some(three.clone())
+        );
+        assert_eq!(of(&png(&[idat.clone(), xmp(0)])).packet, None);
+        assert_eq!(of(&png(&[xmp(1), idat.clone()])).packet, None);
+        assert_eq!(of(&png(&[phys, idat])).packet, None);
+        let mut long = png(&[xmp(0)]);
+        long[8 + 25..8 + 29].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(of(&long).packet, None);
+        let whole = png(&[xmp(0)]);
+        for cut in 0..whole.len() {
+            let found = of(&whole[..cut]).packet;
+            assert!(
+                found.is_none() || found.as_deref() == Some(&three[..]),
+                "cut at {cut}"
+            );
+        }
+    }
+
+    /// Which files are read for a packet: raws, JPEGs, TIFFs, and PNGs;
+    /// never a HEIF.
+    #[test]
+    fn a_packet_is_looked_for_in_raws_jpegs_tiffs_and_pngs() {
         use std::path::Path;
-        for yes in ["a.DNG", "a.cr3", "a.jpg", "a.JPEG", "a.tif", "a.TIFF"] {
+        for yes in [
+            "a.DNG", "a.cr3", "a.jpg", "a.JPEG", "a.tif", "a.TIFF", "a.png", "a.PNG",
+        ] {
             assert!(super::super::embeds_packet(Path::new(yes)), "{yes}");
         }
-        for no in ["a.png", "a.heic", "a.hif", "a.xmp", "a"] {
+        for no in ["a.heic", "a.hif", "a.xmp", "a"] {
             assert!(!super::super::embeds_packet(Path::new(no)), "{no}");
         }
         // Words are looked for in what Lightroom writes into alone.
