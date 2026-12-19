@@ -236,6 +236,7 @@ design note behind it.
 
 - A panorama swept with the camera on its side is stitched, where it was refused as going over 360 degrees around (issue 681).
 - Two frames one above the other are laid flat or on a cylinder about their own turn, which changes such a panorama's shape a little.
+- Lining a merge's frames up is 8 to 15% quicker, with the same result. Thanks to @Ragua1 (PR 765, [§963](https://github.com/jessolmstead/greycard/blob/master/docs/notes/963-the-registration-warps-rows-out-of-the-closure.md))!
 
 ## 0.14.1, 2026-12-12
 

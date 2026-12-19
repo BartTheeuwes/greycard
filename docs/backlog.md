@@ -1734,9 +1734,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] An AVX2-and-FMA path for the wavelet chain's taps behind a
       feature check: about as much again on a desktop, nothing on the
       Mac; the first x86 assumption, declined twice (§128, §164)
-- [ ] `stack.rs` and `register.rs` warps: rows written the way the lens
-      correction's were, with captured models re-read per pixel; the
-      lens gain (§165) says they are the next place to look
+- [ ] `stack.rs`'s warp: rows written the way the lens correction's and
+      `register.rs`'s (§963) were, with captured models re-read per
+      pixel
 
 - [ ] The lens blur's longest submission on an integrated card is a
       third of a second against the quarter aimed at (§922): its

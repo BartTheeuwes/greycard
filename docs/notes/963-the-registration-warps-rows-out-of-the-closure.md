@@ -1,4 +1,4 @@
-# The registration warp's rows out of the closure
+# §963. The registration warp's rows out of the closure
 
 §165 found where the lens correction's rows lost time. Rayon hands a
 `par_chunks_mut(..).enumerate()` closure its row from memory, so after
@@ -24,5 +24,5 @@ kernel.
 The output's bits do not change. A digest of the bits of 144 warps was
 the same before and after the change: 1, 3, and 4 channels, four
 transforms, the three kernels, and the three edges. The digest was not
-kept as a test, since the row's code did not change. I did not read
+kept as a test, since the row's code did not change. We did not read
 the assembly: the cause is §165's, and only the time is measured here.
