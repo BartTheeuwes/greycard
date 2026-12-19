@@ -1013,9 +1013,6 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 
 ### Color, tone, and camera matching
 
-- [ ] System and File display profiles differ with the same profile
-      picked (issue 53): waits on the reporter's profile; a table-based
-      monitor profile is the lead
 - [ ] A DNG's forward matrix dropped when it contradicts its color
       matrix and the file has no profile tables, in place of naming
       CHDK (issue 201); waits on Adobe-converted DNGs to calibrate

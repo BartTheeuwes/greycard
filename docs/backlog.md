@@ -11,6 +11,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] 'System' follows the monitor the window is on, for two monitors
+      with different profiles (issue 53, 2026-10-29)
 - [ ] Ricoh GR, the rest (§891): the monotones, Bleach Bypass, HDR
       Tone, and Cross Processing keep their settings in a layout we
       do not read; a Vivid and a Retro frame at the camera's
@@ -456,6 +458,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] A rating or label changed on a JPEG or TIFF written into the XMP
+      inside the file rather than a sidecar beside it, for library tools
+      that ignore sidecars (issue 768)
 - [ ] A count while Add in place reads its folder, and files done of the
       total on a root's index row in Jobs (issue 744)
 - [ ] The directories rawler parses on its own (CR3 boxes, maker note
@@ -891,6 +896,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### The interface
 
+- [ ] Opening the crop keeps the current zoom and position, so Draw can
+      start a crop at that magnification (issue 770)
 - [ ] Rulers along the picture's edges with guides dragged from them,
       hidden or cleared at will, and the crop's margins read in pixels
       or percent (discussion 759)
