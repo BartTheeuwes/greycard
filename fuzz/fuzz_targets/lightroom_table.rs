@@ -74,11 +74,13 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     let c = crop::Crop::of(&words);
-    let matrix = |frame: &crop::Frame| {
-        match transform::Transform::of(&words, frame.catalog.unwrap_or(frame.size), None) {
-            transform::Transform::Matrix(m) => Some(m),
-            _ => None,
-        }
+    let matrix = |frame: &crop::Frame| match transform::Transform::of(
+        &words,
+        frame.catalog.unwrap_or(frame.size),
+        None,
+    ) {
+        transform::Transform::Matrix(m) => Some(m),
+        _ => None,
     };
     let constrained = words
         .get("CropConstrainAspectRatio")

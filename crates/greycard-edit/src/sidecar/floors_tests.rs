@@ -5,6 +5,7 @@
 //! states, as before them.
 
 use super::*;
+use crate::levels::POSITION_LEVEL;
 use crate::sync::{Stamp, join};
 use crate::testing::{exposed, scratch};
 use crate::{Error, VERSION};
@@ -455,6 +456,28 @@ fn a_depth_shape_raises_the_write_floor_while_a_state_holds_it() {
             .all(|e| crate::levels::write_floor([e]) == VERSION)
     );
     assert_eq!(floors_of(&s)["write"], VERSION);
+}
+
+/// A file whose meta holds a position is written with its file level's
+/// write floor, whatever its states hold, and at the higher of the
+/// two; the position read back, the file is ours to write; with the
+/// position cleared, the floor is the states' again.
+#[test]
+fn a_position_raises_the_write_floor_while_the_meta_holds_it() {
+    let mut s = Sidecar::default();
+    s.meta.position =
+        crate::meta::Position::new(50.8, -0.85, Some(3.0)).map(crate::meta::Place::At);
+    assert_eq!(
+        floors_of(&s),
+        serde_json::json!({"read": VERSION, "write": POSITION_LEVEL})
+    );
+    s.record(with_depth(0.5));
+    assert_eq!(floors_of(&s)["write"], POSITION_LEVEL);
+    let back = read(&s.to_json()).unwrap();
+    assert!(!back.read_only());
+    assert_eq!(back.meta.position, s.meta.position);
+    s.meta.position = None;
+    assert_eq!(floors_of(&s)["write"], 12);
 }
 
 /// An older build, at schema 10, reads such a file and never writes

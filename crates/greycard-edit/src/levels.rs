@@ -22,6 +22,11 @@
 
 use crate::{Edit, Sidecar, VERSION};
 
+/// The file level a position in the meta holds ([`FILE_LEVELS`]): a
+/// named number, since other open work claims levels too and the
+/// number is settled at landing.
+pub const POSITION_LEVEL: u32 = 23;
+
 /// A level: its number, the field it is for, and whether an edit holds
 /// that field away from what an earlier build reads it as.
 pub struct Level {
@@ -163,7 +168,7 @@ pub const LEVELS: &[Level] = &[
     // 2026-12-15: the Mimizan demosaic chosen. An earlier build reads the
     // name as its default (`newer_loose`), develops the frame with
     // Markesteijn on X-Trans or AMaZE+VNG4 on Bayer, and would write
-    // the default over it. 23 is promised (`PROMISED`, in the tests).
+    // the default over it. 23 is the meta's position (`POSITION_LEVEL`).
     Level {
         level: 25,
         name: "Demosaic::Mimizan",
@@ -252,6 +257,14 @@ pub const FILE_LEVELS: &[FileLevel] = &[
                     .any(|set| !set.is_unset())
         },
     },
+    // 2026-12-14: where the frame was taken (`Meta::position`), a
+    // place or withheld, and the time it was set at. A build at 22
+    // reads the meta without it and would drop it on its next save.
+    FileLevel {
+        level: POSITION_LEVEL,
+        name: "meta position",
+        holds: |s| s.meta.position.is_some() || !s.meta_at.position.is_unset(),
+    },
 ];
 
 /// The highest level this build reads and writes under: the last of
@@ -314,7 +327,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[23, 31];
+    const PROMISED: &[u32] = &[31];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and
@@ -590,6 +603,21 @@ mod tests {
         edit.geometry.stretch = 0.0;
         assert_eq!(write_floor([&edit]), 16);
         assert!(!(LEVELS[4].holds)(&edit) && (LEVELS[5].holds)(&edit));
+    }
+
+    /// A position in the meta, a place or withheld, holds its file
+    /// level, and a position's time alone (one set and cleared) too; no
+    /// state holds it, and a meta without one holds nothing.
+    #[test]
+    fn a_position_holds_its_file_level() {
+        let mut s = Sidecar::default();
+        assert_eq!(file_floor(&s), VERSION);
+        s.meta.position = Some(crate::meta::Place::Withheld);
+        assert_eq!(file_floor(&s), POSITION_LEVEL);
+        s.meta.position = crate::meta::Position::new(1.0, 2.0, None).map(crate::meta::Place::At);
+        assert_eq!(file_floor(&s), POSITION_LEVEL);
+        assert_eq!(write_floor([&Edit::default()]), VERSION);
+        const { assert!(KNOWN >= POSITION_LEVEL, "this build knows the level") };
     }
 
     /// An edit whose crop may pass the picture's edge holds level 18,

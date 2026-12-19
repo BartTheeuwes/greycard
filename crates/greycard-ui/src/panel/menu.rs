@@ -228,6 +228,7 @@ pub(crate) fn menu_asked(state: &Rc<Shared>, app: &App, row: i32) {
     app.set_menu_rating(shared(metas.iter().map(|m| i32::from(m.rating))));
     app.set_menu_flag(shared(metas.iter().map(|m| m.flag.code())));
     app.set_menu_label(shared(metas.iter().map(|m| m.label.code())));
+    crate::panel::position::menu_asked(&st, app, file, &frames);
     crate::panel::archive::menu_asked(&st, app);
     crate::panel::cull::show_back(&st, app);
     crate::panel::edit_in::menu_for(&mut st, Some(file));

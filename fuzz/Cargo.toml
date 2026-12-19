@@ -96,6 +96,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "gpx"
+path = "fuzz_targets/gpx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "filter"
 path = "fuzz_targets/filter.rs"
 test = false

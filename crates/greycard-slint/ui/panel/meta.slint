@@ -120,6 +120,10 @@ export component MetaSection inherits Section {
     /// which of them differ.
     in property <FrameTexts> frame-texts;
     in property <FrameMarks> frame-texts-mixed;
+    /// Where the frames chosen were taken, in words: read-only, set by
+    /// a geotag or Paste position; empty for none, Mixed where two
+    /// differ.
+    in property <string> frame-position;
     /// The fields' texts and which were typed in since they were last
     /// put out or sent; the window's own, so a click on a frame can
     /// send them first (`commit-texts` in app.slint).
@@ -384,6 +388,17 @@ export component MetaSection inherits Section {
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(5, t); }
         focus-keys => { root.focus-keys(); }
+    }
+    // Where the frames were taken, read-only: a geotag or the frame
+    // menu's Paste position sets it.
+    if root.frame-position != "": Rectangle { height: Theme.space-1; }
+    // METADATA section: the read-only line of the frames' GPS position
+    if root.frame-position != "": FieldName { text: @tr("metadata" => "Position"); }
+    if root.frame-position != "": Text {
+        text: root.frame-position;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
     }
     if root.set-count > 1: Text {
         text: @tr("What is typed goes on all {n} frame selected; a dimmed keyword is on some of them." | "What is typed goes on all {n} frames selected; a dimmed keyword is on some of them." % root.set-count);

@@ -72,6 +72,47 @@ time puts the frames in their new places, and the Date column counts
 them on their new day. Frames the index does not hold keep their
 place.
 
+### Geotag from a GPX track
+
+With a GPX file from a GPS logger or a phone's tracker, select the
+frames it covers, right-click one, and choose **Geotag from GPX...**.
+**Choose files...** picks one track or several; the line beside it
+says when the track starts and ends, in UTC.
+
+**Camera time zone** is the zone the camera's clock was on: **Same as
+this machine**, taken at each frame's own date, or a zone chosen. A
+camera left on summer time is on summer time's zone.
+
+**Clock correction** is for a clock that was off, in the form **Shift
+capture time** takes. **Match within** is how near in time a point must be
+(five minutes to start). A frame taken between two points within that
+time is placed between them; one with a point on one side only takes
+that point; one with none stays as it was. A track has a point every
+few seconds, so a wrong zone often still matches, at another place
+along the route.
+
+The menu says how many frames match, how many are outside the track,
+and how many already have a position, which they keep unless **Replace
+existing positions** is on; each frame's line says what will happen to
+it. The line of a frame left as it is sits on an orange band. A line on a blue band is a frame Geotag will write: click it to
+leave that frame out, and click it again to put it back. A frame that
+has a position says how far the track's place is from it; one whose
+position would move more than 50 m has its line in red, as worth a look
+before it is replaced. Nothing is written until the button,
+**Geotag *n* frames**, and Ctrl+Z takes the whole run back.
+
+A frame's position is the one set here, or else one another tool wrote
+in its `.xmp`, or else its camera's GPS. The METADATA section shows it
+under Country. **Copy position** on the frame menu takes the position
+of the frame right-clicked; **Paste position** puts it on the
+selection; **Clear position** leaves the frame with no position at
+all: none shown, and none in its exports, not even its camera's GPS or
+another tool's from its `.xmp` (both stay in their files; Ctrl+Z or
+Paste position gives the frame a position again). The position goes
+into the `.xmp` with
+**Write XMP sidecars** on, and into every export's EXIF unless the
+export's **Metadata** is **None**.
+
 ### How they show
 
 Small badges over each thumbnail show the flag, the stars and the

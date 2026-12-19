@@ -79,6 +79,17 @@ export component FrameMenu inherits Rectangle {
     callback turn(int);
     /// The shift-capture-time sheet over the selection.
     callback time-shift();
+    /// Copy position, when the frame right-clicked shows one; Paste
+    /// position, when one is copied; Clear position, when a frame
+    /// chosen has one set here.
+    in property <bool> can-copy-position;
+    in property <bool> can-paste-position;
+    in property <bool> can-clear-position;
+    callback copy-position();
+    callback paste-position();
+    callback clear-position();
+    /// The Geotag from GPX sheet over the selection.
+    callback geotag();
     callback reveal();
     /// Go to folder: the frame's own folder opened in the browser, the
     /// frame chosen in it; left out where that folder is the place
@@ -336,6 +347,32 @@ export component FrameMenu inherits Rectangle {
                 : @tr("Shift capture time...");
             enabled: root.can-meta;
             activated => { root.time-shift(); }
+        }
+        PopItem {
+            // Frame menu: places the frames chosen on a GPX track by the time
+            // each was taken
+            text: @tr("Geotag from GPX...");
+            enabled: root.can-meta && !root.queue;
+            activated => { root.geotag(); }
+        }
+        PopItem {
+            // Frame menu: copies the frame's GPS position
+            text: @tr("Copy position");
+            enabled: root.can-copy-position;
+            activated => { root.copy-position(); }
+        }
+        PopItem {
+            // Frame menu: puts the GPS position copied on the frames chosen
+            text: @tr("Paste position");
+            enabled: root.can-meta && root.can-paste-position;
+            activated => { root.paste-position(); }
+        }
+        PopItem {
+            // Frame menu: takes the frames' GPS positions away, from the window
+            // and from every export
+            text: @tr("Clear position");
+            enabled: root.can-meta && root.can-clear-position;
+            activated => { root.clear-position(); }
         }
         // The frame's own turn, with what else is the file's and
         // not the edit's: the stars, the flag, the label, the time.

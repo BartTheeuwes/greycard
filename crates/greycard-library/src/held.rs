@@ -291,10 +291,10 @@ pub fn stars_of(
     camera_words: Option<&greycard_edit::Meta>,
 ) -> CameraStars {
     match (camera_stars, camera_words) {
-        (Some(s), Some(words)) => CameraStars::Given(greycard_edit_io::xmp::Inside {
+        (Some(s), Some(words)) => CameraStars::Given(Box::new(greycard_edit_io::xmp::Inside {
             stars: (s > 0).then_some(s),
             words: words.clone(),
-        }),
+        })),
         _ => CameraStars::Read,
     }
 }
@@ -316,7 +316,7 @@ pub fn from_disk_knowing(
         let mut held = from_nothing(path, fresh, lift);
         let inside = match stars {
             CameraStars::Read => greycard_edit_io::on_disk::inside_read(path),
-            CameraStars::Given(inside) => Some(inside),
+            CameraStars::Given(inside) => Some(*inside),
         };
         let nothing_beside = greycard_edit_io::xmp::Adoption::default();
         greycard_edit_io::xmp::inside_under(&mut held.sidecar, nothing_beside, || inside);

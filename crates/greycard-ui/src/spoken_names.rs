@@ -60,7 +60,7 @@ const COUNTED: [AccessibleRole; 3] = [
 /// switch, a row of choices' group) drops a count under its pin. Raise
 /// a pin when a place gains controls; lower one only for a control
 /// taken out on purpose.
-const LEAST: [(&str, [usize; 3]); 38] = [
+const LEAST: [(&str, [usize; 3]); 39] = [
     ("Cull", [51, 20, 15]),
     ("the Crop tab", [54, 1, 1]),
     ("the Develop tab", [77, 20, 16]),
@@ -76,6 +76,7 @@ const LEAST: [(&str, [usize; 3]); 38] = [
     ("the collection sheet", [79, 20, 16]),
     ("the delete sheet", [79, 20, 16]),
     ("the export sheet", [84, 21, 26]),
+    ("the geotag sheet", [79, 20, 16]),
     ("the grid", [61, 20, 15]),
     ("the import sheet", [82, 21, 17]),
     ("the keys sheet", [78, 20, 16]),
@@ -450,7 +451,7 @@ fn walk() -> Vec<(String, Survey)> {
     app.set_export_border(true);
     settle(&app);
     type Sheet = (&'static str, fn(&App, bool));
-    let sheets: [Sheet; 22] = [
+    let sheets: [Sheet; 23] = [
         ("the sync sheet", App::set_sync_open),
         ("the collection sheet", App::set_collection_sheet_open),
         ("the archive sheet", App::set_archive_open),
@@ -464,6 +465,7 @@ fn walk() -> Vec<(String, Survey)> {
         ("the look remove sheet", App::set_look_remove_open),
         ("the look rename sheet", App::set_look_rename_open),
         ("the time shift sheet", App::set_time_shift_open),
+        ("the geotag sheet", App::set_geotag_open),
         ("the overwrite sheet", App::set_overwrite_open),
         ("the match sheet", App::set_match_open),
         ("the model sheet", App::set_fetch_open),

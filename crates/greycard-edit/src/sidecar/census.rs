@@ -26,7 +26,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::*;
-use crate::levels::{FILE_LEVELS, KNOWN};
+use crate::levels::{FILE_LEVELS, KNOWN, POSITION_LEVEL};
 use crate::line::{HeadAt, LineOut, Snapshot, SnapshotOut, Step, StepOut};
 use crate::meta::{Flag, Label, Laid, Set, Times};
 use crate::sync::Revision;
@@ -253,6 +253,7 @@ fn census() -> Vec<(&'static str, &'static str)> {
             state,
             country,
             time_shift,
+            position,
         }
     ));
     all.extend(fields!(
@@ -270,6 +271,7 @@ fn census() -> Vec<(&'static str, &'static str)> {
             country,
             turn,
             time_shift,
+            position,
         }
     ));
     all.extend(fields!(
@@ -433,6 +435,11 @@ const LATER: &[(&str, &str, Since)] = &[
     ("Times", "city", Since::Level(11)),
     ("Times", "state", Since::Level(11)),
     ("Times", "country", Since::Level(11)),
+    // Where the frame was taken, a place or withheld, and when it was
+    // set: typed or chosen by the user (a GPX track, a paste, Clear
+    // position), and in no other file of ours.
+    ("Meta", "position", Since::Level(POSITION_LEVEL)),
+    ("Times", "position", Since::Level(POSITION_LEVEL)),
     // 0.14.0: the hand-overs to another app (Edit in).
     ("Line", "handed_over", Since::Dropped(RECORD)),
     ("Step", "handed_over", Since::Dropped(RECORD)),
@@ -529,6 +536,7 @@ fn full() -> Value {
         "country",
         "turn",
         "time_shift",
+        "position",
     ] {
         meta_at.insert(k.into(), set(100));
     }
@@ -556,7 +564,8 @@ fn full() -> Value {
         "sources": {"k": [0.1, 0.2]},
         "meta": {"rating": 3, "flag": "pick", "label": "red", "keywords": ["k"],
                  "title": "T", "caption": "C", "sublocation": "Bryggen", "city": "Bergen",
-                 "state": "Vestland", "country": "Norway", "time_shift": 60},
+                 "state": "Vestland", "country": "Norway", "time_shift": 60,
+                 "position": {"lat": 60.397, "lon": 5.324, "alt": 12.5}},
         "meta_at": meta_at,
         "turn": 1,
         "xmp": {"file": "a.xmp", "len": 3, "hash": "h", "place": true},
@@ -597,6 +606,8 @@ fn full_unrecorded() -> Value {
 fn keys_outside_states(v: &Value, out: &mut BTreeSet<String>) {
     const STATES: [&str; 2] = ["current", "edit"];
     const MAPS: [&str; 4] = ["removed", "snapshots_removed", "cleared", "sources"];
+    // A value written as an object of its own: the meta's position.
+    const LEAVES: [&str; 1] = ["position"];
     let step: BTreeSet<&str> = census()
         .into_iter()
         .filter(|(t, _)| *t == "Step")
@@ -606,7 +617,10 @@ fn keys_outside_states(v: &Value, out: &mut BTreeSet<String>) {
         Value::Object(o) => {
             for (k, x) in o {
                 out.insert(k.clone());
-                if STATES.contains(&k.as_str()) || MAPS.contains(&k.as_str()) {
+                if STATES.contains(&k.as_str())
+                    || MAPS.contains(&k.as_str())
+                    || LEAVES.contains(&k.as_str())
+                {
                     continue;
                 }
                 if k == "history" && o.contains_key("current") {

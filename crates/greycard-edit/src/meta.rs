@@ -1,8 +1,9 @@
 //! What a frame is worth and what it is called: the rating, the
 //! pick or reject flag, the color label, the keywords, the title and
 //! the caption, and where it was taken in words (the sublocation, the
-//! city, the state or province, and the country); and when it was taken, where the camera's clock was
-//! off, as a shift of the time the camera wrote.
+//! city, the state or province, and the country), and where on the
+//! globe; and when it was taken, where the camera's clock was off, as
+//! a shift of the time the camera wrote.
 //!
 //! This is not part of the edit and never goes through its history.
 //! A rating is a judgment about the picture, not a step in
@@ -229,6 +230,152 @@ pub struct Meta {
     /// [`SHIFT_LIMIT`] either way.
     #[serde(deserialize_with = "time_shift", skip_serializing_if = "is_zero")]
     pub time_shift: i64,
+    /// Where the frame was taken on the globe, as said here: a place,
+    /// by a GPX track or pasted from another frame; or withheld, by
+    /// Clear position, so the frame shows and exports none whatever its
+    /// camera's GPS or another tool's XMP says. None when nothing is
+    /// said here: then the camera's own GPS, which stays in the raw, or
+    /// another tool's in an XMP, which is shown and not kept, stands.
+    /// Left out when none; a build before it drops it on a write, so it
+    /// raises the write floor ([`crate::levels`]).
+    #[serde(deserialize_with = "loose", skip_serializing_if = "Option::is_none")]
+    pub position: Option<Place>,
+}
+
+/// What a frame's position says when one is said here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// At this place, over the camera's GPS and another tool's XMP.
+    At(Position),
+    /// Nowhere: no position shown or exported, the camera's GPS and
+    /// another tool's XMP withheld with it.
+    Withheld,
+}
+
+impl Place {
+    /// The place, when there is one.
+    pub fn at(self) -> Option<Position> {
+        match self {
+            Place::At(p) => Some(p),
+            Place::Withheld => None,
+        }
+    }
+}
+
+/// The word a withheld position is written as.
+const WITHHELD: &str = "withheld";
+
+/// A place is written as a position is, `{"lat": .., "lon": ..}`; a
+/// withheld one as the word `"withheld"`.
+impl Serialize for Place {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Place::At(p) => p.serialize(s),
+            Place::Withheld => s.serialize_str(WITHHELD),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Place {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        if v.as_str() == Some(WITHHELD) {
+            return Ok(Place::Withheld);
+        }
+        Position::deserialize(v)
+            .map(Place::At)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+/// A place on the globe as a GPS gives it: WGS-84 latitude and
+/// longitude in degrees, and the altitude above sea level in metres
+/// when known. The EXIF's own position ([`greycard_core::exif::Position`],
+/// whole ten-millionths of a degree and millimetres), so the meta stays
+/// `Eq` and a value hashes as it is written. Written as
+/// `{"lat": 50.8296124, "lon": -0.857104, "alt": 3.2}`, the `alt` left out
+/// when none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Position(greycard_core::exif::Position);
+
+impl Position {
+    /// A position at `lat` and `lon` degrees and `alt` metres, or none
+    /// when the place is off the globe or not a number. An altitude
+    /// that is not finite or past what is believed is none, the place
+    /// kept.
+    pub fn new(lat: f64, lon: f64, alt: Option<f64>) -> Option<Position> {
+        greycard_core::exif::Position::new(lat, lon, alt).map(Position)
+    }
+
+    /// Degrees north, south below zero.
+    pub fn lat(self) -> f64 {
+        self.0.latitude()
+    }
+
+    /// Degrees east, west below zero.
+    pub fn lon(self) -> f64 {
+        self.0.longitude()
+    }
+
+    /// Metres above sea level, below it under zero; none when unknown.
+    pub fn alt(self) -> Option<f64> {
+        self.0.altitude()
+    }
+}
+
+/// A position in words, as the METADATA section shows it: each angle in
+/// degrees to six places, north and east above zero, and the altitude
+/// in metres to a tenth when it has one.
+impl std::fmt::Display for Position {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:.6}, {:.6}", self.lat(), self.lon())?;
+        match self.alt() {
+            Some(alt) => write!(f, ", {alt:.1} m"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A position as an export's GPS directory takes it.
+impl From<Position> for greycard_core::exif::Position {
+    fn from(p: Position) -> Self {
+        p.0
+    }
+}
+
+/// A position as a file's GPS directory or another tool's XMP gives it.
+impl From<greycard_core::exif::Position> for Position {
+    fn from(p: greycard_core::exif::Position) -> Self {
+        Position(p)
+    }
+}
+
+impl Serialize for Position {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = s.serialize_struct("Position", 2 + usize::from(self.alt().is_some()))?;
+        out.serialize_field("lat", &self.lat())?;
+        out.serialize_field("lon", &self.lon())?;
+        if let Some(alt) = self.alt() {
+            out.serialize_field("alt", &alt)?;
+        }
+        out.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Position {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Wire {
+            lat: f64,
+            lon: f64,
+            #[serde(default)]
+            alt: serde_json::Value,
+        }
+        let w = Wire::deserialize(d)?;
+        Position::new(w.lat, w.lon, w.alt.as_f64())
+            .ok_or_else(|| serde::de::Error::custom("a position off the globe"))
+    }
 }
 
 /// The meta a Lightroom import laid on a frame, field by field, at the
@@ -686,6 +833,8 @@ pub struct Times {
     pub turn: Set,
     #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
     pub time_shift: Set,
+    #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
+    pub position: Set,
 }
 
 /// The fields of the facts, in one place, so that stamping, pinning
@@ -708,10 +857,13 @@ pub enum Field {
     /// and nothing copies it to another frame (no preset or paste
     /// carries the meta at all).
     TimeShift,
+    /// Where the frame was taken on the globe: joined as any other
+    /// field, and moved to another frame only by Paste position.
+    Position,
 }
 
 impl Field {
-    pub const ALL: [Field; 12] = [
+    pub const ALL: [Field; 13] = [
         Field::Rating,
         Field::Flag,
         Field::Label,
@@ -724,6 +876,7 @@ impl Field {
         Field::Country,
         Field::Turn,
         Field::TimeShift,
+        Field::Position,
     ];
 
     /// Whether `a` and `b` say the same for this field.
@@ -741,6 +894,7 @@ impl Field {
             Field::Country => a.meta.country == b.meta.country,
             Field::Turn => a.turn == b.turn,
             Field::TimeShift => a.meta.time_shift == b.meta.time_shift,
+            Field::Position => a.meta.position == b.meta.position,
         }
     }
 
@@ -764,6 +918,7 @@ impl Field {
             Field::Country => into.meta.country = from.meta.country.clone(),
             Field::Turn => into.turn = from.turn,
             Field::TimeShift => into.meta.time_shift = from.meta.time_shift,
+            Field::Position => into.meta.position = from.meta.position,
         }
     }
 
@@ -787,6 +942,7 @@ impl Field {
             // (`Sidecar::owed_taken_off`) was the turn it stands at.
             Field::Turn => serde_json::to_string(&(facts.turn % 4)),
             Field::TimeShift => serde_json::to_string(&facts.meta.time_shift),
+            Field::Position => serde_json::to_string(&facts.meta.position),
         }
         .expect("a value serializes");
         blake3::hash(json.as_bytes()).to_hex()[..8].to_string()
@@ -806,6 +962,7 @@ impl Field {
             Field::Country => &times.country,
             Field::Turn => &times.turn,
             Field::TimeShift => &times.time_shift,
+            Field::Position => &times.position,
         }
     }
 
@@ -823,6 +980,7 @@ impl Field {
             Field::Country => &mut times.country,
             Field::Turn => &mut times.turn,
             Field::TimeShift => &mut times.time_shift,
+            Field::Position => &mut times.position,
         }
     }
 }
@@ -1004,6 +1162,12 @@ pub enum Change {
     TimeShift(i64),
     /// Put each frame back to the time its camera wrote.
     ClearTimeShift,
+    /// Where the frame was taken, the same on every frame: a position
+    /// pasted, or none for Clear position, which withholds the camera's
+    /// GPS and another tool's XMP with it ([`Place::Withheld`]). A
+    /// geotag gives each frame its own, a change a frame
+    /// (`frames::meta_each_into`).
+    Position(Option<Position>),
 }
 
 impl Change {
@@ -1102,6 +1266,10 @@ impl Change {
                 meta.time_shift != was
             }
             Change::ClearTimeShift => std::mem::take(&mut meta.time_shift) != 0,
+            Change::Position(to) => {
+                let to = Some(to.map_or(Place::Withheld, Place::At));
+                std::mem::replace(&mut meta.position, to) != to
+            }
         }
     }
 
@@ -1122,6 +1290,9 @@ pub struct Shared {
     /// Each of [`Text::ALL`] as they all have it, empty included;
     /// `None` when two of them differ.
     pub texts: [Option<String>; 6],
+    /// The place set here they all have, none (nothing said, or
+    /// withheld) included; `None` when two differ.
+    pub position: Option<Option<Position>>,
 }
 
 impl Shared {
@@ -1143,8 +1314,16 @@ pub fn shared<'a>(frames: impl IntoIterator<Item = &'a Meta>) -> Shared {
     let mut words: Vec<(String, usize)> = Vec::new();
     let mut count = 0usize;
     let mut texts: [Option<Option<&str>>; 6] = [None; 6];
+    // None before the first frame; then Some of the one they share, or
+    // Some(None) once two differ.
+    let mut position: Option<Option<Option<Position>>> = None;
     for meta in frames {
         count += 1;
+        let at = meta.position.and_then(Place::at);
+        position = Some(match position {
+            None => Some(at),
+            Some(p) => p.filter(|p| *p == at),
+        });
         for word in &meta.keywords {
             match seen.entry(fold(word)) {
                 std::collections::hash_map::Entry::Occupied(e) => words[*e.get()].1 += 1,
@@ -1169,6 +1348,7 @@ pub fn shared<'a>(frames: impl IntoIterator<Item = &'a Meta>) -> Shared {
             .map(|(word, n)| (word, n == count))
             .collect(),
         texts: texts.map(|t| t.map_or(Some(String::new()), |t| t.map(str::to_string))),
+        position: position.unwrap_or(Some(None)),
     }
 }
 
@@ -1426,6 +1606,180 @@ mod tests {
     }
 
     #[test]
+    fn a_position_is_written_to_seven_places_and_left_out_when_none() {
+        let mut meta = Meta::default();
+        let json = serde_json::to_string(&meta).unwrap();
+        assert!(!json.contains("position"), "{json}");
+        meta.position = Position::new(50.829_612_4, -0.857_104, Some(3.2)).map(Place::At);
+        assert!(!meta.is_empty());
+        let json = serde_json::to_string(&meta).unwrap();
+        assert!(
+            json.contains(r#""position":{"lat":50.8296124,"lon":-0.857104,"alt":3.2}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Meta>(&json).unwrap(), meta);
+        // No altitude is none written.
+        meta.position = Position::new(-33.856_784, 151.215_297, None).map(Place::At);
+        let json = serde_json::to_string(&meta).unwrap();
+        assert!(
+            json.contains(r#""position":{"lat":-33.856784,"lon":151.215297}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Meta>(&json).unwrap(), meta);
+        // Withheld is its word, and reads back as itself.
+        meta.position = Some(Place::Withheld);
+        let json = serde_json::to_string(&meta).unwrap();
+        assert!(json.contains(r#""position":"withheld""#), "{json}");
+        assert_eq!(serde_json::from_str::<Meta>(&json).unwrap(), meta);
+    }
+
+    #[test]
+    fn a_position_is_read_loosely_and_held_to_the_globe() {
+        let at = |json: &str| {
+            serde_json::from_str::<Meta>(json)
+                .unwrap()
+                .position
+                .and_then(Place::at)
+        };
+        assert_eq!(
+            at(r#"{"position":{"lat":1.5,"lon":2.5,"alt":-10}}"#),
+            Position::new(1.5, 2.5, Some(-10.0))
+        );
+        // Off the globe, or not numbers, is no position, and nothing
+        // else moves.
+        for bad in [
+            r#"{"rating":2,"position":{"lat":91,"lon":0}}"#,
+            r#"{"rating":2,"position":{"lat":0,"lon":-180.5}}"#,
+            r#"{"rating":2,"position":{"lat":"north","lon":0}}"#,
+            r#"{"rating":2,"position":{"lon":0}}"#,
+            r#"{"rating":2,"position":"50.8,-0.85"}"#,
+            r#"{"rating":2,"position":"hidden"}"#,
+        ] {
+            let meta: Meta = serde_json::from_str(bad).unwrap();
+            assert_eq!((meta.position, meta.rating), (None, 2), "{bad}");
+        }
+        // An altitude that is not one is none, the place kept.
+        let p = at(r#"{"position":{"lat":1,"lon":2,"alt":"high"}}"#).unwrap();
+        assert_eq!((p.lat(), p.lon(), p.alt()), (1.0, 2.0, None));
+        let p = at(r#"{"position":{"lat":1,"lon":2,"alt":1e12}}"#).unwrap();
+        assert_eq!(p.alt(), None);
+        // The poles and the date line are on it.
+        assert!(Position::new(90.0, 180.0, None).is_some());
+        assert!(Position::new(-90.0, -180.0, None).is_some());
+        assert!(Position::new(f64::NAN, 0.0, None).is_none());
+    }
+
+    #[test]
+    fn a_position_goes_to_a_gps_directory_and_back_as_itself() {
+        let p = Position::new(-33.856784, 151.215297, Some(-2.5)).unwrap();
+        let g = greycard_core::exif::Position::from(p);
+        assert_eq!(
+            (g.latitude(), g.longitude(), g.altitude()),
+            (-33.856784, 151.215297, Some(-2.5))
+        );
+        assert_eq!(Position::from(g), p);
+    }
+
+    /// A position set, pasted or cleared over a selection: each frame
+    /// takes the same one, a frame that has it already does not move,
+    /// and nothing else of the meta does; a clear withholds, so the
+    /// camera's GPS does not stand in. Not a key, and not settled.
+    #[test]
+    fn a_position_change_sets_or_clears_it_and_nothing_else() {
+        let here = Position::new(50.829612, -0.857104, Some(3.2));
+        let mut meta = Meta {
+            rating: 3,
+            ..Meta::default()
+        };
+        assert!(Change::Position(here).apply(&mut meta));
+        assert_eq!((meta.position, meta.rating), (here.map(Place::At), 3));
+        assert!(!Change::Position(here).apply(&mut meta));
+        assert!(Change::Position(None).apply(&mut meta));
+        assert_eq!(meta.position, Some(Place::Withheld));
+        assert!(!Change::Position(None).apply(&mut meta));
+        // A frame with nothing said here is withheld by a clear too.
+        let mut plain = Meta::default();
+        assert!(Change::Position(None).apply(&mut plain));
+        assert_eq!(plain.position, Some(Place::Withheld));
+        let change = Change::Position(here);
+        assert_eq!(change.clone().settled([&meta]), change);
+        assert!(!change.is_key());
+    }
+
+    /// Over a selection, the place every frame has, none (nothing said
+    /// or withheld) included; none at all when two differ.
+    #[test]
+    fn a_selection_shares_its_position_or_says_it_is_mixed() {
+        let here = Position::new(1.0, 2.0, None);
+        let at = |position| Meta {
+            position,
+            ..Meta::default()
+        };
+        let (a, b, none) = (at(here.map(Place::At)), at(here.map(Place::At)), at(None));
+        let withheld = at(Some(Place::Withheld));
+        assert_eq!(shared([&a, &b]).position, Some(here));
+        assert_eq!(shared([&none, &none]).position, Some(None));
+        assert_eq!(shared([&none, &withheld]).position, Some(None));
+        assert_eq!(shared([&a, &none]).position, None);
+        assert_eq!(shared(std::iter::empty::<&Meta>()).position, Some(None));
+    }
+
+    /// A position in words: six places of each angle, and the altitude
+    /// in metres to a tenth when it has one.
+    #[test]
+    fn a_position_reads_as_its_angles_and_its_altitude() {
+        let p = |lat, lon, alt| Position::new(lat, lon, alt).unwrap().to_string();
+        assert_eq!(p(50.829612, -0.857104, None), "50.829612, -0.857104");
+        assert_eq!(
+            p(-33.5, 151.25, Some(-2.3)),
+            "-33.500000, 151.250000, -2.3 m"
+        );
+        assert_eq!(p(0.0, 0.0, Some(3.0)), "0.000000, 0.000000, 3.0 m");
+    }
+
+    #[test]
+    fn two_copies_join_the_position_as_a_field_of_its_own() {
+        let placed = Facts {
+            meta: Meta {
+                position: Position::new(1.0, 2.0, None).map(Place::At),
+                ..Meta::default()
+            },
+            turn: 0,
+        };
+        let rated = Facts {
+            meta: Meta {
+                rating: 4,
+                ..Meta::default()
+            },
+            turn: 0,
+        };
+        let mut a_times = Times::default();
+        a_times.stamp(&Facts::default(), &placed, 200, "aa");
+        let mut b_times = Times::default();
+        b_times.stamp(&Facts::default(), &rated, 100, "bb");
+        assert_eq!(a_times.position.at, 200);
+        assert!(b_times.position.is_unset());
+        let (joined, times) = join(
+            Side {
+                facts: &placed,
+                times: &a_times,
+                knows: &[],
+            },
+            Side {
+                facts: &rated,
+                times: &b_times,
+                knows: &[],
+            },
+        );
+        assert_eq!(joined.meta.position, placed.meta.position);
+        assert_eq!(joined.meta.rating, 4);
+        assert_eq!(times.position.at, 200);
+        assert!(!Field::Position.same(&placed, &rated));
+        let json = serde_json::to_string(&times).unwrap();
+        assert!(json.contains(r#""position":"200 aa "#), "{json}");
+    }
+
+    #[test]
     fn a_label_key_clears_the_label_the_whole_selection_carries() {
         let red = Meta {
             label: Label::Red,
@@ -1540,6 +1894,7 @@ mod tests {
             Shared {
                 keywords: Vec::new(),
                 texts: std::array::from_fn(|_| Some(String::new())),
+                position: Some(None),
             }
         );
     }

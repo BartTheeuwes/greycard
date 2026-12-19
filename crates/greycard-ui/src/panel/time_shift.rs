@@ -187,6 +187,13 @@ pub(crate) fn camera_time(st: &mut State, file: usize) -> Option<String> {
     camera_time_read(st, file, true)
 }
 
+/// [`camera_time`] as far as the window has read it or the index has
+/// it, the file itself never read: for a caller that reads the files
+/// it lacks off the window's thread, and [`seed`]s what it finds.
+pub(crate) fn camera_time_known(st: &mut State, file: usize) -> Option<String> {
+    camera_time_read(st, file, false)
+}
+
 /// Drop cached capture times for files changed on disk and refresh the
 /// info line if the current frame is among them.
 pub(crate) fn forget_changed(st: &mut State, app: &App, changed_files: &[PathBuf]) {

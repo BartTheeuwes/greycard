@@ -732,30 +732,69 @@ pub(crate) fn set_meta(
     let cells = &crate::rows::writable_frames(st, app, frames);
     let files = st.files_of(cells);
     let was_shown: Vec<bool> = cells.iter().map(|&c| row_of(st, c).is_some()).collect();
-    let before: Vec<Tags> = files
-        .iter()
-        .map(|&f| Tags::of(&st.sidecars[f].meta))
-        .collect();
+    let before = tags_before(st, &files);
     let (settled, moved) = greycard_edit::meta_into(&mut st.sidecars, &files, change);
-    let step = files
+    record_tags(st, before, &moved);
+    let next = tags_shown(st, app, cells, &was_shown, &moved);
+    match settled {
+        meta::Change::TimeShift(_) | meta::Change::ClearTimeShift => {
+            crate::panel::time_shift::moved(st, app, &moved);
+        }
+        meta::Change::Position(_) => crate::panel::position::moved(st, &moved),
+        _ => {}
+    }
+    (settled, next)
+}
+
+/// [`set_meta`] with a change a frame, unsettled: a geotag's run, each
+/// frame its own place. One step for culling's undo, over every frame
+/// that moved; the row to move the selection to, as [`set_meta`]'s.
+/// A frame named twice takes the last of its changes.
+pub(crate) fn set_meta_each(
+    st: &mut State,
+    app: &App,
+    changes: &[(usize, meta::Change)],
+) -> Option<usize> {
+    let asked: Vec<usize> = changes.iter().map(|(c, _)| *c).collect();
+    let cells = &crate::rows::writable_frames(st, app, &asked);
+    let by_file: Vec<(usize, meta::Change)> = changes
         .iter()
-        .zip(before)
+        .filter(|(c, _)| cells.contains(c))
+        .map(|(c, change)| (st.file_of(*c), change.clone()))
+        .collect();
+    let files = st.files_of(cells);
+    let was_shown: Vec<bool> = cells.iter().map(|&c| row_of(st, c).is_some()).collect();
+    let before = tags_before(st, &files);
+    let mut moved = greycard_edit::meta_each_into(&mut st.sidecars, &by_file);
+    moved.sort_unstable();
+    moved.dedup();
+    record_tags(st, before, &moved);
+    let next = tags_shown(st, app, cells, &was_shown, &moved);
+    crate::panel::position::moved(st, &moved);
+    next
+}
+
+/// Each of `files` with its tags as they stand, before a change.
+fn tags_before(st: &State, files: &[usize]) -> Vec<(usize, Tags)> {
+    files
+        .iter()
+        .map(|&f| (f, Tags::of(&st.sidecars[f].meta)))
+        .collect()
+}
+
+/// The step a change made, over the files of `before` that `moved`,
+/// recorded for culling's undo.
+fn record_tags(st: &mut State, before: Vec<(usize, Tags)>, moved: &[usize]) {
+    let step = before
+        .into_iter()
         .filter(|(f, _)| moved.contains(f))
-        .map(|(&f, before)| tags::Moved {
+        .map(|(f, before)| tags::Moved {
             path: st.files[f].clone(),
             before,
             after: Tags::of(&st.sidecars[f].meta),
         })
         .collect();
     st.culling.tags.record(step);
-    let next = tags_shown(st, app, cells, &was_shown, &moved);
-    if matches!(
-        settled,
-        meta::Change::TimeShift(_) | meta::Change::ClearTimeShift
-    ) {
-        crate::panel::time_shift::moved(st, app, &moved);
-    }
-    (settled, next)
 }
 
 /// What follows a change to files' tags, from a key or an undo: each
@@ -2571,6 +2610,9 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 look_rename: _,
                 look_renaming: _,
                 time_shift: _,
+                // Kept by path: a file moved in is read again under
+                // its own.
+                position: _,
                 fetch: _,
                 runtime_next: _,
                 models: _,
@@ -3645,6 +3687,7 @@ pub(crate) fn meta_on_keys(
         meta::Change::TimeShift(_) | meta::Change::ClearTimeShift => {
             crate::rows::Request::TimeShift
         }
+        meta::Change::Position(_) => crate::rows::Request::Position,
     };
     // The meta is the file's: a key on a version's cell whose line a
     // read just found gone still rates the file.

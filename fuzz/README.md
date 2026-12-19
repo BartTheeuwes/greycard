@@ -17,7 +17,8 @@ crash.
 | `lightroom_template` | an older Lightroom preset, `.lrtemplate`, through the mapper |
 | `lightroom_table`    | a catalog's develop settings table, its curves, and crop     |
 | `pp3`                | a RawTherapee profile                                        |
-| `xmp_meta`           | the rating, flag, label, keywords, and text of an XMP        |
+| `xmp_meta`           | the rating, flag, label, keywords, text, and GPS of an XMP   |
+| `gpx`                | a GPX track, its segments in time order                      |
 | `filter`             | the filter language, printed back and parsed again           |
 | `dng_opcodes`        | a DNG's opcode list, its gain maps applied to a buffer       |
 | `dcp`                | a DCP camera profile, its map and look table on pixels       |

@@ -1670,24 +1670,33 @@ pub struct Origin {
 
 /// What a frame's meta says for its exports: its title, its caption,
 /// and its location, as [`Rights::with_frame`] reads them, its
-/// keywords ([`Rights::with_keywords`]), and its
-/// stars and its label's name as the sidecar's XMP writes them
-/// ([`Rights::with_marks`]). A reject is not said, nor written as the
-/// sidecar's `-1`: as with Lightroom, a flag stays with the catalog.
+/// keywords ([`Rights::with_keywords`]), its stars and its label's name
+/// as the sidecar's XMP writes them ([`Rights::with_marks`]), and its
+/// position, for the GPS directory ([`Rights::with_position`]), or its
+/// position withheld, which leaves the camera's out
+/// ([`Rights::with_position_withheld`]). A reject is not said, nor
+/// written as the sidecar's `-1`: as with Lightroom, a flag stays with
+/// the catalog. With nothing said of the position here, the worker
+/// reads another tool's from the XMP beside the frame
+/// (`queue::Frame::take_position`).
 /// The author and the copyright are the settings'.
 pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
     let label = match meta.label {
         greycard_edit::meta::Label::None => "",
         l => l.name(),
     };
-    Rights::default()
+    let said = Rights::default()
         .with_frame(
             &meta.title,
             &meta.caption,
             [&meta.sublocation, &meta.city, &meta.state, &meta.country],
         )
         .with_keywords(meta.keywords.iter().map(String::as_str))
-        .with_marks(meta.rating, label)
+        .with_marks(meta.rating, label);
+    match meta.position {
+        Some(greycard_edit::meta::Place::Withheld) => said.with_position_withheld(),
+        place => said.with_position(place.and_then(|p| p.at()).map(Into::into)),
+    }
 }
 
 impl Settings {
@@ -4145,6 +4154,28 @@ mod tests {
                 assert_eq!(name, label.name());
             }
         }
+    }
+
+    /// A frame's position is said for its GPS directory; withheld, none
+    /// is said and the camera's is left out; with neither, nothing is
+    /// said of where.
+    #[test]
+    fn a_frames_position_is_said_or_withheld() {
+        use greycard_edit::meta::{Place, Position};
+        let here = Position::new(50.829612, -0.857104, Some(3.2));
+        let placed = greycard_edit::Meta {
+            position: here.map(Place::At),
+            ..Default::default()
+        };
+        assert_eq!(said_of(&placed).position, here.map(Into::into));
+        assert!(said_of(&placed).says_where());
+        let withheld = said_of(&greycard_edit::Meta {
+            position: Some(Place::Withheld),
+            ..Default::default()
+        });
+        assert!(withheld.position.is_none() && withheld.position_withheld);
+        assert!(withheld.says_where());
+        assert!(!said_of(&greycard_edit::Meta::default()).says_where());
     }
 
     /// A frame's title, caption, and location in every format, under

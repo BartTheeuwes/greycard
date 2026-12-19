@@ -1,0 +1,276 @@
+// The Geotag from GPX sheet: the chosen frames placed on a GPX track by
+// when they were taken. The track, the camera's time zone, a clock
+// correction, how near a point must be, and whether a position a frame
+// has already is replaced; what Geotag would do, counted and frame by
+// frame, before anything is written. Escape is Cancel.
+
+import { Theme } from "../theme.slint";
+import { GeotagRow } from "../structs.slint";
+import { PanelButton, Switch, IconChoice, TextField, ScrollPane } from "../controls.slint";
+
+// The sheet's type, a step larger than the panels': it is read
+// through, line by line, not glanced at.
+global SheetText {
+    out property <length> title: 18px;
+    out property <length> body: 14px;
+    out property <length> small: 13px;
+}
+
+// A setting's name, beside its control.
+component SettingName inherits Text {
+    accessible-role: none;
+    width: 210px;
+    color: Theme.text;
+    font-size: SheetText.body;
+    vertical-alignment: center;
+}
+
+export component GeotagSheet inherits Rectangle {
+    in property <string> geotag-title;
+    /// The tracks read, by name, and their points; or why none read.
+    in property <string> geotag-track;
+    in property <[string]> geotag-zones;
+    in-out property <int> geotag-zone-index;
+    in-out property <string> geotag-correction;
+    in property <[string]> geotag-withins;
+    in-out property <int> geotag-within-index;
+    in-out property <bool> geotag-replace;
+    /// Why Geotag is off: no track, or a correction that does not read.
+    in property <string> geotag-refusal;
+    /// The counts, a line each.
+    in property <string> geotag-summary;
+    in property <[GeotagRow]> geotag-rows;
+    property <length> row-height: 24px;
+    // A pale orange band under the line of a frame left as it is.
+    property <color> off-color: #f29a4a38;
+    // A blue band under the line of a frame Geotag writes: the accent's
+    // dark tint.
+    property <color> will-color: Theme.accent-dark-muted;
+    /// A line clicked: a frame Geotag writes is left out, one left out
+    /// put back; the window decides, by the frame's outcome.
+    callback geotag-row-clicked(int);
+    /// How many frames Geotag places, and whether it is on.
+    in property <int> geotag-count;
+    in property <bool> geotag-ready;
+    callback geotag-choose();
+    callback geotag-edited();
+    /// false Cancel, true Geotag.
+    callback geotag-answered(bool);
+
+    background: #000000a0;
+    TouchArea { clicked => { root.geotag-answered(false); } }
+    Rectangle {
+        width: 868px;
+        // As tall as it asks, or the window less a margin, the frames'
+        // lines giving up their room first.
+        height: min(sheet.preferred-height, root.height - 2 * Theme.space-6);
+        background: Theme.surface;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000099;
+        TouchArea { }
+        FocusScope {
+            // No stop of its own: Tab goes round the card's controls.
+            focus-on-tab-navigation: false;
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.geotag-answered(false);
+                    return accept;
+                }
+                return reject;
+            }
+            init => { self.focus(); }
+            sheet := VerticalLayout {
+                padding: Theme.space-5;
+                spacing: Theme.space-3;
+                Text {
+                    text: root.geotag-title;
+                    font-size: SheetText.title;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    // Geotag from GPX menu: the row of the GPX files chosen
+                    track-name := SettingName { text: @tr("Track"); }
+                    PanelButton {
+                        // Geotag from GPX menu: opens the file chooser for GPX files
+                        text: @tr("Choose files...");
+                        clicked => { root.geotag-choose(); }
+                    }
+                    Text {
+                        text: root.geotag-track;
+                        font-size: SheetText.body;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    // Geotag from GPX menu: the zone the camera's clock was set to
+                    zone-name := SettingName { text: @tr("Camera time zone"); }
+                    IconChoice {
+                        width: 220px;
+                        name: zone-name.text;
+                        by-index: true;
+                        options: root.geotag-zones;
+                        current-index <=> root.geotag-zone-index;
+                        selected-index(i) => { root.geotag-edited(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    // Geotag from GPX menu: how far the camera's clock was off, moving
+                    // the matching only, never the capture time
+                    correction-name := SettingName { text: @tr("Clock correction"); }
+                    TextField {
+                        width: 220px;
+                        horizontal-stretch: 0;
+                        name: correction-name.text;
+                        text <=> root.geotag-correction;
+                        placeholder-text: "+1:00:00, 5m, -30s";
+                        edited(t) => { root.geotag-edited(); }
+                        accepted(t) => {
+                            if (root.geotag-ready) { root.geotag-answered(true); }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    // Geotag from GPX menu: how near in time a point of the track must
+                    // be to a frame, a list of minutes
+                    within-name := SettingName { text: @tr("Match within"); }
+                    IconChoice {
+                        width: 220px;
+                        name: within-name.text;
+                        by-index: true;
+                        options: root.geotag-withins;
+                        current-index <=> root.geotag-within-index;
+                        selected-index(i) => { root.geotag-edited(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    // Geotag from GPX menu: a switch; on, a frame with a position takes
+                    // the track's
+                    replace-name := SettingName { text: @tr("Replace existing positions"); }
+                    VerticalLayout {
+                        alignment: center;
+                        Switch {
+                            label: replace-name.text;
+                            checked <=> root.geotag-replace;
+                            toggled => { root.geotag-edited(); }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if root.geotag-refusal != "": Text {
+                    text: root.geotag-refusal;
+                    font-size: SheetText.body;
+                    color: Theme.warn-red;
+                    wrap: word-wrap;
+                }
+                if root.geotag-summary != "": Text {
+                    text: root.geotag-summary;
+                    font-size: SheetText.body;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                // Each frame's line: its name, its time, and what a
+                // geotag does to it, on a blue band where Geotag writes
+                // its position and a pale orange one where the frame is
+                // off the track. A click on a blue line leaves its frame
+                // out, and on a line left out puts it back.
+                if root.geotag-rows.length > 0: lines := ScrollPane {
+                    min-height: 3 * root.row-height + 4px;
+                    preferred-height: min(240px, root.geotag-rows.length * root.row-height + 4px);
+                    vertical-stretch: 1;
+                    // The lines at their own height, as the import
+                    // sheet's rows are: left to itself the pane would
+                    // squeeze them to its own.
+                    content-height: lines-body.preferred-height;
+                    content-width: self.visible-width;
+                    lines-body := VerticalLayout {
+                        width: lines.visible-width;
+                        for row[i] in root.geotag-rows: Rectangle {
+                          height: root.row-height;
+                          background: row.will ? root.will-color
+                              : row.off ? root.off-color : transparent;
+                          // To a screen reader a check, on while Geotag
+                          // writes the frame; one it would not write
+                          // either way cannot be checked.
+                          accessible-role: checkbox;
+                          accessible-label: row.name;
+                          accessible-description: row.said;
+                          accessible-checkable: row.will || row.left;
+                          accessible-checked: row.will;
+                          accessible-action-default => {
+                              if (row.will || row.left) { root.geotag-row-clicked(i); }
+                          }
+                          TouchArea {
+                            mouse-cursor: row.will || row.left ? MouseCursor.pointer : MouseCursor.default;
+                            clicked => {
+                                if (row.will || row.left) { root.geotag-row-clicked(i); }
+                            }
+                          }
+                          HorizontalLayout {
+                            padding-left: Theme.space-1;
+                            padding-right: Theme.space-1;
+                            spacing: Theme.space-2;
+                            Text {
+                                width: 240px;
+                                text: row.name;
+                                font-size: SheetText.small;
+                                color: row.left ? Theme.text-secondary : Theme.text;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                            // The capture time, its shift on it.
+                            Text {
+                                width: 210px;
+                                text: row.time;
+                                font-size: SheetText.small;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: row.said;
+                                font-size: SheetText.small;
+                                color: row.far ? Theme.warn-red
+                                    : row.off ? Theme.text : Theme.text-secondary;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                          }
+                        }
+                    }
+                }
+                Rectangle { height: Theme.space-2; }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    Rectangle { }
+                    PanelButton {
+                        text: @tr("Cancel");
+                        clicked => { root.geotag-answered(false); }
+                    }
+                    PanelButton {
+                        // Geotag from GPX menu: the button that writes the positions
+                        text: @tr("Geotag {n} frame" | "Geotag {n} frames" % root.geotag-count);
+                        primary: true;
+                        enabled: root.geotag-ready;
+                        clicked => { root.geotag-answered(true); }
+                    }
+                }
+            }
+        }
+    }
+}

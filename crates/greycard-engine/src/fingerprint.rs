@@ -194,6 +194,7 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         rating,
         label,
         position,
+        position_withheld,
     } = r;
     h.text(what, "");
     for (name, v) in [
@@ -226,6 +227,10 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         h.num("latitude", p.latitude().to_bits());
         h.num("longitude", p.longitude().to_bits());
         h.num("altitude", p.altitude().map_or(u64::MAX, f64::to_bits));
+    }
+    // Withheld, the camera's directory is left out: a file of its own.
+    if position.is_none() && *position_withheld {
+        h.text("position", "\0withheld");
     }
 }
 
@@ -395,6 +400,12 @@ mod tests {
         let mut seeded = plain.clone();
         seeded.seed_blend = true;
         changed.push(("seed", of(&set(d.clone()), &seeded)));
+        let mut placed = plain.clone();
+        placed.said.position = greycard_core::exif::Position::new(50.829612, -0.857104, None);
+        changed.push(("position", of(&set(d.clone()), &placed)));
+        let mut withheld = plain.clone();
+        withheld.said.position_withheld = true;
+        changed.push(("position withheld", of(&set(d.clone()), &withheld)));
         let mark = Mark {
             kind: Kind::Text {
                 text: "mine".into(),

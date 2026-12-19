@@ -5000,6 +5000,9 @@ pub(crate) fn skipped_words(roots: &greycard_library::Roots, root: &Path) -> Str
 fn reread(state: &Rc<Shared>, app: &App, changed: bool) {
     let mut st = state.borrow_mut();
     let moved = refresh_ids(&mut st);
+    // A row read again may say a camera's position the kept one did
+    // not: an export written over an earlier one.
+    crate::panel::position::reindexed(&st);
     let pass = index_pass(&st);
     if changed || moved || pass != st.views.index_passed {
         // The list is made from this answer, not asked again.
@@ -5013,6 +5016,7 @@ fn reread(state: &Rc<Shared>, app: &App, changed: bool) {
     }
     // The frame under the loupe may be one this answer reached.
     crate::panel::cull::show_shot(&state.borrow(), app);
+    crate::panel::position::show(&state.borrow(), app);
 }
 
 #[cfg(test)]

@@ -2479,7 +2479,7 @@ fn sidecar_beside(st: &State, source: &Path) -> greycard_edit::Sidecar {
         .and_then(|f| st.from_row.get(f))
         .map(|r| r.knows().stars)
     {
-        Some(CameraStars::Given(inside)) => inside,
+        Some(CameraStars::Given(inside)) => *inside,
         _ => Default::default(),
     };
     let offline = crate::rows::offline_root_of(st, source);
@@ -2495,7 +2495,7 @@ fn sidecar_beside(st: &State, source: &Path) -> greycard_edit::Sidecar {
         _ => {
             let knows = greycard_library::held::Knows {
                 lift: Lift::Left,
-                stars: CameraStars::Given(inside),
+                stars: CameraStars::Given(Box::new(inside)),
             };
             greycard_library::held::from_disk_knowing(source, None, fresh, |_, _| None, knows)
                 .sidecar

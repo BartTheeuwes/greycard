@@ -7587,6 +7587,9 @@ pub struct Probe {
     /// The file carries its own render (`RawFrame::own_render`), as its
     /// IFDs say (`style::dng_start_stream`): a phone's DNG.
     pub own_render: bool,
+    /// Where the camera's GPS put the frame, when it had a fix
+    /// ([`crate::exif::gps_of`]).
+    pub gps: Option<crate::exif::Position>,
     /// A DNG's `BaselineExposure` as its maker's word
     /// ([`crate::raw::makers_baseline`]), as its IFD 0 says
     /// (`style::dng_start_stream`); none for any other file.
@@ -7654,6 +7657,7 @@ impl Probe {
                 .unwrap_or_default(),
             exposure_lift: None,
             own_render: false,
+            gps: exif.gps.as_ref().and_then(crate::exif::gps_of),
             makers_baseline: None,
         }
     }

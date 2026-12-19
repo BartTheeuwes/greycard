@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="greycard" xmlns="http://www.topografix.com/GPX/1/1">
+ <metadata><time>2026-11-21T00:00:00Z</time></metadata>
+ <wpt lat="50.8" lon="-0.8"><name>start</name></wpt>
+ <trk>
+  <name>walk</name>
+  <trkseg>
+   <trkpt lat="50.829612" lon="-0.857104"><ele>3.2</ele><time>2026-11-21T13:46:53Z</time></trkpt>
+   <trkpt lat="50.8296" lon="-0.8571"><time>2026-11-21T13:46:51.250+00:00</time></trkpt>
+   <trkpt lat="50.83" lon="-0.86"></trkpt>
+   <trkpt lat="95" lon="0"><time>2026-11-21T13:46:52Z</time></trkpt>
+  </trkseg>
+  <trkseg>
+   <trkpt lat="-33.5" lon="151.25"><ele>-2</ele><time>2026-11-22T01:00:00+11:00</time></trkpt>
+  </trkseg>
+ </trk>
+</gpx>

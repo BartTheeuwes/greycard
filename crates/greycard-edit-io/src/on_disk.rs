@@ -110,17 +110,18 @@ pub enum CameraStars {
     /// again.
     Read,
     /// As a reader that knows them has them (the index's row), with no
-    /// file read.
-    Given(xmp::Inside),
+    /// file read. Boxed: the words are a whole meta, which would make
+    /// every `Read` as large.
+    Given(Box<xmp::Inside>),
 }
 
 impl CameraStars {
     /// Given: these stars, and no words.
     pub fn stars(stars: Option<u8>) -> Self {
-        CameraStars::Given(xmp::Inside {
+        CameraStars::Given(Box::new(xmp::Inside {
             stars,
             ..xmp::Inside::default()
-        })
+        }))
     }
 }
 
@@ -463,7 +464,7 @@ pub fn read_words(f: &Path, fresh: Fresh, inside: xmp::Inside) -> Sidecar {
         false,
         |_, _| None,
         Lift::Left,
-        CameraStars::Given(inside),
+        CameraStars::Given(Box::new(inside)),
         false,
     );
     sidecar
@@ -595,7 +596,7 @@ fn load(
     // fill only what the `.gcd` never said.
     let inside = || match stars {
         CameraStars::Read => inside_read(f),
-        CameraStars::Given(given) => Some(given),
+        CameraStars::Given(given) => Some(*given),
     };
     match &trouble {
         Some(Trouble::Missing) => xmp::inside_under(&mut sidecar, took, inside),

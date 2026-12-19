@@ -38,6 +38,9 @@ pub(crate) struct Sheets {
     /// The shift-capture-time sheet's question, the camera times read
     /// so far, and the rows a list by capture time waits on.
     pub(crate) time_shift: panel::time_shift::Shifts,
+    /// The position copied, and the XMPs' and cameras' positions read
+    /// so far (`panel::position`).
+    pub(crate) position: panel::position::Positions,
     /// A delete is out on its thread, with the frames it has planned:
     /// another is refused until it lands, and so is Move rejects, and
     /// no sidecar of those frames is written meanwhile

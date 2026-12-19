@@ -67,10 +67,11 @@ pub struct Frame {
 
 impl Frame {
     /// The position beside the frame's source into its words, when the
-    /// frame asks for it ([`Self::read_position`]); a frame that does
-    /// not keeps whatever its words hold.
+    /// frame asks for it ([`Self::read_position`]) and its own words say
+    /// nothing of where (no position set here, none withheld); a frame
+    /// that does not keeps whatever its words hold.
     pub fn take_position(&mut self) {
-        if self.read_position {
+        if self.read_position && !self.said.says_where() {
             self.said.position = greycard_edit_io::xmp::position_beside(&self.source);
         }
     }

@@ -1,10 +1,13 @@
 //! The edit's files from elsewhere, read and written: Lightroom presets
 //! and catalog settings, RawTherapee profiles, the XMP beside a frame,
-//! and preset files brought into a store; and the user's camera profile
+//! and preset files brought into a store, and GPX tracks to geotag
+//! frames by; and the user's camera profile
 //! and look directories, listed, read, and handed to a develop as
 //! [`Stores`]. The edit itself, its sidecar, and its migrations are
 //! `greycard-edit`'s; this crate reads files into them.
 
+pub mod geotag;
+pub mod gpx;
 pub mod key;
 pub mod lightroom;
 pub mod looks;

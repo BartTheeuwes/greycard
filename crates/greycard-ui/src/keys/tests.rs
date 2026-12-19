@@ -2804,6 +2804,7 @@ fn every_sheet_holds_the_focus() {
         "look remove": set_look_remove_open, get_look_remove_open;
         "look rename": set_look_rename_open, get_look_rename_open;
         "time shift": set_time_shift_open, get_time_shift_open;
+        "geotag": set_geotag_open, get_geotag_open;
         "overwrite": set_overwrite_open, get_overwrite_open;
         "backup": set_archive_open, get_archive_open;
         "archive rejects": set_archive_rejects_open, get_archive_rejects_open;

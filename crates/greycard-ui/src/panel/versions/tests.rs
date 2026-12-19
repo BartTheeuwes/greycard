@@ -1208,6 +1208,7 @@ fn a_row_with_other_versions_moves_the_cells() {
         start: None,
         camera_stars: None,
         camera_words: None,
+        gps: None,
         gcd: false,
     };
     let mut st = state.borrow_mut();

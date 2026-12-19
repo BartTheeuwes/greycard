@@ -63,6 +63,22 @@ pub fn meta_into(
     (change, moved)
 }
 
+/// Put each frame's own change into its meta, as [`meta_into`] puts
+/// one into all, unsettled: a geotag's run, a place a frame. The frames
+/// that moved, in the order given; one past the end of the list is
+/// passed over.
+pub fn meta_each_into(sidecars: &mut [Sidecar], changes: &[(usize, meta::Change)]) -> Vec<usize> {
+    changes
+        .iter()
+        .filter(|(i, change)| {
+            sidecars
+                .get_mut(*i)
+                .is_some_and(|sidecar| change.apply(&mut sidecar.meta))
+        })
+        .map(|(i, _)| *i)
+        .collect()
+}
+
 /// Lay `preset`'s carried sections over the current edit of every
 /// frame in `frames`, each as one step of its history; the frames it
 /// moved. `learned_from` is a sync's own difference from a plain
@@ -209,6 +225,34 @@ mod tests {
         // A frame that is not there any more is passed over.
         let (_, moved) = meta_into(&mut sidecars, &[9], Change::Rating(1));
         assert!(moved.is_empty());
+    }
+
+    /// Each frame takes its own change, as a geotag gives each its own
+    /// place: the frames that moved, in order, and one that already
+    /// says it, or is gone, is passed over.
+    #[test]
+    fn each_frame_takes_its_own_change() {
+        use crate::meta::{Change, Place, Position};
+        let mut sidecars = vec![Sidecar::default(); 3];
+        let (a, b) = (Position::new(1.0, 2.0, None), Position::new(3.0, 4.0, None));
+        sidecars[2].meta.position = b.map(Place::At);
+        let moved = meta_each_into(
+            &mut sidecars,
+            &[
+                (0, Change::Position(a)),
+                (2, Change::Position(b)),
+                (1, Change::Position(b)),
+                (7, Change::Position(a)),
+            ],
+        );
+        assert_eq!(moved, [0, 1]);
+        assert_eq!(
+            sidecars
+                .iter()
+                .map(|s| s.meta.position.and_then(Place::at))
+                .collect::<Vec<_>>(),
+            [a, b, b]
+        );
     }
 
     #[test]

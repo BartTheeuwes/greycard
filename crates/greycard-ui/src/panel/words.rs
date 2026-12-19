@@ -208,6 +208,7 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
     if app.get_frame_texts_mixed() != mixed {
         app.set_frame_texts_mixed(mixed);
     }
+    crate::panel::position::show(st, app);
     let chips: Vec<KeywordChip> = keywords
         .into_iter()
         .map(|(word, all)| KeywordChip {

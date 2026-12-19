@@ -2738,6 +2738,69 @@ mod tests {
         assert!(written.windows(xp.len()).any(|w| w == xp), "XPKeywords");
     }
 
+    /// A frame's position goes into its export's GPS directory over the
+    /// camera's; with none set, the position another tool's XMP beside
+    /// it gives; with neither, the camera's own stands; withheld, none.
+    #[test]
+    fn a_placed_frame_exports_its_position_over_the_cameras() {
+        use greycard_edit::meta::{Place, Position};
+        use greycard_library::fixture::{R5, write_frame_at};
+        let scratch = Scratch::new("placed");
+        let camera = greycard_core::exif::Position::new(10.0, 20.0, None).unwrap();
+        let gps_of = |path: &Path| greycard_core::picture::probe_path(path).unwrap().gps;
+        let near = |a: Option<greycard_core::exif::Position>, b: Option<Position>| match (a, b) {
+            (Some(a), Some(b)) => {
+                (a.latitude() - b.lat()).abs() < 2e-7 && (a.longitude() - b.lon()).abs() < 2e-7
+            }
+            _ => false,
+        };
+        let export = |name: &str, set: Option<Place>, xmp: Option<&str>| {
+            let source = scratch.0.join(format!("{name}.tif"));
+            write_frame_at(&source, &R5, 1, camera);
+            if let Some(xmp) = xmp {
+                std::fs::write(scratch.0.join(format!("{name}.xmp")), xmp).unwrap();
+            }
+            let mut sidecar = Sidecar {
+                line: greycard_edit::Line::of(Edit::for_picture(), 0).unwrap(),
+                ..Sidecar::default()
+            };
+            sidecar.meta.position = set;
+            sidecar
+                .save_unchecked(&source, greycard_edit::Placement::Beside)
+                .unwrap();
+            let out = scratch.0.join(format!("{name}-out.jpg"));
+            let planned = plan(&to(&[&source], &out), &Shared::default(), None, None).unwrap();
+            assert!(run(planned, lent()).succeeded());
+            gps_of(&out)
+        };
+        let ours = Position::new(50.829612, -0.857104, Some(3.2));
+        assert!(near(export("ours", ours.map(Place::At), None), ours));
+        let theirs = greycard_edit_io::xmp::fresh(
+            &greycard_edit::Meta {
+                position: Position::new(-33.5, 151.25, None).map(Place::At),
+                ..Default::default()
+            },
+            None,
+        )
+        // Another tool's: the GPS tags without greycard's own.
+        .replace("<greycard:Position>-33.5,151.25</greycard:Position>", "");
+        assert!(near(
+            export("theirs", None, Some(&theirs)),
+            Position::new(-33.5, 151.25, None)
+        ));
+        assert!(near(export("camera", None, None), Some(camera.into())));
+        // Set here, over another tool's XMP: the worker leaves it be.
+        assert!(near(
+            export("ours-over-theirs", ours.map(Place::At), Some(&theirs)),
+            ours
+        ));
+        // Withheld: neither the XMP's nor the camera's.
+        assert_eq!(
+            export("withheld", Some(Place::Withheld), Some(&theirs)),
+            None
+        );
+    }
+
     /// `--xmp-sidecars`: the frame's `.xmp` is written with the sidecar
     /// that notes the export, as every sidecar write of the window's
     /// writes it; without it, none.

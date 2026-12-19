@@ -87,9 +87,9 @@ pub struct Provenance<'a> {
 /// tag, if any, stands. [`Rights::new`] reads typed text as
 /// [`statement`] does. The author and the copyright are the settings'
 /// (set once for every export); the rest are a frame's own
-/// ([`Rights::with_frame`], [`Rights::with_marks`]), laid over them by
-/// [`Rights::over`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// ([`Rights::with_frame`], [`Rights::with_marks`],
+/// [`Rights::with_position`]), laid over them by [`Rights::over`].
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rights {
     /// EXIF `Artist`, XMP `dc:creator`. Several people go in as one
     /// text split by `;`, as the Metadata Working Group has it: the
@@ -116,8 +116,14 @@ pub struct Rights {
     /// XMP `xmp:Label`: the frame's color label by name, as Lightroom
     /// writes it.
     pub label: Option<String>,
-    /// The EXIF GPS directory's position, from the frame's sidecar.
+    /// Where the frame was taken, the EXIF's GPS directory over the
+    /// camera's: the position set here, else the one another tool
+    /// wrote into the frame's XMP.
     pub position: Option<Position>,
+    /// Whether the user withheld the frame's position (Clear position):
+    /// with no `position`, the camera's GPS directory is left out of the
+    /// EXIF rather than carried.
+    pub position_withheld: bool,
 }
 
 /// Where a frame was taken, as a sidecar says it: whole units, so a
@@ -283,6 +289,7 @@ pub static NO_RIGHTS: Rights = Rights {
     rating: None,
     label: None,
     position: None,
+    position_withheld: false,
 };
 
 impl Rights {
@@ -326,9 +333,19 @@ impl Rights {
         self
     }
 
-    /// These with the position the frame's sidecar holds, if any.
+    /// These with where the frame was taken; none leaves the camera's
+    /// GPS, if any, to stand.
     pub fn with_position(mut self, position: Option<Position>) -> Self {
         self.position = position;
+        self.position_withheld = false;
+        self
+    }
+
+    /// These with the frame's position withheld: no GPS directory, the
+    /// camera's left out with it.
+    pub fn with_position_withheld(mut self) -> Self {
+        self.position = None;
+        self.position_withheld = true;
         self
     }
 
@@ -336,6 +353,7 @@ impl Rights {
     /// frame's words over the settings' author and copyright.
     pub fn over(self, under: &Rights) -> Rights {
         let or = |a: Option<String>, b: &Option<String>| a.or_else(|| b.clone());
+        let says_where = self.says_where();
         Rights {
             author: or(self.author, &under.author),
             copyright: or(self.copyright, &under.copyright),
@@ -352,12 +370,34 @@ impl Rights {
             country: or(self.country, &under.country),
             rating: self.rating.or(under.rating),
             label: or(self.label, &under.label),
-            position: self.position.or(under.position),
+            // The frame's word on where, a place or withheld, else
+            // `under`'s.
+            position: if says_where {
+                self.position
+            } else {
+                under.position
+            },
+            position_withheld: if says_where {
+                self.position_withheld
+            } else {
+                under.position_withheld
+            },
         }
     }
 
+    /// Whether a place or a withheld position is said.
+    pub fn says_where(&self) -> bool {
+        self.position.is_some() || self.position_withheld
+    }
+
+    /// Whether nothing is said that a file can carry: a withheld
+    /// position alone is nothing to write, only a camera's GPS to leave
+    /// out where there is one.
     pub fn is_empty(&self) -> bool {
-        *self == NO_RIGHTS
+        Rights {
+            position_withheld: false,
+            ..self.clone()
+        } == NO_RIGHTS
     }
 
     /// Whether any `dc:` property is said: the author, the copyright,
@@ -393,6 +433,9 @@ impl Rights {
             caption: self.caption.clone(),
             keywords: self.keywords.clone(),
             position: self.position,
+            // Nothing to write: with no source, there is no camera's
+            // GPS to leave out.
+            position_withheld: false,
             ..Rights::default()
         }
     }
@@ -733,27 +776,9 @@ fn put_position<W: Write + Seek>(
 /// Whether `gps` puts the camera within a millionth of a degree of
 /// `p` in latitude and longitude both.
 fn same_place(p: &Position, gps: Option<&::rawler::exif::ExifGPS>) -> bool {
-    let Some(gps) = gps else {
-        return false;
-    };
-    let degrees = |dms: Option<[Rational; 3]>, r: &Option<String>, negative: &str| {
-        let dms = dms?;
-        let mut v = 0.0;
-        for (part, per) in dms.iter().zip([1.0, 60.0, 3600.0]) {
-            if part.d == 0 {
-                return None;
-            }
-            v += f64::from(part.n) / f64::from(part.d) / per;
-        }
-        let negative = r
-            .as_deref()
-            .is_some_and(|r| r.trim().eq_ignore_ascii_case(negative));
-        Some(if negative { -v } else { v })
-    };
-    let lat = degrees(gps.gps_latitude, &gps.gps_latitude_ref, "S");
-    let lon = degrees(gps.gps_longitude, &gps.gps_longitude_ref, "W");
-    matches!((lat, lon), (Some(lat), Some(lon))
-        if (lat - p.latitude()).abs() <= 1e-6 && (lon - p.longitude()).abs() <= 1e-6)
+    gps.and_then(gps_of).is_some_and(|c| {
+        (c.latitude() - p.latitude()).abs() <= 1e-6 && (c.longitude() - p.longitude()).abs() <= 1e-6
+    })
 }
 
 /// Ten-millionths of a degree as EXIF's three rationals, unsigned:
@@ -1230,22 +1255,22 @@ fn fill<W: Write + Seek>(
     exif: &mut DirectoryWriter,
     provenance: &Provenance<'_>,
 ) -> Result<()> {
-    // A sidecar's position that is the camera's own (Lightroom and
-    // darktable copy the camera's into the XMP) leaves the camera's
-    // directory whole, its time, heading, and accuracy with it.
-    let position = provenance
-        .rights
+    // A position withheld leaves the camera's directory out. One given
+    // that is the camera's own (Lightroom and darktable copy the
+    // camera's into the XMP) leaves the camera's directory whole, its
+    // time, heading, and accuracy with it; any other stands in for it.
+    let rights = provenance.rights;
+    let position = rights
         .position
         .filter(|p| !same_place(p, provenance.metadata.exif.gps.as_ref()));
     let without_gps;
-    let metadata = match position {
-        Some(_) => {
-            let mut m = provenance.metadata.clone();
-            m.exif.gps = None;
-            without_gps = m;
-            &without_gps
-        }
-        None => provenance.metadata,
+    let metadata = if position.is_some() || rights.position_withheld {
+        let mut m = provenance.metadata.clone();
+        m.exif.gps = None;
+        without_gps = m;
+        &without_gps
+    } else {
+        provenance.metadata
     };
     metadata.write_exif_tags(tiff, root, exif).map_err(encode)?;
     put_position(tiff, root, position)?;
@@ -1378,6 +1403,71 @@ pub fn zone_text(minutes: i32) -> String {
     let sign = if minutes < 0 { '-' } else { '+' };
     let m = minutes.unsigned_abs();
     format!("{sign}{:02}:{:02}", m / 60, m % 60)
+}
+
+/// The place a file's GPS directory gives; none when it gives no
+/// latitude and longitude, or one off the globe, or marks its fix void
+/// (`GPSStatus` V), or gives 0,0 exactly, which is what a body with a
+/// GPS and no fix writes rather than a place in the Gulf of Guinea. A
+/// missing `Ref` reads as north or east; an altitude that will not read
+/// is none, the place kept.
+pub fn gps_of(gps: &::rawler::exif::ExifGPS) -> Option<Position> {
+    if gps
+        .gps_status
+        .as_deref()
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("v"))
+    {
+        return None;
+    }
+    let ratio =
+        |r: &::rawler::formats::tiff::Rational| (r.d != 0).then(|| f64::from(r.n) / f64::from(r.d));
+    let angle = |dms: &[::rawler::formats::tiff::Rational; 3], limit: f64| {
+        let (d, m, s) = (ratio(&dms[0])?, ratio(&dms[1])?, ratio(&dms[2])?);
+        let a = d + m / 60.0 + s / 3600.0;
+        (a <= limit).then_some(a)
+    };
+    let side = |r: &Option<String>, neg: &str| {
+        if r.as_deref()
+            .is_some_and(|r| r.trim().eq_ignore_ascii_case(neg))
+        {
+            -1.0
+        } else {
+            1.0
+        }
+    };
+    let lat = angle(gps.gps_latitude.as_ref()?, 90.0)? * side(&gps.gps_latitude_ref, "S");
+    let lon = angle(gps.gps_longitude.as_ref()?, 180.0)? * side(&gps.gps_longitude_ref, "W");
+    if lat == 0.0 && lon == 0.0 {
+        return None;
+    }
+    let alt = gps.gps_altitude.as_ref().and_then(ratio).map(|a| {
+        if gps.gps_altitude_ref == Some(1) {
+            -a
+        } else {
+            a
+        }
+    });
+    Position::new(lat, lon, alt)
+}
+
+/// The GPS directory a camera writes for `place`, as rawler reads
+/// one: EXIF 2.3's version, the two angles as [`put_position`] writes
+/// them, the altitude when known, and the datum.
+pub fn gps_directory(place: Position) -> ::rawler::exif::ExifGPS {
+    let side = |v: i64, pos: &str, neg: &str| if v < 0 { neg } else { pos }.to_string();
+    ::rawler::exif::ExifGPS {
+        gps_version_id: Some([2, 3, 0, 0]),
+        gps_latitude_ref: Some(side(place.latitude, "N", "S")),
+        gps_latitude: Some(dms(place.latitude)),
+        gps_longitude_ref: Some(side(place.longitude, "E", "W")),
+        gps_longitude: Some(dms(place.longitude)),
+        gps_altitude_ref: place.altitude.map(|mm| u8::from(mm < 0)),
+        gps_altitude: place
+            .altitude
+            .map(|mm| Rational::new(mm.unsigned_abs() as u32, 1000)),
+        gps_map_datum: Some("WGS-84".into()),
+        ..Default::default()
+    }
 }
 
 /// `date` (as [`seconds_of`] reads it) moved by `by` seconds, in
@@ -2254,6 +2344,79 @@ mod tests {
         assert_eq!(with_capture_shifted(&m, 60).exif.create_date, None);
     }
 
+    /// A place written as a GPS directory reads back as itself to well
+    /// under a millionth of a degree, on every side of the globe, with
+    /// and without an altitude.
+    #[test]
+    fn a_place_reads_back_from_its_gps_directory() {
+        for place in [
+            at(50.829612, -0.857104, Some(3.2)),
+            at(-33.856784, 151.215297, Some(-12.5)),
+            at(90.0, -180.0, None),
+            at(-0.000001, 0.000001, Some(0.0)),
+        ] {
+            let dir = gps_directory(place);
+            assert_eq!(dir.gps_map_datum.as_deref(), Some("WGS-84"));
+            let back = super::gps_of(&dir).unwrap();
+            assert!(
+                (back.latitude() - place.latitude()).abs() < 2e-7,
+                "{place:?} {back:?}"
+            );
+            assert!(
+                (back.longitude() - place.longitude()).abs() < 2e-7,
+                "{place:?} {back:?}"
+            );
+            assert_eq!(back.altitude(), place.altitude(), "{place:?}");
+        }
+        let dir = gps_directory(at(-33.5, -70.25, Some(-1.0)));
+        assert_eq!(dir.gps_latitude_ref.as_deref(), Some("S"));
+        assert_eq!(dir.gps_longitude_ref.as_deref(), Some("W"));
+        assert_eq!(dir.gps_altitude_ref, Some(1));
+    }
+
+    /// What a camera writes with no fix is no place: a void status, a
+    /// latitude with no longitude, 0,0 exactly, or an angle off the
+    /// globe. A ref in lower case is read, and none is north or east.
+    #[test]
+    fn a_gps_directory_without_a_fix_is_no_place() {
+        let fix = gps_directory(at(10.0, 20.0, None));
+        let void = ::rawler::exif::ExifGPS {
+            gps_status: Some("V".into()),
+            ..fix.clone()
+        };
+        assert_eq!(super::gps_of(&void), None);
+        assert!(
+            super::gps_of(&::rawler::exif::ExifGPS {
+                gps_status: Some("A".into()),
+                ..fix.clone()
+            })
+            .is_some()
+        );
+        let half = ::rawler::exif::ExifGPS {
+            gps_longitude: None,
+            ..fix.clone()
+        };
+        assert_eq!(super::gps_of(&half), None);
+        assert_eq!(super::gps_of(&gps_directory(at(0.0, 0.0, Some(5.0)))), None);
+        assert_eq!(super::gps_of(&::rawler::exif::ExifGPS::default()), None);
+        let off = ::rawler::exif::ExifGPS {
+            gps_longitude: Some([
+                Rational::new(200, 1),
+                Rational::new(0, 1),
+                Rational::new(0, 1),
+            ]),
+            ..fix.clone()
+        };
+        assert_eq!(super::gps_of(&off), None);
+        let unsided = ::rawler::exif::ExifGPS {
+            gps_latitude_ref: None,
+            gps_longitude_ref: Some("w".into()),
+            ..fix
+        };
+        let p = super::gps_of(&unsided).unwrap();
+        assert_eq!((p.latitude(), p.longitude()), (10.0, -20.0));
+    }
+
     /// Text given for a right: trimmed, its control characters spaces,
     /// cut on a character at the cap, and nothing for blank.
     #[test]
@@ -2374,6 +2537,100 @@ mod tests {
             Some("camera notice")
         );
         assert!(!xmp(&theirs, None).contains("dc"));
+    }
+
+    /// The place an export's GPS directory gives, read as an index reads
+    /// a file's.
+    fn gps_in(root: &IFD) -> Option<Position> {
+        ::rawler::exif::Exif::new(root)
+            .ok()?
+            .gps
+            .as_ref()
+            .and_then(super::gps_of)
+    }
+
+    fn near(a: Option<Position>, b: Position) -> bool {
+        a.is_some_and(|a| {
+            (a.latitude() - b.latitude()).abs() < 2e-7
+                && (a.longitude() - b.longitude()).abs() < 2e-7
+                && a.altitude() == b.altitude()
+        })
+    }
+
+    /// A position the tests know is on the globe.
+    fn at(lat: f64, lon: f64, alt: Option<f64>) -> Position {
+        Position::new(lat, lon, alt).unwrap()
+    }
+
+    /// The test metadata with a camera's GPS directory at `camera`.
+    fn metadata_at(camera: Position) -> RawMetadata {
+        let mut m = metadata();
+        m.exif.gps = Some(gps_directory(camera));
+        m
+    }
+
+    /// A position the user set goes into the export's GPS directory over
+    /// the camera's, from the source's tags and from the rights alone;
+    /// unset, the camera's stands. It is the EXIF's alone: no packet is
+    /// made for it.
+    #[test]
+    fn a_position_set_is_written_over_the_cameras_gps() {
+        let camera = at(10.0, 20.0, None);
+        let ours = at(50.829612, -0.857104, Some(3.2));
+        let m = metadata_at(camera);
+        let placed = Rights::default().with_position(Some(ours));
+        let (root, _) = read(
+            &payload(&Provenance {
+                rights: &placed,
+                ..provenance(&m, None)
+            })
+            .unwrap(),
+        );
+        assert!(near(gps_in(&root), ours), "{:?}", gps_in(&root));
+        let (root, _) = read(&payload(&provenance(&m, None)).unwrap());
+        assert!(near(gps_in(&root), camera), "the camera's stands");
+
+        let bytes = rights_payload(&placed).unwrap().expect("a payload");
+        let reader = GenericTiffReader::new_with_buffer(&bytes, 0, 0, None).unwrap();
+        assert!(near(gps_in(reader.root_ifd()), ours));
+        assert!(rights_xmp(&placed).is_none());
+        let mut file = Cursor::new(Vec::new());
+        write_rgb16_tiff_tagged(&mut file, 2, 2, &[0u16; 12], None, Tags::Rights(&placed)).unwrap();
+        let bytes = file.into_inner();
+        let reader = GenericTiffReader::new_with_buffer(&bytes, 0, 0, None).unwrap();
+        assert!(near(gps_in(reader.root_ifd()), ours));
+        // The settings' rights under a frame's position keep it.
+        let over = placed.clone().over(&Rights::new("Jo", ""));
+        assert_eq!(over.position, Some(ours));
+        assert_eq!(Rights::new("Jo", "").over(&placed).position, Some(ours));
+    }
+
+    /// A position withheld leaves the camera's GPS directory out of the
+    /// export, and with nothing else said it is nothing to write; a
+    /// frame's withheld word stands over rights beneath it.
+    #[test]
+    fn a_position_withheld_leaves_the_cameras_gps_out() {
+        let camera = at(10.0, 20.0, None);
+        let m = metadata_at(camera);
+        let withheld = Rights::default().with_position_withheld();
+        let (root, _) = read(
+            &payload(&Provenance {
+                rights: &withheld,
+                ..provenance(&m, None)
+            })
+            .unwrap(),
+        );
+        assert_eq!(gps_in(&root), None);
+        assert!(withheld.is_empty(), "nothing of its own to write");
+        assert!(rights_payload(&withheld).unwrap().is_none());
+        assert!(rights_xmp(&withheld).is_none());
+        // Over the settings' rights it stands; a place set takes it off.
+        let over = withheld.clone().over(&Rights::new("Jo", ""));
+        assert!(over.position_withheld && over.position.is_none());
+        let ours = at(1.0, 2.0, None);
+        let set = withheld.with_position(Some(ours));
+        assert!(!set.position_withheld);
+        assert_eq!(set.position, Some(ours));
     }
 
     /// With nothing else to carry, the rights alone: the two tags in

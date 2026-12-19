@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use greycard_core::exif::{Provenance, write_rgb16_tiff};
+use greycard_core::exif::{Position, Provenance, gps_directory, write_rgb16_tiff};
 use rawler::decoders::RawMetadata;
 use rawler::exif::Exif as RawExif;
 use rawler::formats::tiff::Rational;
@@ -49,6 +49,16 @@ pub fn write_frame_of(path: &Path, frame: &Frame<'_>, w: u32, h: u32, data: &[u1
     write_frame_of_with_subseconds(path, frame, w, h, data, None);
 }
 
+/// [`write_frame`] whose camera's GPS put it at `gps`.
+pub fn write_frame_at(path: &Path, frame: &Frame<'_>, seed: u16, gps: Position) {
+    let data: Vec<u16> = (0..36).map(|i| (i as u16).wrapping_add(seed)).collect();
+    let camera = Camera {
+        gps: Some(gps_directory(gps)),
+        ..Camera::default()
+    };
+    write_frame_with(path, frame, 4, 3, &data, camera);
+}
+
 fn write_frame_of_with_subseconds(
     path: &Path,
     frame: &Frame<'_>,
@@ -57,6 +67,31 @@ fn write_frame_of_with_subseconds(
     data: &[u16],
     subseconds: Option<&str>,
 ) {
+    let camera = Camera {
+        subseconds,
+        ..Camera::default()
+    };
+    write_frame_with(path, frame, w, h, data, camera);
+}
+
+/// What else a frame's camera recorded, beside its [`Frame`].
+#[derive(Default)]
+struct Camera<'a> {
+    /// The fractional capture second.
+    subseconds: Option<&'a str>,
+    /// Where its GPS put it.
+    gps: Option<rawler::exif::ExifGPS>,
+}
+
+fn write_frame_with(
+    path: &Path,
+    frame: &Frame<'_>,
+    w: u32,
+    h: u32,
+    data: &[u16],
+    camera: Camera<'_>,
+) {
+    let Camera { subseconds, gps } = camera;
     let metadata = RawMetadata {
         exif: RawExif {
             exposure_time: Some(Rational::new(frame.shutter.0, frame.shutter.1)),
@@ -66,6 +101,7 @@ fn write_frame_of_with_subseconds(
             sub_sec_time_original: subseconds.map(str::to_string),
             focal_length: Some(Rational::new(frame.focal.0, frame.focal.1)),
             lens_model: Some(frame.lens.into()),
+            gps,
             ..RawExif::default()
         },
         model: frame.model.into(),
