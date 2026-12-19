@@ -1869,49 +1869,64 @@ fn warp_interleaved(
         return vec![outside; out_width * out_height * channels];
     }
     let mut out = vec![0.0f32; out_width * out_height * channels];
-    let wide = kernel != Kernel::Bilinear;
     out.par_chunks_mut(out_width * channels)
         .enumerate()
-        .for_each(|(y, line)| {
-            let (mut u, mut v) = t.apply(0.0, y as f64);
-            for px in line.chunks_mut(channels) {
-                let inside =
-                    u >= 0.0 && v >= 0.0 && u <= (width - 1) as f64 && v <= (height - 1) as f64;
-                match (inside, edge) {
-                    (false, Edge::Fill(value)) => px.fill(value),
-                    _ if wide => {
-                        let cu = u.clamp(0.0, (width - 1) as f64);
-                        let cv = v.clamp(0.0, (height - 1) as f64);
-                        wide_sample(src, size, (cu, cv), kernel, px);
-                    }
-                    _ => {
-                        let cu = u.clamp(0.0, (width - 1) as f64);
-                        let cv = v.clamp(0.0, (height - 1) as f64);
-                        let x0 = cu.floor();
-                        let y0 = cv.floor();
-                        let fx = (cu - x0) as f32;
-                        let fy = (cv - y0) as f32;
-                        let i = x0 as usize;
-                        let j = y0 as usize;
-                        let i1 = (i + 1).min(width - 1);
-                        let j1 = (j + 1).min(height - 1);
-                        let (r0, r1) = (j * width, j1 * width);
-                        for (c, o) in px.iter_mut().enumerate() {
-                            let p00 = src[(r0 + i) * channels + c];
-                            let p01 = src[(r0 + i1) * channels + c];
-                            let p10 = src[(r1 + i) * channels + c];
-                            let p11 = src[(r1 + i1) * channels + c];
-                            let a = p00 + fx * (p01 - p00);
-                            let b = p10 + fx * (p11 - p10);
-                            *o = a + fy * (b - a);
-                        }
-                    }
-                }
-                u += t.m[0];
-                v += t.m[3];
-            }
-        });
+        .for_each(|(y, line)| warp_row(line, y, src, size, t, edge, kernel));
     out
+}
+
+/// Row `y` of a warp into `line`. Out of the closure, so `line` and
+/// what it reads are arguments: the closure's row comes from memory,
+/// and every write through it would make the compiler read the
+/// captured source, sizes, and transform again (§165).
+#[inline(never)]
+fn warp_row(
+    line: &mut [f32],
+    y: usize,
+    src: &[f32],
+    size: (usize, usize, usize),
+    t: &Transform,
+    edge: Edge,
+    kernel: Kernel,
+) {
+    let (width, height, channels) = size;
+    let wide = kernel != Kernel::Bilinear;
+    let (mut u, mut v) = t.apply(0.0, y as f64);
+    for px in line.chunks_mut(channels) {
+        let inside = u >= 0.0 && v >= 0.0 && u <= (width - 1) as f64 && v <= (height - 1) as f64;
+        match (inside, edge) {
+            (false, Edge::Fill(value)) => px.fill(value),
+            _ if wide => {
+                let cu = u.clamp(0.0, (width - 1) as f64);
+                let cv = v.clamp(0.0, (height - 1) as f64);
+                wide_sample(src, size, (cu, cv), kernel, px);
+            }
+            _ => {
+                let cu = u.clamp(0.0, (width - 1) as f64);
+                let cv = v.clamp(0.0, (height - 1) as f64);
+                let x0 = cu.floor();
+                let y0 = cv.floor();
+                let fx = (cu - x0) as f32;
+                let fy = (cv - y0) as f32;
+                let i = x0 as usize;
+                let j = y0 as usize;
+                let i1 = (i + 1).min(width - 1);
+                let j1 = (j + 1).min(height - 1);
+                let (r0, r1) = (j * width, j1 * width);
+                for (c, o) in px.iter_mut().enumerate() {
+                    let p00 = src[(r0 + i) * channels + c];
+                    let p01 = src[(r0 + i1) * channels + c];
+                    let p10 = src[(r1 + i) * channels + c];
+                    let p11 = src[(r1 + i1) * channels + c];
+                    let a = p00 + fx * (p01 - p00);
+                    let b = p10 + fx * (p11 - p10);
+                    *o = a + fy * (b - a);
+                }
+            }
+        }
+        u += t.m[0];
+        v += t.m[3];
+    }
 }
 
 /// One pixel of `src` (`size` its width, height, and channels) at
