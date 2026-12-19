@@ -26,6 +26,7 @@ fn the_profiled_strength_slider_runs_over_the_edit_s_range() {
     };
     assert_eq!(field("minimum"), greycard_edit::Noise::STRENGTH_MIN);
     assert_eq!(field("maximum"), greycard_edit::Noise::STRENGTH_MAX);
+    assert_eq!(field("default"), greycard_edit::Noise::default().strength);
 
     let app = window(1);
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));

@@ -2162,7 +2162,7 @@ mod tests {
         // it off on purpose, so it turns a mono picture back.
         for preset in SHIPPED.map(|(_, t)| Preset::from_json(t).unwrap()) {
             // What a section left out of the file reads as.
-            let bare = Edit::default().with_iterations_left_out();
+            let bare = Edit::default().with_left_out();
             for s in Section::ALL {
                 let changed = !s.same(&preset.edit, &bare);
                 if *s == Section::BlackWhite && !changed {

@@ -2061,8 +2061,13 @@ fn strength_alone(k: &DenoiseOptions, n: &DenoiseOptions) -> bool {
         chroma,
         nlm,
         hybrid_from,
+        kept,
     } = k;
-    *method == n.method && *chroma == n.chroma && *nlm == n.nlm && *hybrid_from == n.hybrid_from
+    *method == n.method
+        && *chroma == n.chroma
+        && *nlm == n.nlm
+        && *hybrid_from == n.hybrid_from
+        && *kept == n.kept
 }
 
 /// A merge's frame: the prepare with nothing clipped after the gains,

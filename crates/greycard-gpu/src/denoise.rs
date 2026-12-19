@@ -67,11 +67,14 @@ struct Params {
     dst_y0: u32,
     /// The frame's rows the sums hold, the first their first.
     acc_rows: [u32; 2],
-    /// WGSL rounds the struct up to its vec4's alignment.
+    /// Up to the vec4 after it, which WGSL aligns to 16 bytes.
     pad: [u32; 2],
+    /// The share of the model's variance each channel kept through
+    /// the demosaic ([`greycard_core::develop::denoise::Vst::kept`]).
+    vst_k: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 144);
+const _: () = assert!(std::mem::size_of::<Params>() == 160);
 
 /// The means' tile, and the reach either side of it the shader holds:
 /// the search radius and the patch radius together.
@@ -415,10 +418,7 @@ fn means_hold(plan: &Plan, peak: f32) -> std::result::Result<(), String> {
         .fold(0f32, f32::max);
     let noise = vst
         .iter()
-        .map(|v| {
-            let (a, s0) = (v.a(), v.s0());
-            (a * MID_GREY + s0 * s0 - 0.375 * a * a).max(0.0).sqrt()
-        })
+        .map(|v| (v.a() * MID_GREY + v.b()).max(0.0).sqrt())
         .fold(0f32, f32::max);
     let past = range * range * noise;
     if past.is_finite() && past <= MEANS_PRECISION {
@@ -576,14 +576,17 @@ impl Context {
         let vst = plan.vst.expect("a plan that runs");
         let mut vst_a = [0f32; 4];
         let mut vst_s0 = [0f32; 4];
+        let mut vst_k = [0f32; 4];
         for c in 0..3 {
             vst_a[c] = vst[c].a();
             vst_s0[c] = vst[c].s0();
+            vst_k[c] = vst[c].kept();
         }
         let base = Params {
             size: [w, h],
             vst_a,
             vst_s0,
+            vst_k,
             ..Default::default()
         };
         let usage = wgpu::TextureUsages::TEXTURE_BINDING
@@ -1011,6 +1014,7 @@ mod tests {
         assert_eq!(offset_of!(Params, src_y0), 120);
         assert_eq!(offset_of!(Params, dst_y0), 124);
         assert_eq!(offset_of!(Params, acc_rows), 128);
+        assert_eq!(offset_of!(Params, vst_k), 144);
         // And the shader's members are these, where these are, in a
         // struct the same size.
         let source = include_str!("denoise.wgsl");
@@ -1053,6 +1057,7 @@ mod tests {
             ("src_y0", offset_of!(Params, src_y0)),
             ("dst_y0", offset_of!(Params, dst_y0)),
             ("acc_rows", offset_of!(Params, acc_rows)),
+            ("vst_k", offset_of!(Params, vst_k)),
         ]
         .map(|(name, at)| (name, at as u32));
         assert_eq!(shader, host);

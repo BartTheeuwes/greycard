@@ -26,8 +26,11 @@
 //!
 //! What this cannot tell apart is fine, uniform texture at the noise's
 //! scale, foliage at a distance say, from noise; a textured frame with no
-//! flat area at some level overstates the noise there. The database, when
-//! it comes, replaces the estimate rather than the interface.
+//! flat area at some level overstates the noise there. Where the bins
+//! climb with level as texture does, the line is held under the quiet
+//! ones ([`under_quiet_bins`]), which takes back most of that, not all.
+//! The database, when it comes, replaces the estimate rather than the
+//! interface.
 
 use rayon::prelude::*;
 
@@ -1013,7 +1016,8 @@ fn relative_line(points: &[(f64, f64, f64)]) -> (f64, f64) {
 /// the bins). Their noise reaches black, where the levels are clamped
 /// at zero, and they read quieter than it, which tilts the line up past
 /// them; in a night frame, whose every level is a few sigmas from
-/// black, by half again.
+/// black, by half again. Last, a frame whose bins climb as texture does
+/// has its line held under its quiet ones ([`under_quiet_bins`]).
 fn mosaic_line(points: &[(f64, f64, f64)]) -> (f64, f64) {
     let (mut a, mut b) = line_by(points, 1);
     let mut kept = points.to_vec();
@@ -1029,7 +1033,155 @@ fn mosaic_line(points: &[(f64, f64, f64)]) -> (f64, f64) {
         (a, b) = line_by(&clear, 1);
         kept = clear;
     }
-    (a, b)
+    under_quiet_bins(points, a, b)
+}
+
+/// A bin whose level is this many of the line's sigmas clear of black
+/// can bound the line ([`under_quiet_bins`]): its noise is not cut
+/// short by the clamp at zero.
+const BOUND_CLEAR: f64 = 3.0;
+/// The blocks a bin needs to bound the line: a quarter of them, its
+/// quiet ones, read its variance to a few percent.
+const BOUND_BLOCKS: f64 = 32.0;
+/// How far over a bounding bin's quiet variance the line may pass:
+/// the scatter of that variance and of its bias correction.
+const BOUND_SLACK: f64 = 0.10;
+/// How far variance over level may climb across the upper half of the
+/// bins, relative to its mean there, before those bins are taken for
+/// texture ([`climb`]).
+const TEXTURE_CLIMB: f64 = 0.3;
+/// The least share of the free line's slope a held line keeps where
+/// one under the bounds can: shot noise is never none, and texture was
+/// seen raising a frame's slope 5.3 times at most, so a line held
+/// under an eighth of it is the bounding bins' own fault (a flat run
+/// of read-noise shadows).
+const BOUND_SLOPE_FLOOR: f64 = 0.125;
+
+/// `(a, b)`, the line through `points` (each level, variance, blocks,
+/// in order of level), held under its quiet bins when its bins climb
+/// as texture does.
+///
+/// Noise over level, `a + b / x`, cannot rise with the level; texture
+/// of a fixed contrast adds `t x^2` to the variance and rises with it.
+/// A frame that is texture at every level above its shadows (rock,
+/// foliage, a sensor with no low-pass filter) has bins whose quietest
+/// quarter climbs from the shadows to the highlights, and its line,
+/// drawn through them all, read 1.8 to 2.2 times the grain its own
+/// shadows show. Texture only adds to a bin's quiet variance, so a bin
+/// clear of black, with enough blocks to read it, bounds the line from
+/// above.
+///
+/// A bracket's crushed shadows read quieter than its grain too, from
+/// the black's own handling, and a bound there would hold the line to
+/// a third of it (`a_dense_black_background_does_not_draw_the_line`).
+/// Those frames' bins step up out of the shadows and run flat above,
+/// so the bound is drawn only where the upper half of the bins still
+/// climbs past [`TEXTURE_CLIMB`]: the line nearest the bins, weighted
+/// as [`Line::Mosaic`]'s first round, that passes no bounding bin by
+/// more than [`BOUND_SLACK`].
+fn under_quiet_bins(points: &[(f64, f64, f64)], a: f64, b: f64) -> (f64, f64) {
+    let line = |a: f64, b: f64, x: f64| a * x + b;
+    let clear = |&&(x, _, _): &&(f64, f64, f64)| x >= BOUND_CLEAR * line(a, b, x).max(0.0).sqrt();
+    let clear_points: Vec<_> = points.iter().filter(clear).copied().collect();
+    if climb(&clear_points) <= TEXTURE_CLIMB {
+        return (a, b);
+    }
+    let bounds: Vec<(f64, f64)> = clear_points
+        .iter()
+        .filter(|&&(_, _, n)| n >= BOUND_BLOCKS)
+        .map(|&(x, y, _)| (x, y * (1.0 + BOUND_SLACK)))
+        .collect();
+    let under = |a: f64, b: f64| {
+        a >= 0.0
+            && b >= 0.0
+            && bounds
+                .iter()
+                .all(|&(x, y)| line(a, b, x) <= y * (1.0 + 1e-9))
+    };
+    if bounds.is_empty() || under(a, b) {
+        return (a, b);
+    }
+    // Shot noise is never none: the slope stays at least a share of the
+    // free line's, which texture only ever raised.
+    let floor = a * BOUND_SLOPE_FLOOR;
+    // The constrained least squares: its answer is the free line, or
+    // a line through one bound fitted on its slope, or one through two,
+    // or one at the floor. Judged on the bins the free line kept clear
+    // of black, as `mosaic_line` drew it: the crushed ones, quiet from
+    // the clamp, are not the noise.
+    let weighted: Vec<_> = points
+        .iter()
+        .filter(|&&(x, _, _)| x * x >= line(a, b, x))
+        .map(|&(x, y, n)| (x, y, n / y.max(1e-30)))
+        .collect();
+    let error = |a: f64, b: f64| -> f64 {
+        weighted
+            .iter()
+            .map(|&(x, y, w)| w * (y - line(a, b, x)).powi(2))
+            .sum()
+    };
+    let at_floor = bounds
+        .iter()
+        .map(|&(x, y)| y - floor * x)
+        .fold(f64::INFINITY, f64::min);
+    let mut lines = vec![(floor, at_floor)];
+    for &(xi, yi) in &bounds {
+        let (num, den) = weighted.iter().fold((0.0, 0.0), |(num, den), &(x, y, w)| {
+            (num + w * (x - xi) * (y - yi), den + w * (x - xi) * (x - xi))
+        });
+        let slope = if den > 0.0 { (num / den).max(0.0) } else { 0.0 };
+        if yi - slope * xi >= 0.0 {
+            lines.push((slope, yi - slope * xi));
+        }
+        lines.push((yi / xi, 0.0));
+    }
+    for (i, &(x1, y1)) in bounds.iter().enumerate() {
+        for &(x2, y2) in &bounds[i + 1..] {
+            let slope = (y2 - y1) / (x2 - x1);
+            lines.push((slope, y1 - slope * x1));
+        }
+    }
+    // Above the floor if any line is; else the nearest with a slope,
+    // which the line through the quietest bound and zero always is.
+    let nearest = |keep: &dyn Fn(f64, f64) -> bool| {
+        lines
+            .iter()
+            .copied()
+            .filter(|&(a2, b2)| (a2 > 0.0 || a <= 0.0) && under(a2, b2) && keep(a2, b2))
+            .min_by(|p, q| error(p.0, p.1).total_cmp(&error(q.0, q.1)))
+    };
+    nearest(&|a2, _| a2 >= floor)
+        .or_else(|| nearest(&|_, _| true))
+        .unwrap_or((a, b))
+}
+
+/// How far variance over level climbs across the upper half of
+/// `points` (each level, variance, blocks, in order of level),
+/// relative to its mean there: the slope of a line through it,
+/// weighted by blocks, times the half's span of levels. Noise reads 0
+/// or under; texture of a fixed contrast, the half's span over its mean
+/// level and more.
+fn climb(points: &[(f64, f64, f64)]) -> f64 {
+    if points.len() < 4 {
+        return 0.0;
+    }
+    let upper = &points[points.len() / 2..];
+    let (mut sw, mut sx, mut sr, mut sxx, mut sxr) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for &(x, y, n) in upper {
+        let r = y / x;
+        sw += n;
+        sx += n * x;
+        sr += n * r;
+        sxx += n * x * x;
+        sxr += n * x * r;
+    }
+    let det = sw * sxx - sx * sx;
+    if det <= 0.0 || sr <= 0.0 {
+        return 0.0;
+    }
+    let slope = (sw * sxr - sx * sr) / det;
+    let span = upper[upper.len() - 1].0 - upper[0].0;
+    slope * span / (sr / sw)
 }
 
 /// The line through `points`, each (level, variance, blocks), weighted
@@ -1465,6 +1617,65 @@ pub(crate) mod tests {
             let e = textured_band_error((0.25, 0.6), seed, &[0.05, 0.1, 0.7]);
             assert!(e.abs() < 0.15, "seed {seed}: {e:+.3}");
         }
+    }
+
+    /// Drawn through every bin, this frame's line reads +0.94 at worst.
+    #[test]
+    fn texture_above_the_shadows_is_held_to_their_grain() {
+        // Every level textured at one contrast, white at the photosite
+        // as a sensor with no low-pass filter sees foliage: the shadows
+        // show the grain, and the bins above climb with the texture.
+        let (w, h) = (1024, 512);
+        let pattern = CfaPattern::rggb();
+        let truth = NoiseModel {
+            a: [3e-4; 3],
+            b: [4e-7; 3],
+        };
+        for seed in [5, 1, 9] {
+            let mut g = Gauss(seed + 100);
+            let level: Vec<f32> = (0..w * h)
+                .map(|i| {
+                    let t = (i % w) as f32 / w as f32;
+                    let v = 0.003 + 0.6 * t * t;
+                    v * (1.0 + 0.05 * g.next())
+                })
+                .collect();
+            let cfa = noisy(&level, &pattern, w, &truth, seed);
+            let est = estimate_noise(&cfa, w, h, &pattern).unwrap();
+            let e = worst_error(&est.model, &truth, &[0.03, 0.18, 0.4]);
+            assert!((-0.1..0.25).contains(&e), "seed {seed}: {e:+.3}; {est:?}");
+        }
+    }
+
+    #[test]
+    fn noise_does_not_climb_and_texture_does() {
+        let bins = |variance: &dyn Fn(f64) -> f64| -> Vec<(f64, f64, f64)> {
+            (1..20)
+                .map(|k| {
+                    let x = (k as f64 / 20.0).powi(2);
+                    (x, variance(x), 100.0)
+                })
+                .collect()
+        };
+        let noise = bins(&|x| 3e-4 * x + 4e-7);
+        assert!(climb(&noise) <= 0.0, "{}", climb(&noise));
+        let texture = bins(&|x| 3e-4 * x + 4e-7 + 2e-3 * x * x);
+        assert!(climb(&texture) > TEXTURE_CLIMB, "{}", climb(&texture));
+        // A step out of crushed shadows, flat above: not texture, and
+        // the line stays where its bins drew it.
+        let crushed = bins(&|x| if x < 0.05 { 0.25 } else { 1.0 } * (3e-4 * x + 4e-7));
+        assert!(climb(&crushed) <= TEXTURE_CLIMB, "{}", climb(&crushed));
+        assert_eq!(under_quiet_bins(&crushed, 3e-4, 4e-7), (3e-4, 4e-7));
+        // Texture's line comes down to its quiet shadows'.
+        let (a, b) = under_quiet_bins(&texture, 1.5e-3, 0.0);
+        assert!(a < 6e-4 && b >= 0.0, "{a} {b}");
+        // Shadows flat at their read noise under textured levels: the
+        // line through the lowest bound alone, with no slope, passes
+        // under them all, and the slope is held to its floor instead.
+        let flat_shadows = bins(&|x| if x < 0.1 { 2e-5 } else { 2e-5 + 2e-3 * x * x });
+        assert!(climb(&flat_shadows) > TEXTURE_CLIMB);
+        let (a, b) = under_quiet_bins(&flat_shadows, 1.5e-3, 0.0);
+        assert!(a >= 1.5e-3 * BOUND_SLOPE_FLOOR && b >= 0.0, "{a} {b}");
     }
 
     /// A frame most of whose blocks are a black background under a

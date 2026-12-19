@@ -303,7 +303,8 @@ export component NoiseSection inherits Section {
         // greycard_edit::Noise::STRENGTH_MIN and STRENGTH_MAX.
         minimum: 0.1;
         maximum: 3;
-        default: 1.5;
+        // greycard_edit::Noise::STRENGTH_NEW.
+        default: 1.0;
         step: 0.05;
         steps: Steps.twentieths;
         value <=> root.denoise-strength;

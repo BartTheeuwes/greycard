@@ -3,7 +3,9 @@
 //! left out. A reader fills what is left out with serde's defaults,
 //! which are the containers' own but for the capture sharpen's
 //! iterations, which a new edit starts at ten and a state leaving them
-//! out reads as twenty (`Sharpen::ITERATIONS_LEFT_OUT`); the golden
+//! out reads as twenty (`Sharpen::ITERATIONS_LEFT_OUT`), and the
+//! profiled Strength, which a new edit starts at 1 and a state leaving
+//! it out reads as 1.5 (`Noise::STRENGTH_LEFT_OUT`); the golden
 //! default holds them still: a default never changes within a schema
 //! version. The rules:
 //!
@@ -52,8 +54,9 @@ struct Defaults {
 
 static DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| Defaults {
     // What a reader fills, which is the default but for the sharpen's
-    // iterations: a new edit's ten is written, so every build reads it.
-    edit: full_value(&Edit::default().with_iterations_left_out()),
+    // iterations and the profiled Strength: a new edit's ten and 1 are
+    // written, so every build reads them.
+    edit: full_value(&Edit::default().with_left_out()),
     adjustment: full_value(&Adjustment::default()),
     component: full_value(&mask::Component::default()),
     stroke: full_value(&brush::Stroke::default()),

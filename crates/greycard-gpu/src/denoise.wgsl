@@ -39,6 +39,7 @@ struct Params {
     src_y0: u32,
     dst_y0: u32,
     acc_rows: vec2<u32>,
+    vst_k: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -98,9 +99,13 @@ fn inverse(c: u32, d: f32) -> f32 {
     if below <= a * POLE_REACH {
         return inverse_clean(c, d);
     }
-    let r = a / below;
-    return a * d * d / 4.0 + d * s0 + a / 4.0
-        + a * (0.25 * SQRT_3_2 * r - 11.0 / 8.0 * r * r + 5.0 / 8.0 * SQRT_3_2 * r * r * r);
+    // The series for samples that kept `k` of the variance through the
+    // demosaic, as `Vst::inverse` writes it.
+    let k = p.vst_k[c];
+    let r = a / below * sqrt(k);
+    let ka = k * a;
+    return a * d * d / 4.0 + d * s0 + ka / 4.0
+        + ka * (0.25 * SQRT_3_2 * r - 11.0 / 8.0 * r * r + 5.0 / 8.0 * SQRT_3_2 * r * r * r);
 }
 
 fn to_yuv(v: vec3<f32>) -> vec3<f32> {

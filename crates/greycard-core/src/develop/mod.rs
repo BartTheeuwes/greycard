@@ -594,6 +594,10 @@ pub struct Prepared {
     /// The demosaic the frame takes: the settings' resolved for its
     /// mosaic ([`resolve_settings`]).
     pub demosaic: DemosaicMethod,
+    /// The dual demosaic's threshold as the settings set it, which
+    /// [`Prepared::denoise_options`] reads: a fixed one moves the share
+    /// of the noise the demosaic keeps.
+    pub dual_contrast: dual::DualContrast,
     /// The orientation the move into the working space shows the frame
     /// in: the settings' or the file's own tag.
     pub orientation: Orientation,
@@ -659,6 +663,33 @@ impl Prepared {
         } else {
             self.gains
         }
+    }
+
+    /// `options` for the profiled denoise of this frame's demosaic: the
+    /// share of the noise its pixels keep ([`denoise::kept_variance`]),
+    /// all of it on a monochrome sensor or a frame with no mosaic.
+    pub fn denoise_options(&self, options: &denoise::DenoiseOptions) -> denoise::DenoiseOptions {
+        options.with_kept(kept_for(
+            self.pattern.as_ref(),
+            self.demosaic,
+            self.dual_contrast,
+            self.monochrome,
+        ))
+    }
+}
+
+/// The share of the noise model's variance a pixel keeps after
+/// `method` demosaics `pattern` at the dual threshold `contrast`: all
+/// of it with no mosaic or on a monochrome sensor.
+fn kept_for(
+    pattern: Option<&CfaPattern>,
+    method: DemosaicMethod,
+    contrast: dual::DualContrast,
+    monochrome: bool,
+) -> [f32; 3] {
+    match pattern {
+        Some(pattern) if !monochrome => denoise::kept_variance(pattern, method, contrast),
+        _ => [1.0; 3],
     }
 }
 
@@ -901,6 +932,7 @@ fn prepare_inner(
         hot_pixels,
         sharpen_radius,
         demosaic: settings.demosaic,
+        dual_contrast: settings.dual_contrast,
         orientation: settings.orientation.unwrap_or(frame.orientation),
         monochrome: frame.layout == SensorLayout::Monochrome,
         clip_codes,
@@ -1104,7 +1136,7 @@ pub fn demosaic_prepared_until(
             width,
             height,
             &model,
-            options,
+            &prepared.denoise_options(options),
             prepared.monochrome,
         )?),
         _ => None,
@@ -1294,7 +1326,12 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
             width,
             height,
             &estimate.model.after_gains(gains),
-            options,
+            &options.with_kept(kept_for(
+                pattern.as_ref(),
+                settings.demosaic,
+                settings.dual_contrast,
+                frame.layout == SensorLayout::Monochrome,
+            )),
             frame.layout == SensorLayout::Monochrome,
         )?;
     }

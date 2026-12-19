@@ -527,7 +527,7 @@ mod tests {
         // version (`SOFTWARE`) and the process, which a bump of either
         // changes for every print alike, so they are held at the ones
         // they were taken at: 9's before the rule, 10's when the
-        // process was raised.
+        // process was raised, and 11's when it was raised again.
         let pins = match greycard_edit::PROCESS {
             9 => Some((
                 "1f19f0ffddb612c85f3c5c83b1096bd3e209a35ea5ea1db27855754738e2b373",
@@ -536,6 +536,10 @@ mod tests {
             10 => Some((
                 "34ad29bf435ba24f8fa4c08145db09234bd74c6457e0818285282ab4e68966ca",
                 "eab6429e76e7566abc58775933a0fda61e28785e415d91ab153a1397eb707ae3",
+            )),
+            11 => Some((
+                "a371bebc7e3934f26cf5a61116438ffa5051e360700285aaa6eaee57eabb0b28",
+                "86597d3d74a5e2d3994fc6d75d28ffebff8a7661206a122242096b13b3b2dd0f",
             )),
             _ => None,
         };

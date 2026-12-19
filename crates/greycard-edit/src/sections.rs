@@ -363,7 +363,13 @@ pub struct Noise {
     pub enabled: bool,
     /// The profiled denoiser; ignored while `learned` is on.
     pub profiled: bool,
-    /// The engine's strength; 1.5 is what its benchmark chose.
+    /// The profiled denoiser's Strength: a new edit's 1.0
+    /// ([`Self::STRENGTH_NEW`]), a state that leaves it out
+    /// [`Self::STRENGTH_LEFT_OUT`]. So the Strength is on the frame, as
+    /// the sharpen's iterations are: one made since writes its 1.0,
+    /// which every build reads as 1.0, and one written before keeps its
+    /// 1.5 here, its bytes and its id the file's.
+    #[serde(default = "Noise::strength_left_out")]
     pub strength: f32,
     /// The learned denoiser, by tier, or off.
     #[serde(deserialize_with = "crate::meta::newer_loose")]
@@ -387,7 +393,7 @@ impl Default for Noise {
         Self {
             enabled: true,
             profiled: false,
-            strength: 1.5,
+            strength: Self::STRENGTH_NEW,
             learned: Learned::Off,
             learned_strength: 1.0,
             learned_chroma_strength: 1.0,
@@ -396,6 +402,30 @@ impl Default for Noise {
 }
 
 impl Noise {
+    /// A new edit's Strength: the benchmark's 1.5 smooths a real
+    /// frame's texture away, and 1.0 keeps more of it while taking most
+    /// of the grain.
+    pub const STRENGTH_NEW: f32 = 1.0;
+
+    /// What a state that leaves the Strength out means: 1.5, the
+    /// benchmark's choice and every edit's Strength until a new one
+    /// started at [`Self::STRENGTH_NEW`]. Never to change: it is the
+    /// Strength of every state that left it out.
+    pub const STRENGTH_LEFT_OUT: f32 = 1.5;
+
+    fn strength_left_out() -> f32 {
+        Self::STRENGTH_LEFT_OUT
+    }
+
+    /// The section as a state that leaves it out reads it: the default,
+    /// at [`Self::STRENGTH_LEFT_OUT`].
+    pub(crate) fn left_out() -> Self {
+        Self {
+            strength: Self::STRENGTH_LEFT_OUT,
+            ..Self::default()
+        }
+    }
+
     /// The profiled denoiser's Strength, as the panel's slider runs
     /// (`edit.slint`, held to these by a test there): 0.1 for a light
     /// touch, since from 0.5 the means already take two thirds of the

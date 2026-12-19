@@ -429,6 +429,8 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
                 center_weight: nlm_center,
             },
             hybrid_from,
+            // The develop sets it for the demosaic it runs.
+            kept: [1.0; 3],
         }),
         // The file's own tag: the CLI develops a frame, not a
         // sidecar, so there are no quarter turns to put on it.

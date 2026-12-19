@@ -60,7 +60,10 @@ use crate::mask::{LandscapeGroup, Shape};
 /// 8: a Panasonic's or an Olympus's lens read from its maker note,
 /// which a Lens section at its default ("From the file") now matches
 /// and corrects, 2026-12-03.
-pub const DEVELOP_RECIPE: u32 = 8;
+/// 9: a mosaic whose bins climb as texture does has its noise line
+/// held under its quiet bins, which the hot-pixel repair, the dual
+/// threshold, and both denoisers read, 2026-12-18.
+pub const DEVELOP_RECIPE: u32 = 9;
 
 /// The [`crate::PROCESS`] the key was last raised for. A state's
 /// process is not in the key while one exists; a new one renders
@@ -88,7 +91,10 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// 9: the X-Trans CA's shift fitted as a lens and its guards widened
 /// above green's noise, by the engine's recipes (0x8011 and 0x8012), as
 /// at 7. 10: a DNG's `OpcodeList3` gain maps, by `dng-decode-3`.
-pub const PROCESS_KEYED: u32 = 10;
+/// 11: the profiled denoise's inverse corrected for the share of the
+/// noise the demosaic kept, by the engine's recipes (0x8013 and
+/// 0x8014), as at 7: the denoise is before the masks' tap.
+pub const PROCESS_KEYED: u32 = 11;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the

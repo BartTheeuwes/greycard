@@ -348,7 +348,7 @@ pub(crate) fn residual_band_ratios<const C: usize>(
 }
 
 /// Standard normal deviates from a fixed seed (xorshift and Box-Muller).
-fn unit_noise(n: usize, mut state: u64) -> Vec<f32> {
+pub(crate) fn unit_noise(n: usize, mut state: u64) -> Vec<f32> {
     let mut next = move || {
         state ^= state << 13;
         state ^= state >> 7;

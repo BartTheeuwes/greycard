@@ -424,7 +424,7 @@ fn develops_nothing(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
     // sharpen's iterations at twenty, and a picture's with its lens
     // corrections on.
     let [.., picture_then] = Edit::picture_defaults();
-    let raw_then = Edit::default().with_iterations_left_out();
+    let raw_then = Edit::default().with_left_out();
     [raw_then, picture_then].into_iter().any(|d| {
         edit.noise.learned_strength = d.noise.learned_strength;
         edit.develops_as(&d)
@@ -963,7 +963,7 @@ mod baselines {
         assert_eq!(seeded.light.baseline, None);
         assert_eq!(seeded.noise.learned_strength, 0.6);
         // A picture's default then had its lens corrections on.
-        let picture = serde_json::to_value(&Edit::picture_defaults()[3]).unwrap();
+        let picture = serde_json::to_value(&Edit::picture_defaults()[5]).unwrap();
         assert_eq!(written_before(&picture).light.baseline, None);
     }
 

@@ -103,8 +103,13 @@ use crate::worker::ThumbCache;
 /// 0x800d's reason: the CA is before the masks' tap, so a learned
 /// mask's raster of an X-Trans frame keeps its key.
 ///
+/// 0x8013: the profiled denoise's inverse corrects for the share of
+/// the noise the demosaic kept (process 11), 2026-12-18. Here for
+/// 0x800d's reason: the denoise is before the masks' tap, so a learned
+/// mask's raster of a denoised frame keeps its key.
+///
 /// On a Mac it also carries [`FP16_CHECKED_MAC`].
-pub const EDITED_RECIPE: u16 = 0x8011 | FP16_CHECKED_MAC;
+pub const EDITED_RECIPE: u16 = 0x8013 | FP16_CHECKED_MAC;
 
 /// What a Mac's [`EDITED_RECIPE`] carries beside the low bits: the
 /// learned denoiser's fp16 file, which ran on Core ML only, answered
@@ -123,8 +128,8 @@ pub const FP16_CHECKED_MAC: u16 = if cfg!(target_os = "macos") { 0x4000 } else {
 /// [`EDITED_RECIPE`]'s, but made from the binned mosaic with no capture
 /// sharpen and no denoise. The open frame's develop makes the edit's
 /// pictures under [`EDITED_RECIPE`] when the frame is opened, and they
-/// take these ones' place. 0x8012 with [`EDITED_RECIPE`]'s 0x8011.
-pub const REDUCED_RECIPE: u16 = 0x8012;
+/// take these ones' place. 0x8014 with [`EDITED_RECIPE`]'s 0x8013.
+pub const REDUCED_RECIPE: u16 = 0x8014;
 
 /// The process the edit's recipes were last raised for, and the recipe:
 /// a new process (`greycard_edit::PROCESS`) that changes the finish
@@ -132,14 +137,14 @@ pub const REDUCED_RECIPE: u16 = 0x8012;
 /// this with it. One re-keyed by the DNG decode alone
 /// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`) leaves both.
 #[cfg(test)]
-const RECIPE_FOR_PROCESS: (u32, u16) = (9, 0x8011);
+const RECIPE_FOR_PROCESS: (u32, u16) = (11, 0x8013);
 
 /// The values the two recipes held before, never used again: a picture
 /// kept under one is never asked for.
 #[cfg(test)]
-const RETIRED_RECIPES: [u16; 16] = [
+const RETIRED_RECIPES: [u16; 18] = [
     0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8009, 0x800a, 0x800b, 0x800c,
-    0x800d, 0x800e, 0x800f, 0x8010,
+    0x800d, 0x800e, 0x800f, 0x8010, 0x8011, 0x8012,
 ];
 
 /// Both recipes of the edit's pictures, in the order they are looked

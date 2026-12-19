@@ -142,6 +142,8 @@ fn holds_as_then(what: &str, line: &Line, then: &Value, default: &Value) {
         let mut then = but_schema(&edit_then(default, &want[0]["edit"]));
         assert_eq!(then["sharpen"]["iterations"], 20, "{what}: its start then");
         then["sharpen"]["iterations"] = 10.into();
+        assert_eq!(then["noise"]["strength"], 1.5, "{what}: its Strength then");
+        then["noise"]["strength"] = 1.0.into();
         assert_eq!(differs(&then, &now, what), None);
         return;
     }

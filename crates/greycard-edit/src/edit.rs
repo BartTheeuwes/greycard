@@ -38,6 +38,8 @@ pub struct Edit {
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub display_curve: DisplayCurve,
     pub white_balance: WhiteBalance,
+    /// Left out, its Strength is 1.5 ([`Noise::STRENGTH_LEFT_OUT`]).
+    #[serde(default = "Noise::left_out")]
     pub noise: Noise,
     /// Local contrast, Texture, Clarity, and Structure, on the
     /// developed picture after the retouch and before the sharpen.
@@ -380,22 +382,24 @@ impl Edit {
     /// corrections on, which is what `for_picture` was before they
     /// started off. A sidecar an older build wrote for a picture only
     /// rated holds the second; it develops as it says, but nobody
-    /// edited it. Each also at the sharpen's iterations a state that
-    /// leaves them out has ([`Edit::with_iterations_left_out`]), the
-    /// default an older build started from. The one rule for the edited
-    /// mark and the history's Original row; the schema migration takes
-    /// the fourth alone, the only one a sidecar from before it can hold.
-    pub fn picture_defaults() -> [Self; 4] {
-        let now = Self::for_picture();
+    /// edited it. Each also at each start an older build had
+    /// ([`Edit::starts`]). The one rule for the edited mark and the
+    /// history's Original row; the schema migration takes the last
+    /// alone, the only one a sidecar from before it can hold.
+    pub fn picture_defaults() -> [Self; 6] {
         let lens_on = Self {
             lens: Lens::default(),
             ..Self::for_picture()
         };
+        let [now, strength_then, then] = Self::for_picture().starts();
+        let [lens_now, lens_strength_then, lens_then] = lens_on.starts();
         [
-            now.clone(),
-            lens_on.clone(),
-            now.with_iterations_left_out(),
-            lens_on.with_iterations_left_out(),
+            now,
+            lens_now,
+            strength_then,
+            lens_strength_then,
+            then,
+            lens_then,
         ]
     }
 
@@ -405,21 +409,48 @@ impl Edit {
     /// editor's setting). The one rule for the edited mark, the
     /// history's Original row, and a learned blend still waiting for
     /// its ISO, as [`Edit::picture_defaults`] is for a picture. Each
-    /// also at the iterations a state that leaves them out has.
-    pub fn raw_defaults() -> [Self; 4] {
+    /// also at each start an older build had ([`Edit::starts`]).
+    pub fn raw_defaults() -> [Self; 6] {
+        let [now, strength_then, then] = Self::default().starts();
+        let [lens_now, lens_strength_then, lens_then] = Self::raw_without_lens().starts();
         [
-            Self::default(),
-            Self::raw_without_lens(),
-            Self::default().with_iterations_left_out(),
-            Self::raw_without_lens().with_iterations_left_out(),
+            now,
+            lens_now,
+            strength_then,
+            lens_strength_then,
+            then,
+            lens_then,
         ]
     }
 
-    /// `self` with the capture sharpen's iterations at what a state that
-    /// leaves them out reads as ([`Sharpen::ITERATIONS_LEFT_OUT`]): a
-    /// default as a build that started a new edit at that count had it.
-    pub fn with_iterations_left_out(mut self) -> Self {
-        self.sharpen.iterations = Sharpen::ITERATIONS_LEFT_OUT;
+    /// `self` as each build started a new edit: at this build's start;
+    /// at the profiled Strength a state that leaves it out reads as
+    /// ([`Edit::with_strength_left_out`]), as builds that started at
+    /// ten iterations and 1.5 had it; and at both left out
+    /// ([`Edit::with_left_out`]), as every build before those.
+    pub fn starts(self) -> [Self; 3] {
+        [
+            self.clone(),
+            self.clone().with_strength_left_out(),
+            self.with_left_out(),
+        ]
+    }
+
+    /// `self` with every field a new edit starts away from what a state
+    /// that leaves it out reads as put back at the latter: the capture
+    /// sharpen's iterations ([`Sharpen::ITERATIONS_LEFT_OUT`]) and the
+    /// profiled Strength ([`Noise::STRENGTH_LEFT_OUT`]). What a reader
+    /// fills, and a default as a build before either had it.
+    pub fn with_left_out(self) -> Self {
+        let mut e = self.with_strength_left_out();
+        e.sharpen.iterations = Sharpen::ITERATIONS_LEFT_OUT;
+        e
+    }
+
+    /// `self` with the profiled Strength at what a state that leaves it
+    /// out reads as ([`Noise::STRENGTH_LEFT_OUT`]).
+    pub fn with_strength_left_out(mut self) -> Self {
+        self.noise.strength = Noise::STRENGTH_LEFT_OUT;
         self
     }
 
@@ -925,6 +956,9 @@ pub fn overlay_changes(before: &Edit, touched: &Edit, onto: &Edit) -> Result<Edi
 
 #[cfg(test)]
 mod iterations_tests;
+
+#[cfg(test)]
+mod strength_tests;
 
 #[cfg(test)]
 mod process_tests;
@@ -1614,7 +1648,7 @@ mod tests {
             Edit::from_json("{}").unwrap(),
             Edit {
                 process: 1,
-                ..Edit::default().with_iterations_left_out()
+                ..Edit::default().with_left_out()
             }
         );
         let partial = r#"{"light": {"exposure": -1}, "future_field": 3}"#;
@@ -1663,7 +1697,7 @@ mod tests {
         };
         let s = edit.settings(&crate::NoStores);
         assert!(
-            matches!(s.denoise, Some(DenoiseOptions { strength: Strength::Fixed(v), .. }) if v == 1.5)
+            matches!(s.denoise, Some(DenoiseOptions { strength: Strength::Fixed(v), .. }) if v == 1.0)
         );
         assert!(matches!(s.white_point, WhitePoint::TempTint(_)));
         let mut other = edit.clone();

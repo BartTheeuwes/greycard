@@ -19,6 +19,7 @@ use greycard_core::develop::ca::{CaOptions, correct_ca};
 use greycard_core::develop::demosaic_cfa_with;
 use greycard_core::develop::denoise::{
     DEFAULT_CHROMA, DEFAULT_HYBRID_FROM, DenoiseMethod, DenoiseOptions, Strength, denoise_profiled,
+    kept_variance,
 };
 use greycard_core::develop::dual::DualContrast;
 use greycard_core::develop::highlights::{CLIP_MAGIC, inpaint_opposed};
@@ -144,6 +145,15 @@ struct Cli {
     /// costs them
     #[arg(long, requires = "noise")]
     true_model: bool,
+    /// Make the shot noise Poisson, as a sensor's is (counts at the gain
+    /// the noise sets, plus Gaussian read noise), rather than Gaussian
+    /// with the same variance
+    #[arg(long, requires = "noise")]
+    poisson: bool,
+    /// Denoise as if the demosaic had kept all of the mosaic's noise, as
+    /// the denoise did before it measured the share (`kept_variance`)
+    #[arg(long)]
+    whole_variance: bool,
 }
 
 /// The white balance gains the overexposure test simulates: a daylight
@@ -365,7 +375,7 @@ fn run_one(
     }
 
     if cli.noise > 0.0 {
-        add_noise(&mut cfa, cli.noise as f32, &reference.name);
+        add_noise(&mut cfa, cli.noise as f32, &reference.name, cli.poisson);
     }
     let mut sigma_ratio = None;
     let mut sigma_estimate = None;
@@ -439,6 +449,11 @@ fn run_one(
                     center_weight: cli.nlm_center,
                 },
                 hybrid_from: cli.hybrid_from,
+                kept: if cli.whole_variance {
+                    [1.0; 3]
+                } else {
+                    kept_variance(pattern, method, contrast)
+                },
             },
         )?;
     }
@@ -621,9 +636,11 @@ fn dual_contrast(arg: &str) -> Result<DualContrast> {
     Ok(DualContrast::Fixed(percent / 100.0))
 }
 
-/// Gaussian noise with a signal-dependent standard deviation, from a
-/// generator seeded by the image name so runs repeat.
-fn add_noise(cfa: &mut [f32], sigma_mid: f32, name: &str) {
+/// Noise with a signal-dependent standard deviation, `sigma_mid` at mid
+/// grey, from a generator seeded by the image name so runs repeat: the
+/// shot noise Gaussian or, with `poisson`, a Poisson count at the gain
+/// that gives it that variance; the read noise a tenth of it, Gaussian.
+fn add_noise(cfa: &mut [f32], sigma_mid: f32, name: &str, poisson: bool) {
     let mut seed = name.bytes().fold(0x9E37_79B9_7F4A_7C15u64, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01B3)
     });
@@ -633,6 +650,30 @@ fn add_noise(cfa: &mut [f32], sigma_mid: f32, name: &str) {
         seed ^= seed << 17;
         ((seed >> 11) as f64 + 0.5) / (1u64 << 53) as f64
     };
+    if poisson {
+        let gain = (sigma_mid * sigma_mid / MID_GREY) as f64;
+        let read = 0.1 * sigma_mid as f64;
+        for v in cfa.iter_mut() {
+            // Knuth's count, in slices of a mean of 30 so the product of
+            // the uniforms stays in range.
+            let mut mean = v.max(0.0) as f64 / gain;
+            let mut count = 0u64;
+            while mean > 0.0 {
+                let slice = mean.min(30.0);
+                mean -= slice;
+                let limit = (-slice).exp();
+                let mut p = uniform();
+                while p > limit {
+                    count += 1;
+                    p *= uniform();
+                }
+            }
+            let (u1, u2) = (uniform(), uniform());
+            let gaussian = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+            *v = (count as f64 * gain + gaussian * read) as f32;
+        }
+        return;
+    }
     for v in cfa.iter_mut() {
         let (u1, u2) = (uniform(), uniform());
         let gaussian = ((-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()) as f32;

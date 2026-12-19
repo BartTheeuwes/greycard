@@ -156,7 +156,7 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `grading` wheel `hue`, `saturation` | `0` each | Hue 0 to 360 degrees, saturation 0 to 1 |
 | `grading.balance` | `0` | -1 to 1 |
 | `tint.hue`, `amount` | `0` each | Hue 0 to 360 degrees, amount 0 to 1 |
-| `noise.profiled`, `strength` | `false`, `1.5` | Strength 0.1 to 3 |
+| `noise.profiled`, `strength` | `false`, `1.5` when omitted; a new edit starts at `1` and writes it | Strength 0.1 to 3 |
 | `detail.texture`, `clarity`, `structure`, `dehaze` | `0` each | -1 to 1 |
 | `sharpen.auto_radius`, `radius`, `auto_threshold`, `threshold` | `true`, `0.75`, `true`, `0.1` | Radius 0.4 to 2 pixels; threshold 0 to 2 |
 | `sharpen.iterations` | `20` when omitted; a new edit starts at `10` and writes it | 5 to 50 |
@@ -204,7 +204,7 @@ and `name` to an empty string.
 The edit also has `version` (the edit schema, currently `10`) and
 `process` (the rendering version). If `process` is omitted from an
 edit object, the reader uses `1`; a newly created edit uses the current
-process, `10`. These are metadata, not selectable preset controls.
+process, `11`. These are metadata, not selectable preset controls.
 Before 1.0, `process` only records which rendering the preset was made
 with; this build renders it using its own current rendering.
 

@@ -140,6 +140,35 @@ fn the_denoise_matches_the_reference() {
     }
 }
 
+/// With the shares of the noise a Bayer demosaic and an X-Trans one
+/// keep, whose inverse corrects for less of it, every method is still
+/// the reference's to rounding, and the share moves the answer.
+#[test]
+fn the_denoise_after_a_demosaic_matches_the_reference() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (333, 251);
+    for kept in [[0.64, 0.49, 0.65], [0.98, 0.79, 0.97]] {
+        for method in DenoiseMethod::ALL {
+            let input = noisy(w, h, 0x6b65_7074);
+            let o = options(method).with_kept(kept);
+            let (mut cpu, mut gpu, mut whole) = (input.clone(), input.clone(), input.clone());
+            denoise_profiled(&mut cpu, w, h, &model(), &o).unwrap();
+            ctx.denoise_profiled(&mut gpu, w, h, &model(), &o, &DenoiseTerms::default())
+                .unwrap();
+            denoise_profiled(&mut whole, w, h, &model(), &options(method)).unwrap();
+            let (worst, share) = apart(&cpu, &gpu, 1e-4);
+            assert!(
+                worst < 1e-4 && share == 0.0,
+                "{kept:?} {method:?}: largest {worst}, {share} past 1e-4"
+            );
+            let (moved, _) = apart(&cpu, &whole, 0.0);
+            assert!(moved > 1e-5, "{kept:?} {method:?}: the share did nothing");
+        }
+    }
+}
+
 /// [`noisy_under`] `m` with its left third at `dark`, denoised by every
 /// method on both sides: every value a number, the GPU's the
 /// reference's, and the dark well under a level.

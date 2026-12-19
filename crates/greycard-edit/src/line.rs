@@ -1902,12 +1902,16 @@ impl Line {
         let unseeded = was.noise.learned_strength == Edit::default().noise.learned_strength;
         was.noise.learned_strength = start.noise.learned_strength;
         // Judged against its own build's start, whose sharpen ran
-        // twenty iterations: at twenty it is that start, and at any
-        // other count it was set, a develop it keeps.
-        if was.sharpen.iterations != crate::Sharpen::ITERATIONS_LEFT_OUT {
+        // twenty iterations and whose profiled Strength was 1.5: at
+        // those it is that start, and at any other it was set, a
+        // develop it keeps.
+        if was.sharpen.iterations != crate::Sharpen::ITERATIONS_LEFT_OUT
+            || was.noise.strength != crate::Noise::STRENGTH_LEFT_OUT
+        {
             return false;
         }
         was.sharpen.iterations = start.sharpen.iterations;
+        was.noise.strength = start.noise.strength;
         // The process a state was made under is no develop.
         was.develops_as(start)
             || (unseeded
@@ -3699,9 +3703,10 @@ mod tests {
         let mut want = exposed(1.0);
         want.light.baseline = Some(baseline::BEFORE_BODIES);
         // And the first process, which it was made under, and the
-        // sharpen's twenty it left out then.
+        // sharpen's twenty and the Strength's 1.5 it left out then.
         want.process = 1;
         want.sharpen.iterations = crate::Sharpen::ITERATIONS_LEFT_OUT;
+        want.noise.strength = crate::Noise::STRENGTH_LEFT_OUT;
         assert_eq!(odd.history[0], want);
         assert_eq!(odd.history[0].label, None);
         greycard_core::testing::remove_dir_retry(&dir);

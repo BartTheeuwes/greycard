@@ -3206,7 +3206,7 @@ fn cpu_op(
                     prepared.width,
                     prepared.height,
                     &model,
-                    options,
+                    &prepared.denoise_options(options),
                     prepared.monochrome,
                 )
                 .map_err(failed)?;
@@ -3660,7 +3660,7 @@ fn device_run(
                     prepared.width,
                     prepared.height,
                     &model,
-                    options,
+                    &prepared.denoise_options(options),
                     &terms,
                 )?;
             }

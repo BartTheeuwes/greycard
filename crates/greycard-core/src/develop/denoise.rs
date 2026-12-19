@@ -59,6 +59,12 @@ pub struct DenoiseOptions {
     pub nlm: super::nlm::NlmOptions,
     /// For the hybrid: the first wavelet scale shrunk after the means.
     pub hybrid_from: usize,
+    /// The share of the model's variance a pixel keeps after the
+    /// demosaic, per channel ([`kept_variance`]): a fact of the frame,
+    /// not a setting, which the develop fills in for the demosaic it
+    /// ran. 1 where nothing averaged the samples (a monochrome sensor,
+    /// a demosaiced file), and the default.
+    pub kept: [f32; 3],
 }
 
 impl Default for DenoiseOptions {
@@ -69,7 +75,16 @@ impl Default for DenoiseOptions {
             chroma: DEFAULT_CHROMA,
             nlm: super::nlm::NlmOptions::default(),
             hybrid_from: DEFAULT_HYBRID_FROM,
+            kept: [1.0; 3],
         }
+    }
+}
+
+impl DenoiseOptions {
+    /// These options for a frame whose pixels keep `kept` of the
+    /// model's variance.
+    pub fn with_kept(self, kept: [f32; 3]) -> Self {
+        Self { kept, ..self }
     }
 }
 
@@ -339,7 +354,9 @@ impl Plan {
         let sigma = model.sigma(1, super::noise::MID_GREY);
         let scales = scale_count(width, height);
         let room = scales > 0 && width >= 2 << (scales - 1) && height >= 2 << (scales - 1);
-        let vst = Some(std::array::from_fn(|c| Vst::new(model.a[c], model.b[c])));
+        let vst = Some(std::array::from_fn(|c| {
+            Vst::demosaiced(model.a[c], model.b[c], options.kept[c])
+        }));
         let mut first_scale = 0;
         let mut band_left = [1.0f32; MAX_BANDS];
         let mut means = None;
@@ -731,10 +748,23 @@ fn scale_count(width: usize, height: usize) -> usize {
 ///
 /// Public because the learned denoiser (in `greycard-ai`) sees and
 /// predicts values in this space, with the same closed forms.
+///
+/// **After a demosaic.** A demosaiced pixel is mostly made of its
+/// neighbors, so it keeps only a share `k` of the model's variance
+/// ([`kept_variance`]): 0.5 to 0.65 on a Bayer frame's flat areas.
+/// Its transform is then the one for the model times `k`, scaled by
+/// `sqrt k` so the denoisers see the same values as before, which
+/// comes to the same form with `s0 = sqrt(3 k a^2 / 8 + b)`; and its
+/// unbiased inverse is that model's, which corrects for `k` of the
+/// noise ([`Vst::inverse`]). Correcting for all of it, as the plain
+/// transform does, lifts every level, the shadows most: at a sigma of
+/// 0.05 at mid grey, 1% there and a fifth at a level of 0.01.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vst {
     a: f32,
     s0: f32,
+    /// The share of the model's variance the sample kept.
+    k: f32,
 }
 
 /// How near the unbiased inverse's pole, `a d + 2 s0` as a share of
@@ -745,9 +775,16 @@ pub const POLE_REACH: f32 = 1.0 / 1024.0;
 
 impl Vst {
     pub fn new(a: f32, b: f32) -> Self {
+        Self::demosaiced(a, b, 1.0)
+    }
+
+    /// The transform for samples that kept `k` of the model's variance
+    /// (the struct's notes); [`Vst::new`] is `k` at 1, to the bit.
+    pub fn demosaiced(a: f32, b: f32, k: f32) -> Self {
         Self {
             a,
-            s0: (3.0 / 8.0 * a * a + b).sqrt(),
+            s0: (3.0 / 8.0 * a * a * k + b).sqrt(),
+            k,
         }
     }
 
@@ -756,9 +793,19 @@ impl Vst {
         self.a
     }
 
-    /// `sqrt(3 a^2 / 8 + b)`, the shift the transform is written with.
+    /// `sqrt(3 k a^2 / 8 + b)`, the shift the transform is written with.
     pub fn s0(&self) -> f32 {
         self.s0
+    }
+
+    /// The share of the model's variance the samples kept.
+    pub fn kept(&self) -> f32 {
+        self.k
+    }
+
+    /// The model's read noise, `b`, from the shift.
+    pub fn b(&self) -> f32 {
+        self.s0 * self.s0 - 3.0 / 8.0 * self.a * self.a * self.k
     }
 
     /// The transform of channel `c` of a model.
@@ -784,7 +831,11 @@ impl Vst {
     /// The closed-form unbiased inverse (Mäkitalo and Foi), in terms of
     /// the shifted value `d`: with `D = d + 2 s0 / a` the inverse is
     /// `a (D^2/4 + c1/D - c2/D^2 + c3/D^3 - 1/8 - b/a^2)`, and `a/D` is
-    /// `a^2 / (a d + 2 s0)`, finite for every `a`.
+    /// `a^2 / (a d + 2 s0)`, finite for every `a`. For samples that
+    /// kept `k` of the variance it is the model-times-`k` inverse of
+    /// `d / sqrt k`: the same algebraic part, and the series' terms,
+    /// `a/4` and the ones in `r = a/D`, with `k a` for `a` and
+    /// `sqrt(k) r` for `r`.
     ///
     /// The series has a pole where `a d + 2 s0` is zero, at
     /// `d = -2 s0 / a`, the transform of `-s0^2 / a`, and means nothing
@@ -811,12 +862,115 @@ impl Vst {
         if below <= a * POLE_REACH {
             return self.inverse_clean(d);
         }
-        let r = a / below;
+        // At `k` 1 both products are exact, so the plain transform's
+        // inverse is the same to the bit.
+        let r = a / below * self.k.sqrt();
+        let ka = self.k * a;
         a * d * d / 4.0
             + d * s0
-            + a / 4.0
-            + a * (0.25 * sqrt_3_2 * r - 11.0 / 8.0 * r * r + 5.0 / 8.0 * sqrt_3_2 * r * r * r)
+            + ka / 4.0
+            + ka * (0.25 * sqrt_3_2 * r - 11.0 / 8.0 * r * r + 5.0 / 8.0 * sqrt_3_2 * r * r * r)
     }
+}
+
+/// The share of the noise model's variance each channel's pixels keep
+/// after `method` demosaics a mosaic of `pattern`'s, in flat areas,
+/// where a level shift shows ([`Vst`]'s notes): measured once a pattern
+/// and method, on a flat field of white noise through the demosaic
+/// itself, and kept. Ours, not a port.
+///
+/// A bilinear demosaic keeps 9/16 of red and blue and 5/8 of green; the
+/// default AMaZE with VNG4 in flat areas about 0.64, 0.49 and 0.65 on a
+/// Bayer frame; X-Trans's Markesteijn, which builds red and blue from
+/// green and their differences, 0.98, 0.79 and 0.97. Bayer's textured
+/// areas, which the dual demosaic gives AMaZE,
+/// keep more (0.8 to 0.9) and are read as flat here: there the
+/// correction is a little more than the noise asks, where a level shift
+/// is least seen. A dual demosaic at a fixed threshold (`contrast`) is
+/// measured at it: at 0, its detail demosaic everywhere, it keeps what
+/// that keeps. Any other `contrast` is read as the noise-led one. A
+/// method no mosaic of the pattern takes keeps all.
+pub fn kept_variance(
+    pattern: &crate::raw::CfaPattern,
+    method: super::DemosaicMethod,
+    contrast: super::dual::DualContrast,
+) -> [f32; 3] {
+    use std::sync::Mutex;
+    // Only a dual demosaic reads the threshold, and only a fixed one
+    // moves the share off the noise-led one's.
+    let fixed = match contrast {
+        super::dual::DualContrast::Fixed(t) if method.is_dual() => Some(t.to_bits()),
+        _ => None,
+    };
+    type Key = (crate::raw::CfaPattern, super::DemosaicMethod, Option<u32>);
+    static KEPT: Mutex<Vec<(Key, [f32; 3])>> = Mutex::new(Vec::new());
+    let key = (pattern.clone(), method, fixed);
+    if let Some((_, kept)) = KEPT
+        .lock()
+        .expect("the kept variances")
+        .iter()
+        .find(|(k, _)| *k == key)
+    {
+        return *kept;
+    }
+    let kept = measure_kept(pattern, method, fixed.map(f32::from_bits)).unwrap_or_else(|e| {
+        log::debug!("denoise: no kept variance for {}: {e}", method.name());
+        [1.0; 3]
+    });
+    log::debug!("denoise: {} keeps {kept:?} of the variance", method.name());
+    let mut cache = KEPT.lock().expect("the kept variances");
+    if !cache.iter().any(|(k, _)| *k == key) {
+        cache.push((key, kept));
+    }
+    kept
+}
+
+/// [`kept_variance`]'s measurement: a flat mosaic at half scale with
+/// white noise of a hundredth, demosaiced, and each channel's variance
+/// over the interior by the noise's. The demosaic is near linear on a
+/// field this flat, so neither the level nor the noise moves the share.
+/// A dual demosaic's threshold is `fixed`, or with none the noise's.
+fn measure_kept(
+    pattern: &crate::raw::CfaPattern,
+    method: super::DemosaicMethod,
+    fixed: Option<f32>,
+) -> Result<[f32; 3]> {
+    const SIDE: usize = 288;
+    const MARGIN: usize = 24;
+    const LEVEL: f32 = 0.5;
+    const SIGMA: f32 = 0.01;
+    let cfa: Vec<f32> = super::nlm::unit_noise(SIDE * SIDE, 0x2545_F491_4F6C_DD1D)
+        .into_iter()
+        .map(|n| LEVEL + SIGMA * n)
+        .collect();
+    let model = NoiseModel {
+        a: [SIGMA * SIGMA / LEVEL; 3],
+        b: [0.0; 3],
+    };
+    let (rgb, _) = super::demosaic_cfa_with(
+        &cfa,
+        SIDE,
+        SIDE,
+        pattern,
+        method,
+        fixed.map_or(
+            super::dual::DualContrast::Noise(model),
+            super::dual::DualContrast::Fixed,
+        ),
+    )?;
+    let mut sums = [[0.0f64; 2]; 3];
+    let mut n = 0.0f64;
+    for y in MARGIN..SIDE - MARGIN {
+        for x in MARGIN..SIDE - MARGIN {
+            for (c, s) in sums.iter_mut().enumerate() {
+                let v = ((rgb[(y * SIDE + x) * 3 + c] - LEVEL) / SIGMA) as f64;
+                s[0] += v;
+                s[1] += v * v;
+            }
+            n += 1.0;
+        }
+    }
+    Ok(sums.map(|[s, s2]| (s2 / n - (s / n).powi(2)).clamp(0.05, 1.0) as f32))
 }
 
 /// Orthonormal luma and two chroma axes: `(r+g+b)/sqrt3`, `(r-b)/sqrt2`,
@@ -2221,5 +2375,210 @@ mod tests {
         .unwrap();
         assert_eq!(stats.scales, 0);
         assert!(denoise_profiled(&mut out, w, h + 1, &model, &DenoiseOptions::default()).is_err());
+    }
+
+    /// A Poisson count of mean `mean` (Knuth's, in slices of 30).
+    fn poisson(g: &mut Gauss, mut mean: f64) -> f64 {
+        let mut count = 0u64;
+        while mean > 0.0 {
+            let slice = mean.min(30.0);
+            mean -= slice;
+            let limit = (-slice).exp();
+            let mut p = g.uniform_public();
+            while p > limit {
+                count += 1;
+                p *= g.uniform_public();
+            }
+        }
+        count as f64
+    }
+
+    /// The inverse for samples that kept `k` of the variance is
+    /// unbiased for them: the mean of `n` Poisson-Gaussian samples
+    /// keeps a share `1/n`, and the mean of its transform, which is
+    /// what an ideal denoiser estimates, comes back to the level within
+    /// a few tenths of a percent, the closed form's own error. The plain
+    /// inverse, correcting for all the noise, brings it back bright, the
+    /// more so the darker.
+    #[test]
+    fn the_inverse_for_a_kept_share_is_unbiased() {
+        // A sigma of 0.05 at mid grey, read noise a tenth of it.
+        let a = 0.05f64 * 0.05 / 0.18;
+        let b = (0.005f64).powi(2);
+        let mut g = Gauss(0x5DEE_CE66_D1CE_4E5B);
+        for n in [2usize, 4] {
+            let k = 1.0 / n as f32;
+            let kept = Vst::demosaiced(a as f32, b as f32, k);
+            let plain = Vst::new(a as f32, b as f32);
+            for level in [0.02f64, 0.05, 0.18] {
+                let draws = 400_000;
+                let (mut sum_kept, mut sum_plain) = (0.0f64, 0.0f64);
+                for _ in 0..draws {
+                    let mut z = 0.0;
+                    for _ in 0..n {
+                        z += poisson(&mut g, level / a) * a + b.sqrt() * g.next() as f64;
+                    }
+                    let z = (z / n as f64) as f32;
+                    sum_kept += kept.forward(z) as f64;
+                    sum_plain += plain.forward(z) as f64;
+                }
+                let back = kept.inverse((sum_kept / draws as f64) as f32) as f64;
+                let bright = plain.inverse((sum_plain / draws as f64) as f32) as f64;
+                let off = back / level - 1.0;
+                // The closed form's own error at a level of 0.02, 1.4
+                // photons a sample, is half a percent.
+                let within = if level < 0.03 { 0.008 } else { 0.003 };
+                assert!(
+                    off.abs() < within,
+                    "n {n} level {level}: {:+.3}%",
+                    100.0 * off
+                );
+                if level < 0.1 {
+                    assert!(
+                        bright / level - 1.0 > 0.02,
+                        "n {n} level {level}: the plain inverse at {bright}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// At a kept share of 1 the transform is the plain one, to the bit.
+    #[test]
+    fn a_whole_share_is_the_plain_transform() {
+        for (a, b) in [(3e-4, 5e-8), (1e-2, 1e-4), (0.0, 1e-4), (0.05, 0.0)] {
+            let (one, plain) = (Vst::demosaiced(a, b, 1.0), Vst::new(a, b));
+            for i in 0..=120 {
+                let d = i as f32 / 10.0 - 1.0;
+                assert_eq!(one.inverse(d).to_bits(), plain.inverse(d).to_bits());
+                assert_eq!(one.forward(d).to_bits(), plain.forward(d).to_bits());
+            }
+            assert!((one.b() - b).abs() <= 1e-6 * (b + a * a), "a {a} b {b}");
+        }
+    }
+
+    /// A bilinear demosaic keeps what its averages say: a red or blue
+    /// value is its own sample at a quarter of the sites, the mean of
+    /// two at half, of four at the last quarter, 9/16 in all; green is
+    /// its own at half and the mean of four at the rest, 5/8. Each
+    /// pattern's default keeps some and at most all of each: on Bayer
+    /// about 0.64, 0.49 and 0.65; on X-Trans, whose Markesteijn builds
+    /// red and blue from green and their differences, 0.98, 0.79, 0.97.
+    #[test]
+    fn the_kept_share_is_the_demosaics() {
+        use crate::develop::{DemosaicMethod, dual::DualContrast};
+        use crate::raw::{CfaColor, CfaPattern};
+        let bayer = CfaPattern::new(
+            2,
+            2,
+            vec![
+                CfaColor::Red,
+                CfaColor::Green,
+                CfaColor::Green,
+                CfaColor::Blue,
+            ],
+        )
+        .unwrap();
+        let [r, g, b] = kept_variance(&bayer, DemosaicMethod::Bilinear, DualContrast::Auto);
+        for (got, want) in [(r, 9.0 / 16.0), (g, 5.0 / 8.0), (b, 9.0 / 16.0)] {
+            assert!((got - want).abs() < 0.02, "bilinear: {got} for {want}");
+        }
+        // A dual demosaic held at a threshold of 0 runs its detail
+        // demosaic everywhere, and keeps what that keeps, more than the
+        // noise-led threshold's flat areas do; a threshold is nothing
+        // to a method that is not dual.
+        let amaze = kept_variance(&bayer, DemosaicMethod::Amaze, DualContrast::Auto);
+        let held = kept_variance(&bayer, DemosaicMethod::AmazeVng4, DualContrast::Fixed(0.0));
+        let led = kept_variance(&bayer, DemosaicMethod::AmazeVng4, DualContrast::Auto);
+        for c in 0..3 {
+            assert!((held[c] - amaze[c]).abs() < 0.01, "{held:?} for {amaze:?}");
+        }
+        assert!(held[1] > led[1] + 0.1, "{held:?} against {led:?}");
+        assert_eq!(
+            kept_variance(&bayer, DemosaicMethod::Amaze, DualContrast::Fixed(0.0)),
+            amaze
+        );
+        for pattern in [bayer, CfaPattern::xtrans()] {
+            let method = DemosaicMethod::default_for(&pattern);
+            let kept = kept_variance(&pattern, method, DualContrast::Auto);
+            assert!(
+                kept.iter().all(|&k| k > 0.2 && k <= 1.0),
+                "{}: {kept:?}",
+                method.name()
+            );
+            // Measured once: the second answer is the first.
+            assert_eq!(kept_variance(&pattern, method, DualContrast::Auto), kept);
+        }
+    }
+
+    /// The level a flat noisy frame comes back at, through the default
+    /// demosaic and the hybrid, at a sigma of 0.05 at mid grey: with
+    /// the share the demosaic kept, the denoise moves a grey's mean by
+    /// at most a percent and a half of it; as if the demosaic kept all
+    /// the noise, it lifts it, 3% at a level of 0.05 and 10% at 0.01.
+    /// Measured against the demosaic's own mean, so the demosaic's
+    /// clamp below black is not counted.
+    #[test]
+    fn the_denoise_keeps_a_greys_level() {
+        use crate::develop::{DemosaicMethod, demosaic_cfa_with, dual::DualContrast};
+        use crate::raw::{CfaColor, CfaPattern};
+        let bayer = CfaPattern::new(
+            2,
+            2,
+            vec![
+                CfaColor::Red,
+                CfaColor::Green,
+                CfaColor::Green,
+                CfaColor::Blue,
+            ],
+        )
+        .unwrap();
+        let (w, h) = (192, 192);
+        let a = 0.05f64 * 0.05 / 0.18;
+        let read = 0.005f64;
+        let model = NoiseModel {
+            a: [a as f32; 3],
+            b: [(read * read) as f32; 3],
+        };
+        let method = DemosaicMethod::AmazeVng4;
+        let mean = |v: &[f32]| {
+            let m = 16;
+            let (mut s, mut n) = (0.0f64, 0.0f64);
+            for y in m..h - m {
+                for px in &v[(y * w + m) * 3..(y * w + w - m) * 3] {
+                    s += *px as f64;
+                    n += 1.0;
+                }
+            }
+            s / n
+        };
+        // Each level, and the least the plain transform lifts it by.
+        for (level, lifted) in [(0.01f64, 0.07), (0.05, 0.02)] {
+            let mut g = Gauss(0x0123_4567_89AB_CDEF);
+            let cfa: Vec<f32> = (0..w * h)
+                .map(|_| (poisson(&mut g, level / a) * a + read * g.next() as f64) as f32)
+                .collect();
+            let (rgb, _) =
+                demosaic_cfa_with(&cfa, w, h, &bayer, method, DualContrast::Noise(model)).unwrap();
+            let before = mean(&rgb);
+            let shift = |kept: [f32; 3]| {
+                let mut out = rgb.clone();
+                let options = DenoiseOptions::default().with_kept(kept);
+                denoise_profiled(&mut out, w, h, &model, &options).unwrap();
+                mean(&out) / before - 1.0
+            };
+            let kept = shift(kept_variance(&bayer, method, DualContrast::Auto));
+            let whole = shift([1.0; 3]);
+            assert!(
+                kept.abs() < 0.015,
+                "{level}: with the kept share {:+.2}%",
+                100.0 * kept
+            );
+            assert!(
+                whole > lifted,
+                "{level}: as if all were kept {:+.2}%",
+                100.0 * whole
+            );
+        }
     }
 }

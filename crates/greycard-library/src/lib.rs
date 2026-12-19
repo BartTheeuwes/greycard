@@ -3524,7 +3524,7 @@ mod tests {
             assert_eq!(old.sharpen.iterations, 20);
             assert!(is_default_edit(&old, raw, None), "{file}");
         }
-        let picture = Edit::for_picture().with_iterations_left_out();
+        let picture = Edit::for_picture().with_left_out();
         assert!(is_default_edit(&picture, Path::new("a.tif"), None));
         let mut set = Edit::default();
         set.sharpen.iterations = 30;
