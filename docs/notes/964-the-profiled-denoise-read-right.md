@@ -1,4 +1,4 @@
-# The profiled denoise, read right
+# §964. The profiled denoise, read right
 
 Three changes to the profiled denoise, found one after another. Its
 inverse corrected for noise the demosaic had already averaged away, and
@@ -96,7 +96,7 @@ lift that per-pixel PSNR dilutes:
 Mean ΔE is better in every row, and dab is level or better. The coarse
 error falls by a quarter to a third.
 
-**The bench's Strength.** I swept the hybrid's Strength again with the
+**The bench's Strength.** We swept the hybrid's Strength again with the
 correction, under Poisson noise. 1.5 is still the bench's best at 0.03
 and 0.05 and level at 0.01, so the engine's automatic Strength stays
 there; what a new edit starts at is another matter (below). The sweep
@@ -123,7 +123,7 @@ are where mottle would be fought.
 
 The only raws at hand were an X-T20 (X-Trans) at ISO 3200 and a Z 6III
 (Bayer) at ISO 400. There was no Bayer frame at high ISO, which is
-where the correction matters most. I developed each frame to the
+where the correction matters most. We developed each frame to the
 denoise, denoised it with and without the share, and compared the means
 of 32 px blocks with the undenoised blocks, binned by level:
 

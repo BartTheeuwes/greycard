@@ -167,7 +167,8 @@ pub const VERSION: u32 = 10;
 /// 10: a DNG's `OpcodeList3` gain maps applied after the demosaic, a
 /// clipped sample held at its clip, and the lens profile's vignetting
 /// standing down for a file that corrects its own shading (a gain map
-/// in either list), 2026-12-17. Any other file renders as at 9.
+/// in either list), 2026-12-17; and Vignetting Off leaving the file's
+/// gain maps out too, 2026-12-19. Any other file renders as at 9.
 ///
 /// 11: the profiled denoise's unbiased inverse corrects for the share
 /// of the noise each channel kept through the demosaic, measured for

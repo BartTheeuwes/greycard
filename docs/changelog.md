@@ -126,6 +126,7 @@ design note behind it.
 - A color Lightroom preset laid over a black and white picture turns it back to color, as in Lightroom; import older presets again to get this (issue 712, [§941](https://github.com/jessolmstead/greycard/blob/master/docs/notes/941-a-lightroom-presets-color-treatment-carried.md)).
 - Under a camera profile's tone curve, Whites near +2 no longer overflows into white or black patches; it stops just short. Thanks to @Ragua1 (PR 644, issue 640)!
 - The view and the export agree again at two edges: Whites near its top on a very bright frame, and a black with a hue under a color curve or a look table, which now stays black.
+- The profiled denoise no longer lifts the shadows, reads a textured frame's noise lower, and starts at a gentler Strength; edits already made keep theirs. Thanks to @jeffreycjohnson (PR 763, [§964](https://github.com/jessolmstead/greycard/blob/master/docs/notes/964-the-profiled-denoise-read-right.md))!
 - On an AMD or Intel integrated GPU the learned denoiser works in smaller tiles, which should stop it losing the graphics device (issues 625, 663).
 - A develop whose learned denoiser's answer is already cached reads it about a third faster. Thanks to @jeffreycjohnson (PR 731,
   [§948](https://github.com/jessolmstead/greycard/blob/master/docs/notes/948-the-denoise-cache-read-in-one-pass.md))!

@@ -975,3 +975,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§961. One turn at a time on the models' device](notes/961-one-turn-at-a-time-on-the-models-device.md) (2026-12-18)
 - [§962. A DNG's gain map after the demosaic, and its tone curve alone](notes/962-a-dngs-gain-map-after-the-demosaic-and-its-tone-curve-alone.md) (2026-12-19)
 - [§963. The registration warp's rows out of the closure](notes/963-the-registration-warps-rows-out-of-the-closure.md) (2026-12-19)
+- [§964. The profiled denoise, read right](notes/964-the-profiled-denoise-read-right.md) (2026-12-19)
