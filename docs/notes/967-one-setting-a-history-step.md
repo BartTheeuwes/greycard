@@ -1,4 +1,4 @@
-# One setting a history step (2026-12-06)
+# §967. One setting a history step (2026-12-06)
 
 A run of small moves on two controls in quick succession was one step
 of the history: the save timer records the panel once it has rested
