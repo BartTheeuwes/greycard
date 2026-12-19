@@ -292,9 +292,22 @@ pub enum MosaicOp {
     BadPixels(OpcodeList, BadPixels),
 }
 
+/// One opcode of `OpcodeList3`, run on demosaiced camera RGB.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PostOp {
+    /// `OpcodeList3`'s gain map.
+    GainMap(GainMap),
+    /// `OpcodeList3`'s rectilinear warp.
+    Warp(Warp),
+}
+
 /// The most warps a file's correction is read with: a camera writes one
 /// or two, and each is a resample of every pixel.
 pub const MAX_WARPS: usize = 4;
+
+/// The most gain maps `OpcodeList3` is read with: a camera writes one
+/// a plane, and each is a pass over every pixel it covers.
+pub const MAX_POST_GAIN_MAPS: usize = 16;
 
 /// What a DNG's three opcode lists ask of the develop, the rest logged
 /// as left.
@@ -304,15 +317,29 @@ pub struct Corrections {
     /// in its file order: a constant bad-pixel test sees the values the
     /// opcodes before it made.
     pub mosaic: Vec<MosaicOp>,
-    /// `OpcodeList3`'s rectilinear warps, a superseded one left out, at
-    /// most [`MAX_WARPS`].
-    pub warps: Vec<Warp>,
+    /// `OpcodeList3`'s gain maps and rectilinear warps in file order
+    /// (superseded warps left out, warps capped at [`MAX_WARPS`], gain
+    /// maps at [`MAX_POST_GAIN_MAPS`]).
+    pub post: Vec<PostOp>,
 }
 
 impl Corrections {
-    /// The gain maps, in order.
+    /// The gain maps of the first two lists, in order.
     pub fn gain_maps(&self) -> impl Iterator<Item = &GainMap> {
         gain_maps_of(&self.mosaic)
+    }
+
+    /// `OpcodeList3`'s gain maps, in order.
+    pub fn post_gain_maps(&self) -> impl Iterator<Item = &GainMap> {
+        self.post.iter().filter_map(|op| match op {
+            PostOp::GainMap(map) => Some(map),
+            PostOp::Warp(_) => None,
+        })
+    }
+
+    /// `OpcodeList3`'s rectilinear warps, in order.
+    pub fn warps(&self) -> impl Iterator<Item = &Warp> {
+        warps_of(&self.post)
     }
 }
 
@@ -321,6 +348,14 @@ pub fn gain_maps_of(ops: &[MosaicOp]) -> impl Iterator<Item = &GainMap> {
     ops.iter().filter_map(|op| match op {
         MosaicOp::GainMap(map) => Some(map),
         MosaicOp::Remap(_) | MosaicOp::BadPixels(..) => None,
+    })
+}
+
+/// The rectilinear warps of `OpcodeList3`'s opcodes, in order.
+pub fn warps_of(ops: &[PostOp]) -> impl Iterator<Item = &Warp> {
+    ops.iter().filter_map(|op| match op {
+        PostOp::Warp(warp) => Some(warp),
+        PostOp::GainMap(_) => None,
     })
 }
 
@@ -426,12 +461,24 @@ pub fn corrections(
     ] {
         let Some(bytes) = bytes else { continue };
         let mut after_warp_2 = false;
+        let mut warp_count = 0usize;
+        let mut map_count = 0usize;
         for op in parse_list(bytes) {
             let name = which.name();
             let follows_warp_2 = std::mem::take(&mut after_warp_2);
             let read = match (which, op.id) {
                 (OpcodeList::Two, GAIN_MAP) => parse_gain_map(op.params).map(|map| {
                     out.mosaic.push(MosaicOp::GainMap(map));
+                }),
+                (OpcodeList::Three, GAIN_MAP) => parse_gain_map(op.params).map(|map| {
+                    if map_count == MAX_POST_GAIN_MAPS {
+                        log::warn!(
+                            "DNG {name}: {op} past the {MAX_POST_GAIN_MAPS}th gain map, left"
+                        );
+                    } else {
+                        map_count += 1;
+                        out.post.push(PostOp::GainMap(map));
+                    }
                 }),
                 (OpcodeList::Two, MAP_TABLE | MAP_POLYNOMIAL) => {
                     parse_remap(op.id, op.params).map(|map| {
@@ -453,10 +500,11 @@ pub fn corrections(
                         after_warp_2 = op.id == WARP_RECTILINEAR_2 && op.optional();
                         if warp.is_identity() {
                             log::debug!("DNG {name}: {op} moves nothing");
-                        } else if out.warps.len() == MAX_WARPS {
+                        } else if warp_count == MAX_WARPS {
                             log::warn!("DNG {name}: {op} past the {MAX_WARPS}th warp, left");
                         } else {
-                            out.warps.push(warp);
+                            warp_count += 1;
+                            out.post.push(PostOp::Warp(warp));
                         }
                     })
                 }
@@ -997,7 +1045,10 @@ mod tests {
             (WARP_RECTILINEAR_2, 0, warp_bytes(&three, true)),
         ]);
         let read = corrections(None, None, Some(&list));
-        assert_eq!(read.warps, vec![first, second, three]);
+        assert_eq!(
+            read.warps().cloned().collect::<Vec<_>>(),
+            vec![first, second, three]
+        );
         // A bad-pixel list after the demosaic is left: it names
         // photosites of the mosaic, which is gone by then.
         assert!(read.mosaic.is_empty());
@@ -1027,7 +1078,10 @@ mod tests {
             (WARP_RECTILINEAR, 1, warp_bytes(&older, false)),
         ]);
         assert_eq!(
-            corrections(None, None, Some(&phone)).warps,
+            corrections(None, None, Some(&phone))
+                .warps()
+                .cloned()
+                .collect::<Vec<_>>(),
             vec![ca, lens.clone()]
         );
 
@@ -1035,7 +1089,7 @@ mod tests {
             (WARP_RECTILINEAR_2, 0, warp_bytes(&lens, true)),
             (WARP_RECTILINEAR, 1, warp_bytes(&older, false)),
         ]);
-        assert_eq!(corrections(None, None, Some(&required)).warps.len(), 2);
+        assert_eq!(corrections(None, None, Some(&required)).warps().count(), 2);
 
         let identity = radial_warp(&[(0, 1.0)]);
         let nothing = list_bytes(&[
@@ -1043,7 +1097,13 @@ mod tests {
             (WARP_RECTILINEAR, 1, warp_bytes(&older, false)),
             (WARP_RECTILINEAR, 1, warp_bytes(&older, false)),
         ]);
-        assert_eq!(corrections(None, None, Some(&nothing)).warps, vec![older]);
+        assert_eq!(
+            corrections(None, None, Some(&nothing))
+                .warps()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![older]
+        );
     }
 
     /// The bad-pixel opcodes read from the first two lists, each with its
@@ -1111,7 +1171,7 @@ mod tests {
             vec![MosaicOp::Remap(poly), MosaicOp::Remap(table)]
         );
         assert_eq!(read.gain_maps().count(), 0);
-        assert!(read.warps.is_empty());
+        assert!(read.post.is_empty());
         // An empty area is the whole image.
         let mut empty = whole_remap(0, 1, Curve::Table(vec![7]));
         (empty.top, empty.left, empty.bottom, empty.right) = (0, 0, 0, 0);
@@ -1166,7 +1226,34 @@ mod tests {
             .map(|_| (WARP_RECTILINEAR, 0, warp_bytes(&lens, false)))
             .collect();
         let read = corrections(None, None, Some(&list_bytes(&many)));
-        assert_eq!(read.warps.len(), MAX_WARPS);
+        assert_eq!(read.warps().count(), MAX_WARPS);
+    }
+
+    /// `OpcodeList3` is read with at most [`MAX_POST_GAIN_MAPS`] gain
+    /// maps, each a pass over the picture: a list of a thousand one-point
+    /// maps (under the 1024 opcodes a list is read with) would cost a
+    /// thousand. The first are kept, in order, and the
+    /// warps among them are not counted against the maps.
+    #[test]
+    fn the_post_gain_maps_are_capped() {
+        let lens = radial_warp(&[(0, 0.99), (2, 0.02)]);
+        let mut many: Vec<_> = (0..1000)
+            .map(|i| {
+                let map = even_map(8, 6, 1, 1, |_, _| 1.0 + i as f32 / 1024.0);
+                (GAIN_MAP, 0, gain_map_bytes(&map))
+            })
+            .collect();
+        many.insert(3, (WARP_RECTILINEAR, 0, warp_bytes(&lens, false)));
+        let read = corrections(None, Some(&list_bytes(&many)), Some(&list_bytes(&many)));
+        let kept: Vec<_> = read.post_gain_maps().collect();
+        assert_eq!(kept.len(), MAX_POST_GAIN_MAPS);
+        for (i, map) in kept.iter().enumerate() {
+            assert_eq!(map.gains, vec![1.0 + i as f32 / 1024.0]);
+        }
+        assert_eq!(read.warps().count(), 1);
+        assert_eq!(read.post.len(), MAX_POST_GAIN_MAPS + 1);
+        // The mosaic's list is not this cap's.
+        assert_eq!(read.gain_maps().count(), 1000);
     }
 
     /// Damaged warps and bad-pixel lists are passed over, never a panic:
@@ -1216,7 +1303,13 @@ mod tests {
             (WARP_RECTILINEAR_2, 1, vec![0, 0, 0, 2]),
             (WARP_RECTILINEAR, 1, warp_bytes(&lens, false)),
         ]);
-        assert_eq!(corrections(None, None, Some(&list)).warps, vec![lens]);
+        assert_eq!(
+            corrections(None, None, Some(&list))
+                .warps()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![lens]
+        );
     }
 
     /// An empty area is the whole image (our reading).
@@ -1238,5 +1331,28 @@ mod tests {
         };
         crate::develop::gain_map::apply_gain_maps(&mut s, 4, 1, at, &[read]);
         assert!(s.iter().all(|&v| v == 0.5), "{s:?}");
+    }
+
+    /// `OpcodeList3` keeps `GainMap` and `WarpRectilinear` in file order.
+    #[test]
+    fn opcode_list_three_reads_gain_maps_and_warps_in_order() {
+        let map = even_map(8, 6, 2, 2, |_, _| 1.5);
+        let lens = radial_warp(&[(0, 0.99), (2, 0.02)]);
+        let map_then_warp = list_bytes(&[
+            (GAIN_MAP, 1, gain_map_bytes(&map)),
+            (WARP_RECTILINEAR, 1, warp_bytes(&lens, false)),
+        ]);
+        let read = corrections(None, None, Some(&map_then_warp));
+        assert_eq!(
+            read.post,
+            vec![PostOp::GainMap(map.clone()), PostOp::Warp(lens.clone())]
+        );
+
+        let warp_then_map = list_bytes(&[
+            (WARP_RECTILINEAR, 1, warp_bytes(&lens, false)),
+            (GAIN_MAP, 1, gain_map_bytes(&map)),
+        ]);
+        let read = corrections(None, None, Some(&warp_then_map));
+        assert_eq!(read.post, vec![PostOp::Warp(lens), PostOp::GainMap(map)]);
     }
 }

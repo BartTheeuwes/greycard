@@ -340,12 +340,14 @@ fn a_files_warp_moves_the_filled_picture() {
     let mut frame = (*clipped_frame_of(192, 128)).clone();
     let mut lens = greycard_core::opcodes::WarpPlane::identity();
     (lens.radial[0], lens.radial[2]) = (0.97, 0.06);
-    frame.dng.warps = vec![greycard_core::opcodes::Warp {
-        planes: vec![lens],
-        center_x: 0.48,
-        center_y: 0.53,
-        reciprocal: false,
-    }];
+    frame.dng.post = vec![greycard_core::opcodes::PostOp::Warp(
+        greycard_core::opcodes::Warp {
+            planes: vec![lens],
+            center_x: 0.48,
+            center_y: 0.53,
+            reciprocal: false,
+        },
+    )];
     let raw = Arc::new(frame);
     let input = Input::Raw(raw.clone());
     let edit = on(plain());
@@ -384,12 +386,14 @@ fn a_files_warp_moves_the_filled_picture() {
             _ => None,
         })
         .unwrap();
-    apply_warps(
+    greycard_core::develop::warp::apply_post_ops(
         &mut rgb,
         w,
         h,
-        WarpPlacement::binned(options.area, 1),
-        &options.warps,
+        options.area,
+        1,
+        prepared.warp_limit(),
+        &options.ops,
     );
     let want = core_develop::finish(prepared, rgb, dual, denoised, &settings).unwrap();
     assert!(base(&kept).data == want.image.data);
@@ -792,12 +796,14 @@ fn the_range_under_a_files_warp_drifts_within_its_bound() {
         } else {
             vec![p]
         };
-        frame.dng.warps = vec![greycard_core::opcodes::Warp {
-            planes,
-            center_x: 0.48,
-            center_y: 0.53,
-            reciprocal: false,
-        }];
+        frame.dng.post = vec![greycard_core::opcodes::PostOp::Warp(
+            greycard_core::opcodes::Warp {
+                planes,
+                center_x: 0.48,
+                center_y: 0.53,
+                reciprocal: false,
+            },
+        )];
         let input = Input::Raw(Arc::new(frame));
         let steps = |e: &Edit| stages::stages(e, &Purpose::Viewport, &input.facts(0), None);
         let (d, walked) = range_drift(&steps(&plain()), &steps(&on(plain())), &input);

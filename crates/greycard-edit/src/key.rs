@@ -87,13 +87,13 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// tap.
 /// 9: the X-Trans CA's shift fitted as a lens and its guards widened
 /// above green's noise, by the engine's recipes (0x8011 and 0x8012), as
-/// at 7.
-pub const PROCESS_KEYED: u32 = 9;
+/// at 7. 10: a DNG's `OpcodeList3` gain maps, by `dng-decode-3`.
+pub const PROCESS_KEYED: u32 = 10;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
 /// engine's recipes stay where they were for these, as its test knows.
-pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[(4, "dng-decode-2")];
+pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[(4, "dng-decode-2"), (10, "dng-decode-3")];
 
 /// The capture sharpen's guide, by version: taken into the key of an
 /// edit whose sharpen reads one ([`Edit::sharpen_reads_guide`]), so

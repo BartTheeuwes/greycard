@@ -8888,6 +8888,9 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         // reaches the finish as the case's profile tone, covered by
         // `the_files_own_render_on_the_gpu_is_the_cpus`.
         own_render: _,
+        // Reaches the finish as the case's profile tone, same as
+        // `camera.tone_curve`.
+        own_tone_curve: _,
         // Where a state as written was placed; a copy shown has none.
         placed_under: _,
         // A mark on a copy that waits on the frame's shape, never

@@ -28,7 +28,6 @@ use greycard_core::develop::negative::{self, NegativeOptions};
 use greycard_core::develop::reduced;
 use greycard_core::develop::sharpen::SharpenOptions;
 use greycard_core::develop::{DemosaicMethod, DevelopSettings, HighlightMode};
-use greycard_core::opcodes::Warp;
 use greycard_core::raw::{CfaPattern, Orientation, RawFrame, SensorLayout, Shot};
 use greycard_edit::geometry::{Crop, Geometry};
 use greycard_edit::lens::FileCorrects;
@@ -156,9 +155,14 @@ pub enum InputKind {
         crop: (usize, usize),
         /// The camera's orientation tag.
         tag: Orientation,
-        /// The warps a DNG corrects its lens with, and where the crop
-        /// sits in their image; none for every other raw.
+        /// The `OpcodeList3` gain maps and warps a DNG corrects its
+        /// lens with, and where the crop sits in their image; none for
+        /// every other raw.
         warp: Option<Box<WarpOptions>>,
+        /// The file carries its own shading map (`GainMap` in
+        /// `OpcodeList2` or `OpcodeList3`), so the lens profile's
+        /// vignetting stands down.
+        shading: bool,
         /// A merge of ours: its noise is no one frame's, so the
         /// denoisers stand down on it.
         merged: bool,
@@ -249,10 +253,11 @@ impl Facts {
                 tag: frame.orientation,
                 warp: greycard_core::develop::warp::area_of(frame).map(|area| {
                     Box::new(WarpOptions {
-                        warps: frame.dng.warps.clone(),
+                        ops: greycard_core::develop::warp::post_ops_of(frame).into_owned(),
                         area,
                     })
                 }),
+                shading: frame.dng.has_gain_maps(),
                 merged: frame.dng.merged.is_some(),
                 headroom: greycard_edit::baseline::headroom(frame),
                 makers: greycard_edit::baseline::makers(frame),
@@ -300,10 +305,13 @@ impl Facts {
         matches!(self.input, InputKind::Raw { .. })
     }
 
-    /// What the file's own warps correct of its lens.
+    /// What the file's own opcodes correct of its lens.
     pub fn file_corrects(&self) -> FileCorrects {
         match &self.input {
-            InputKind::Raw { warp: Some(w), .. } => FileCorrects::of(&w.warps),
+            InputKind::Raw { warp, shading, .. } => FileCorrects::of(
+                warp.as_ref().map(|w| w.ops.as_slice()).unwrap_or(&[]),
+                *shading,
+            ),
             _ => FileCorrects::default(),
         }
     }
@@ -565,11 +573,12 @@ fn one_profile(a: &Arc<Profile>, b: &Arc<Profile>) -> bool {
     Arc::ptr_eq(a, b) || **a == **b
 }
 
-/// A DNG's rectilinear warps and where the develop's crop sits in the
-/// image they are defined over, at the full develop's scale.
+/// A DNG's `OpcodeList3` gain maps and rectilinear warps in file order,
+/// and where the develop's crop sits in the image they are defined over,
+/// at the full develop's scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WarpOptions {
-    pub warps: Vec<Warp>,
+    pub ops: Vec<greycard_core::opcodes::PostOp>,
     pub area: MapPlacement,
 }
 
@@ -2265,6 +2274,7 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: false,
                 headroom: 0.0,
                 makers: None,
@@ -2330,6 +2340,7 @@ mod tests {
                 crop: (7728, 5152),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: false,
                 headroom: 0.0,
                 makers: None,
@@ -2430,6 +2441,7 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: true,
                 headroom: 2.0,
                 makers: None,
@@ -2468,6 +2480,7 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: true,
                 headroom,
                 makers: None,
@@ -3717,12 +3730,14 @@ mod tests {
         let mut lens = greycard_core::opcodes::WarpPlane::identity();
         lens.radial[2] = 0.03;
         *warp = Some(Box::new(WarpOptions {
-            warps: vec![Warp {
-                planes: vec![lens],
-                center_x: 0.5,
-                center_y: 0.5,
-                reciprocal: false,
-            }],
+            ops: vec![greycard_core::opcodes::PostOp::Warp(
+                greycard_core::opcodes::Warp {
+                    planes: vec![lens],
+                    center_x: 0.5,
+                    center_y: 0.5,
+                    reciprocal: false,
+                },
+            )],
             area: MapPlacement {
                 x: 8,
                 y: 8,
@@ -3773,7 +3788,7 @@ mod tests {
         assert!(at(&stages(&edit, &Purpose::Viewport, &raw(0), None)).is_none());
         assert!(
             !Stage::Warp(Box::new(WarpOptions {
-                warps: vec![],
+                ops: vec![],
                 area: MapPlacement {
                     x: 0,
                     y: 0,
@@ -3973,13 +3988,26 @@ mod tests {
         let InputKind::Raw { warp: Some(w), .. } = &mut each.input else {
             unreachable!()
         };
-        let plane = w.warps[0].planes[0].clone();
-        w.warps[0].planes = vec![plane.clone(), plane.clone(), plane];
+        let greycard_core::opcodes::PostOp::Warp(first_warp) = &mut w.ops[0] else {
+            unreachable!()
+        };
+        let plane = first_warp.planes[0].clone();
+        first_warp.planes = vec![plane.clone(), plane.clone(), plane];
         let (colors, ca) = lens_of(&each);
         let colors = colors.expect("the vignetting stays");
         assert!(colors.distortion.is_none() && colors.chromatic_aberration.is_none());
         assert!(colors.vignetting.is_some());
         assert!(!ca, "the file corrects each color");
+
+        // A file with a gain map stands the profile's vignetting down.
+        let mut shaded = with_shot(raw(0));
+        if let InputKind::Raw { shading, .. } = &mut shaded.input {
+            *shading = true;
+        }
+        let (shaded_lens, _) = lens_of(&shaded);
+        let shaded_lens = shaded_lens.expect("distortion stays");
+        assert!(shaded_lens.distortion.is_some());
+        assert!(shaded_lens.vignetting.is_none());
 
         // A lens picked by hand keeps all it asks for.
         let mut picked = Edit::default();
@@ -4374,6 +4402,7 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged,
                 headroom: 0.0,
                 makers: None,

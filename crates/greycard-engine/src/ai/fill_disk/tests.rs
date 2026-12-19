@@ -78,7 +78,7 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
             &region,
             size,
             window,
-            Some("dng-decode-2")
+            Some("dng-decode-3")
         )
     );
     assert_eq!(
@@ -93,12 +93,25 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
                 size,
                 window,
                 Some("linearization-1")
+            ),
+            fill_slot_under(
+                root,
+                dng,
+                &patch,
+                &region,
+                size,
+                window,
+                Some("dng-decode-2")
             )
         ]
     );
     assert_eq!(
         earlier_dng_decodes(),
-        [None, Some("linearization-1".to_string())]
+        [
+            None,
+            Some("linearization-1".to_string()),
+            Some("dng-decode-2".to_string())
+        ]
     );
     assert_eq!(
         earlier_headrooms(),

@@ -14,9 +14,9 @@
 
 use rayon::prelude::*;
 
-use crate::develop::gain_map::MapPlacement;
-use crate::opcodes::{Warp, WarpPlane};
-use crate::raw::{RawFrame, Rect};
+use crate::develop::gain_map::{MapPlacement, apply_gain_maps_rgb};
+use crate::opcodes::{GainMap, PostOp, Warp, WarpPlane};
+use crate::raw::{RawFrame, Rect, SensorLayout};
 
 /// Where a buffer sits in the image the warps are defined over, in the
 /// buffer's own pixels: a binned buffer's pixel stands for a block.
@@ -45,11 +45,11 @@ impl WarpPlacement {
     }
 }
 
-/// Where the frame's crop sits in the area its warps are measured in,
-/// or `None` when it has no warps, or (which no camera writes) a crop
-/// reaching outside that area, said in the log.
+/// Where the frame's crop sits in the area its `OpcodeList3` opcodes
+/// are measured in, or `None` when it has none, or (which no camera
+/// writes) a crop reaching outside that area, said in the log.
 pub fn area_of(frame: &RawFrame) -> Option<MapPlacement> {
-    if frame.dng.warps.is_empty() {
+    if frame.dng.post.is_empty() {
         return None;
     }
     let crop = frame.effective_crop();
@@ -71,6 +71,40 @@ pub fn area_of(frame: &RawFrame) -> Option<MapPlacement> {
     })
 }
 
+/// The frame's `OpcodeList3` as its demosaiced RGB takes it. A
+/// monochrome frame's three channels are its one plane: a gain map on
+/// that plane goes on all three, and one on any other plane, which the
+/// file does not have, is left (our reading).
+pub fn post_ops_of(frame: &RawFrame) -> std::borrow::Cow<'_, [PostOp]> {
+    if frame.layout != SensorLayout::Monochrome {
+        return std::borrow::Cow::Borrowed(&frame.dng.post);
+    }
+    let ops = frame.dng.post.iter().filter_map(|op| match op {
+        PostOp::GainMap(map) if map.plane != 0 || map.planes == 0 => {
+            log::debug!("DNG OpcodeList3: a gain map past a monochrome frame's plane, left");
+            None
+        }
+        PostOp::GainMap(map) => Some(PostOp::GainMap(on_every_channel(map))),
+        op => Some(op.clone()),
+    });
+    std::borrow::Cow::Owned(ops.collect())
+}
+
+/// `map`'s first plane on all three channels.
+fn on_every_channel(map: &GainMap) -> GainMap {
+    GainMap {
+        planes: 3,
+        map_planes: 1,
+        gains: map
+            .gains
+            .iter()
+            .step_by(map.map_planes.max(1) as usize)
+            .copied()
+            .collect(),
+        ..map.clone()
+    }
+}
+
 /// The warps, in order, on interleaved RGB `rgb` of `width` by
 /// `height`, placed in their image by `at`: one resample, each pixel's
 /// source traced back through the warps from the last to the first.
@@ -83,6 +117,38 @@ pub fn apply_warps(
 ) {
     if !warps.is_empty() {
         *rgb = warp_rgb(rgb, width, height, at, warps);
+    }
+}
+
+/// Apply `OpcodeList3`'s gain maps and warps in file order on
+/// interleaved camera RGB (`rgb` of `width` by `height`), binned by
+/// `bin` from the full-size crop `area` places in the active area.
+/// Consecutive warps are traced together in one resample.
+pub fn apply_post_ops(
+    rgb: &mut Vec<f32>,
+    width: usize,
+    height: usize,
+    area: MapPlacement,
+    bin: usize,
+    limit: [f32; 3],
+    ops: &[PostOp],
+) {
+    let at = WarpPlacement::binned(area, bin);
+    let mut warps: Vec<Warp> = Vec::new();
+    for op in ops {
+        match op {
+            PostOp::Warp(w) => warps.push(w.clone()),
+            PostOp::GainMap(map) => {
+                if !warps.is_empty() {
+                    apply_warps(rgb, width, height, at, &warps);
+                    warps.clear();
+                }
+                apply_gain_maps_rgb(rgb, width, area, bin, limit, std::slice::from_ref(map));
+            }
+        }
+    }
+    if !warps.is_empty() {
+        apply_warps(rgb, width, height, at, &warps);
     }
 }
 
@@ -414,5 +480,100 @@ mod tests {
         lens.reciprocal = true;
         let out = warp_rgb(&rgb, w, h, whole(w, h), &[lens]);
         assert!(out.iter().all(|v| v.is_finite()));
+    }
+
+    /// `apply_post_ops` runs `OpcodeList3` gain maps and warps in list
+    /// order, so a warp-then-map list applies the gain map in warped
+    /// coordinates rather than before the warp.
+    #[test]
+    fn post_ops_run_in_list_order() {
+        let (w, h) = (16, 16);
+        let rgb = vec![0.4f32; w * h * 3];
+        let map =
+            crate::opcodes::even_map(
+                w as u32,
+                h as u32,
+                2,
+                2,
+                |v, _| {
+                    if v == 1 { 2.0 } else { 1.0 }
+                },
+            );
+        let lens = warp(vec![radial(&[(0, 0.8), (2, 0.15)])]);
+        let area = MapPlacement {
+            x: 0,
+            y: 0,
+            image_width: w,
+            image_height: h,
+        };
+
+        let mut map_then_warp = rgb.clone();
+        apply_post_ops(
+            &mut map_then_warp,
+            w,
+            h,
+            area,
+            1,
+            [2.0; 3],
+            &[PostOp::GainMap(map.clone()), PostOp::Warp(lens.clone())],
+        );
+
+        let mut warp_then_map = rgb;
+        apply_post_ops(
+            &mut warp_then_map,
+            w,
+            h,
+            area,
+            1,
+            [2.0; 3],
+            &[PostOp::Warp(lens), PostOp::GainMap(map)],
+        );
+
+        let max_diff = map_then_warp
+            .iter()
+            .zip(&warp_then_map)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_diff > 0.02, "expected order to matter: {max_diff}");
+    }
+
+    /// A monochrome frame's RGB is its one plane three times: a gain map
+    /// on plane 0 goes on all three, not on channel 0 alone, and stays
+    /// neutral; one on a plane the file does not have is left. Any other
+    /// frame takes its list as the file has it.
+    #[test]
+    fn a_monochrome_frames_map_goes_on_every_channel() {
+        let mut frame = crate::develop::tests::flat_frame();
+        let mut first = crate::opcodes::even_map(4, 4, 2, 2, |v, h| 1.0 + (v + 2 * h) as f32 * 0.1);
+        // Two planes in the map: the monochrome reading takes plane 0's.
+        first.map_planes = 2;
+        first.gains = first.gains.iter().flat_map(|g| [*g, 9.0]).collect();
+        let mut past = crate::opcodes::even_map(4, 4, 1, 1, |_, _| 3.0);
+        past.plane = 1;
+        frame.dng.post = vec![PostOp::GainMap(first.clone()), PostOp::GainMap(past)];
+        assert_eq!(post_ops_of(&frame).as_ref(), frame.dng.post.as_slice());
+
+        frame.layout = SensorLayout::Monochrome;
+        let ops = post_ops_of(&frame);
+        assert_eq!(ops.len(), 1, "the map past the plane is left");
+        let mut rgb = vec![0.5f32; 4 * 4 * 3];
+        let area = area_of(&frame).unwrap();
+        apply_post_ops(&mut rgb, 4, 4, area, 1, [2.0; 3], &ops);
+        let mut alone = vec![0.5f32; 4 * 4 * 3];
+        first.map_planes = 1;
+        first.gains = first.gains.iter().step_by(2).copied().collect();
+        apply_post_ops(
+            &mut alone,
+            4,
+            4,
+            area,
+            1,
+            [2.0; 3],
+            &[PostOp::GainMap(first)],
+        );
+        assert!(alone.iter().any(|v| *v > 0.55), "the map lifts");
+        for (px, want) in rgb.chunks(3).zip(alone.chunks(3)) {
+            assert!(px.iter().all(|v| *v == want[0]), "{px:?} for {}", want[0]);
+        }
     }
 }

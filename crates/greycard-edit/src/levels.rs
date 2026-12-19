@@ -201,9 +201,17 @@ pub const LEVELS: &[Level] = &[
         name: "Lens::ca_mode",
         holds: |e| e.lens.ca_mode.is_some(),
     },
+    // 2026-12-17: the file's own `ProfileToneCurve` on a DNG with no
+    // gain table map (`Edit::own_tone_curve`). A build at 29 draws the
+    // frame without it and would drop it.
+    Level {
+        level: 30,
+        name: "own_tone_curve",
+        holds: |e| e.own_tone_curve,
+    },
     // 2026-12-18: a filter in front of the film's lens, the film on or
     // off. A build at 28 reads the edit without it, prints the frame
-    // unfiltered, and would drop it. 30 and 31 are promised
+    // unfiltered, and would drop it. 31 is promised
     // (`PROMISED`, in the tests).
     Level {
         level: 32,
@@ -306,7 +314,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[23, 30, 31];
+    const PROMISED: &[u32] = &[23, 31];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and
@@ -553,6 +561,20 @@ mod tests {
         edit.camera.tone_curve = true;
         edit.camera.profile = crate::camera::ProfileChoice::Named("Natural".into());
         assert!(write_floor([&edit]) < 17);
+    }
+
+    /// An embedded DNG's own tone curve (without a gain table map) holds
+    /// level 30 and counts as a develop.
+    #[test]
+    fn the_files_own_tone_curve_holds_level_30() {
+        let mut edit = Edit {
+            own_tone_curve: true,
+            ..Edit::default()
+        };
+        assert_eq!(write_floor([&edit]), 30);
+        assert!(!edit.develops_as(&Edit::default()));
+        edit.own_tone_curve = false;
+        assert!(write_floor([&edit]) < 30);
     }
 
     #[test]

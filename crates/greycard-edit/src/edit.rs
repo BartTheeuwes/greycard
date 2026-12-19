@@ -168,6 +168,15 @@ pub struct Edit {
     /// held by its level in a file (`levels.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_render: Option<bool>,
+    /// The file's own `ProfileToneCurve` (IFD 0) on a DNG that carries
+    /// no `ProfileGainTableMap` (not a phone's full `own_render`). Off
+    /// by default, rendered on the Embedded profile only
+    /// ([`Edit::wants_own_tone_curve`]). Outside every section, so no
+    /// preset, paste, sync, or style carries it from frame to frame.
+    /// Left out of a sidecar when off, and held by its level
+    /// (`levels.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_tone_curve: bool,
     /// The frame's turn ([`crate::Sidecar::turn`]) this edit's
     /// positions were placed under: the crop, the keystone, a held
     /// aspect, the masks and the repair patches are in the frame that
@@ -446,6 +455,14 @@ impl Edit {
         self.own_render == Some(true) && self.camera.profile.is_embedded()
     }
 
+    /// Whether the file's own embedded `ProfileToneCurve` (without a
+    /// gain table map) is asked for: on ([`Edit::own_tone_curve`]),
+    /// with the file's own profile. Whether the file carries one is the
+    /// frame's to say (`RawFrame::own_tone_curve`).
+    pub fn wants_own_tone_curve(&self) -> bool {
+        self.own_tone_curve && self.camera.profile.is_embedded()
+    }
+
     /// A raw's default with the lens section off: a fresh edit's start
     /// with lens corrections off for new edits.
     pub fn raw_without_lens() -> Self {
@@ -716,6 +733,7 @@ impl Default for Edit {
             retouch: retouch::Retouch::default(),
             lift: None,
             own_render: None,
+            own_tone_curve: false,
             placed_under: 0,
             unturned: false,
         }

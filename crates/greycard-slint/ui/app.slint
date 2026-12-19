@@ -2814,6 +2814,7 @@ export component App inherits Window {
     // The chosen profile carries a tone curve, and whether it renders
     // in the display curve's place (the edit's `camera.tone_curve`).
     in property <bool> camera-profile-has-curve;
+    in property <bool> camera-profile-own-render;
     in-out property <bool> camera-tone-curve;
     callback camera-profile-picked();
     callback camera-profile-group-toggled(string);

@@ -174,21 +174,28 @@ impl Default for Lens {
     }
 }
 
-/// What a file's own correction of its lens covers: a DNG's warps (its
-/// `OpcodeList3`) correct the distortion, and with a set of
-/// coefficients a color its lateral chromatic aberration too.
+/// What a file's own correction of its lens covers: a DNG's warps
+/// (`OpcodeList3`) correct distortion, and with a set of coefficients
+/// per color its lateral chromatic aberration too; a `GainMap`
+/// (`OpcodeList2` or `OpcodeList3`) corrects its vignetting/shading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FileCorrects {
     pub distortion: bool,
     pub chromatic_aberration: bool,
+    pub vignetting: bool,
 }
 
 impl FileCorrects {
-    /// What the warps `warps` correct.
-    pub fn of(warps: &[greycard_core::opcodes::Warp]) -> Self {
+    /// What the file's `OpcodeList3` ops and mosaic/post shading maps
+    /// correct.
+    pub fn of(ops: &[greycard_core::opcodes::PostOp], shading: bool) -> Self {
+        use greycard_core::opcodes::PostOp;
         Self {
-            distortion: !warps.is_empty(),
-            chromatic_aberration: warps.iter().any(|w| w.planes.len() > 1),
+            distortion: ops.iter().any(|op| matches!(op, PostOp::Warp(_))),
+            chromatic_aberration: ops
+                .iter()
+                .any(|op| matches!(op, PostOp::Warp(w) if w.planes.len() > 1)),
+            vignetting: shading || ops.iter().any(|op| matches!(op, PostOp::GainMap(_))),
         }
     }
 }
@@ -216,15 +223,17 @@ impl Lens {
 
     /// The section as it applies over a file that corrects its own lens
     /// as `file` says: the file's lens's profile leaves the distortion,
-    /// and the lateral aberration when the file corrects each color, to
-    /// the file, which is the authority on its own lens, and keeps its
-    /// vignetting. A lens picked by hand keeps all it asks for, and the
-    /// corrections set by hand are kept either way.
+    /// the lateral aberration when the file corrects each color, and
+    /// the vignetting when the file carries a shading map, to the file,
+    /// which is the authority on its own lens. A lens picked by hand
+    /// keeps all it asks for, and the corrections set by hand are kept
+    /// either way.
     pub fn over_file(&self, file: FileCorrects) -> Lens {
         let mut out = self.clone();
         if self.chosen.is_from_file() {
             out.distortion &= !file.distortion;
             out.chromatic_aberration &= !file.chromatic_aberration;
+            out.vignetting &= !file.vignetting;
         }
         out
     }
@@ -425,6 +434,7 @@ mod tests {
         let distortion = FileCorrects {
             distortion: true,
             chromatic_aberration: false,
+            vignetting: false,
         };
         let c = lens.over_file(distortion).corrections(Some(profile));
         assert_eq!(c.len(), 1);
@@ -434,10 +444,19 @@ mod tests {
         let both = FileCorrects {
             distortion: true,
             chromatic_aberration: true,
+            vignetting: false,
         };
         let c = lens.over_file(both).corrections(Some(profile));
         assert!(c[0].distortion.is_none() && c[0].chromatic_aberration.is_none());
         assert!(c[0].vignetting.is_some());
+        let shaded = FileCorrects {
+            distortion: true,
+            chromatic_aberration: false,
+            vignetting: true,
+        };
+        let c = lens.over_file(shaded).corrections(Some(profile));
+        assert!(c[0].distortion.is_none() && c[0].vignetting.is_none());
+        assert!(c[0].chromatic_aberration.is_some());
         assert_eq!(lens.over_file(FileCorrects::default()), lens);
         let manual = Lens {
             manual: -0.1,
@@ -450,6 +469,7 @@ mod tests {
             ..lens
         };
         assert_eq!(picked.over_file(both), picked);
+        assert_eq!(picked.over_file(shaded), picked);
     }
 
     /// Over a mosaic whose aberration the develop measures, the

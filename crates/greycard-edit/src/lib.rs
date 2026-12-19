@@ -161,7 +161,12 @@ pub const VERSION: u32 = 10;
 /// difference by less than green changes there above its noise,
 /// 2026-12-15. A Bayer or monochrome file, or an X-Trans one with the
 /// correction off, renders as at 8.
-pub const PROCESS: u32 = 9;
+///
+/// 10: a DNG's `OpcodeList3` gain maps applied after the demosaic, a
+/// clipped sample held at its clip, and the lens profile's vignetting
+/// standing down for a file that corrects its own shading (a gain map
+/// in either list), 2026-12-17. Any other file renders as at 9.
+pub const PROCESS: u32 = 10;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

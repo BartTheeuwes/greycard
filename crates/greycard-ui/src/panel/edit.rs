@@ -1256,13 +1256,19 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.camera.tone_curve = app.get_camera_tone_curve()
         && app.get_camera_profile_has_curve()
         && !edit.camera.profile.is_embedded();
-    // On the file's own profile, shown, the switch is the frame's own
-    // render (`assets::tone_switch`); written only where it moved, so
-    // an edit that never had the render keeps none.
+    // On the file's own profile, shown: when the frame carries a full
+    // own render (gain table map + tone curve), the switch controls
+    // `edit.own_render` (written only where it moved, so an edit that
+    // never had the render keeps none). On a DNG with a curve alone,
+    // the switch controls `edit.own_tone_curve`.
     if was_embedded && edit.camera.profile.is_embedded() && app.get_camera_profile_has_curve() {
         let on = app.get_camera_tone_curve();
-        if on != edit.wants_own_render() {
-            edit.own_render = Some(on);
+        if app.get_camera_profile_own_render() || base.own_render.is_some() {
+            if on != edit.wants_own_render() {
+                edit.own_render = Some(on);
+            }
+        } else {
+            edit.own_tone_curve = on;
         }
     }
     edit.look_lut.enabled = app.get_look_enabled();

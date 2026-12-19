@@ -571,6 +571,9 @@ pub struct Prepared {
     /// reconstruction's clips and the cut after it are this many times
     /// the gains.
     pub headroom: f32,
+    /// Whether the samples were cut at the ceiling after the gains:
+    /// every prepare but [`prepare_unclipped`]'s.
+    pub clipped: bool,
     /// The mosaic the chromatic aberration correction is measured on,
     /// when it is not `samples`: the frame as it develops without its
     /// headroom, kept from the prepare until the correction lets it go
@@ -636,6 +639,20 @@ impl Prepared {
     /// gains, transformed for them. `None` when it was not measured.
     pub fn noise_model(&self) -> Option<noise::NoiseModel> {
         self.noise.map(|e| e.model.after_gains(self.gains))
+    }
+
+    /// The limit the file's gain maps hold each camera channel to
+    /// ([`apply_dng_warps`]): the cut's level when the samples were
+    /// cut, else each channel's own balanced clip, its gain, as
+    /// [`demosaic`] holds them. Under the largest gain alone, a channel
+    /// that saturated below it would not be held, and a map's gain
+    /// under one would take it off its clip.
+    pub fn warp_limit(&self) -> [f32; 3] {
+        if self.clipped {
+            [self.ceiling * self.headroom; 3]
+        } else {
+            self.gains
+        }
     }
 }
 
@@ -869,6 +886,7 @@ fn prepare_inner(
         noise,
         ceiling,
         headroom,
+        clipped: clip,
         ca_reference,
         highlights: stats,
         segments: segment_stats,
@@ -1182,24 +1200,32 @@ pub fn develop_with(
 ) -> Result<Developed> {
     let prepared = prepare_with(frame, settings, false, ca)?;
     let (mut rgb, dual, denoise) = demosaic_prepared(&prepared, settings)?;
-    apply_dng_warps(frame, &mut rgb, prepared.width, prepared.height, 1);
+    let limit = prepared.warp_limit();
+    apply_dng_warps(frame, &mut rgb, prepared.width, prepared.height, 1, limit);
     finish(prepared, rgb, dual, denoise, settings)
 }
 
-/// The frame's DNG warps on its demosaiced camera RGB, binned by `bin`:
-/// the lens's distortion as the file corrects it, on the camera's own
-/// geometry, before the move into the working space turns it.
+/// The frame's `OpcodeList3` corrections (gain maps and warps) on its
+/// demosaiced camera RGB, binned by `bin`: the lens's shading and
+/// distortion as the file corrects them, in file order, on the camera's
+/// own geometry, before the move into the working space turns it.
+/// `limit` caps gain map outputs per camera channel so clipped samples
+/// stay clipped and neutral.
 pub fn apply_dng_warps(
     frame: &RawFrame,
     rgb: &mut Vec<f32>,
     width: usize,
     height: usize,
     bin: usize,
+    limit: [f32; 3],
 ) {
     if let Some(area) = warp::area_of(frame) {
-        let at = warp::WarpPlacement::binned(area, bin);
-        warp::apply_warps(rgb, width, height, at, &frame.dng.warps);
-        log::debug!("DNG warps: {} applied", frame.dng.warps.len());
+        let ops = warp::post_ops_of(frame);
+        warp::apply_post_ops(rgb, width, height, area, bin, limit, &ops);
+        log::debug!(
+            "DNG OpcodeList3: {} opcode(s) applied",
+            frame.dng.post.len()
+        );
     }
 }
 
@@ -1256,7 +1282,7 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
         )?;
     }
     // A linear DNG carries no opcode list: the lens's warp goes in.
-    apply_dng_warps(frame, &mut rgb, width, height, 1);
+    apply_dng_warps(frame, &mut rgb, width, height, 1, gains);
     apply_gains_rgb(&mut rgb, gains.map(|g| 1.0 / g));
     rgb.par_iter_mut().for_each(|s| *s = s.clamp(0.0, 1.0));
 
@@ -2350,6 +2376,165 @@ pub(crate) mod tests {
             assert!(close(*a * 0.5, *b), "{a} halved is not {b}");
         }
         assert!(plain.image.data.iter().any(|v| *v > 0.1));
+    }
+
+    /// `develop` applies `OpcodeList3` gain maps after demosaicing and
+    /// clamps each channel at the develop's ceiling so a blown corner
+    /// stays neutral even when the map's per-channel gains differ.
+    #[test]
+    fn a_dngs_post_gain_maps_go_on_the_develop() {
+        let settings = DevelopSettings {
+            highlights: HighlightMode::Clip,
+            hot_pixels: None,
+            chromatic_aberration: None,
+            ..Default::default()
+        };
+        // The flat frame at half its level: every sample under the
+        // white, since a clipped one is held at it (below).
+        let mut frame = flat_frame();
+        if let Samples::U16(s) = &mut frame.samples {
+            for v in s.iter_mut() {
+                *v = 100 + (*v - 100) / 2;
+            }
+        }
+        let plain = develop(&frame, &settings).unwrap();
+        let mut half = crate::opcodes::even_map(4, 4, 2, 2, |_, _| 0.5);
+        half.planes = 3;
+        frame.dng.post = vec![crate::opcodes::PostOp::GainMap(half)];
+        let halved = develop(&frame, &settings).unwrap();
+        for (a, b) in plain.image.data.iter().zip(&halved.image.data) {
+            assert!(close(*a * 0.5, *b), "{a} halved is not {b}");
+        }
+        assert!(plain.image.data.iter().any(|v| *v > 0.1));
+
+        // 24x24 frame: left half (x < 12) unclipped 0.5 grey, right half (x >= 12) blown white.
+        let pattern = CfaPattern::rggb();
+        let (w, h) = (24, 24);
+        let mut samples = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                samples.push(if x >= 12 {
+                    1100u16
+                } else {
+                    match pattern.color_at(y, x) {
+                        CfaColor::Red => 350,
+                        CfaColor::Green => 600,
+                        CfaColor::Blue => 225,
+                        CfaColor::Other(_) => unreachable!(),
+                    }
+                });
+            }
+        }
+        let mut map = crate::opcodes::even_map(w as u32, h as u32, 1, 1, |_, _| 1.0);
+        map.plane = 0;
+        map.planes = 3;
+        map.map_planes = 3;
+        map.gains = vec![1.8, 1.4, 2.0];
+        let mut blown = flat_frame();
+        blown.width = w;
+        blown.height = h;
+        blown.samples = Samples::U16(samples);
+        blown.dng.post = vec![crate::opcodes::PostOp::GainMap(map)];
+
+        let px = |dev: &Developed, x: usize, y: usize| -> [f32; 3] {
+            let i = (y * w + x) * 3;
+            [
+                dev.image.data[i],
+                dev.image.data[i + 1],
+                dev.image.data[i + 2],
+            ]
+        };
+
+        for (mode, expected_clip) in [
+            (HighlightMode::Clip, 1.0f32),
+            (HighlightMode::InpaintOpposed, 4.0f32),
+        ] {
+            let dev = develop(
+                &blown,
+                &DevelopSettings {
+                    highlights: mode,
+                    hot_pixels: None,
+                    chromatic_aberration: None,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut expected_unclipped = vec![0.5 * 1.8, 0.5 * 1.4, 0.5 * 2.0];
+            apply_matrix(&mut expected_unclipped, dev.white_balance.matrix_f32());
+            let unclipped = px(&dev, 4, 12);
+            assert!(
+                close(unclipped[0], expected_unclipped[0])
+                    && close(unclipped[1], expected_unclipped[1])
+                    && close(unclipped[2], expected_unclipped[2]),
+                "{mode:?} unclipped {unclipped:?} != {expected_unclipped:?}"
+            );
+            let corner = px(&dev, 23, 23);
+            assert!(
+                close(corner[0], expected_clip)
+                    && close(corner[1], expected_clip)
+                    && close(corner[2], expected_clip),
+                "{mode:?} corner {corner:?} != {expected_clip}"
+            );
+        }
+
+        // Gains under one hold a blown corner at its clip too, where
+        // they still darken the grey beside it.
+        let Some(crate::opcodes::PostOp::GainMap(map)) = blown.dng.post.first_mut() else {
+            unreachable!()
+        };
+        map.gains = vec![0.8, 0.9, 0.95];
+        let dev = develop(&blown, &settings).unwrap();
+        let mut expected_unclipped = vec![0.5 * 0.8, 0.5 * 0.9, 0.5 * 0.95];
+        apply_matrix(&mut expected_unclipped, dev.white_balance.matrix_f32());
+        let unclipped = px(&dev, 4, 12);
+        assert!(
+            (0..3).all(|c| close(unclipped[c], expected_unclipped[c])),
+            "unclipped {unclipped:?} != {expected_unclipped:?}"
+        );
+        let corner = px(&dev, 23, 23);
+        assert!(corner.iter().all(|v| close(*v, 1.0)), "corner {corner:?}");
+    }
+
+    /// A merge's prepare is unclipped: its ceiling is the largest gain,
+    /// where each channel clips at its own. The file's gain maps hold
+    /// each channel at its own clip, as [`demosaic`] does, so a sample
+    /// the sensor saturated stays at its clip under a gain below one;
+    /// held at the largest gain, it would fall under its clip and read
+    /// as unclipped. A clipped prepare holds all three at its cut.
+    #[test]
+    fn an_unclipped_prepare_holds_each_channel_at_its_own_clip() {
+        let settings = DevelopSettings {
+            highlights: HighlightMode::Clip,
+            hot_pixels: None,
+            chromatic_aberration: None,
+            ..Default::default()
+        };
+        let mut frame = flat_frame();
+        let mut map = crate::opcodes::even_map(4, 4, 1, 1, |_, _| 0.8);
+        map.planes = 3;
+        frame.dng.post = vec![crate::opcodes::PostOp::GainMap(map)];
+        let prepared = prepare_unclipped(&frame, &settings, false).unwrap();
+        assert!(!prepared.clipped);
+        assert_eq!(prepared.gains, [2.0, 1.0, 4.0]);
+        assert_eq!(prepared.ceiling, 4.0);
+        assert_eq!(prepared.warp_limit(), prepared.gains);
+        // Each channel saturated at its balanced clip, then a grey
+        // under every clip.
+        let mut rgb = vec![2.0, 1.0, 4.0, 0.5, 0.5, 0.5];
+        apply_dng_warps(&frame, &mut rgb, 2, 1, 1, prepared.warp_limit());
+        assert_eq!(&rgb[..3], &[2.0, 1.0, 4.0], "the clips are held");
+        assert!(rgb[3..].iter().all(|v| close(*v, 0.4)), "{rgb:?}");
+        // The largest gain alone as the limit lets red and green fall.
+        let mut loose = vec![2.0, 1.0, 4.0];
+        apply_dng_warps(&frame, &mut loose, 1, 1, 1, [prepared.ceiling; 3]);
+        assert!(loose[0] < 2.0 && loose[1] < 1.0, "{loose:?}");
+
+        let clipped = prepare(&frame, &settings, false).unwrap();
+        assert!(clipped.clipped);
+        assert_eq!(
+            clipped.warp_limit(),
+            [clipped.ceiling * clipped.headroom; 3]
+        );
     }
 
     /// A DNG's sample maps go on the linear samples: a polynomial of

@@ -135,6 +135,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("lens.ca_mode", 29, "null"),
     ("enum LensMode::Auto", 29, "variant"),
     ("enum LensMode::Manual", 29, "variant"),
+    ("own_tone_curve", 30, "false"),
     ("enum LensFilter::None", 32, "variant"),
     ("enum LensFilter::Yellow", 32, "variant"),
     ("enum LensFilter::Orange", 32, "variant"),
@@ -530,6 +531,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         retouch => retouch_tree,
         lift,
         own_render,
+        own_tone_curve,
         placed_under,
     } never { unturned })
 }
@@ -1203,6 +1205,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.hot_pixels = HotPixels::Aggressive;
     e.lift = Some(2.0);
     e.own_render = Some(false);
+    e.own_tone_curve = true;
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
     e.geometry.past_edge = true;
@@ -1772,6 +1775,7 @@ fn preset_reference_names_every_edit_field_it_can_carry() {
         "placed_under",
         "lift",
         "own_render",
+        "own_tone_curve",
         "light.baseline",
         "adjustments[].look.light.baseline",
         "noise.learned",
@@ -2151,6 +2155,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
         e.own_render = None;
+        e.own_tone_curve = false;
         e.geometry.past_edge = false;
         e.effects = Effects::default();
         e.lens_blur = Default::default();

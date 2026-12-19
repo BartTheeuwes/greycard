@@ -1,17 +1,18 @@
 //! A DNG's opcode list, read as each of the three lists and what it
 //! asks applied to a small buffer: the gain maps and the sample maps to
 //! one plane and three, the bad photosites to a mosaic and to a
-//! monochrome plane, the warps to RGB. Never a panic, and samples that
-//! start between 0 and 1 stay finite, the sample maps' within 0 and 1.
-//! The first four bytes place the buffer in the lists' image; the rest
-//! is the list.
+//! monochrome plane, the third list's gain maps and warps to RGB, binned
+//! and not, under a limit and under one that is no number. Never a
+//! panic, and samples that start between 0 and 1 stay finite, the
+//! sample maps' within 0 and 1. The first four bytes place the buffer
+//! in the lists' image; the rest is the list.
 #![no_main]
 
 use greycard_core::develop::bad_pixels::{mark_listed, repair};
 use greycard_core::develop::gain_map::{MapPlacement, apply_gain_maps};
 use greycard_core::develop::remap::apply_remap;
-use greycard_core::develop::warp::{WarpPlacement, apply_warps};
-use greycard_core::opcodes::{MosaicOp, corrections};
+use greycard_core::develop::warp::apply_post_ops;
+use greycard_core::opcodes::{MAX_POST_GAIN_MAPS, MAX_WARPS, MosaicOp, corrections};
 use greycard_core::raw::CfaPattern;
 use libfuzzer_sys::fuzz_target;
 
@@ -20,6 +21,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let read = corrections(Some(list), Some(list), Some(list));
+    assert!(read.post_gain_maps().count() <= MAX_POST_GAIN_MAPS);
+    assert!(read.warps().count() <= MAX_WARPS);
     let (width, height) = (7, 5);
     let at = MapPlacement {
         x: usize::from(head[0] % 8),
@@ -60,12 +63,15 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let mut rgb = start(width * height * 3);
-    apply_warps(
-        &mut rgb,
-        width,
-        height,
-        WarpPlacement::binned(at, 1),
-        &read.warps,
-    );
+    apply_post_ops(&mut rgb, width, height, at, 1, [1.5; 3], &read.post);
     assert!(rgb.iter().all(|s| s.is_finite()), "{rgb:?}");
+
+    let mut binned = start(4 * 3 * 3);
+    apply_post_ops(&mut binned, 4, 3, at, 2, [1.5; 3], &read.post);
+    assert!(binned.iter().all(|s| s.is_finite()), "{binned:?}");
+
+    let mut unheld = start(width * height * 3);
+    let limit = [f32::NAN, f32::INFINITY, -1.0];
+    apply_post_ops(&mut unheld, width, height, at, 1, limit, &read.post);
+    assert!(unheld.iter().all(|s| s.is_finite()), "{unheld:?}");
 });

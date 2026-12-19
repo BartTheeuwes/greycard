@@ -696,9 +696,7 @@ fn read_look(
     kind: finish::Source,
     frame: Option<&greycard_core::raw::RawFrame>,
 ) -> Look {
-    let own_curve = frame
-        .filter(|f| f.own_render())
-        .and_then(|f| f.dng.tone_curve.clone());
+    let own_curve = frame.and_then(|f| f.own_curve().or_else(|| f.own_tone_curve()));
     let tone = greycard_render::profile_tone::ProfileTone::of(
         edit,
         &greycard_edit::ForFrame {

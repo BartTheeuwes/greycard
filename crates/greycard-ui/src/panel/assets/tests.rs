@@ -3566,3 +3566,40 @@ fn the_switch_on_the_files_own_profile_is_its_own_render() {
     assert!(state.borrow().develop.edit.camera.profile.is_embedded());
     assert_eq!(state.borrow().develop.edit.own_render, Some(false));
 }
+
+/// On the file's own profile of a DNG carrying `ProfileToneCurve`
+/// without a `ProfileGainTableMap`, the switch controls
+/// `own_tone_curve` (off by default, never touching `own_render` or
+/// `camera.tone_curve`), and survives switching to a DCP and back.
+#[test]
+fn the_switch_on_a_dng_with_only_a_curve_uses_own_tone_curve() {
+    let (app, state, _worker) = profile_window();
+    let start = state.borrow().develop.edit.clone();
+    assert!(start.camera.profile.is_embedded());
+    assert!(start.own_render.is_none());
+    assert!(!start.own_tone_curve);
+    app.set_camera_profile_has_curve(true);
+    app.set_camera_profile_own_render(false);
+    app.set_camera_tone_curve(tone_switch(&start));
+    assert!(!app.get_camera_tone_curve());
+
+    app.set_camera_tone_curve(true);
+    let on = read_edit(&app, &start, None);
+    assert!(on.own_tone_curve);
+    assert_eq!(on.own_render, None);
+    assert!(!on.camera.tone_curve);
+
+    app.set_camera_tone_curve(false);
+    let off = read_edit(&app, &on, None);
+    assert!(!off.own_tone_curve);
+    assert_eq!(off.own_render, None);
+
+    // On, then a DCP and back to Embedded: still on.
+    state.borrow_mut().develop.edit = on;
+    app.set_camera_profile("Camera/Canon EOS 850D/Camera Standard".into());
+    app.invoke_camera_profile_picked();
+    app.set_camera_profile("".into());
+    app.invoke_camera_profile_picked();
+    assert!(state.borrow().develop.edit.camera.profile.is_embedded());
+    assert!(state.borrow().develop.edit.own_tone_curve);
+}

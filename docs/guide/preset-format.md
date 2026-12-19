@@ -204,7 +204,7 @@ and `name` to an empty string.
 The edit also has `version` (the edit schema, currently `10`) and
 `process` (the rendering version). If `process` is omitted from an
 edit object, the reader uses `1`; a newly created edit uses the current
-process, `9`. These are metadata, not selectable preset controls.
+process, `10`. These are metadata, not selectable preset controls.
 Before 1.0, `process` only records which rendering the preset was made
 with; this build renders it using its own current rendering.
 

@@ -118,6 +118,9 @@ impl ProfileTone {
         if edit.wants_own_render() {
             return loader.own_curve().map(ProfileTone::own);
         }
+        if edit.wants_own_tone_curve() {
+            return loader.own_curve().map(|c| ProfileTone::new(c, None));
+        }
         if !edit.camera.wants_tone_curve() {
             return None;
         }
@@ -359,5 +362,25 @@ mod tests {
         assert!(close(hue_preserving_tone([lo, hi, lo], f), [b, t, b]));
         assert!(close(hue_preserving_tone([mid, mid, mid], f), [f(mid); 3]));
         assert!(close(hue_preserving_tone([0.0, 0.0, 0.0], f), [0.0; 3]));
+    }
+
+    /// A DNG with an embedded `ProfileToneCurve` and no gain table map
+    /// renders with that curve when `own_tone_curve` is on and Embedded
+    /// is chosen, and leaves the display curve in place otherwise.
+    #[test]
+    fn own_tone_curve_renders_on_embedded_only() {
+        let curve = Arc::new(ToneCurve::new(&[[0.0, 0.0], [0.3, 0.55], [1.0, 1.0]]).unwrap());
+        let loader = greycard_edit::ForFrame {
+            stores: &greycard_edit::NoStores,
+            own_curve: Some(curve.clone()),
+        };
+        let mut edit = greycard_edit::Edit::default();
+        assert!(ProfileTone::of(&edit, &loader).is_none());
+        edit.own_tone_curve = true;
+        let tone = ProfileTone::of(&edit, &loader).expect("embedded curve");
+        assert_eq!(tone.table(), curve.table());
+        // Choosing a DCP without a curve leaves the embedded curve off.
+        edit.camera.profile = greycard_edit::camera::ProfileChoice::Named("Natural".into());
+        assert!(ProfileTone::of(&edit, &loader).is_none());
     }
 }

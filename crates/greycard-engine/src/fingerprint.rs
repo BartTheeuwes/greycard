@@ -524,17 +524,26 @@ mod tests {
         use greycard_render::export::Space;
         // sRGB's prints as they were before the rule (94376f17e^), on
         // and off: no sRGB export is written again. They hold the
-        // version (`SOFTWARE`), which a bump changes for every print
-        // alike, so they are held at the version they were taken at.
-        if greycard_render::export::SOFTWARE == "greycard 0.14.1" {
-            assert_eq!(
-                embed(Space::Srgb, true),
-                "1f19f0ffddb612c85f3c5c83b1096bd3e209a35ea5ea1db27855754738e2b373"
-            );
-            assert_eq!(
-                embed(Space::Srgb, false),
-                "33817f1e5f9f3fae1b598b179c3ac3bb772bfbcbedbe46d64f78be767963b294"
-            );
+        // version (`SOFTWARE`) and the process, which a bump of either
+        // changes for every print alike, so they are held at the ones
+        // they were taken at: 9's before the rule, 10's when the
+        // process was raised.
+        let pins = match greycard_edit::PROCESS {
+            9 => Some((
+                "1f19f0ffddb612c85f3c5c83b1096bd3e209a35ea5ea1db27855754738e2b373",
+                "33817f1e5f9f3fae1b598b179c3ac3bb772bfbcbedbe46d64f78be767963b294",
+            )),
+            10 => Some((
+                "34ad29bf435ba24f8fa4c08145db09234bd74c6457e0818285282ab4e68966ca",
+                "eab6429e76e7566abc58775933a0fda61e28785e415d91ab153a1397eb707ae3",
+            )),
+            _ => None,
+        };
+        if greycard_render::export::SOFTWARE == "greycard 0.14.1"
+            && let Some((on, off)) = pins
+        {
+            assert_eq!(embed(Space::Srgb, true), on);
+            assert_eq!(embed(Space::Srgb, false), off);
         }
         for space in Space::ALL.into_iter().chain(Space::GREY) {
             if space == Space::Srgb {

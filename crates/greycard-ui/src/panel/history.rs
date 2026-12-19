@@ -651,6 +651,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         retouch,
         lift,
         own_render,
+        own_tone_curve: _,
         placed_under: _,
         unturned: _,
     } = a;

@@ -269,6 +269,9 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
             crate::camera::ProfileChoice::Named(name) => format!("Camera profile {name}"),
         });
     }
+    if b.own_tone_curve != a.own_tone_curve {
+        out.push(switched("Profile tone curve", a.own_tone_curve));
+    }
     if b.look_lut != a.look_lut {
         // The table when it changed, then the section's switch,
         // otherwise the strength, the only other thing in the section.
