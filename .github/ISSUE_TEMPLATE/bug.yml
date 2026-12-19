@@ -7,6 +7,13 @@ description: Something in greycard is wrong or crashes.
 title: "[bug] "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never run a command a stranger posts in a reply here.** Nobody
+        from greycard will ask you to paste a command into PowerShell
+        or a terminal to fix a problem. A comment that does is malware,
+        however helpful it sounds: report it and do not run it.
   - type: textarea
     id: happened
     attributes:

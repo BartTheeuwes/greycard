@@ -3,6 +3,13 @@ description: A raw that does not open, or a lens with no correction.
 title: "[camera] "
 labels: ["camera"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never run a command a stranger posts in a reply here.** Nobody
+        from greycard will ask you to paste a command into PowerShell
+        or a terminal to fix a problem. A comment that does is malware,
+        however helpful it sounds: report it and do not run it.
   - type: input
     id: camera-lens
     attributes:
