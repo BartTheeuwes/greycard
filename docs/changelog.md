@@ -56,6 +56,7 @@ design note behind it.
 - The German translation was revised by a native speaker: over two hundred strings filled or corrected, and long lines shortened.
 - **Hide panel arrows until hovered** is gone from Settings, since no arrow floats over the picture anymore (PR 680).
 - The app's words are held to one vocabulary: frame, folder, keyword, menu, panel, selected, delete, offline, and full words in place of contractions.
+- Escape with no tool in hand and no mask handles showing steps out of the mask to Global. Thanks to @BartTheeuwes (PR 747, issue 686)!
 
 ### Develop
 
@@ -130,6 +131,10 @@ design note behind it.
   [§956](https://github.com/jessolmstead/greycard/blob/master/docs/notes/956-the-decode-kept-on-the-shelf.md))!
 - The lens correction on the CPU no longer copies the picture when it corrects only the vignetting. Thanks to @Ragua1 (PR 741,
   [§957](https://github.com/jessolmstead/greycard/blob/master/docs/notes/957-the-lens-correction-without-a-copy.md))!
+- The LENS section has a row for each lens fault with its own Auto, Manual, or Off, and chromatic aberration correction can be turned off. Thanks to @jeffreycjohnson (PR 732,
+  [§959](https://github.com/jessolmstead/greycard/blob/master/docs/notes/959-a-row-for-each-lens-fault.md))!
+- Saving an edit of the open frame holds up the next slider move for less time: its preview and thumbnails are shrunk on the graphics card first. Thanks to @jeffreycjohnson (PR 754,
+  [§960](https://github.com/jessolmstead/greycard/blob/master/docs/notes/960-the-edits-pictures-shrunk-on-the-card.md))!
 
 ### Library
 

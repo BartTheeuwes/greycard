@@ -214,8 +214,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A Cancel for a model download under way, which today cannot be
       stopped once started (issue 378)
 - [ ] A toggle that keeps every shape's handles and the repairs' pins off the picture until turned back on; Esc hides the chosen Linear or Radial's for now (an email, 2026-12-13)
-- [ ] Esc with no tool in hand and the handles away steps out of the
-      mask to Global, as PhotoLab's Esc does (issue 686)
 - [ ] A key held to turn the brush to Erase, with a minus on the cursor,
       back to Add on release (discussion 59, 2026-12-07)
 - [ ] A second Object shape joined by Subtract or Intersect while an

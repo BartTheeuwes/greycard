@@ -2313,7 +2313,15 @@ msgid "Close the keys"
 msgstr "关闭快捷键表"
 
 #: crates/greycard-slint/ui/panel/lens.slint
+msgid "Manual"
+msgstr "手动"
+
+#: crates/greycard-slint/ui/panel/lens.slint
 msgid "LENS"
+msgstr "镜头"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Lens"
 msgstr "镜头"
 
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -2325,14 +2333,17 @@ msgid "Find a lens"
 msgstr "查找镜头"
 
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Lens"
-msgstr "镜头"
-
-#: crates/greycard-slint/ui/panel/lens.slint
 msgid "Get lens profiles"
 msgstr "获取镜头配置文件"
 
-#. Lens section: a greyed correction switch's hover text
+#. Lens section: why Auto cannot be picked, at the pointer
+#: crates/greycard-slint/ui/panel/lens.slint
+#, fuzzy
+#| msgid "Get lens profiles"
+msgid "No lens profile"
+msgstr "获取镜头配置文件"
+
+#. Lens section: why Auto cannot be picked, at the pointer
 #: crates/greycard-slint/ui/panel/lens.slint
 #, fuzzy
 #| msgid "Not in the lens profile."
@@ -2343,18 +2354,31 @@ msgstr "镜头配置文件中没有此项。"
 msgid "Distortion"
 msgstr "扭曲度"
 
+#. Lens section: an amount on top of the automatic correction
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Chromatic aberration"
-msgstr "色差"
+msgid "Extra"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale to fit"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale"
+msgstr "缩放"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Vignetting"
 msgstr "晕影"
 
-#. Lens section: the heading over the corrections set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Manual"
-msgstr "手动"
+msgid "Chromatic aberration"
+msgstr "色差"
+
+#. Lens section: the chromatic aberration slider set by hand
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Extra red"
+msgstr ""
 
 #. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -2366,17 +2390,24 @@ msgstr "红 / 青"
 msgid "Blue / yellow"
 msgstr "蓝 / 黄"
 
+#. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Auto scale"
-msgstr "自动缩放"
-
-#: crates/greycard-slint/ui/panel/lens.slint
-msgid "Scale"
-msgstr "缩放"
+#, fuzzy
+msgid "Extra blue"
+msgstr "蓝色"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Defringe"
 msgstr "去边"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "On"
+msgstr ""
+
+#. Defringe: shows the controls of its colors
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Advanced options"
+msgstr ""
 
 #. Defringe: the slider for the hue it centers on
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -10895,6 +10926,9 @@ msgstr "正在检查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在浏览器中打开发布页面：{url}"
+
+#~ msgid "Auto scale"
+#~ msgstr "自动缩放"
 
 #~ msgid "not deleted: a capture, an export or a timing run never deletes"
 #~ msgstr "未删除：截图、导出或计时运行从不删除"

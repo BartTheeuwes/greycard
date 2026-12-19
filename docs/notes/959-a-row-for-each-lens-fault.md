@@ -1,4 +1,4 @@
-# A row for each lens fault
+# §959. A row for each lens fault
 
 The Lens section had a switch for the profile, three for its
 corrections, sliders by hand for two of them further down, and the

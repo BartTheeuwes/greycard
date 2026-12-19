@@ -2342,8 +2342,16 @@ msgid "Close the keys"
 msgstr "Cerrar las teclas"
 
 #: crates/greycard-slint/ui/panel/lens.slint
+msgid "Manual"
+msgstr "Manual"
+
+#: crates/greycard-slint/ui/panel/lens.slint
 msgid "LENS"
 msgstr "LENTE"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Lens"
+msgstr "Lente"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Maker"
@@ -2354,14 +2362,17 @@ msgid "Find a lens"
 msgstr "Buscar una lente"
 
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Lens"
-msgstr "Lente"
-
-#: crates/greycard-slint/ui/panel/lens.slint
 msgid "Get lens profiles"
 msgstr "Obtener perfiles de lente"
 
-#. Lens section: a greyed correction switch's hover text
+#. Lens section: why Auto cannot be picked, at the pointer
+#: crates/greycard-slint/ui/panel/lens.slint
+#, fuzzy
+#| msgid "Get lens profiles"
+msgid "No lens profile"
+msgstr "Obtener perfiles de lente"
+
+#. Lens section: why Auto cannot be picked, at the pointer
 #: crates/greycard-slint/ui/panel/lens.slint
 #, fuzzy
 #| msgid "Not in the lens profile."
@@ -2372,18 +2383,31 @@ msgstr "No está en el perfil de la lente."
 msgid "Distortion"
 msgstr "Distorsión"
 
+#. Lens section: an amount on top of the automatic correction
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Chromatic aberration"
-msgstr "Aberración cromática"
+msgid "Extra"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale to fit"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale"
+msgstr "Escala"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Vignetting"
 msgstr "Viñeteo"
 
-#. Lens section: the heading over the corrections set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Manual"
-msgstr "Manual"
+msgid "Chromatic aberration"
+msgstr "Aberración cromática"
+
+#. Lens section: the chromatic aberration slider set by hand
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Extra red"
+msgstr ""
 
 #. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -2395,17 +2419,24 @@ msgstr "Rojo / cian"
 msgid "Blue / yellow"
 msgstr "Azul / amarillo"
 
+#. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Auto scale"
-msgstr "Escala auto"
-
-#: crates/greycard-slint/ui/panel/lens.slint
-msgid "Scale"
-msgstr "Escala"
+#, fuzzy
+msgid "Extra blue"
+msgstr "azul"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Defringe"
 msgstr "Desflecar"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "On"
+msgstr ""
+
+#. Defringe: shows the controls of its colors
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Advanced options"
+msgstr ""
 
 #. Defringe: the slider for the hue it centers on
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -11411,6 +11442,9 @@ msgstr "Comprobando..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "la página de la versión está abierta en el navegador: {url}"
+
+#~ msgid "Auto scale"
+#~ msgstr "Escala auto"
 
 #~ msgid "not deleted: a capture, an export or a timing run never deletes"
 #~ msgstr ""

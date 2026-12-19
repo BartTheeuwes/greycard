@@ -2320,7 +2320,15 @@ msgid "Close the keys"
 msgstr "キー操作を閉じる"
 
 #: crates/greycard-slint/ui/panel/lens.slint
+msgid "Manual"
+msgstr "手動"
+
+#: crates/greycard-slint/ui/panel/lens.slint
 msgid "LENS"
+msgstr "レンズ"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Lens"
 msgstr "レンズ"
 
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -2332,14 +2340,17 @@ msgid "Find a lens"
 msgstr "レンズを検索"
 
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Lens"
-msgstr "レンズ"
-
-#: crates/greycard-slint/ui/panel/lens.slint
 msgid "Get lens profiles"
 msgstr "レンズプロファイルを取得"
 
-#. Lens section: a greyed correction switch's hover text
+#. Lens section: why Auto cannot be picked, at the pointer
+#: crates/greycard-slint/ui/panel/lens.slint
+#, fuzzy
+#| msgid "Get lens profiles"
+msgid "No lens profile"
+msgstr "レンズプロファイルを取得"
+
+#. Lens section: why Auto cannot be picked, at the pointer
 #: crates/greycard-slint/ui/panel/lens.slint
 #, fuzzy
 #| msgid "Not in the lens profile."
@@ -2350,18 +2361,31 @@ msgstr "レンズプロファイルにありません。"
 msgid "Distortion"
 msgstr "ゆがみ"
 
+#. Lens section: an amount on top of the automatic correction
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Chromatic aberration"
-msgstr "色収差"
+msgid "Extra"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale to fit"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale"
+msgstr "スケール"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Vignetting"
 msgstr "周辺光量"
 
-#. Lens section: the heading over the corrections set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Manual"
-msgstr "手動"
+msgid "Chromatic aberration"
+msgstr "色収差"
+
+#. Lens section: the chromatic aberration slider set by hand
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Extra red"
+msgstr ""
 
 #. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -2373,17 +2397,24 @@ msgstr "レッド / シアン"
 msgid "Blue / yellow"
 msgstr "ブルー / イエロー"
 
+#. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Auto scale"
-msgstr "自動スケール"
-
-#: crates/greycard-slint/ui/panel/lens.slint
-msgid "Scale"
-msgstr "スケール"
+#, fuzzy
+msgid "Extra blue"
+msgstr "ブルー"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Defringe"
 msgstr "フリンジ軽減"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "On"
+msgstr ""
+
+#. Defringe: shows the controls of its colors
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Advanced options"
+msgstr ""
 
 #. Defringe: the slider for the hue it centers on
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -11064,6 +11095,9 @@ msgstr "確認中..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "ブラウザーでリリースページを開きました：{url}"
+
+#~ msgid "Auto scale"
+#~ msgstr "自動スケール"
 
 #~ msgid "not deleted: a capture, an export or a timing run never deletes"
 #~ msgstr ""

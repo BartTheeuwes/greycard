@@ -2257,7 +2257,15 @@ msgid "Close the keys"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/lens.slint
+msgid "Manual"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
 msgid "LENS"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Lens"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -2269,14 +2277,15 @@ msgid "Find a lens"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Lens"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/lens.slint
 msgid "Get lens profiles"
 msgstr ""
 
-#. Lens section: a greyed correction switch's hover text
+#. Lens section: why Auto cannot be picked, at the pointer
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "No lens profile"
+msgstr ""
+
+#. Lens section: why Auto cannot be picked, at the pointer
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Not in the lens profile"
 msgstr ""
@@ -2285,17 +2294,30 @@ msgstr ""
 msgid "Distortion"
 msgstr ""
 
+#. Lens section: an amount on top of the automatic correction
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Chromatic aberration"
+msgid "Extra"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale to fit"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Vignetting"
 msgstr ""
 
-#. Lens section: the heading over the corrections set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Manual"
+msgid "Chromatic aberration"
+msgstr ""
+
+#. Lens section: the chromatic aberration slider set by hand
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Extra red"
 msgstr ""
 
 #. Lens section: the chromatic aberration slider set by hand
@@ -2308,16 +2330,22 @@ msgstr ""
 msgid "Blue / yellow"
 msgstr ""
 
+#. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Auto scale"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/lens.slint
-msgid "Scale"
+msgid "Extra blue"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Defringe"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "On"
+msgstr ""
+
+#. Defringe: shows the controls of its colors
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Advanced options"
 msgstr ""
 
 #. Defringe: the slider for the hue it centers on

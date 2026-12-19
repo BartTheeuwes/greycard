@@ -970,3 +970,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§956. The decode kept on the shelf](notes/956-the-decode-kept-on-the-shelf.md) (2026-12-18)
 - [§957. The lens correction without a copy](notes/957-the-lens-correction-without-a-copy.md) (2026-12-18)
 - [§958. The black and white stocks, fetched beside the film data](notes/958-the-black-and-white-stocks-fetched-beside-the-film-data.md) (2026-12-18)
+- [§959. A row for each lens fault](notes/959-a-row-for-each-lens-fault.md) (2026-12-18)
+- [§960. The edit's pictures shrunk on the card](notes/960-the-edits-pictures-shrunk-on-the-card.md) (2026-12-18)

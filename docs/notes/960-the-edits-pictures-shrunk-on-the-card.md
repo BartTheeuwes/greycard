@@ -1,4 +1,4 @@
-# The edit's pictures shrunk on the card
+# §960. The edit's pictures shrunk on the card
 
 A save of the open frame makes its edit's pictures (the 2048 and the
 made sizes) from the texture the viewport shows. The picture is wanted
