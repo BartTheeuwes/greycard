@@ -30,7 +30,8 @@
 //! [`Context::demosaic_mimizan`]); and the film simulation's
 //! per-pixel model, greycard-film's rather than greycard-core's
 //! ([`Context::film`]), and its whole print with the spatial passes
-//! ([`Context::film_print`]).
+//! ([`Context::film_print`]); and the viewport's picture shrunk before
+//! it is read back ([`Context::read_viewport_shrunk`]).
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -72,6 +73,7 @@ mod mimizan;
 mod pace;
 mod plumbing;
 mod sharpen;
+mod shrink;
 mod transfer;
 mod xtrans;
 
@@ -412,6 +414,9 @@ pub struct Context {
     film: OnceLock<std::result::Result<film::Pipelines, String>>,
     /// The film's whole print's pipelines, built on their first use.
     film_frame: OnceLock<std::result::Result<film_frame::Pipelines, String>>,
+    /// The viewport's picture's shrink before a read back, built on its
+    /// first use.
+    shrink: OnceLock<std::result::Result<shrink::Pipelines, String>>,
     /// The film's whole print's measured speed.
     film_frame_pace: pace::Learned,
     /// The bytes of planes the last film print made ([`Context::film_print_made`]).
@@ -570,6 +575,7 @@ impl Context {
             denoise: OnceLock::new(),
             film: OnceLock::new(),
             film_frame: OnceLock::new(),
+            shrink: OnceLock::new(),
             film_frame_pace: pace::Learned::default(),
             film_print_made: std::sync::atomic::AtomicU64::new(0),
             film_rate: std::sync::atomic::AtomicU64::new(0),

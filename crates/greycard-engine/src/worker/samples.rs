@@ -117,9 +117,50 @@ fn the_edit_s_pictures_of_the_samples() {
                 },
             );
             ctx.queue().submit([]);
-            let started = Instant::now();
-            let reduced = crate::edited_pictures::read_back_reduced(ctx, &texture, factor).unwrap();
-            let read = started.elapsed().as_secs_f64();
+            // The texture read back whole and reduced on the CPU, the
+            // way the card's shrink stands in for, the best of three.
+            let on_cpu = (0..3)
+                .map(|_| {
+                    let started = Instant::now();
+                    crate::edited_pictures::read_back_reduced_on_cpu(ctx, &texture, factor)
+                        .unwrap();
+                    started.elapsed().as_secs_f64()
+                })
+                .fold(f64::MAX, f64::min);
+            let (reduced, read) = (0..3)
+                .map(|_| {
+                    let started = Instant::now();
+                    let reduced =
+                        crate::edited_pictures::read_back_reduced(ctx, &texture, factor).unwrap();
+                    (reduced, started.elapsed().as_secs_f64())
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            println!(
+                "  read back: whole and reduced on the CPU {:.0} ms, shrunk on the card {:.0} ms",
+                on_cpu * 1e3,
+                read * 1e3
+            );
+            // The pictures' encoding alone, the larger one and the made
+            // sizes, the best of three: most of what a keeping's log
+            // calls kept.
+            let made = crate::edited_pictures::make(&reduced, &finish()).unwrap();
+            let tag = greycard_library::thumbs::Tag {
+                recipe: crate::edited_pictures::EDITED_RECIPE,
+                stamp: 2,
+            };
+            let encoding = (0..3)
+                .map(|_| {
+                    let started = Instant::now();
+                    for (_, t) in &made.thumbs {
+                        greycard_library::thumbs::encode(t, tag, 90).unwrap();
+                    }
+                    greycard_library::thumbs::encode(&made.big, tag, crate::previews::QUALITY)
+                        .unwrap();
+                    started.elapsed().as_secs_f64()
+                })
+                .fold(f64::MAX, f64::min);
+            println!("  encoding: {:.0} ms", encoding * 1e3);
             let started = Instant::now();
             crate::edited_pictures::keep(
                 &edited,

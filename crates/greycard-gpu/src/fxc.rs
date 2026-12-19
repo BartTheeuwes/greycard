@@ -521,6 +521,7 @@ fn frame(@builtin(global_invocation_id) id: vec3<u32>) {
             ("film.wgsl", include_str!("film.wgsl")),
             ("denoise.wgsl", include_str!("denoise.wgsl")),
             ("lens.wgsl", include_str!("lens.wgsl")),
+            ("shrink.wgsl", include_str!("shrink.wgsl")),
             ("xtrans.wgsl", include_str!("xtrans.wgsl")),
             ("sharpen_planes.wgsl", include_str!("sharpen_planes.wgsl")),
             ("sharpen_tiles.wgsl", include_str!("sharpen_tiles.wgsl")),

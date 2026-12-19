@@ -1788,10 +1788,31 @@ pub fn factor_for(
     ((long / BIG as f32).floor() as usize).max(1)
 }
 
-/// The viewport's texture read back `factor` times smaller each way, a
-/// band of rows at a time so the whole picture is never held at full
-/// size on the CPU.
+/// The viewport's texture read back `factor` times smaller each way:
+/// shrunk on the card and the reduced picture read back, an eighth or
+/// less of the bytes of the texture's halves. Where the card cannot
+/// (no room for the reduced picture, a pipeline it will not build), the
+/// texture is read back whole and reduced on the CPU, a band of rows at
+/// a time ([`read_back_reduced_on_cpu`]).
 pub fn read_back_reduced(
+    ctx: &greycard_gpu::Context,
+    texture: &greycard_gpu::wgpu::Texture,
+    factor: usize,
+) -> Result<WorkingImage, String> {
+    match ctx.read_viewport_shrunk(texture, factor.max(1) as u32) {
+        Ok(reduced) => Ok(reduced),
+        Err(e @ greycard_gpu::Error::Lost(_)) => Err(e.to_string()),
+        Err(e) => {
+            tracing::debug!("the edit's pictures: the shrink on the card failed ({e}); on the CPU");
+            read_back_reduced_on_cpu(ctx, texture, factor)
+        }
+    }
+}
+
+/// [`read_back_reduced`] with the reduction on the CPU: the texture
+/// read back a band of rows at a time, so the whole picture is never
+/// held at full size here, each band averaged as it lands.
+pub fn read_back_reduced_on_cpu(
     ctx: &greycard_gpu::Context,
     texture: &greycard_gpu::wgpu::Texture,
     factor: usize,
@@ -3704,5 +3725,71 @@ pub mod tests {
         assert!(name.starts_with(&format!("{} 1700000000 ", dir.display())));
         assert!(name.ends_with(&format!("matching {}", greycard_lens::MATCHING)));
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The viewport's texture shrunk on the card is the CPU's reduction
+    /// of it read back whole (`reduce_halves`, the reference), to
+    /// rounding: at sides the factor does not divide, over values from
+    /// below zero to past one, the alpha (the op's mask) left out.
+    /// Skipped where no adapter is, unless GREYCARD_REQUIRE_GPU says
+    /// one must be.
+    #[test]
+    fn the_shrink_on_the_card_is_the_cpus() {
+        use greycard_gpu::wgpu;
+        let ctx = match greycard_gpu::Context::own() {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                assert!(
+                    std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                    "no device for the shrink ({e}) and GREYCARD_REQUIRE_GPU is set"
+                );
+                eprintln!("SKIPPED: no device for the shrink ({e})");
+                return;
+            }
+        };
+        let (w, h) = (1031u32, 677u32);
+        let halves: Vec<half::f16> = (0..w * h * 4)
+            .map(|i| {
+                let x = i.wrapping_mul(2_654_435_761) >> 8;
+                half::f16::from_f32((x % 5000) as f32 / 2000.0 - 0.5)
+            })
+            .collect();
+        let texture = ctx.viewport_texture(w, h).unwrap();
+        ctx.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&halves),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 8),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        for factor in [1, 2, 3, 5] {
+            let card = ctx.read_viewport_shrunk(&texture, factor as u32).unwrap();
+            let cpu = read_back_reduced_on_cpu(&ctx, &texture, factor).unwrap();
+            assert_eq!((card.width, card.height), (cpu.width, cpu.height));
+            assert_eq!(
+                (card.width, card.height),
+                ((w as usize) / factor, (h as usize) / factor)
+            );
+            for (i, (a, b)) in card.data.iter().zip(&cpu.data).enumerate() {
+                assert!(
+                    (a - b).abs() <= 1e-6 * b.abs().max(1.0),
+                    "factor {factor}, value {i}: {a} on the card, {b} on the CPU"
+                );
+            }
+        }
+        // A factor past the picture's side is refused, on both.
+        assert!(read_back_reduced(&ctx, &texture, 2000).is_err());
     }
 }
