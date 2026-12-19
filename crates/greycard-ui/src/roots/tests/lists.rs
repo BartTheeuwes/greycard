@@ -1265,6 +1265,8 @@ fn a_folder_that_never_answers_holds_a_read_one_wait_and_one_thread() {
 /// stuck looks go (the test is done, [`Release`]).
 static BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The looks of `stuck_while_away` in their wait, `BACK` read and false.
+static STUCK: AtomicUsize = AtomicUsize::new(0);
 
 /// Lets every look `stuck_while_away` holds go when dropped: the test is
 /// over, passed or failed.
@@ -1283,6 +1285,7 @@ fn stuck_while_away(_: &Path) -> bool {
     if BACK.load(Ordering::SeqCst) {
         return true;
     }
+    STUCK.fetch_add(1, Ordering::SeqCst);
     while !DONE.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1333,6 +1336,9 @@ fn a_look_stuck_for_good_is_left_behind_and_the_root_found_back() {
     assert_eq!(at(179), 3, "the next step is two minutes on");
     assert_eq!(at(180), 4);
     assert_eq!(at(419), 4, "and the next four");
+    // Each look started must have read `BACK` before we set it, or one
+    // started late on a loaded machine answers as if made once it is back.
+    hanging(&STUCK, &checks);
     BACK.store(true, Ordering::SeqCst);
     STEPPED.store(420, Ordering::SeqCst);
     // The share's turn: a fresh look, made once it is back, answers.
@@ -1351,6 +1357,8 @@ struct Share {
     back: std::sync::atomic::AtomicBool,
     stepped: std::sync::atomic::AtomicU64,
     flips: AtomicUsize,
+    /// The looks in their hanging wait, `back` read and false.
+    waiting: AtomicUsize,
 }
 
 impl Share {
@@ -1360,6 +1368,7 @@ impl Share {
             back: std::sync::atomic::AtomicBool::new(false),
             stepped: std::sync::atomic::AtomicU64::new(0),
             flips: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
         }
     }
 
@@ -1372,6 +1381,7 @@ impl Share {
         if self.back.load(Ordering::SeqCst) {
             return true;
         }
+        self.waiting.fetch_add(1, Ordering::SeqCst);
         while !self.done.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1380,6 +1390,25 @@ impl Share {
 
     fn at(&self, epoch: Instant) -> Instant {
         epoch + Duration::from_secs(self.stepped.load(Ordering::SeqCst))
+    }
+}
+
+/// Waits until every look `checks` started is in its hanging wait, as
+/// counted by `waiting`: a look thread reads whether its share is back
+/// only once it runs, which on a loaded machine can be after the test
+/// says so. Fails the test after ten seconds.
+fn hanging(waiting: &AtomicUsize, checks: &Checks) {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (now, of) = (
+            waiting.load(Ordering::SeqCst),
+            checks.started.load(Ordering::Relaxed),
+        );
+        if now == of {
+            return;
+        }
+        assert!(Instant::now() < until, "{now} of {of} looks in their wait");
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -1522,6 +1551,8 @@ fn a_root_goes_ahead_of_its_shares_folders_and_is_found_back_by_its_own_ladder()
     let started = ladder_ticks(&checks, &AHEAD, None, &all, &[0, 60, 179, 180]);
     // The root's own turn at 60 and 180, beside the folders' one.
     assert_eq!(started, [4, 6, 6, 8]);
+    // Each look started must have read `back` before we set it.
+    hanging(&AHEAD.waiting, &checks);
     AHEAD.back.store(true, Ordering::SeqCst);
     let started = ladder_ticks(
         &checks,
