@@ -979,3 +979,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§965. The canvas from the keys](notes/965-the-canvas-from-the-keys.md) (2026-12-19)
 - [§966. Perspective from the picture's own lines](notes/966-perspective-from-the-pictures-own-lines.md) (2026-12-19)
 - [§967. One setting a history step](notes/967-one-setting-a-history-step.md) (2026-12-19)
+- [§968. The monitor's profile on Windows](notes/968-the-monitors-profile-on-windows.md) (2026-12-19)

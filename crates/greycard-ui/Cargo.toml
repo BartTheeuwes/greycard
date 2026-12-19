@@ -179,9 +179,13 @@ x11rb = { version = "0.13", default-features = false }
 # launch hands its path over (CreateNamedPipeW, overlapped I/O), the
 # user's SID it is named by and kept to (the process token, an SDDL
 # DACL), the session (ProcessIdToSessionId), and the foreground given
-# to the running editor (AllowSetForegroundWindow) are more.
+# to the running editor (AllowSetForegroundWindow) are more. And the
+# monitors' profiles for the MONITOR section's System: the display
+# configuration (QueryDisplayConfig), mscms' profile calls, the loader
+# that finds them at run time, and the System32 folder (GetSystemDirectoryW)
+# the color directory falls back to.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_ColorSystem", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging"] }
 
 # The Finder's open: a method added to winit's application delegate,
 # and the URLs it is handed. winit carries both already on the Mac.

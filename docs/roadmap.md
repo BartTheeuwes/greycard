@@ -191,11 +191,6 @@ What we mean to build, in no order within a theme.
       422. An Oppo's linear DNG, likely a gain table with no
       tone curve as a Galaxy's is (§839), wants checking on a file
       (issue 222)
-- [ ] The monitor's own profile on Windows: read it from WCS, so
-      "System" means the display rather than sRGB, as colord does on
-      Linux and ColorSync on a Mac (§428). Today the viewport falls
-      back to sRGB there unless an ICC file is picked by hand, which a
-      wide-gamut monitor makes wrong (§137)
 - [ ] The guided plane's halo at a hard edge, measured; darktable's
       exposure-independent guided filter if it shows (§85)
 - [ ] A picture with a grey ICC profile read by its curve, not as
