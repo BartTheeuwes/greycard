@@ -226,6 +226,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       it, in place of brushing the frame in (pixls, 2026-12-18)
 - [ ] A mask's Opacity set from the masks list, without opening the mask
       (pixls, 2026-12-18)
+- [ ] An Object shape pasted or synced finds the thing it picked on
+      the other frame, rather than the same spots (issue 770)
 
 ### Develop tools and film
 
@@ -1110,6 +1112,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A translation file loaded at startup in place of the built-in
       catalog, so a translator can see their work in the program without
       a build (an email, 2026-12-16)
+- [ ] A crop shrunk by a turn grows back to the size set when the
+      angle comes back and it fits again (issue 770)
 
 ## Leftovers
 
