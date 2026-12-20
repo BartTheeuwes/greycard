@@ -220,6 +220,7 @@ design note behind it.
   [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
 - A keyword with a `|` inside it keeps its parent across a reload, and its path goes into an export's metadata.
 - A folder copied into a large library root on Windows shows up in about a second, where it waited on a walk of its parent folder. Thanks to @dtrtuser (PR 799, [§989](https://github.com/jessolmstead/greycard/blob/master/docs/notes/989-a-folders-own-modify-is-not-a-change.md))!
+- A move leaves a frame where it is when one of its sidecars, XMPs, or JPEGs is a link or not a file. Thanks to @GinIsTheAnswer (PR 796, [§992](https://github.com/jessolmstead/greycard/blob/master/docs/notes/992-a-move-checks-every-file-of-a-frame.md))!
 
 ### Camera match
 
