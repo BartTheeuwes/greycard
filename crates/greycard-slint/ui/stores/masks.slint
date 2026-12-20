@@ -1,0 +1,54 @@
+// State for on-canvas mask pins and viewport pointer hover visibility.
+
+/// Which icon a shape's pin shows. Rust picks it from the shape, so the
+/// shape kinds are matched in one place.
+export enum PinIcon {
+    linear,
+    radial,
+    brush,
+    subject,
+    background,
+    sky,
+    landscape,
+    object,
+    luminance,
+    color,
+    people,
+}
+
+/// Position (in logical view pixels), icon, spoken label, and selection
+/// state for one shape pin over the viewport. `index` is the shape's row
+/// in its mask, which a click on the pin chooses.
+export struct MaskPin {
+    index: int,
+    x: float,
+    y: float,
+    icon: PinIcon,
+    label: string,
+    chosen: bool,
+}
+
+export global MasksState {
+    /// Pins for the currently selected mask's shapes. Empty while a
+    /// non-brush tool is active.
+    in property <[MaskPin]> pins;
+    /// Whether the pointer is over the viewport (driven by winit window
+    /// events, defaulting to true on headless backends).
+    in property <bool> pointer-in: true;
+}
+
+/// The order of a mask shape's handles, as `greycard_edit::mask::handle`
+/// numbers them. A test checks the two agree.
+export global MaskHandles {
+    /// A linear gradient's handles: its middle, `from`, `to`, and the
+    /// turn handle past `to`.
+    out property <int> linear-count: 4;
+    out property <int> linear-turn: 3;
+    /// A radial gradient's handles: its center, four axis ends, four
+    /// feather handles from `radial-feathers`, and four turn handles
+    /// from `radial-turns`.
+    out property <int> radial-count: 13;
+    out property <int> radial-ends: 1;
+    out property <int> radial-feathers: 5;
+    out property <int> radial-turns: 9;
+}

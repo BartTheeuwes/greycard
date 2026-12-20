@@ -343,6 +343,8 @@ fn the_sheet_says_the_platforms_modifier() {
     let delete = "Delete the selected frames, after a confirmation";
     assert_eq!(find(false, delete).as_deref(), Some("Delete"));
     assert_eq!(find(true, delete).as_deref(), Some("Delete, ⌫"));
+    let shape = "On the Masks tab, remove the selected shape, or a mask with no shapes";
+    assert_eq!(find(false, shape).as_deref(), Some("Delete"));
     let pointer = "Add a frame to the selection, or remove it";
     assert_eq!(find(true, pointer).as_deref(), Some("Cmd+click"));
 }
@@ -580,23 +582,28 @@ fn w_arms_the_white_balance_pipette() {
     assert_eq!(app.get_picking(), "White");
 }
 
-/// M starts a mask with a Linear in hand, Shift+M one with a
-/// Radial, and the next drag places it; M or Shift+M before the
-/// drag changes the shape in hand rather than leave an empty mask
-/// behind, and the same key again puts it down.
+/// M opens the Masks panel and makes no mask. Shift+M starts a mask
+/// with a Radial in hand, and the next drag places it. Shift+M or a
+/// Linear before the drag changes the shape in hand rather than leave
+/// an empty mask behind, and the same shape again puts it down.
 #[test]
-fn m_and_shift_m_start_a_mask_placed_by_the_next_drag() {
+fn m_opens_the_masks_panel_and_shift_m_starts_a_radial() {
+    use crate::testing::linear_in_hand;
     let (app, state, _worker) = develop_window();
     let masks = |state: &std::rc::Rc<crate::Shared>| state.borrow().develop.edit.adjustments.len();
     press(&app, "m");
     assert_eq!(app.get_panel_tab(), "Masks");
-    assert_eq!(app.get_placing(), "Linear");
+    assert_eq!(app.get_placing(), "");
+    assert_eq!(masks(&state), 0);
+
+    shifted(&app, "M");
+    assert_eq!(app.get_placing(), "Radial");
     assert!(app.get_placing_into());
     assert_eq!(masks(&state), 1);
     app.invoke_place_pressed(300.0, 200.0, false);
     app.invoke_place_dragged(600.0, 500.0);
     app.invoke_place_released();
-    assert_eq!(app.get_component_kind(), "Linear");
+    assert_eq!(app.get_component_kind(), "Radial");
     assert_eq!(
         state.borrow().develop.edit.adjustments[0]
             .mask
@@ -608,23 +615,18 @@ fn m_and_shift_m_start_a_mask_placed_by_the_next_drag() {
     shifted(&app, "M");
     assert_eq!(app.get_placing(), "Radial");
     assert_eq!(masks(&state), 2);
-    press(&app, "m");
+    linear_in_hand(&app);
     assert_eq!(app.get_placing(), "Linear", "the shape in hand changed");
     assert_eq!(masks(&state), 2, "in the same mask");
     shifted(&app, "M");
     assert_eq!(app.get_placing(), "Radial");
-    app.invoke_place_pressed(300.0, 200.0, false);
-    app.invoke_place_dragged(600.0, 500.0);
-    app.invoke_place_released();
-    assert_eq!(app.get_component_kind(), "Radial");
     assert_eq!(masks(&state), 2);
-
     // Again before a drag: down, as the button again.
-    press(&app, "m");
-    assert_eq!(app.get_placing(), "Linear");
-    assert_eq!(masks(&state), 3);
-    press(&app, "m");
+    shifted(&app, "M");
     assert_eq!(app.get_placing(), "");
+    // M with a mask chosen still makes none.
+    press(&app, "m");
+    assert_eq!(masks(&state), 2);
 }
 
 /// With the brush in hand, Shift and a bracket take its feather a
@@ -648,7 +650,7 @@ fn the_brush_keys_feather_and_flow_and_o_shows_the_mask() {
     ctrl("[");
     assert_eq!(app.get_brush_feather(), 0.5);
     assert_eq!(app.get_brush_flow(), 1.0);
-    press(&app, "m");
+    shifted(&app, "M");
     app.invoke_add_shape("Brush".into(), "Add".into());
     assert_eq!(app.get_placing(), "Brush");
     shifted(&app, "}");
@@ -702,7 +704,7 @@ fn the_brackets_size_the_brush_in_hand_and_else_turn_the_frame() {
     }
     press(&app, "]");
     assert_eq!(turns.get(), 1, "nothing in hand: a turn");
-    press(&app, "m");
+    shifted(&app, "M");
     app.invoke_add_shape("Brush".into(), "Add".into());
     assert_eq!(app.get_placing(), "Brush");
     let size = app.get_brush_size();
@@ -1016,8 +1018,8 @@ fn r_in_the_middle_of_a_crop_drag_keeps_the_drag() {
     assert_eq!(changes.get(), entered);
 }
 
-/// The pipette in hand, then M or R: the pipette is put down, so
-/// the next drag is the shape's or the crop's alone.
+/// The pipette in hand, then M, Shift+M, or R: the pipette is put down,
+/// so the next drag is the shape's or the crop's alone.
 #[test]
 fn a_tool_key_puts_the_pipette_down() {
     let (app, state, _worker) = develop_window();
@@ -1025,12 +1027,19 @@ fn a_tool_key_puts_the_pipette_down() {
     assert_eq!(app.get_picking(), "White");
     press(&app, "m");
     assert_eq!(app.get_picking(), "");
-    assert_eq!(app.get_placing(), "Linear");
+    assert_eq!(app.get_panel_tab(), "Masks");
+    assert_eq!(app.get_placing(), "");
+
+    press(&app, "w");
+    assert_eq!(app.get_picking(), "White");
+    shifted(&app, "M");
+    assert_eq!(app.get_picking(), "");
+    assert_eq!(app.get_placing(), "Radial");
     // Placed by the drag, and only placed.
     app.invoke_place_pressed(300.0, 200.0, false);
     app.invoke_place_dragged(600.0, 500.0);
     app.invoke_place_released();
-    assert_eq!(app.get_component_kind(), "Linear");
+    assert_eq!(app.get_component_kind(), "Radial");
     assert_eq!(app.get_picking(), "");
 
     press(&app, "w");
@@ -1039,9 +1048,9 @@ fn a_tool_key_puts_the_pipette_down() {
     assert_eq!(app.get_picking(), "", "put down for the crop");
     assert!(app.get_crop_mode());
     press(&app, "r");
-    press(&app, "m");
+    shifted(&app, "M");
     assert_eq!(app.get_picking(), "");
-    assert_eq!(app.get_placing(), "Linear");
+    assert_eq!(app.get_placing(), "Radial");
     assert_eq!(state.borrow().develop.edit.adjustments.len(), 2);
 }
 
@@ -2152,7 +2161,7 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
     press(&app, "r");
 
     // A mask's name.
-    press(&app, "m");
+    shifted(&app, "M");
     press(&app, Key::Escape);
     assert_eq!(app.get_placing(), "");
     click_on(&app, "AdjustmentsSection::name-field");
@@ -2994,4 +3003,23 @@ fn shift_i_folds_the_head_in_develop_and_not_in_cull() {
     app.set_culling(false);
     crate::testing::press_shift(&app, "I");
     assert!(app.get_head_folded(), "in Develop");
+}
+
+/// A file that bound the Masks panel's key under its earlier id,
+/// `linear-mask`: the binding lands on `masks-panel`, the key does the
+/// action, and the file is written back under the new id.
+#[test]
+fn a_saved_linear_mask_binding_lands_on_the_masks_panel() {
+    let saved: BTreeMap<String, String> = [("linear-mask".to_string(), "K".to_string())].into();
+    let map = Keymap::from_saved(&saved);
+    let panel = actions()
+        .iter()
+        .find(|a| a.id == "masks-panel")
+        .expect("the Masks panel's action");
+    assert_eq!(map.chord_of(panel), "K");
+    assert_eq!(map.resolve("K", false, LOUPE), "M");
+    assert_eq!(
+        map.saved(),
+        BTreeMap::from([("masks-panel".to_string(), "K".to_string())])
+    );
 }

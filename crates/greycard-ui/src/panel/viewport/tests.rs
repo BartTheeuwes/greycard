@@ -1193,7 +1193,7 @@ fn view_middle(app: &App) -> (f32, f32) {
 /// hand after. Space held does the same, its zoom kept for a tap.
 #[test]
 fn shift_or_space_held_over_a_tool_pans_rather_than_paints() {
-    use crate::testing::{drag, press};
+    use crate::testing::drag;
     use slint::platform::{Key, WindowEvent};
     let (app, state, _worker) = hover_frame(1.0);
     state.borrow_mut().develop.zoom = 1.0;
@@ -1243,10 +1243,10 @@ fn shift_or_space_held_over_a_tool_pans_rather_than_paints() {
     app.invoke_retouch_toggled("Heal".into());
     assert_eq!(app.get_retouch_mode(), "");
 
-    // A Linear in hand from M, waiting for the drag that places it:
-    // Space pans; Shift holds the shape instead, placed on a step.
+    // A Linear in hand, waiting for the drag that places it: Space
+    // pans, and Shift holds the shape instead, placed on a step.
     state.borrow_mut().develop.zoom = 1.0;
-    press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     assert_eq!(app.get_placing(), "Linear");
     let before = center();
     space(true);
@@ -1886,7 +1886,6 @@ fn a_click_on_a_fitted_picture_is_1_1_until_another_level_is_chosen() {
 /// stroke is free again.
 #[test]
 fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
-    use crate::testing::press;
     use greycard_edit::mask::Shape;
     use slint::platform::{PointerEventButton, WindowEvent};
     let (app, state, _worker) = hover_frame(1.0);
@@ -1909,9 +1908,9 @@ fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
         (800.0, 437.0),
     );
 
-    // A linear from M: the middle pressed partway, the release
+    // A linear in hand: the middle pressed partway, the release
     // off any step.
-    press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     assert_eq!(app.get_placing(), "Linear");
     send(&[
         ('m', a, left),
@@ -1938,7 +1937,7 @@ fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
     // Another linear, the middle let go first: placed where the
     // middle's release was, on the step, and the left release
     // after it places nothing more.
-    press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     send(&[
         ('m', a, left),
         ('p', a, left),
@@ -2362,11 +2361,11 @@ fn fill_is_for_one_frame_and_is_kept() {
 /// the view, which in the picture's own units is tilted.
 #[test]
 fn a_shift_placed_linear_is_level_on_a_straightened_view() {
-    use crate::testing::{drag, press};
+    use crate::testing::drag;
     use slint::platform::{Key, WindowEvent};
     let (app, state, _worker) = hover_frame(1.0);
     app.set_geo_angle(5.0);
-    press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     assert_eq!(app.get_placing(), "Linear");
     let shift = |down: bool| {
         let text = Key::Shift.into();
@@ -5282,7 +5281,8 @@ fn shift_and_the_wheel_feather_the_brush() {
     app.set_brush_size(0.05);
     app.set_brush_feather(0.5);
     // A new mask, and the brush in it.
-    crate::testing::press(&app, "m");
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
     app.invoke_add_shape("Brush".into(), "Add".into());
     assert_eq!(app.get_placing(), "Brush");
     crate::testing::settle(&app);

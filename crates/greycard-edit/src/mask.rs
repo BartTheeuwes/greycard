@@ -122,6 +122,34 @@ impl Turned {
 /// drag that short is a click and a radius that short is that much.
 pub const MIN_RADIUS: f32 = 0.005;
 
+/// Radial turn handle offset past the axis ends, as a multiple of each radius.
+pub const TURN_REACH: f32 = 1.2;
+
+/// Minimum and maximum offset (in normalized image width) for a linear
+/// gradient's turn handle past its `to` end along the gradient axis.
+pub const LINE_TURN_LEAST: f32 = 0.03;
+pub const LINE_TURN_MOST: f32 = 0.06;
+
+/// Return a linear gradient's midpoint, unit axis vector (`from` -> `to`), and length.
+fn line_axis(from: [f32; 2], to: [f32; 2]) -> ((f32, f32), (f32, f32), f32) {
+    let mid = ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
+    let (ax, ay) = (to[0] - from[0], to[1] - from[1]);
+    let len = (ax * ax + ay * ay).sqrt();
+    let dir = if len > f32::EPSILON {
+        (ax / len, ay / len)
+    } else {
+        (0.0, 1.0)
+    };
+    (mid, dir, len)
+}
+
+/// Project `p` onto the line through `anchor` along unit vector `dir` so
+/// end-handle drags resize along the gradient axis without rotating it.
+fn onto_axis(anchor: (f32, f32), dir: (f32, f32), p: (f32, f32)) -> (f32, f32) {
+    let t = (p.0 - anchor.0) * dir.0 + (p.1 - anchor.1) * dir.1;
+    (anchor.0 + dir.0 * t, anchor.1 + dir.1 * t)
+}
+
 /// The point at least `MIN_RADIUS` from `anchor` toward `p` — `p`
 /// itself once that is far enough. `p` on (or all but on) `anchor`
 /// gives no direction to take from it, so it takes the direction from
@@ -254,6 +282,33 @@ impl LinearRamp {
             self.from[1] + t * self.axis[1] - k * self.axis[0],
         )
     }
+}
+
+/// The order of a shape's handles in [`Shape::handles`], which the drags
+/// and the view's handle drawing go by.
+pub mod handles {
+    use std::ops::RangeInclusive;
+
+    /// A linear gradient's middle, which moves the whole.
+    pub const LINEAR_MIDDLE: usize = 0;
+    /// A linear gradient's `from` end line.
+    pub const LINEAR_FROM: usize = 1;
+    /// A linear gradient's `to` end line.
+    pub const LINEAR_TO: usize = 2;
+    /// The ring on a linear gradient's axis past `to`, which turns it.
+    pub const LINEAR_TURN: usize = 3;
+    /// How many handles a linear gradient has.
+    pub const LINEAR_COUNT: usize = 4;
+    /// A radial gradient's center, which moves the whole.
+    pub const RADIAL_CENTER: usize = 0;
+    /// A radial gradient's axis ends: +x, -x, +y, -y in its own frame.
+    pub const RADIAL_ENDS: RangeInclusive<usize> = 1..=4;
+    /// The same four ends on the feather's inner ring.
+    pub const RADIAL_FEATHERS: RangeInclusive<usize> = 5..=8;
+    /// The four turn handles just past the axis ends.
+    pub const RADIAL_TURNS: RangeInclusive<usize> = 9..=12;
+    /// How many handles a radial gradient has.
+    pub const RADIAL_COUNT: usize = 13;
 }
 
 /// A shape's value at a point, 0 to 1.
@@ -1014,10 +1069,12 @@ impl Shape {
         }
     }
 
-    /// A shape's handles, in the masks' units: the whole first, then the
-    /// points that reshape it. For a linear gradient the middle, `from`
-    /// and `to`; for a radial one the center, then the ends of its axes
-    /// (+x, -x, +y, -y in its own frame). A brush has none.
+    /// Return handle positions in mask coordinates: center/move handle first,
+    /// followed by reshape handles.
+    /// - Linear: midpoint (0), `from` (1), `to` (2), turn handle past `to` (3).
+    /// - Radial: center (0), axis ends (1..=4), inner feather ring (5..=8),
+    ///   and outer turn handles (9..=12).
+    /// - Other shapes return an empty list.
     pub fn handles(&self) -> Vec<(f32, f32)> {
         match *self {
             Shape::Brush { .. }
@@ -1031,25 +1088,40 @@ impl Shape {
             | Shape::Color { .. }
             | Shape::Depth { .. }
             | Shape::Unknown => Vec::new(),
-            Shape::Linear { from, to, .. } => vec![
-                ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0),
-                (from[0], from[1]),
-                (to[0], to[1]),
-            ],
+            Shape::Linear { from, to, .. } => {
+                let (mid, dir, len) = line_axis(from, to);
+                // In line with the other three, a little past `to`.
+                let reach = (len / 5.0).clamp(LINE_TURN_LEAST, LINE_TURN_MOST);
+                vec![
+                    mid,
+                    (from[0], from[1]),
+                    (to[0], to[1]),
+                    (to[0] + dir.0 * reach, to[1] + dir.1 * reach),
+                ]
+            }
             Shape::Radial {
                 center,
                 radius,
                 angle,
-                ..
+                feather,
             } => {
+                // Center (0), axis ends (1..=4), inner feather handles (5..=8),
+                // and outer rotation handles (9..=12).
                 let (s, c) = angle.to_radians().sin_cos();
-                vec![
-                    (center[0], center[1]),
-                    (center[0] + radius[0] * c, center[1] + radius[0] * s),
-                    (center[0] - radius[0] * c, center[1] - radius[0] * s),
-                    (center[0] - radius[1] * s, center[1] + radius[1] * c),
-                    (center[0] + radius[1] * s, center[1] - radius[1] * c),
-                ]
+                let ends = |scale: f32| {
+                    let (a, b) = (radius[0] * scale, radius[1] * scale);
+                    [
+                        (center[0] + a * c, center[1] + a * s),
+                        (center[0] - a * c, center[1] - a * s),
+                        (center[0] - b * s, center[1] + b * c),
+                        (center[0] + b * s, center[1] - b * c),
+                    ]
+                };
+                let mut all = vec![(center[0], center[1])];
+                all.extend(ends(1.0));
+                all.extend(ends(1.0 - feather.clamp(0.0, 1.0)));
+                all.extend(ends(TURN_REACH));
+                all
             }
         }
     }
@@ -1117,27 +1189,44 @@ impl Shape {
                 to,
                 curvature,
             } => match handle {
-                1 | 2 => {
-                    // An end line: the center is the pivot. The other
-                    // end mirrors the dragged one through it.
-                    let mid = ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
-                    let was = if handle == 1 {
-                        (from[0], from[1])
+                handles::LINEAR_TURN => {
+                    // Turn handle: rotate the gradient around its midpoint while keeping its width.
+                    let (mid, _, len) = line_axis(from, to);
+                    let (dx, dy) = (p.0 - mid.0, p.1 - mid.1);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if d <= f32::EPSILON {
+                        return self.clone();
+                    }
+                    // The turn handle sits past `to`, so the axis points toward it.
+                    let dir = (dx / d, dy / d);
+                    let h = len / 2.0;
+                    Shape::Linear {
+                        from: [mid.0 - dir.0 * h, mid.1 - dir.1 * h],
+                        to: [mid.0 + dir.0 * h, mid.1 + dir.1 * h],
+                        curvature,
+                    }
+                }
+                handles::LINEAR_FROM | handles::LINEAR_TO => {
+                    // End handle: move along the gradient axis while keeping the far end fixed.
+                    let (_, dir, _) = line_axis(from, to);
+                    let (near, far) = if handle == handles::LINEAR_FROM {
+                        (from, to)
                     } else {
-                        (to[0], to[1])
+                        (to, from)
                     };
-                    let near = toward_at_least(mid, p, was);
-                    let far = (2.0 * mid.0 - near.0, 2.0 * mid.1 - near.1);
-                    if handle == 1 {
+                    let anchor = (far[0], far[1]);
+                    let p = onto_axis(anchor, dir, p);
+                    let moved = toward_at_least(anchor, p, (near[0], near[1]));
+                    if handle == handles::LINEAR_FROM {
                         Shape::Linear {
-                            from: [near.0, near.1],
-                            to: [far.0, far.1],
+                            from: [moved.0, moved.1],
+                            to,
                             curvature,
                         }
                     } else {
                         Shape::Linear {
-                            from: [far.0, far.1],
-                            to: [near.0, near.1],
+                            from,
+                            to: [moved.0, moved.1],
                             curvature,
                         }
                     }
@@ -1158,7 +1247,7 @@ impl Shape {
                 angle,
                 feather,
             } => {
-                if handle == 0 {
+                if handle == handles::RADIAL_CENTER {
                     return Shape::Radial {
                         center: [p.0, p.1],
                         radius,
@@ -1166,32 +1255,73 @@ impl Shape {
                         feather,
                     };
                 }
+                let (dx, dy) = (p.0 - center[0], p.1 - center[1]);
+                // Feather handles (5..=8): adjust feather from pointer distance along that axis.
+                if handles::RADIAL_FEATHERS.contains(&handle) {
+                    let (s, c) = angle.to_radians().sin_cos();
+                    // Signed toward the handle's own end, so a drag past
+                    // the center holds at full feather.
+                    let (along, r) = match handle - handles::RADIAL_FEATHERS.start() {
+                        0 => (dx * c + dy * s, radius[0]),
+                        1 => (-dx * c - dy * s, radius[0]),
+                        2 => (dy * c - dx * s, radius[1]),
+                        _ => (dx * s - dy * c, radius[1]),
+                    };
+                    let inner = if r > f32::EPSILON { along / r } else { 1.0 };
+                    return Shape::Radial {
+                        center,
+                        radius,
+                        angle,
+                        feather: (1.0 - inner).clamp(0.0, 1.0),
+                    };
+                }
+                // On the center the pointer gives no direction, so the
+                // ellipse keeps its angle rather than snapping to 0.
+                let on_center = dx * dx + dy * dy <= f32::EPSILON * f32::EPSILON;
+                let towards = dy.atan2(dx).to_degrees();
+                // Turn handles (9..=12): rotate the ellipse while keeping its radii fixed.
+                if handles::RADIAL_TURNS.contains(&handle) {
+                    if on_center {
+                        return self.clone();
+                    }
+                    let angle = match handle - handles::RADIAL_TURNS.start() {
+                        0 => towards,
+                        1 => towards + 180.0,
+                        2 => towards - 90.0,
+                        _ => towards + 90.0,
+                    };
+                    return Shape::Radial {
+                        center,
+                        radius,
+                        angle: angle.rem_euclid(360.0),
+                        feather,
+                    };
+                }
                 // An axis end: its distance is that radius, its direction
                 // turns the ellipse.
-                let (dx, dy) = (p.0 - center[0], p.1 - center[1]);
                 let reach = (dx * dx + dy * dy).sqrt().max(MIN_RADIUS);
-                let towards = dy.atan2(dx).to_degrees();
-                let (angle, radius) = match handle {
-                    1 => (towards, [reach, radius[1]]),
-                    2 => (towards + 180.0, [reach, radius[1]]),
-                    3 => (towards - 90.0, [radius[0], reach]),
+                let (turned, radius) = match handle - handles::RADIAL_ENDS.start() {
+                    0 => (towards, [reach, radius[1]]),
+                    1 => (towards + 180.0, [reach, radius[1]]),
+                    2 => (towards - 90.0, [radius[0], reach]),
                     _ => (towards + 90.0, [radius[0], reach]),
                 };
                 Shape::Radial {
                     center,
                     radius,
-                    angle: angle.rem_euclid(360.0),
+                    angle: if on_center {
+                        angle
+                    } else {
+                        turned.rem_euclid(360.0)
+                    },
                     feather,
                 }
             }
         }
     }
 
-    /// `dragged`, but an end line of a linear gradient holds its far
-    /// end fixed instead of pivoting about the center — Alt's reading
-    /// of the same drag, for pinning one edge on the horizon and
-    /// lengthening only the fade. Everything else reads the same as
-    /// `dragged`.
+    /// Same as [`Self::dragged`], except dragging a linear gradient's end
+    /// handle (with Alt held) resizes symmetrically around the midpoint.
     pub fn dragged_free(&self, handle: usize, p: (f32, f32)) -> Self {
         match (self, handle) {
             (
@@ -1200,40 +1330,37 @@ impl Shape {
                     to,
                     curvature,
                 },
-                1,
+                handles::LINEAR_FROM | handles::LINEAR_TO,
             ) => {
-                let near = toward_at_least((to[0], to[1]), p, (from[0], from[1]));
-                Shape::Linear {
-                    from: [near.0, near.1],
-                    to: *to,
-                    curvature: *curvature,
-                }
-            }
-            (
-                Shape::Linear {
-                    from,
-                    to,
-                    curvature,
-                },
-                2,
-            ) => {
-                let near = toward_at_least((from[0], from[1]), p, (to[0], to[1]));
-                Shape::Linear {
-                    from: *from,
-                    to: [near.0, near.1],
-                    curvature: *curvature,
+                let (mid, dir, _) = line_axis(*from, *to);
+                let p = onto_axis(mid, dir, p);
+                let was = if handle == handles::LINEAR_FROM {
+                    (from[0], from[1])
+                } else {
+                    (to[0], to[1])
+                };
+                let near = toward_at_least(mid, p, was);
+                let far = (2.0 * mid.0 - near.0, 2.0 * mid.1 - near.1);
+                if handle == handles::LINEAR_FROM {
+                    Shape::Linear {
+                        from: [near.0, near.1],
+                        to: [far.0, far.1],
+                        curvature: *curvature,
+                    }
+                } else {
+                    Shape::Linear {
+                        from: [far.0, far.1],
+                        to: [near.0, near.1],
+                        curvature: *curvature,
+                    }
                 }
             }
             _ => self.dragged(handle, p),
         }
     }
 
-    /// `dragged`, or `dragged_free` when `free`, as Shift holds it: a
-    /// linear gradient's end turned by `step` about the point it turns
-    /// on (the center, or the far end when free), `step(anchor, p)`
-    /// being [`on_angle_step`] as the caller sees the picture; a
-    /// radial's axis end giving both radii its reach, a circle. A
-    /// center moves as plainly.
+    /// Constrained drag (Shift held): snaps linear and radial turn handles
+    /// via `step`, and constrains radial axis drags to a circle.
     pub fn dragged_held(
         &self,
         handle: usize,
@@ -1249,15 +1376,17 @@ impl Shape {
             }
         };
         match (self, handle) {
-            (Shape::Linear { from, to, .. }, 1 | 2) => {
-                let anchor = match (free, handle) {
-                    (false, _) => ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0),
-                    (true, 1) => (to[0], to[1]),
-                    (true, _) => (from[0], from[1]),
-                };
-                plain(step(anchor, p))
+            // The turn handle steps the angle about the middle. The
+            // ends do not turn the gradient, so they hold nothing.
+            (Shape::Linear { from, to, .. }, handles::LINEAR_TURN) => {
+                plain(step(((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0), p))
             }
-            (Shape::Radial { .. }, 1..=4) => match plain(p) {
+            // A turn handle steps the angle about the center, as a
+            // linear gradient's turn handle does.
+            (Shape::Radial { center, .. }, h) if handles::RADIAL_TURNS.contains(&h) => {
+                plain(step((center[0], center[1]), p))
+            }
+            (Shape::Radial { .. }, h) if handles::RADIAL_ENDS.contains(&h) => match plain(p) {
                 Shape::Radial {
                     center,
                     radius,
@@ -1774,8 +1903,9 @@ mod tests {
             !radial.on_body((0.65, 0.4), 1.0),
             "the long axis is not across"
         );
-        // Just inside every axis end, and just beyond each.
-        for (u, v) in radial.handles() {
+        // Just inside every axis end, and just beyond each: the center
+        // and the four ends, before the feather's and the turn's.
+        for (u, v) in radial.handles().into_iter().take(5) {
             let toward = |k: f32| (0.5 + (u - 0.5) * k, 0.4 + (v - 0.4) * k);
             assert!(radial.on_body(toward(0.99), 1.0));
             assert!(u == 0.5 && v == 0.4 || !radial.on_body(toward(1.01), 1.0));
@@ -1823,6 +1953,60 @@ mod tests {
         assert_eq!(brush.dragged(0, (0.5, 0.5)), brush);
     }
 
+    /// A linear gradient's ends spread it along its axis and never turn
+    /// it, wherever the pointer goes. Its fourth handle, on the axis
+    /// past `to`, turns it about the middle and keeps its width.
+    #[test]
+    fn a_linears_ends_spread_it_and_its_turn_handle_turns_it() {
+        let line = Shape::Linear {
+            from: [0.2, 0.5],
+            to: [0.4, 0.5],
+            curvature: 0.0,
+        };
+        let h = line.handles();
+        assert_eq!(h.len(), 4);
+        // The turn handle in line, past `to` by a fifth of the
+        // gradient's width.
+        assert!(
+            (h[3].0 - 0.44).abs() < 1e-6 && (h[3].1 - 0.5).abs() < 1e-6,
+            "{h:?}"
+        );
+        // An end dragged off its axis: wider on its side, not turned.
+        let Shape::Linear { from, to, .. } = line.dragged(2, (0.5, 0.9)) else {
+            panic!()
+        };
+        for (got, want) in [from[0], from[1], to[0], to[1]]
+            .iter()
+            .zip([0.2, 0.5, 0.5, 0.5])
+        {
+            assert!((got - want).abs() < 1e-5, "{from:?} {to:?}");
+        }
+        // With Alt, about the center: the other end mirrors it.
+        let Shape::Linear { from, to, .. } = line.dragged_free(1, (0.0, 0.1)) else {
+            panic!()
+        };
+        assert!(
+            (from[1] - 0.5).abs() < 1e-6 && (from[0] - 0.0).abs() < 1e-6,
+            "{from:?}"
+        );
+        assert!(
+            (to[0] - 0.6).abs() < 1e-6 && (to[1] - 0.5).abs() < 1e-6,
+            "{to:?}"
+        );
+        // The turn handle taken a quarter round, below the middle: the
+        // axis upright, `to` toward the pointer, the middle and the
+        // width kept.
+        let Shape::Linear { from, to, .. } = line.dragged(3, (0.3, 0.9)) else {
+            panic!()
+        };
+        for (got, want) in [from[0], from[1], to[0], to[1]]
+            .iter()
+            .zip([0.3, 0.4, 0.3, 0.6])
+        {
+            assert!((got - want).abs() < 1e-5, "{from:?} {to:?}");
+        }
+    }
+
     #[test]
     fn a_shapes_handles_move_and_reshape_it() {
         let line = Shape::Linear {
@@ -1843,15 +2027,13 @@ mod tests {
         {
             assert!((got - want).abs() < 1e-6, "{from:?} {to:?}");
         }
-        // An end line rotates and widens about the fixed center: the
-        // opposite end mirrors the drag through the midpoint (0.3, 0.2)
-        // rather than staying put.
+        // An end line widens the fade on its side: the other end stays.
         let Shape::Linear { from, to, .. } = line.dragged(2, (0.9, 0.2)) else {
             panic!()
         };
         for (got, want) in [from[0], from[1], to[0], to[1]]
             .iter()
-            .zip([-0.3, 0.2, 0.9, 0.2])
+            .zip([0.2, 0.2, 0.9, 0.2])
         {
             assert!((got - want).abs() < 1e-5, "{from:?} {to:?}");
         }
@@ -1898,8 +2080,71 @@ mod tests {
         assert_eq!(center, [0.1, 0.1]);
     }
 
+    /// A radial gradient's feather handles sit on the fade's inner
+    /// ring, and a drag along an axis sets the feather. Its turn
+    /// handles sit past the ends and turn it, the radii kept.
     #[test]
-    fn dragging_a_linear_gradients_end_pivots_about_its_center() {
+    fn a_radials_feather_and_turn_handles() {
+        let disc = Shape::Radial {
+            center: [0.5, 0.5],
+            radius: [0.2, 0.1],
+            angle: 0.0,
+            feather: 0.5,
+        };
+        let h = disc.handles();
+        assert_eq!(h.len(), 13);
+        let near =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+        // The inner ring, at half the radii.
+        assert!(near(h[5], (0.6, 0.5)), "{:?}", h[5]);
+        assert!(near(h[7], (0.5, 0.55)), "{:?}", h[7]);
+        // The turn handles, a fifth past the ends.
+        assert!(near(h[9], (0.74, 0.5)), "{:?}", h[9]);
+        assert!(near(h[11], (0.5, 0.62)), "{:?}", h[11]);
+        // The +x feather handle out to 0.65: the fade over the outer
+        // quarter. Off its axis, only the part along it counts.
+        let Shape::Radial {
+            feather,
+            radius,
+            angle,
+            ..
+        } = disc.dragged(5, (0.65, 0.58))
+        else {
+            panic!()
+        };
+        assert!((feather - 0.25).abs() < 1e-5, "{feather}");
+        assert_eq!((radius, angle), ([0.2, 0.1], 0.0));
+        // The -y one out past the edge: no fade. Into the center: all.
+        let Shape::Radial { feather, .. } = disc.dragged(8, (0.5, 0.3)) else {
+            panic!()
+        };
+        assert_eq!(feather, 0.0);
+        let Shape::Radial { feather, .. } = disc.dragged(6, (0.5, 0.5)) else {
+            panic!()
+        };
+        assert_eq!(feather, 1.0);
+        // The +x turn handle dragged straight down: a quarter turn,
+        // however far, with the radii and the feather kept.
+        let Shape::Radial {
+            angle,
+            radius,
+            feather,
+            center,
+        } = disc.dragged(9, (0.5, 0.95))
+        else {
+            panic!()
+        };
+        assert!((angle - 90.0).abs() < 1e-3, "{angle}");
+        assert_eq!((radius, feather, center), ([0.2, 0.1], 0.5, [0.5, 0.5]));
+        // The +y one dragged to the left: +y points left, so +x up.
+        let Shape::Radial { angle, .. } = disc.dragged(11, (0.3, 0.5)) else {
+            panic!()
+        };
+        assert!((angle - 90.0).abs() < 1e-3, "{angle}");
+    }
+
+    #[test]
+    fn alt_on_a_linear_gradients_end_spreads_it_about_its_center() {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
@@ -1907,17 +2152,20 @@ mod tests {
         };
         let mid = (0.3_f32, 0.2_f32);
 
-        // Dragging either end anywhere lands that end exactly on the
-        // pointer and keeps the center fixed: the gradient pivots
-        // about the center rather than swinging from the other,
-        // unmoved end.
+        // With Alt, either end lands on the pointer brought onto the
+        // axis, and the center stays: the gradient spreads about it,
+        // and does not turn (its turn handle does that).
         for handle in [1, 2] {
             for p in [(0.9, 0.6), (0.0, -0.5), (0.31, 0.19), (-1.0, 2.0)] {
-                let Shape::Linear { from, to, .. } = line.dragged(handle, p) else {
+                let Shape::Linear { from, to, .. } = line.dragged_free(handle, p) else {
                     panic!()
                 };
-                let end = if handle == 1 { from } else { to };
-                assert!((end[0] - p.0).abs() < 1e-5 && (end[1] - p.1).abs() < 1e-5);
+                let end = if handle == handles::LINEAR_FROM {
+                    from
+                } else {
+                    to
+                };
+                assert!((end[0] - p.0).abs() < 1e-5 && (end[1] - mid.1).abs() < 1e-5);
                 let got_mid = ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
                 assert!(
                     (got_mid.0 - mid.0).abs() < 1e-5 && (got_mid.1 - mid.1).abs() < 1e-5,
@@ -1930,7 +2178,7 @@ mod tests {
         // pointer onto what was the "from" side, and "from" mirrors
         // it onto what was the "to" side — the labels follow the
         // handle, not a side of the line.
-        let Shape::Linear { from, to, .. } = line.dragged(2, (-0.4, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged_free(2, (-0.4, 0.2)) else {
             panic!()
         };
         assert!((to[0] - -0.4).abs() < 1e-5 && (to[1] - 0.2).abs() < 1e-5);
@@ -1942,7 +2190,7 @@ mod tests {
         // length instead of collapsing toward the center — no dead
         // zone that snaps to the old side until the pointer clears it.
         let tiny = MIN_RADIUS * 0.3;
-        let Shape::Linear { from, to, .. } = line.dragged(1, (mid.0 + tiny, mid.1)) else {
+        let Shape::Linear { from, to, .. } = line.dragged_free(1, (mid.0 + tiny, mid.1)) else {
             panic!()
         };
         assert!((from[0] - (mid.0 + MIN_RADIUS)).abs() < 1e-5 && (from[1] - mid.1).abs() < 1e-6);
@@ -1953,7 +2201,7 @@ mod tests {
         // produce NaN, and it keeps the shape's press-time direction
         // rather than an arbitrary one.
         for handle in [1, 2] {
-            let Shape::Linear { from, to, .. } = line.dragged(handle, mid) else {
+            let Shape::Linear { from, to, .. } = line.dragged_free(handle, mid) else {
                 panic!()
             };
             assert!(from[0].is_finite() && from[1].is_finite());
@@ -1966,30 +2214,37 @@ mod tests {
     }
 
     #[test]
-    fn dragging_a_linear_gradients_end_free_holds_the_other_end() {
+    fn dragging_a_linear_gradients_end_holds_the_other_end() {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
             curvature: 0.0,
         };
-        // Alt's reading of an end drag: only the dragged end moves,
-        // the other stays exactly where it was — for pinning one edge
-        // on the horizon and lengthening only the fade.
-        let Shape::Linear { from, to, .. } = line.dragged_free(1, (0.9, 0.7)) else {
+        // An end drag moves only the dragged end. The other stays
+        // exactly where it was, pinning one edge on the horizon while
+        // the fade lengthens.
+        // Along the axis only, as every end drag is.
+        let Shape::Linear { from, to, .. } = line.dragged(1, (0.9, 0.7)) else {
             panic!()
         };
-        assert_eq!(from, [0.9, 0.7]);
+        assert!(
+            (from[0] - 0.9).abs() < 1e-6 && (from[1] - 0.2).abs() < 1e-6,
+            "{from:?}"
+        );
         assert_eq!(to, [0.4, 0.2]);
-        let Shape::Linear { from, to, .. } = line.dragged_free(2, (-0.3, -0.1)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(2, (-0.3, -0.1)) else {
             panic!()
         };
         assert_eq!(from, [0.2, 0.2]);
-        assert_eq!(to, [-0.3, -0.1]);
+        assert!(
+            (to[0] - -0.3).abs() < 1e-6 && (to[1] - 0.2).abs() < 1e-6,
+            "{to:?}"
+        );
 
-        // The middle, and every other shape, read the same as `dragged`.
+        // The middle, and every other shape, read the same with Alt.
         assert_eq!(
-            line.dragged_free(0, (0.5, 0.5)),
-            line.dragged(0, (0.5, 0.5))
+            line.dragged(0, (0.5, 0.5)),
+            line.dragged_free(0, (0.5, 0.5))
         );
         let disc = Shape::Radial {
             center: [0.5, 0.5],
@@ -1998,15 +2253,16 @@ mod tests {
             feather: 0.5,
         };
         assert_eq!(
-            disc.dragged_free(1, (0.5, 0.8)),
-            disc.dragged(1, (0.5, 0.8))
+            disc.dragged(1, (0.5, 0.8)),
+            disc.dragged_free(1, (0.5, 0.8))
         );
     }
 
     #[test]
     fn a_held_drag_steps_a_linear_and_rounds_a_radial() {
         let deg = |a: (f32, f32), b: (f32, f32)| (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
-        // 20 degrees off the axis, about the center: 15.
+        // The turn handle 20 degrees round about the middle: the axis
+        // stepped to 15, the middle kept.
         let line = Shape::Linear {
             from: [0.2, 0.5],
             to: [0.6, 0.5],
@@ -2014,23 +2270,16 @@ mod tests {
         };
         let t = 20f32.to_radians();
         let p = (0.4 + 0.3 * t.cos(), 0.5 + 0.3 * t.sin());
-        let Shape::Linear { from, to, .. } = line.dragged_held(2, p, false, on_angle_step) else {
+        let Shape::Linear { from, to, .. } = line.dragged_held(3, p, false, on_angle_step) else {
             panic!()
         };
         let a = deg((from[0], from[1]), (to[0], to[1]));
         assert!((a - 15.0).abs() < 1e-3, "{a}");
         assert!((from[0] + to[0] - 0.8).abs() < 1e-5, "the center holds");
-        // Free, about the far end, which stays.
-        let Shape::Linear { from, to, .. } =
-            line.dragged_held(1, (0.25, 0.42), true, on_angle_step)
-        else {
-            panic!()
-        };
-        assert_eq!(to, [0.6, 0.5]);
-        let a = deg((to[0], to[1]), (from[0], from[1]));
-        assert!(
-            (a.rem_euclid(15.0)).min(15.0 - a.rem_euclid(15.0)) < 1e-3,
-            "{a}"
+        // An end held reads as an end plain: it does not turn.
+        assert_eq!(
+            line.dragged_held(2, (0.7, 0.6), false, on_angle_step),
+            line.dragged(2, (0.7, 0.6))
         );
         // A radial's axis end: both radii its reach; its center plain.
         let disc = Shape::Radial {
@@ -2050,8 +2299,55 @@ mod tests {
         );
     }
 
+    /// No drag of a linear gradient's handles changes its curvature.
     #[test]
-    fn dragging_a_linear_gradients_end_free_cannot_collapse_it() {
+    fn a_linears_handles_keep_its_curvature() {
+        let line = Shape::Linear {
+            from: [0.2, 0.2],
+            to: [0.4, 0.2],
+            curvature: 0.7,
+        };
+        for handle in 0..handles::LINEAR_COUNT {
+            let p = (0.6, 0.5);
+            for moved in [
+                line.dragged(handle, p),
+                line.dragged_free(handle, p),
+                line.dragged_held(handle, p, false, on_angle_step),
+                line.dragged_held(handle, p, true, on_angle_step),
+            ] {
+                assert_ne!(moved, line, "handle {handle}");
+                let Shape::Linear { curvature, .. } = moved else {
+                    panic!("{moved:?}")
+                };
+                assert_eq!(curvature, 0.7, "handle {handle}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_radial_handle_on_its_center_keeps_the_angle() {
+        let disc = Shape::Radial {
+            center: [0.5, 0.4],
+            radius: [0.2, 0.1],
+            angle: 30.0,
+            feather: 0.5,
+        };
+        // A turn handle on the center has no direction: nothing moves.
+        for h in 9..=12 {
+            assert_eq!(disc.dragged(h, (0.5, 0.4)), disc, "turn handle {h}");
+        }
+        // An axis end on the center keeps the angle, its radius held
+        // at the least.
+        for h in 1..=4 {
+            let Shape::Radial { angle, .. } = disc.dragged(h, (0.5, 0.4)) else {
+                panic!()
+            };
+            assert_eq!(angle, 30.0, "axis end {h}");
+        }
+    }
+
+    #[test]
+    fn dragging_a_linear_gradients_end_cannot_collapse_it() {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
@@ -2060,7 +2356,7 @@ mod tests {
         // Dragging "from" onto "to" exactly: no direction from the
         // pointer, so it keeps "from"'s press-time side rather than
         // landing on "to" and making a zero-length line.
-        let Shape::Linear { from, to, .. } = line.dragged_free(1, (0.4, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(1, (0.4, 0.2)) else {
             panic!()
         };
         assert_eq!(to, [0.4, 0.2]);
@@ -2071,14 +2367,14 @@ mod tests {
         // A pointer just past "to", on "from"'s original side, still
         // follows that side, only held out to MIN_RADIUS.
         let tiny = MIN_RADIUS * 0.3;
-        let Shape::Linear { from, to, .. } = line.dragged_free(1, (0.4 - tiny, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(1, (0.4 - tiny, 0.2)) else {
             panic!()
         };
         assert!((from[0] - (0.4 - MIN_RADIUS)).abs() < 1e-5 && (from[1] - 0.2).abs() < 1e-6);
         assert_eq!(to, [0.4, 0.2]);
 
         // Symmetric for the "to" handle dragged onto "from".
-        let Shape::Linear { from, to, .. } = line.dragged_free(2, (0.2, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(2, (0.2, 0.2)) else {
             panic!()
         };
         assert_eq!(from, [0.2, 0.2]);

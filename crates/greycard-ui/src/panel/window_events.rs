@@ -104,19 +104,28 @@ fn over_area(at: Option<(f32, f32)>, area: (f32, f32, f32, f32)) -> bool {
     at.is_some_and(|(x, y)| x >= left && x < left + wide && y >= top && y < top + high)
 }
 
-/// Tracks pointer position and button state for filmstrip hover reveal.
+/// Tracks pointer position and button state, for the filmstrip's hover
+/// reveal and for the mask shapes' pins and handles over the picture's
+/// view.
 #[derive(Debug, Default)]
 struct Pointer {
     at: Option<(f32, f32)>,
     down: bool,
 }
 
+/// Whether the pointer is over each area that shows something on hover,
+/// each `None` where it should not change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Over {
+    strip: Option<bool>,
+    view: Option<bool>,
+}
+
 impl Pointer {
     /// Updates pointer state from `event` and returns whether the pointer is
-    /// over the filmstrip area, or `None` if the state should not change.
-    /// While a mouse button is held, leaving the strip does not clear hover
-    /// until the button is released or the window loses focus.
-    fn event(&mut self, app: &App, window: &slint::Window, event: &WindowEvent) -> Option<bool> {
+    /// over the filmstrip and over the picture's view, or `None` when the
+    /// event says nothing of the pointer.
+    fn event(&mut self, app: &App, window: &slint::Window, event: &WindowEvent) -> Option<Over> {
         use slint::winit_030::winit::event::ElementState;
         match event {
             WindowEvent::CursorMoved { position, .. } => {
@@ -130,7 +139,10 @@ impl Pointer {
             WindowEvent::Focused(false) => {
                 self.down = false;
                 self.at = None;
-                return Some(false);
+                return Some(Over {
+                    strip: Some(false),
+                    view: Some(false),
+                });
             }
             _ => return None,
         }
@@ -140,14 +152,34 @@ impl Pointer {
             app.get_strip_area_wide(),
             app.get_strip_area_high(),
         );
-        let over = over_area(self.at, strip);
+        // Anything drawn over the view counts as the view: the canvas
+        // round the picture and a shape's handle.
+        let view = (
+            app.get_view_left(),
+            app.get_view_top(),
+            app.get_view_wide(),
+            app.get_view_high(),
+        );
+        Some(Over {
+            strip: self.over(strip),
+            view: self.over(view),
+        })
+    }
+
+    /// Whether the pointer is over `area`, or `None` to leave it as it
+    /// was. While a mouse button is held, leaving the area does not clear
+    /// the hover until the button is released or the window loses focus,
+    /// so a handle dragged past the view's edge does not fade under the
+    /// hand.
+    fn over(&self, area: (f32, f32, f32, f32)) -> Option<bool> {
+        let over = over_area(self.at, area);
         (over || !self.down).then_some(over)
     }
 }
 
-/// Installs the winit window-event hook for mouse side buttons, filmstrip
-/// pointer tracking, and pausing redraws while minimized. No-op on other
-/// backends.
+/// Installs the winit window-event hook for mouse side buttons, pointer
+/// tracking over the filmstrip and the picture's view, and pausing redraws
+/// while minimized. No-op on other backends.
 pub(crate) fn install(app: &App) {
     use slint::winit_030::WinitWindowAccessor;
     let weak = app.as_weak();
@@ -161,8 +193,16 @@ pub(crate) fn install(app: &App) {
             && let Some(over) = pointer.event(&app, window, event)
         {
             let marks = app.global::<crate::StripMarks>();
-            if marks.get_pointer_in() != over {
+            if let Some(over) = over.strip
+                && marks.get_pointer_in() != over
+            {
                 marks.set_pointer_in(over);
+            }
+            let masks = app.global::<crate::MasksState>();
+            if let Some(over) = over.view
+                && masks.get_pointer_in() != over
+            {
+                masks.set_pointer_in(over);
             }
         }
         let result = weak
@@ -200,6 +240,30 @@ mod tests {
         assert!(!over_area(Some((1248.0, 800.0)), strip), "right edge");
         assert!(!over_area(Some((600.0, 699.0)), strip), "above strip");
         assert!(!over_area(None, strip));
+    }
+
+    /// A pointer over the view and not the strip says so for each. With
+    /// a button held, an area it leaves keeps its hover, one it enters
+    /// gains it, and none is changed by leaving.
+    #[test]
+    fn the_pointer_is_over_the_view_and_the_strip_each_on_its_own() {
+        let strip = (48.0, 700.0, 1200.0, 200.0);
+        let view = (48.0, 40.0, 900.0, 660.0);
+        let mut p = Pointer {
+            at: Some((400.0, 300.0)),
+            down: false,
+        };
+        assert_eq!((p.over(strip), p.over(view)), (Some(false), Some(true)));
+        p.at = Some((1000.0, 300.0));
+        assert_eq!(p.over(view), Some(false), "the right panel");
+        p.at = Some((400.0, 300.0));
+        p.down = true;
+        p.at = Some((1000.0, 300.0));
+        assert_eq!(p.over(view), None, "a drag keeps the view's hover");
+        p.at = Some((400.0, 750.0));
+        assert_eq!((p.over(strip), p.over(view)), (Some(true), None));
+        p.down = false;
+        assert_eq!((p.over(strip), p.over(view)), (Some(true), Some(false)));
     }
 
     /// Events as winit hands them, each with the window minimized or

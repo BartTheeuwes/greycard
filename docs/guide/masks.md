@@ -7,11 +7,17 @@ on the **Develop** tab stays under all of them.
 
 ## The Masks tab
 
+- **M** opens the Masks tab, and pressing **M** again hides the right
+  panel. **Shift+M** creates a new mask with a **Radial** tool ready to
+  drag on the photo.
+
 The **ADJUSTMENTS** list at the top of the tab holds **Global** and
 then your masks. Click a row to choose it. The sections below edit
 what you chose.
 
-- The dot before a mask switches it on and off.
+- The dot before a mask switches it on and off. An off mask's name is
+  dimmed, and **Show mask** does not paint it. A hover on its row
+  still does.
 - The bin on the chosen row deletes that mask.
 - **New mask** adds an empty mask named "Mask 1", "Mask 2" and so on,
   and takes the sections back to their top. Its name field has the
@@ -101,9 +107,20 @@ its kind, such as "+ Radial".
 - The dot switches the shape on and off without deleting it.
 - The half-filled circle inverts that shape alone. It lights when on.
 - **×** deletes the shape. Deleting the last one leaves the mask empty, as **New mask** makes it.
-- Click a row to choose it and see its settings.
+- Click a row to choose it and see its settings. **Delete** then
+  deletes that shape alone. On a mask with no shape, it deletes the
+  mask. With Global chosen, it does nothing. On a Mac, so does the
+  key marked delete.
 - A warning sign on a row means a learned shape could not be made. Click
   it to try again.
+
+Each shape in the selected mask displays a round pin with its icon over
+the photo: at a radial's center, a linear gradient's midpoint, the start
+of a brush stroke, the center of an AI-detected region, or along the top
+edge for Luminance and Color ranges. Click a pin to select that shape
+(then press **Delete** to remove it). Pins and the
+active shape's handles appear while the pointer is over the viewport and
+fade out when it moves to a panel. Pins hide while placing a new shape.
 
 ## Adding shapes
 
@@ -132,11 +149,16 @@ step out of the mask back to **Global**.
 
 Drag across the picture. The adjustment is full where you start and
 fades to nothing where you let go. Afterwards, drag anywhere in the
-band between the end lines, or the middle line, to move it, or an end
-line to turn and stretch it about the middle. Hold **Alt** while
-dragging an end line to move that end alone. A drag outside the band
-moves the picture. Hold **Shift** during the drag, placing it or
-moving an end, to keep its angle to steps of 15 degrees.
+band between the end lines, or the middle line, to move it. Drag an end
+line to move that end alone along the gradient, the other end staying,
+so the fade lengthens or shortens on that side. Hold **Alt**
+(**Option** on a Mac) while dragging an end line to spread or narrow it
+about the middle instead. Some Linux desktops keep Alt and a drag for
+moving windows. Hold **Ctrl+Alt** there, which does the same.
+The ring on the axis just past the far end turns the gradient about
+its middle without changing its width. A drag outside the band moves
+the picture. Hold **Shift** during the drag, placing it or turning it
+by its ring, to keep its angle to steps of 15 degrees.
 Pressing the **middle button** during the drag does the same.
 
 **Curvature** (0 to start, from -100 to +100) bends the gradient into
@@ -151,14 +173,21 @@ Press at the center and drag outward. Drag anywhere inside the
 ellipse, or its center handle, to move it; the pointer turns to a
 move arrow there. Drag a handle at the end of either axis to change
 that radius and turn the ellipse. **Feather** (50% to start) is how
-much of the ellipse fades out toward its edge. Hold **Shift** during
-the drag, placing it or moving an axis handle, to keep it a circle.
+much of the ellipse fades out toward its edge. The four dots on the
+inner ring are where the fade begins: drag one out to fade less, in
+to fade more. With **Feather** near 0% or 100% they stay a little
+clear of the other handles, so each can still be grabbed. The four
+rings just past the axis ends turn the ellipse without changing its
+size. Hold **Shift** to turn it in steps. Hold **Shift** during the
+drag, placing it or moving an axis handle, to keep it a circle.
 Pressing the **middle button** during the drag does the same.
 
 ### Brush
 
-Click **Brush** and paint. While a brush is chosen, the button reads
-**Paint**, and new strokes go into the same brush.
+Click **Brush** and paint. The brush stays active while a brush shape is
+selected, so selecting its row or pin lets you add more strokes to it.
+Select another shape or mask, leave the Masks tab, or press **Esc** to
+put the brush down.
 
 | Setting | Does |
 |---|---|

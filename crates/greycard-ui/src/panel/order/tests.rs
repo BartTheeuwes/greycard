@@ -1326,10 +1326,10 @@ fn new_mask_at_the_most_masks_leaves_no_reveal_waiting() {
     }
     settle(&app);
     let made = app.get_adjustment_names().row_count();
-    // M, as the button: the list of sixteen may hide the button. M
+    // Shift+M, as the button: the list of sixteen may hide the button. It
     // wants a frame on show.
     app.set_selected(0);
-    press(&app, "m");
+    crate::testing::press_shift(&app, "M");
     settle(&app);
     assert_eq!(app.get_adjustment_names().row_count(), made, "none made");
     assert_eq!(app.get_target(), 0);
@@ -1556,7 +1556,7 @@ fn a_cancel_lets_the_drag_go_without_a_release() {
     assert!(app.get_collapsed_look(), "LOOK never folded");
 }
 
-/// A frozen frame shows none of the develop tabs, so New mask by M
+/// A frozen frame shows none of the develop tabs, so New mask by Shift+M
 /// makes nothing there, and nothing is left to scroll to MASK when the
 /// frame thaws: the reveal is only ever for a mask just made on show.
 #[test]
@@ -1573,7 +1573,7 @@ fn new_mask_on_a_frozen_frame_leaves_no_reveal_waiting() {
     app.set_selected(0);
     app.set_frozen(true);
     settle(&app);
-    press(&app, "m");
+    crate::testing::press_shift(&app, "M");
     settle(&app);
     assert_eq!(app.get_target(), 0, "no mask made");
     app.set_frozen(false);

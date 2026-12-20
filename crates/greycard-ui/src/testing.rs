@@ -282,6 +282,12 @@ pub(crate) fn press(app: &App, key: impl Into<slint::SharedString>) {
     slint::platform::update_timers_and_animations();
 }
 
+/// A new mask with a Linear in hand on the Masks tab, the next drag
+/// placing it, as Shift+M makes one with a Radial.
+pub(crate) fn linear_in_hand(app: &App) {
+    app.invoke_mask_with("Linear".into());
+}
+
 /// `key` pressed with Ctrl held (Cmd on a Mac).
 pub(crate) fn press_ctrl(app: &App, key: impl Into<slint::SharedString>) {
     let control = || slint::SharedString::from(slint::platform::Key::Control);

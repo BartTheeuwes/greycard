@@ -71,7 +71,7 @@ pub(crate) const DEVELOP_TOOLS: &[Entry] = &[
         id: "masks",
         // Tool strip: Local adjustment masks
         name: || tr!("Masks"),
-        action: "",
+        action: "masks-panel",
         icon: icon!("circle-dashed.svg"),
     },
     Entry {
@@ -231,6 +231,12 @@ mod tests {
                 .unwrap_or_default()
         };
         assert_eq!(crop(&app), "C");
+        let masks = app
+            .get_develop_tools()
+            .iter()
+            .find(|e| e.id == "masks")
+            .map(|e| e.key.to_string());
+        assert_eq!(masks.as_deref(), Some("M"), "M opens the Masks panel");
         let moved = std::collections::BTreeMap::from([("crop".to_string(), "K".to_string())]);
         crate::keys::load(&app, &moved);
         assert_eq!(crop(&app), "K");
@@ -258,7 +264,7 @@ mod tests {
     #[test]
     fn the_strips_open_their_panels_and_the_lit_one_shuts() {
         let app = crate::testing::window(3);
-        let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
         crate::testing::settle(&app);
         let icon = |id: &str| {
@@ -283,6 +289,19 @@ mod tests {
         crate::testing::press(&app, "r");
         assert!(!app.get_right_hidden(), "R expands the right sidebar");
         assert_eq!(app.get_panel_tab(), "Crop");
+        // M opens the Masks panel and makes no mask, and M again shuts
+        // the sidebar, as the strip's Masks button does.
+        crate::testing::press(&app, "m");
+        assert!(!app.get_right_hidden());
+        assert_eq!(app.get_panel_tab(), "Masks");
+        assert_eq!(app.get_tool_lit(), "masks");
+        assert!(state.borrow().develop.edit.adjustments.is_empty());
+        assert_eq!(app.get_placing(), "");
+        crate::testing::press(&app, "m");
+        assert!(app.get_right_hidden(), "M again hides the panel");
+        crate::testing::press(&app, "m");
+        assert!(!app.get_right_hidden(), "M expands the right sidebar");
+        assert_eq!(app.get_panel_tab(), "Masks");
         // Info sits at the foot of Develop's right strip: the frame's
         // card in the panel head's place, and METADATA under it. The
         // card opens on a click.

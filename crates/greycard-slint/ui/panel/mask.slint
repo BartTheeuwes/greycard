@@ -239,11 +239,14 @@ export component AdjustmentsList inherits Section {
                                     clicked => { root.adjustment-toggled(i - 1); }
                                 }
                             }
-                            Text {
+                            mask-name := Text {
                                 // Said by the control it names.
                                 accessible-role: none;
                                 text: name;
-                                color: !lit ? Theme.text-secondary : on ? Theme.text : Theme.text-secondary;
+                                // An off mask reads as off, as an off
+                                // shape's row does below.
+                                color: !lit ? Theme.text-muted : on ? Theme.text : Theme.text-secondary;
+                                opacity: lit ? 1.0 : 0.55;
                                 font-size: Theme.font-xs;
                                 font-weight: on ? Theme.weight-medium : Theme.weight-regular;
                                 vertical-alignment: center;

@@ -672,7 +672,7 @@ fn light_opened_after_a_mask_is_made_folds_mask() {
 /// One section open at a time, and MASK and LIGHT left open while
 /// no section of the mask's was made (as a restored session leaves
 /// them): a mask chosen in the list, by the edit (undo, redo), or
-/// made by M shows MASK alone, since a mask is what was asked for.
+/// made with a shape in hand shows MASK alone, since a mask is what was asked for.
 #[test]
 fn a_mask_chosen_or_made_shows_mask_alone_over_folds_set_unmade() {
     let both_open = |app: &App| {
@@ -714,23 +714,27 @@ fn a_mask_chosen_or_made_shows_mask_alone_over_folds_set_unmade() {
         "chosen by the edit"
     );
 
-    // Made by M, from Develop.
+    // Made with a shape in hand, as Shift+M makes one, from Develop.
     let (app, _state, _worker) = one_open_window(true, crate::testing::folder(1));
     app.invoke_select(0);
     settled(&app);
     both_open(&app);
-    crate::testing::press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     settled(&app);
     assert_eq!(
         (app.get_panel_tab().as_str(), app.get_target()),
         ("Masks", 1)
     );
-    assert_eq!(open_folds(&app), ["adjustments", "mask"], "made by M");
+    assert_eq!(
+        open_folds(&app),
+        ["adjustments", "mask"],
+        "made with a shape in hand"
+    );
 }
 
 /// One section open at a time, a mask chosen, and a section of its
 /// other than LIGHT opened by its header (MASK folds): a second mask
-/// made by New mask or by M shows MASK alone, then and after either
+/// made by New mask or with a shape in hand shows MASK alone, then and after either
 /// mask is chosen again (issue 211).
 #[test]
 fn a_mask_made_over_a_chosen_masks_open_section_shows_mask_alone() {
@@ -742,7 +746,10 @@ fn a_mask_made_over_a_chosen_masks_open_section_shows_mask_alone() {
     ];
     for by_m in [false, true] {
         for (section, fold) in sections {
-            let how = format!("{fold}, made by {}", if by_m { "M" } else { "New mask" });
+            let how = format!(
+                "{fold}, made by {}",
+                if by_m { "a shape in hand" } else { "New mask" }
+            );
             let (app, _state, _worker) = one_open_window(true, crate::testing::folder(1));
             app.invoke_select(0);
             settled(&app);
@@ -752,7 +759,7 @@ fn a_mask_made_over_a_chosen_masks_open_section_shows_mask_alone() {
             click_header(&app, section);
             assert_eq!(open_folds(&app), ["adjustments", fold], "{how}: opened");
             if by_m {
-                crate::testing::press(&app, "m");
+                crate::testing::linear_in_hand(&app);
                 settled(&app);
             } else {
                 click_new_mask(&app);

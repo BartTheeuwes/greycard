@@ -27,6 +27,7 @@ import { CurvesSection } from "panel/curve.slint";
 import { LightSection, NoiseSection, DetailSection, OutputSharpenSection, SharpenSection, VignetteSection, GrainSection, BloomSection, HalationSection, DiffusionSection, LensBlurSection, FilmSection, DemosaicSection, NegativeSection } from "panel/edit.slint";
 export { DetailWords, NoiseWords } from "panel/edit.slint";
 export { StripMarks } from "stores/marks.slint";
+export { MaskHandles, MaskPin, MasksState, PinIcon } from "stores/masks.slint";
 export { FilterPresetState, FilterState } from "stores/filters.slint";
 export { ExportMenuState } from "stores/export-menu.slint";
 import { ExportMenuState } from "stores/export-menu.slint";
@@ -113,6 +114,12 @@ export component App inherits Window {
     out property <length> strip-area-high:
         (root.strip-hidden || root.lightbox || root.sheet-open())
             ? 0px : root.strip-head-h + strip.height;
+    /// The picture's view in the window, in logical pixels, used by
+    /// `window_events` to show the mask shapes' pins and handles on hover.
+    out property <length> view-left: view.absolute-position.x;
+    out property <length> view-top: view.absolute-position.y;
+    out property <length> view-wide: view.width;
+    out property <length> view-high: view.height;
     out property <int> view-width: view.width / 1phx;
     out property <int> view-height: view.height / 1phx;
     callback zoom(float, length, length);
@@ -1677,7 +1684,7 @@ export component App inherits Window {
         root.guide-dropped();
         root.crop-toggled();
     }
-    // New mask, by its button or by M: its name and shapes are in the
+    // New mask, by its button or by Shift+M: its name and shapes are in the
     // MASK section, so the section opens, folding the rest under One
     // section open at a time, and the panel brings it into view for it,
     // wherever the order has put it, once it is laid out (its slot's
@@ -1696,6 +1703,24 @@ export component App inherits Window {
         }
     }
     property <bool> mask-reveal-wanted: false;
+    /// Create a new mask with `kind` ("Linear" or "Radial") armed on the Masks
+    /// tab. If an empty mask already has a gradient tool armed, switch its tool
+    /// instead of creating a second empty mask.
+    public function mask-with(kind: string) {
+        // A dropper, not a shape: a shape in hand is the test below.
+        if (root.picking != "") { root.stop-placing(); }
+        if (root.panel-tab != "Masks") { root.tab-chosen("Masks"); }
+        if (root.target > 0 && root.placing-into && root.component-names.length == 0
+            && (root.placing == "Linear" || root.placing == "Radial")) {
+            root.add-shape(kind, "Add");
+        } else {
+            let before = root.adjustment-names.length;
+            root.mask-new();
+            // At the most masks there is no new one to put the shape
+            // in, and the status line says so.
+            if (root.adjustment-names.length > before) { root.add-shape(kind, "Add"); }
+        }
+    }
     // A change of what the panes show under a drag (another tab, the
     // grid, culling, the folder tree, a pane put away, the lightbox)
     // cancels it, as Esc does: a stack or a section taken away hears no
@@ -4563,6 +4588,23 @@ export component App inherits Window {
             // has the key first. On a Mac the key marked delete sends Backspace,
             // so Backspace there too; elsewhere the table binds no
             // Backspace and its chord is empty.
+            // On the Masks tab, shown (`tool-lit`), Delete/Backspace removes
+            // the chosen mask's selected shape, or the mask itself if it has
+            // no shapes; with Global chosen it does nothing, never the
+            // frames' delete. With the panel away the tab is out of sight,
+            // so the key is the frames' delete, which asks first, as
+            // elsewhere: nothing is removed that cannot be seen.
+            if ((chord == "Delete" || chord == "Backspace") && !e.repeat && !root.sheet-open()
+                && root.tool-lit == "masks") {
+                if (root.target > 0) {
+                    if (root.component-names.length > 0) {
+                        root.delete-shape-at(root.component);
+                    } else {
+                        root.delete-adjustment();
+                    }
+                }
+                return accept;
+            }
             if ((chord == "Delete" || chord == "Backspace") && !e.repeat && !root.sheet-open()) {
                 root.delete-asked("selection");
                 return accept;
@@ -5015,8 +5057,10 @@ export component App inherits Window {
                 return accept;
             }
             // Develop tool keys: C/R toggles Crop, W starts white-balance
-            // pipette, M/Shift+M creates a Linear or Radial mask. Each opens
-            // its tab and expands a collapsed right sidebar.
+            // pipette, M opens the Masks panel or collapses the right
+            // sidebar from it, and Shift+M creates a Radial mask placed by
+            // the next drag. Each opens its tab and expands a collapsed
+            // right sidebar.
             if (!root.grid-open && !root.cull-mode && !root.frozen
                 && (chord == "C" || chord == "W" || chord == "M" || chord == "Shift+M")) {
                 if (e.repeat || root.selected < 0) { return accept; }
@@ -5043,30 +5087,16 @@ export component App inherits Window {
                     }
                     root.pick-started("White");
                 }
-                if (chord == "M" || chord == "Shift+M") {
-                    let kind = chord == "M" ? "Linear" : "Radial";
-                    // A dropper, not a shape: a shape in hand is the
-                    // test below.
+                if (chord == "M") {
                     if (root.picking != "") { root.stop-placing(); }
+                    root.tool-chosen("masks");
+                }
+                if (chord == "Shift+M") {
                     if (was-hidden) {
                         root.right-hidden = false;
                         root.panes-by-hand(false, true, false);
                     }
-                    if (root.panel-tab != "Masks") { root.tab-chosen("Masks"); }
-                    // A mask the key made and nothing placed in it yet
-                    // takes the other shape in hand, or puts this one
-                    // down, as its buttons do, rather than leave it
-                    // empty behind another.
-                    if (root.target > 0 && root.placing-into && root.component-names.length == 0
-                        && (root.placing == "Linear" || root.placing == "Radial")) {
-                        root.add-shape(kind, "Add");
-                    } else {
-                        let before = root.adjustment-names.length;
-                        root.mask-new();
-                        // At the most masks there is no new one to put
-                        // the shape in, and the status line says so.
-                        if (root.adjustment-names.length > before) { root.add-shape(kind, "Add"); }
-                    }
+                    root.mask-with("Radial");
                 }
                 return accept;
             }
@@ -5224,6 +5254,7 @@ export component App inherits Window {
                     mask-picks <=> root.mask-picks;
                     person-boxes <=> root.person-boxes;
                     all-people => { root.all-people(); }
+                    shape-chosen(c) => { root.component-changed(c); }
                     mask-angle <=> root.mask-angle;
                     mask-line-angles <=> root.mask-line-angles;
                     mask-line-curves <=> root.mask-line-curves;
