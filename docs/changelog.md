@@ -62,6 +62,7 @@ design note behind it.
 
 ### Develop
 
+- Sony raws saved at the M or S size develop at the camera's white balance; saturated warm colors came out red or pink before.
 - The Linear mask has a **Curvature** that bends its gradient into an arc, by its slider or the wheel over the middle handle (issue 512). Thanks to @haecksenwerk (PR 743, [§974](https://github.com/jessolmstead/greycard/blob/master/docs/notes/974-a-curvature-on-the-linear-mask.md))!
 - A Depth shape's Near and Far are one **Range** row with two handles, and the Negative section's Black and White one **Points** row. Thanks to @TobiasGrothmann (PR 751, [§975](https://github.com/jessolmstead/greycard/blob/master/docs/notes/975-a-range-slider.md))!
 - A Nikon Z6III raw from firmware 2.01 opens: its file ends in a block of zeros that was taken for a half-copied file (issue 760).
