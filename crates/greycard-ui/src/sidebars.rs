@@ -88,8 +88,8 @@ pub(crate) const DEVELOP_TOOLS: &[Entry] = &[
         action: "effects",
         icon: icon!("sparkles.svg"),
     },
-    // Drawn only where the frame is a raw and the film's data is here
-    // or offered (`film-shown`); its place here and in the dots stays.
+    // Drawn on every frame: the tab's Negative section needs neither a
+    // raw nor the film's data (`film-shown` gates the FILM section).
     Entry {
         id: "film",
         // Tool strip: the film simulation, a negative printed on a paper
@@ -132,8 +132,8 @@ fn model(entries: &[Entry]) -> ModelRc<SidebarEntry> {
 /// Return which Develop tools have non-default edits, in [`DEVELOP_TOOLS`] order:
 /// Crop checks geometry, Masks checks adjustments, Retouch checks patches,
 /// Effects checks its sections' fields (every raw and picture default has
-/// them at theirs), Film whether the film is on, and Edit checks the
-/// remaining fields via
+/// them at theirs), Film whether the film is on or the Negative section
+/// moved from its default, and Edit checks the remaining fields via
 /// [`greycard_library::is_default_edit`].
 pub(crate) fn tool_dots(
     edit: &greycard_edit::Edit,
@@ -145,6 +145,7 @@ pub(crate) fn tool_dots(
         || edit.grain != plain.grain
         || edit.effects != plain.effects
         || edit.lens_blur != plain.lens_blur;
+    let film = edit.film.enabled || edit.negative != plain.negative;
     let rest = || {
         let mut rest = edit.clone();
         rest.geometry = Default::default();
@@ -155,6 +156,7 @@ pub(crate) fn tool_dots(
         rest.effects = plain.effects;
         rest.lens_blur = plain.lens_blur;
         rest.film = plain.film.clone();
+        rest.negative = plain.negative.clone();
         !greycard_library::is_default_edit(&rest, path, iso)
     };
     DEVELOP_TOOLS
@@ -164,7 +166,7 @@ pub(crate) fn tool_dots(
             "masks" => !edit.adjustments.is_empty(),
             "remove" => !edit.retouch.patches.is_empty(),
             "effects" => effects,
-            "film" => edit.film.enabled,
+            "film" => film,
             _ => rest(),
         })
         .collect()
@@ -840,6 +842,15 @@ mod tests {
         assert_eq!(dots(&e), [false; 6]);
         e.film.enabled = true;
         assert_eq!(dots(&e), [false, false, false, false, false, true]);
+        // The Negative section is the Film tab's: switched on, or a
+        // setting moved, it lights the Film tab's dot and not Edit's.
+        let negatives: [fn(&mut Edit); 2] =
+            [|e| e.negative.enabled = true, |e| e.negative.exposure = 0.5];
+        for set in negatives {
+            let mut e = base.clone();
+            set(&mut e);
+            assert_eq!(dots(&e), [false, false, false, false, false, true], "{e:?}");
+        }
         // The Effects tab's sections light its dot and not Edit's, each
         // of them, a switch as well as a slider.
         let effects: [fn(&mut Edit); 7] = [

@@ -100,24 +100,19 @@ fn a_new_section_lands_after_its_first_order_neighbor() {
     );
 }
 
-/// The Negative section stands directly before White Balance in
-/// Develop's first order, so a saved order from before the feature
-/// gains it there, after Look, and not at the foot.
+/// The Negative section heads the Film tab, above the film: a scan is
+/// made a positive before any film look. Develop's order has it no
+/// longer, and a saved Develop order that lists it, from before the
+/// move, drops it there.
 #[test]
-fn negative_stands_directly_before_white_balance() {
-    let first = first_of("develop");
-    let at = first
-        .iter()
-        .position(|n| *n == "negative")
-        .expect("negative in develop");
-    assert_eq!(first[at + 1], "white-balance");
-    let order = reconcile(first, &names_of(&["look", "white-balance", "camera"]));
-    let at = order
-        .iter()
-        .position(|n| n == "negative")
-        .expect("negative lands in a saved order");
-    assert_eq!(order[at - 1], "look");
-    assert_eq!(order[at + 1], "white-balance");
+fn negative_heads_the_film_tab_and_leaves_develop() {
+    assert_eq!(first_of("film"), ["negative", "film"]);
+    assert!(!first_of("develop").contains(&"negative"));
+    let saved = names_of(&["look", "negative", "white-balance", "camera"]);
+    let order = reconcile(first_of("develop"), &saved);
+    assert!(!order.iter().any(|n| n == "negative"), "{order:?}");
+    let look = order.iter().position(|n| n == "look").unwrap();
+    assert_eq!(order[look + 1], "white-balance");
 }
 
 /// Every move an order of up to six can have: where the section lands
@@ -385,8 +380,8 @@ fn a_header_dragged_down_or_up_moves_its_section() {
     );
     assert!(camera.1 < look.1 && look.1 < light.1);
 
-    // LIGHT up to just above WHITE BALANCE: NEGATIVE sits above it
-    // now, so the drag lands between the two.
+    // LIGHT up to just above WHITE BALANCE, which heads Develop's
+    // order: LIGHT goes first.
     let wb = header(&app, "WhiteBalanceSection");
     let light = header(&app, "LightSection");
     drag_through(
@@ -398,10 +393,7 @@ fn a_header_dragged_down_or_up_moves_its_section() {
         .into_iter()
         .filter(|n| n != "mask")
         .collect();
-    assert_eq!(
-        shown[..3],
-        names_of(&["negative", "light", "white-balance"])
-    );
+    assert_eq!(shown[..2], names_of(&["light", "white-balance"]));
     assert!(app.get_collapsed_light(), "its fold as it was");
     assert_eq!(saved().get("develop"), Some(&order_of(&app, "develop")));
 }
@@ -670,9 +662,9 @@ fn develop_and_masks_share_one_order_and_their_six_sections() {
         "the six shared sections are the same ones"
     );
 
-    // A move on one tab is the other's too: TINT, at 11 now that
-    // NEGATIVE sits at 2 and FILM has its own tab, to the front.
-    app.invoke_section_moved("develop".into(), 11, 0, 12);
+    // A move on one tab is the other's too: TINT, at 10 now that
+    // NEGATIVE and FILM are the Film tab's, to the front.
+    app.invoke_section_moved("develop".into(), 10, 0, 11);
     let order = order_of(&app, "develop");
     assert_eq!(order[0], "tint");
     let on_masks: Vec<String> = named(&app).into_iter().map(|(n, _)| n).collect();
@@ -831,15 +823,11 @@ fn a_saved_order_from_before_the_effects_tab_loses_and_doubles_nothing() {
     let develop = order_of(&app, "develop");
     let effects = order_of(&app, "effects");
     assert_eq!(effects, names_of(first_of("effects")));
-    // Develop's as it was dragged, less what moved, and NEGATIVE,
-    // new since, after its first neighbor.
+    // Develop's as it was dragged, less what moved.
     let kept: Vec<String> = before
         .iter()
         .filter(|n| !["effects", "vignette", "lens-blur"].contains(&n.as_str()))
-        .flat_map(|n| {
-            let new = (n == "look").then(|| "negative".to_string());
-            std::iter::once(n.clone()).chain(new)
-        })
+        .cloned()
         .collect();
     assert_eq!(develop, kept);
     // Every section once on its tab, and nothing lost.
@@ -2147,13 +2135,13 @@ fn capture_the_section_headers() {
     }
 }
 
-/// The Film tab has the FILM section alone, and Develop none: a saved
+/// The Film tab has NEGATIVE and FILM, and Develop neither: a saved
 /// Develop order from the first cut, FILM after Light, loses it there,
-/// and the Film tab starts with it whatever is saved for it.
+/// and the Film tab starts with both whatever is saved for it.
 #[test]
 fn film_is_its_own_tab_s_and_leaves_a_saved_develop_order() {
     let _scratch = Scratch::new("film-tab");
-    assert_eq!(first_of("film"), ["film"]);
+    assert_eq!(first_of("film"), ["negative", "film"]);
     assert!(!first_of("develop").contains(&"film"));
     let mut cut: Vec<String> = names_of(first_of("develop"));
     let light = cut.iter().position(|n| n == "light").unwrap();
@@ -2167,9 +2155,12 @@ fn film_is_its_own_tab_s_and_leaves_a_saved_develop_order() {
     show(&app, &file);
     let kept: Vec<String> = cut.iter().filter(|n| *n != "film").cloned().collect();
     assert_eq!(order_of(&app, "develop"), kept);
-    assert_eq!(order_of(&app, "film"), names_of(&["film"]));
+    assert_eq!(order_of(&app, "film"), names_of(&["negative", "film"]));
     // Reconciled alone: dropped where it is not the view's, put first
     // where the saved one lacks it.
     assert_eq!(reconcile(first_of("develop"), &cut), kept);
-    assert_eq!(reconcile(first_of("film"), &[]), names_of(&["film"]));
+    assert_eq!(
+        reconcile(first_of("film"), &[]),
+        names_of(&["negative", "film"])
+    );
 }

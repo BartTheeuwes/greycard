@@ -187,10 +187,6 @@ export component SidebarStrip inherits Rectangle {
     in property <string> lit;
     /// Per-entry indicator dots (matching `entries` by index) for edited tools.
     in property <[bool]> dots;
-    /// An entry's id that is not drawn now (the Film tab's without its
-    /// data or a raw), "" for none: its place in `entries` and `dots`
-    /// is kept, so the two still match by index.
-    in property <string> absent;
     /// True for the right edge strip (hover cards open to the left).
     in property <bool> right: false;
     in property <string> label;
@@ -209,7 +205,7 @@ export component SidebarStrip inherits Rectangle {
         spacing: Theme.space-1;
         for e[i] in root.entries: HorizontalLayout {
             alignment: center;
-            if e.id != root.absent: StripIcon {
+            StripIcon {
                 entry: e;
                 lit: e.id == root.lit;
                 card-left: root.right;

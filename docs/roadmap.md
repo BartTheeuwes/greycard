@@ -82,8 +82,6 @@ and Diffusion, and a Lens blur by the picture's depth.
       "Auto black and white points", "Use this base for the roll",
       "Raw scans and 16-bit TIFFs only.", "Film base", "Black and
       white points", and the dropper's hint
-- [ ] The Negative section moved into the Film tab, with its guide
-      page (§937)
 - [ ] The Look switch's history words signed off (§938): "Look on",
       "Look off"
 - [ ] The side panels' words signed off (§939): "LIBRARY", "DEVELOP",

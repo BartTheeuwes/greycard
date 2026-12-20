@@ -428,6 +428,8 @@ fn negative_resets_through_its_header() {
     edit.negative.white = [1.9; 3];
     edit.negative.auto_black_white = false;
     let (app, state) = open_with(edit.clone());
+    // NEGATIVE is the Film tab's.
+    app.set_panel_tab("Film".into());
     let mut expect = edit.clone();
     expect.negative = Default::default();
     resets_through_the_window(&app, &state, "NegativeSection", "negative", &expect);

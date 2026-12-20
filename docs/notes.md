@@ -993,3 +993,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§979. The X-Trans demosaic blended with bilinear where the picture is flat](notes/979-the-x-trans-demosaic-blended-where-flat.md) (2026-12-19)
 - [§980. The pair kept while the shelf has room](notes/980-the-pair-kept-while-the-shelf-has-room.md) (2026-12-19)
 - [§981. The Sony decode in the cache keys](notes/981-the-sony-decode-in-the-cache-keys.md) (2026-12-19)
+- [§982. The Negative section in the Film tab](notes/982-the-negative-section-in-the-film-tab.md) (2026-12-20)

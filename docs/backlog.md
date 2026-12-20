@@ -1500,6 +1500,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] The film's data is one store for the whole process, so a UI test
       of a raw under a film cannot run beside the others; the Exposure
       and Light switch tests under the Film use a picture instead
+- [ ] The Film tab on every frame (§982): a test that Shift+F opens it on a picture; the tool's translator comment and the Shift+F keys line name only the film look; NEGATIVE shows a drag handle where it is the tab's only section.
 
 ### Library, sidecars, culling, and search
 

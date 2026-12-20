@@ -1845,8 +1845,9 @@ export component App inherits Window {
     // As the develop builds its stage: on a raw alone, with the data,
     // both stocks, and a base recorded or a match that did not fail.
     property <bool> film-acting: root.film-available && root.film-enabled && root.film-known && root.raw-input;
-    // The Film tab and its strip button are there only with a raw, and
-    // the data or its offer.
+    // The FILM section is there only with a raw, and the data or its
+    // offer. Its tab and strip button are there always, for the
+    // NEGATIVE section above it, which wants neither.
     out property <bool> film-shown: (root.film-available || root.film-offered) && root.raw-input;
     in-out property <string> film-negative;
     in-out property <string> film-paper;
@@ -2362,13 +2363,6 @@ export component App inherits Window {
     }
     // The tab shown changed, by a tab or by a frame frozen in the export
     // queue: Find a lens, if it had the focus, is gone with its section.
-    // A frame the Film tab is not shown for (a picture, or no data)
-    // leaves it for Edit.
-    changed film-shown => {
-        if (!root.film-shown && root.panel-tab == "Film") {
-            root.tab-chosen("Develop");
-        }
-    }
     changed shown-tab => {
         root.turn-sliders-gone();
         Typing.lens-filter = false;
@@ -4986,10 +4980,9 @@ export component App inherits Window {
                 if (!e.repeat && root.selected >= 0) { root.tool-chosen("effects"); }
                 return accept;
             }
-            // Shift+F: Film panel where it is shown, or collapse the right
-            // sidebar if active.
+            // Shift+F: Film panel, or collapse the right sidebar if active.
             if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "Shift+F") {
-                if (!e.repeat && root.selected >= 0 && root.film-shown) { root.tool-chosen("film"); }
+                if (!e.repeat && root.selected >= 0) { root.tool-chosen("film"); }
                 return accept;
             }
             // Develop tool keys: C/R toggles Crop, W starts white-balance
@@ -5733,38 +5726,6 @@ export component App inherits Window {
                                     match-asked => { root.match-asked(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                // Global only: a mask carries a look, and a
-                                // picture is a negative or it is not, so this one
-                                // is not offered on the Masks tab.
-                                if section == "negative" && root.shown-tab == "Develop": NegativeSection {
-                                    reorderable: develop-stack.movable;
-                                    reorder-started => { develop-stack.start(i); }
-                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
-                                    reorder-ended(commit) => { return develop-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.negative;
-                                    reset-clicked => { root.section-reset(section); }
-                                    collapsed-negative <=> root.collapsed-negative;
-                                    picking <=> root.picking;
-                                    pick-started(a) => { root.pick-started(a); }
-                                    negative-enabled <=> root.negative-enabled;
-                                    negative-film-type <=> root.negative-film-type;
-                                    negative-base-r <=> root.negative-base-r;
-                                    negative-base-g <=> root.negative-base-g;
-                                    negative-base-b <=> root.negative-base-b;
-                                    negative-base-source <=> root.negative-base-source;
-                                    negative-base-color: root.negative-base-color;
-                                    negative-exposure <=> root.negative-exposure;
-                                    negative-balance-r <=> root.negative-balance-r;
-                                    negative-balance-g <=> root.negative-balance-g;
-                                    negative-balance-b <=> root.negative-balance-b;
-                                    negative-black <=> root.negative-black;
-                                    negative-white <=> root.negative-white;
-                                    negative-auto-black-white <=> root.negative-auto-black-white;
-                                    develop-changed => { root.develop-changed(); }
-                                    apply-to-roll => { root.negative-apply-to-roll(); }
-                                }
                                 if section == "white-balance" && root.shown-tab == "Develop": WhiteBalanceSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
@@ -6503,14 +6464,13 @@ export component App inherits Window {
                                 }
                             }
                         }
-                        // The Film tab: the film simulation, a raw's,
-                        // where its data is here or offered (`film-shown`); one
-                        // section for now, laid out as a stack so more
-                        // can join it.
-                        if root.shown-tab == "Film" && root.film-shown: film-stack := SectionStack {
+                        // The Film tab: the negative's conversion, on
+                        // every frame, and the film simulation, a raw's,
+                        // where its data is here or offered (`film-shown`).
+                        if root.shown-tab == "Film": film-stack := SectionStack {
                             view: "film";
                             count: root.film-order.length;
-                            movable: root.film-order.length > 1;
+                            movable: true;
                             viewport-x: panel-view.absolute-position.x;
                             viewport-y: panel-view.absolute-position.y;
                             viewport-width: panel-view.width;
@@ -6525,7 +6485,41 @@ export component App inherits Window {
                                 index: i;
                                 drag: film-stack.state;
                                 consider(at, top) => { film-stack.consider(at, top); }
-                                if section == "film": FilmSection {
+                                // The scan made a positive, first: it comes
+                                // before any film look, and a raw's or a
+                                // picture's, with the film data or without.
+                                // Global only: a picture is a negative or it
+                                // is not, so it is not offered on the Masks tab.
+                                if section == "negative": NegativeSection {
+                                    reorderable: film-stack.movable;
+                                    reorder-started => { film-stack.start(i); }
+                                    reorder-moved(x, y) => { film-stack.move(x, y); }
+                                    reorder-ended(commit) => { return film-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.negative;
+                                    reset-clicked => { root.section-reset(section); }
+                                    collapsed-negative <=> root.collapsed-negative;
+                                    picking <=> root.picking;
+                                    pick-started(a) => { root.pick-started(a); }
+                                    negative-enabled <=> root.negative-enabled;
+                                    negative-film-type <=> root.negative-film-type;
+                                    negative-base-r <=> root.negative-base-r;
+                                    negative-base-g <=> root.negative-base-g;
+                                    negative-base-b <=> root.negative-base-b;
+                                    negative-base-source <=> root.negative-base-source;
+                                    negative-base-color: root.negative-base-color;
+                                    negative-exposure <=> root.negative-exposure;
+                                    negative-balance-r <=> root.negative-balance-r;
+                                    negative-balance-g <=> root.negative-balance-g;
+                                    negative-balance-b <=> root.negative-balance-b;
+                                    negative-black <=> root.negative-black;
+                                    negative-white <=> root.negative-white;
+                                    negative-auto-black-white <=> root.negative-auto-black-white;
+                                    develop-changed => { root.develop-changed(); }
+                                    apply-to-roll => { root.negative-apply-to-roll(); }
+                                }
+                                if section == "film" && root.film-shown: FilmSection {
                                     reorderable: film-stack.movable;
                                     reorder-started => { film-stack.start(i); }
                                     reorder-moved(x, y) => { film-stack.move(x, y); }
@@ -7735,8 +7729,6 @@ export component App inherits Window {
         entries: root.workspace == "develop" ? root.develop-tools : root.library-tools;
         foot: root.workspace == "develop" ? root.develop-tool-foot : [];
         dots: root.workspace == "develop" ? root.develop-tool-dots : [];
-        // The Film tab's button only where the tab is.
-        absent: root.film-shown ? "" : "film";
         lit: root.tool-lit;
         chosen(id) => { root.tool-chosen(id); keys.focus(); }
     }

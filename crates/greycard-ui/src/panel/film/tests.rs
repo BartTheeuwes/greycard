@@ -345,12 +345,12 @@ fn a_failed_match_is_not_acting() {
     assert!(app.get_film_known());
 }
 
-/// The Film tab, its strip button, and its section are there only with
-/// the film data and a raw: the button absent (not disabled) without
-/// them, the section's controls in order once there, found by their
-/// element ids; and the tab left for Edit when a picture is opened.
+/// The Film tab and its strip button are there on every frame, for
+/// the NEGATIVE section; the FILM section only with the film data and
+/// a raw, its controls in order once there, found by their element
+/// ids. A picture keeps the tab, without the FILM section.
 #[test]
-fn the_tab_shows_only_with_the_film_data_and_a_raw() {
+fn the_film_section_shows_only_with_the_film_data_and_a_raw() {
     use i_slint_backend_testing::ElementHandle;
     let app = window(1);
     app.window()
@@ -364,19 +364,20 @@ fn the_tab_shows_only_with_the_film_data_and_a_raw() {
         crate::testing::settle(app);
         crate::testing::keyed(app, "StripIcon::root", "film").is_some()
     };
+    let built = |app: &App, section: &str| {
+        crate::testing::settle(app);
+        crate::testing::count_id(app, &format!("{section}::root")) > 0
+    };
     let find = |id: &str| {
         crate::testing::settle(&app);
         ElementHandle::find_by_element_id(&app, &format!("FilmSection::{id}")).next()
     };
-    assert!(!button(&app), "no data, no button");
+    assert!(button(&app), "the tab's button without the data");
     app.set_panel_tab("Film".into());
-    assert!(
-        find("film-exposure-slider").is_none(),
-        "no data, no section"
-    );
+    assert!(built(&app, "NegativeSection"), "no data, the negative");
+    assert!(!built(&app, "FilmSection"), "no data, no film section");
     app.set_panel_tab("Develop".into());
     app.set_film_available(true);
-    assert!(button(&app));
     crate::testing::keyed(&app, "StripIcon::root", "film")
         .unwrap()
         .invoke_accessible_default_action();
@@ -396,16 +397,83 @@ fn the_tab_shows_only_with_the_film_data_and_a_raw() {
         assert!(y > last, "{id} under the one before");
         last = y;
     }
-    // A picture: no button, and the tab goes back to Edit.
+    // A picture: the tab stays, with the negative and without the film.
     app.set_raw_input(false);
-    assert!(!button(&app));
-    assert_eq!(app.get_panel_tab(), "Develop");
+    assert!(button(&app));
+    assert_eq!(app.get_panel_tab(), "Film");
+    assert!(built(&app, "NegativeSection"));
+    assert!(!built(&app, "FilmSection"));
     app.set_raw_input(true);
+    app.set_panel_tab("Develop".into());
     // Shift+F opens it, and again hides the panel.
     crate::testing::press_shift(&app, "F");
     assert_eq!(app.get_panel_tab(), "Film");
     crate::testing::press_shift(&app, "F");
     assert!(app.get_right_hidden());
+}
+
+/// NEGATIVE is the Film tab's, above FILM, and the Develop tab's no
+/// longer: its header and its dropper's button on Film, under the
+/// film data's offer or its controls alike, and none of it on Develop.
+#[test]
+fn the_negative_heads_the_film_tab_and_not_the_develop_tab() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_film_available(true);
+    app.set_collapsed_negative(false);
+    app.set_collapsed_film(false);
+    let built = |app: &App, id: &str| {
+        crate::testing::settle(app);
+        crate::testing::count_id(app, id) > 0
+    };
+    app.set_panel_tab("Develop".into());
+    assert!(built(&app, "LightSection::root"), "Develop is drawn");
+    assert!(!built(&app, "NegativeSection::root"), "not on Develop");
+    app.set_panel_tab("Film".into());
+    assert!(built(&app, "NegativeSection::root"), "on Film");
+    let negative = crate::testing::header(&app, "NegativeSection");
+    let film = crate::testing::header(&app, "FilmSection");
+    assert!(negative.0.y < film.0.y, "NEGATIVE above FILM");
+    // The dropper's button is here: taken up, it stays in hand on this
+    // tab, and goes down on Develop, where its button is not.
+    app.set_negative_enabled(true);
+    crate::testing::click_id(&app, "NegativeSection::sample-button");
+    assert_eq!(app.get_picking(), "Negative");
+    app.invoke_tab_changed("Film".into());
+    assert_eq!(app.get_picking(), "Negative", "in hand on Film");
+    app.set_panel_tab("Develop".into());
+    app.invoke_tab_changed("Develop".into());
+    assert_eq!(app.get_picking(), "", "down off Film");
+}
+
+/// The film data not on this machine nor offered: the Film tab is
+/// there all the same, its NEGATIVE whole, and switching it on
+/// converts as it does with the data.
+#[test]
+fn the_negative_shows_without_the_film_data() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_film_available(false);
+    app.set_film_offered(false);
+    app.set_collapsed_negative(false);
+    crate::testing::settle(&app);
+    assert!(crate::testing::keyed(&app, "StripIcon::root", "film").is_some());
+    app.set_panel_tab("Film".into());
+    crate::testing::settle(&app);
+    assert_eq!(crate::testing::count_id(&app, "FilmSection::root"), 0);
+    assert_eq!(crate::testing::count_id(&app, "NegativeSection::root"), 1);
+    assert!(
+        crate::testing::count_id(&app, "NegativeSection::film-type-choice") > 0,
+        "its controls drawn"
+    );
 }
 
 /// A slide is offered among the films, and its paper stands down: the
@@ -642,4 +710,47 @@ fn the_stock_menus_group_their_stocks_under_headings() {
     assert!(by_y("PopItem").is_empty(), "the pick shut the menu");
     assert_eq!(app.get_film_negative(), "test_slide");
     assert_eq!(read_edit(&app, &edit, None).film.negative, "test_slide");
+}
+
+/// The Film tab with NEGATIVE open, without the film data and with it,
+/// and the Develop tab without NEGATIVE, drawn by Slint's software
+/// renderer for the owner's eye. Run with
+/// `GREYCARD_NEGATIVE_CAPTURES=DIR` and `--ignored`.
+#[test]
+#[ignore]
+fn capture_the_negative_in_the_film_tab() {
+    let Some(dir) = std::env::var_os("GREYCARD_NEGATIVE_CAPTURES") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::testing::drawing_backend();
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let shot = |app: &App, name: &str| {
+        app.window()
+            .set_size(slint::LogicalSize::new(1600.0, 1800.0));
+        for _ in 0..8 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(200));
+            crate::testing::settle(app);
+        }
+        let s = app.window().take_snapshot().expect("a drawing backend");
+        image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec())
+            .unwrap()
+            .save(dir.join(format!("{name}.png")))
+            .unwrap();
+    };
+    app.set_raw_input(true);
+    app.set_film_available(false);
+    app.set_film_offered(false);
+    app.set_collapsed_negative(false);
+    app.set_collapsed_film(false);
+    app.set_negative_enabled(true);
+    app.set_panel_tab("Film".into());
+    shot(&app, "1-film-tab-without-the-data");
+    app.set_film_available(true);
+    shot(&app, "2-film-tab-with-the-data");
+    app.set_panel_tab("Develop".into());
+    shot(&app, "3-develop-tab");
 }

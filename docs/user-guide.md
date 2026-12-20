@@ -143,8 +143,8 @@ SHA256SUMS` on a Mac).
    Library's culling loupe. You see the camera's own preview first;
    greycard's develop replaces it a moment later.
 3. **Edit** using the right tool strip in Develop: **Edit**, **Crop**,
-   **Masks**, **Retouch**, **Effects**, **Film** (with the film data and a
-   raw), and **Info** at the bottom.
+   **Masks**, **Retouch**, **Effects**, **Film**, and **Info** at the
+   bottom.
 4. **Export** with **Export...** or **Ctrl+Shift+E**.
 
 Your edits are saved as you go, in a `.gcd` file beside each raw. Copy

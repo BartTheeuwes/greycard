@@ -4,7 +4,9 @@ The **Develop** tab holds the edits for the whole picture. This
 chapter goes through it top to bottom, then the **Effects** tab under
 it in the right tool strip, which holds the vignette, the grain, and
 the ways light spreads (see [The Effects tab](#the-effects-tab)). After
-Effects, a raw has a **Film** tab (**Shift+F**): a film negative
+Effects, the **Film** tab (**Shift+F**) holds **NEGATIVE**, which turns
+a camera scan of a film negative into a positive (see
+[The Film tab](#the-film-tab)), and on a raw **FILM**: a film negative
 printed on a paper, or a slide film scanned, where the **Paper** menu
 stands down. Its **Filter** menu puts a yellow, orange, red, green,
 or blue filter in front of the lens, as for black and white film: it
@@ -119,7 +121,7 @@ panel". The word goes when you click, press a key or scroll.
 - Click a section's title to fold it away or open it again.
 - Drag a section's title up or down to move the section; a line shows
   where it will land, and Esc while dragging puts it back. Develop and
-  Masks share one order, the Effects tab keeps its own, and the left
+  Masks share one order, the Effects and Film tabs keep their own, and the left
   pane's lists move the same way.
   **Reset section order**, in Settings under Interface, puts every
   section back where it started.
@@ -915,6 +917,52 @@ seconds on a large frame.
 
 A sync, a paste, or a preset carries everything but the Focus, which
 goes back to Auto on each frame.
+
+## The Film tab
+
+**Film**, under Effects in the right tool strip (**Shift+F**), holds
+**NEGATIVE** and, on a raw, **FILM**. NEGATIVE is first, since a scan
+is made a positive before any film look, and it works without the film
+data. A dot beside the tool says NEGATIVE is off its defaults or FILM is on.
+
+### Negative
+
+Turns a camera scan of a film negative into a positive: the orange
+mask comes off, and the tones and colors are turned the right way
+round. It works on raw scans and 16-bit TIFFs only; an 8-bit picture
+stays a negative. The section starts folded, since most frames are
+not negatives. Turn on its switch to convert.
+
+It comes before the tone tools, so **LIGHT**, **CURVES**, and the rest
+work on the positive as on any picture. While it converts, **WHITE
+BALANCE** acts on the positive too.
+
+- **Film type**: **Color negative**, **Black and white negative**, or
+  **Slide**. A slide is already positive and is shown as it is.
+- **Sample film base**: a dropper. Click clear, unexposed film: the
+  gap between two frames, or the rebate along the edge. The section
+  shows the base it read, and that it was sampled. Press Escape to put
+  the dropper down. Until you sample, a typical orange base stands in
+  on color film, none on black and white, and the section says the
+  color (or the tones) is approximate.
+- **Base red**, **Base green**, and **Base blue**: the base by hand.
+  Moving one makes it a manual base.
+- **Exposure**: brightens or darkens the positive, −2 to +2 stops.
+  With the auto points on, they follow it and the picture hardly
+  moves; it is for points set by hand.
+- **Balance red**, **Balance green**, and **Balance blue**: a color
+  negative's balance, −2 to +2 stops each. Plus brightens that channel
+  in the positive, the opposite of adding filtration in a darkroom.
+- **Points**: the black and the white point, the slider's two handles.
+- **Auto black and white points**: on by default. The section reads
+  the black and white points from the frame, inside the crop when one
+  is set, so the film's border and the holder around it do not count.
+  Crop to the picture first for the best start. Turn it off to set
+  **Points** by hand.
+- **Use this base for the roll**: frames of one roll share a base.
+  Select the roll's other frames, then press it: the sync sheet opens
+  with only **Film base** ticked, and the sync gives those frames this
+  base, without the rest of the section.
 
 ## What happens without a control
 

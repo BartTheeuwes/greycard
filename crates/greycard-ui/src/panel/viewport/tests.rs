@@ -6664,9 +6664,11 @@ fn in_hand(app: &App) -> Vec<String> {
 /// the global look. A tool off its button's panel goes down.
 #[test]
 fn a_droppers_button_is_where_its_section_is() {
-    let tabs = ["Develop", "Crop", "Masks", "Retouch", "Effects", "Cull"];
+    let tabs = [
+        "Develop", "Crop", "Masks", "Retouch", "Effects", "Film", "Cull",
+    ];
     for kind in [
-        "White", "Curve", "Mixer", "Defringe", "Range", "Focus", "Vignette", "Other",
+        "White", "Curve", "Mixer", "Defringe", "Negative", "Range", "Focus", "Vignette", "Other",
     ] {
         for tab in tabs {
             for masked in [false, true] {
@@ -6677,6 +6679,8 @@ fn a_droppers_button_is_where_its_section_is() {
                     ("Focus", "Effects") => true,
                     // The vignette's Pick center, beside it.
                     ("Vignette", "Effects") => true,
+                    // The film base's Sample film base, with NEGATIVE.
+                    ("Negative", "Film") => true,
                     _ => false,
                 };
                 assert_eq!(

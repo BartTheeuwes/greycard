@@ -76,7 +76,6 @@ pub(crate) const VIEWS: &[View] = &[
         first: &[
             "mask",
             "look",
-            "negative",
             "white-balance",
             "camera",
             "light",
@@ -114,12 +113,12 @@ pub(crate) const VIEWS: &[View] = &[
         get: App::get_retouch_order,
         set: App::set_retouch_order,
     },
-    // The Film tab's: the film simulation, one section for now. A saved
-    // Develop order from the first cut lists it there: `reconcile`
-    // drops it.
+    // The Film tab's: the negative's conversion, then the film
+    // simulation, as the develop runs them. A saved Develop order from
+    // before either moved here lists it there: `reconcile` drops it.
     View {
         name: "film",
-        first: &["film"],
+        first: &["negative", "film"],
         pane: "film",
         get: App::get_film_order,
         set: App::set_film_order,

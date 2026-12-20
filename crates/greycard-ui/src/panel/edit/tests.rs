@@ -2814,6 +2814,8 @@ fn the_negatives_points_keep_their_gap() {
     for (_, _, set) in FOLDS {
         set(&app, true);
     }
+    // NEGATIVE is the Film tab's.
+    app.set_panel_tab("Film".into());
     app.set_collapsed_negative(false);
     app.set_negative_enabled(true);
     app.set_negative_film_type("color-negative".into());
