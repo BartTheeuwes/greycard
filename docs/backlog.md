@@ -83,6 +83,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Raw development: cameras, lenses, and image quality
 
+- [ ] An RW2's GPS, and the EXIF kept only in its embedded JPEG,
+      read: rawler reads the raw's own first directory alone, so a
+      Lumix S1R II export loses its position; the fix goes upstream
+      (issue 800)
 - [ ] A staggered mosaic (a Fuji S100FS's 4x2 RGBGBGRG, as a RAF
       or a converted DNG) developed: a demosaic for the staggered
       grid, and the file's `DefaultScale` read. It is refused today
