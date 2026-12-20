@@ -114,8 +114,8 @@ struct Params {
     /// nothing, 1 its lightness, 2 its color too, which is the mean
     /// about it. In y whether to draw the shown mask's weight alone,
     /// as grey, in place of the picture, for measuring it against the
-    /// CPU's; in z the sample's exposure, the global one without the
-    /// baseline.
+    /// CPU's; in z the sample's exposure, the global one plus a merge's
+    /// headroom, without the body's baseline.
     range: [f32; 4],
     /// The masks' Detail (`greycard_render::detail`): the airlight in xyz and in
     /// w whether there are planes to read; the gains and the dehaze's
@@ -626,7 +626,7 @@ impl Renderer {
             range: [
                 range_reads(&v.locals),
                 if v.mask_alone { 1.0 } else { 0.0 },
-                v.light.exposure,
+                v.light.exposure + v.source.headroom(),
                 v.weigh_by.map(|k| k as f32 + 1.0).unwrap_or(0.0),
             ],
             detail: self.detail_meta,

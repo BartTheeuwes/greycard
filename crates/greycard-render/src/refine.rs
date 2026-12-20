@@ -175,7 +175,8 @@ fn radius(amount: f32) -> Option<(usize, usize)> {
 /// `mask` refined against `picture`: its shapes composed at every
 /// texel of the masks' grid as the finish composes them at a pixel
 /// (its brushes and learned shapes from `rasters`, its range shapes
-/// from the texel's own color at the global `exposure`, its depth
+/// from the texel's own color at the range masks' sample `exposure`,
+/// global exposure plus a merge's headroom, its depth
 /// shapes from the frame's map `depth`), then the
 /// guided filter at the mask's Refine edge, its regularizer brought to
 /// the picture shown `stops` over the one made (the baseline and the

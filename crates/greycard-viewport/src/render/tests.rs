@@ -1035,6 +1035,106 @@ fn the_shaders_range_masks_are_the_cpus() {
     assert!(mean <= 0.5 / 255.0, "mean {mean}");
 }
 
+/// On a merge with headroom, the shader's range masks add the merge's
+/// headroom to the sample exposure so they match the unscaled reference
+/// frame (and the CPU) rather than reading darker by the headroom.
+#[test]
+fn the_shaders_range_masks_read_a_merge_at_its_headroom() {
+    let Some((device, queue)) = device("the range masks' headroom GPU check") else {
+        return;
+    };
+    let reference = field();
+    let (w, h) = (reference.width, reference.height);
+    let stops = 3.0f32;
+    let scale = stops.exp2();
+    let merged = WorkingImage {
+        width: w,
+        height: h,
+        data: reference.data.iter().map(|&v| v / scale).collect(),
+    };
+    let locals = range_locals();
+    let mut ref_renderer = Renderer::new(&device, &queue);
+    ref_renderer.upload(&Halves::from_image(&reference, None));
+    let mut merged_renderer = Renderer::new(&device, &queue);
+    merged_renderer.upload(&Halves::from_image(&merged, None));
+    let merged_source = greycard_render::finish::Source::Scene(
+        greycard_render::finish::Baseline::DEFAULT.with_headroom(stops),
+    );
+
+    for k in 0..locals.len() {
+        let mut view = View::blank();
+        view.center = (w as f32 / 2.0, h as f32 / 2.0);
+        view.plane = (w as f32, h as f32);
+        view.frame_size = (w as f32, h as f32);
+        view.light.exposure = -0.3;
+        view.locals = locals.clone();
+        view.show_mask = Some(k);
+        view.mask_alone = true;
+
+        let ref_target = ref_renderer.render(w as u32, h as u32, &view).0;
+        let ref_img = ref_renderer.read_back(&ref_target).expect("ref read back");
+
+        let mut merged_view = view.clone();
+        merged_view.source = merged_source;
+        let merged_target = merged_renderer.render(w as u32, h as u32, &merged_view).0;
+        let merged_img = merged_renderer
+            .read_back(&merged_target)
+            .expect("merged read back");
+
+        let mut worst = 0.0f32;
+        for y in 0..h as u32 {
+            for x in 0..w as u32 {
+                let a = f32::from(ref_img.get_pixel(x, y)[0]) / 255.0;
+                let b = f32::from(merged_img.get_pixel(x, y)[0]) / 255.0;
+                worst = worst.max((a - b).abs());
+            }
+        }
+        assert!(
+            worst <= 2.0 / 255.0,
+            "mask {k}: GPU merge vs reference differed by {worst:.4}"
+        );
+    }
+
+    // Also verify the `range_src` path (Detail on: sampling the picture
+    // from before Detail) applies headroom identically on the GPU.
+    let mut dimmed = merged.clone();
+    for v in &mut dimmed.data {
+        *v *= 0.25;
+    }
+    let mut sampled_renderer = Renderer::new(&device, &queue);
+    sampled_renderer.upload(&Halves::from_image(&dimmed, None));
+    let planes =
+        greycard_render::detail::DetailPlanes::with_sample(None, Some(Arc::new(merged)), 1.0);
+    sampled_renderer.set_detail(planes.as_ref());
+    let mut view = View::blank();
+    view.center = (w as f32 / 2.0, h as f32 / 2.0);
+    view.plane = (w as f32, h as f32);
+    view.frame_size = (w as f32, h as f32);
+    view.light.exposure = -0.3;
+    view.locals = locals;
+    view.show_mask = Some(0);
+    view.mask_alone = true;
+    let ref_target = ref_renderer.render(w as u32, h as u32, &view).0;
+    let ref_img = ref_renderer.read_back(&ref_target).expect("ref read back");
+    view.source = merged_source;
+    let sampled_target = sampled_renderer.render(w as u32, h as u32, &view).0;
+    let sampled_img = sampled_renderer
+        .read_back(&sampled_target)
+        .expect("sampled read back");
+    let mut worst = 0.0f32;
+    for y in 0..h as u32 {
+        for x in 0..w as u32 {
+            let a = f32::from(ref_img.get_pixel(x, y)[0]) / 255.0;
+            let b = f32::from(sampled_img.get_pixel(x, y)[0]) / 255.0;
+            worst = worst.max((a - b).abs());
+        }
+    }
+    assert!(
+        worst <= 2.0 / 255.0,
+        "range_src merge vs reference differed by {worst:.4}"
+    );
+}
+
 /// With the Detail section on, the shader's range masks read the
 /// picture from before it, as the CPU's do: on the field dehazed, the
 /// masks that the dehazed field would move are where the field puts
@@ -8447,7 +8547,7 @@ fn parity_sweep(seed: u64, ks: &[u64], skip: u32, replay: bool) {
     let mut run = |case: &Case| -> Outcome {
         let edit = &case.edit;
         let global = Baked::global(edit, case.source).with_profile_tone(case.profile_tone.clone());
-        let stops = case.source.baseline(&edit.light) + edit.light.exposure;
+        let stops = global.source.baseline(&global.light) + global.light.exposure;
         let locals: Vec<Local> = edit
             .adjustments
             .iter()
@@ -8460,7 +8560,7 @@ fn parity_sweep(seed: u64, ks: &[u64], skip: u32, replay: bool) {
                 let white = (case.source.is_scene()).then_some(&shift);
                 let mut local = Local::of(a, 1.0, rasters.clone(), white);
                 if local.enabled {
-                    local.refine(&picture, aspect, global.light.exposure, stops);
+                    local.refine(&picture, aspect, global.sample_exposure(), stops);
                 }
                 local
             })
@@ -8549,7 +8649,7 @@ fn parity_sweep(seed: u64, ks: &[u64], skip: u32, replay: bool) {
             let s = greycard_render::finish::sample(
                 [seen.data[i], seen.data[i + 1], seen.data[i + 2]],
                 Some(ab[py * w + px]),
-                edit.light.exposure,
+                global.sample_exposure(),
             );
             // The GPU's pixel with the sharpen's passes not run: every
             // share and the picture's amount at none. Where the amount

@@ -123,8 +123,12 @@ use crate::worker::ThumbCache;
 /// Here and not in `DEVELOP_RECIPE`: the Detail section is past the
 /// masks' tap.
 ///
+/// 0x801b: range masks sample a merge at its reference frame's exposure
+/// by adding headroom (process 18), 2026-12-21. Here and not in
+/// `DEVELOP_RECIPE`: the finish alone.
+///
 /// On a Mac it also carries [`FP16_CHECKED_MAC`].
-pub const EDITED_RECIPE: u16 = 0x8019 | FP16_CHECKED_MAC;
+pub const EDITED_RECIPE: u16 = 0x801b | FP16_CHECKED_MAC;
 
 /// What a Mac's [`EDITED_RECIPE`] carries beside the low bits: the
 /// learned denoiser's fp16 file, which ran on Core ML only, answered
@@ -143,8 +147,8 @@ pub const FP16_CHECKED_MAC: u16 = if cfg!(target_os = "macos") { 0x4000 } else {
 /// [`EDITED_RECIPE`]'s, but made from the binned mosaic with no capture
 /// sharpen and no denoise. The open frame's develop makes the edit's
 /// pictures under [`EDITED_RECIPE`] when the frame is opened, and they
-/// take these ones' place. 0x801a with [`EDITED_RECIPE`]'s 0x8019.
-pub const REDUCED_RECIPE: u16 = 0x801a;
+/// take these ones' place. 0x801c with [`EDITED_RECIPE`]'s 0x801b.
+pub const REDUCED_RECIPE: u16 = 0x801c;
 
 /// The process the edit's recipes were last raised for, and the recipe:
 /// a new process (`greycard_edit::PROCESS`) that changes the finish
@@ -156,14 +160,15 @@ pub const REDUCED_RECIPE: u16 = 0x801a;
 /// (`greycard_edit::key::PROCESS_BY_NEGATIVE_MEASURE`) or conversion
 /// (`greycard_edit::key::PROCESS_BY_NEGATIVE_CONVERT`), leaves both.
 #[cfg(test)]
-const RECIPE_FOR_PROCESS: (u32, u16) = (17, 0x8019);
+const RECIPE_FOR_PROCESS: (u32, u16) = (18, 0x801b);
 
 /// The values the two recipes held before, never used again: a picture
 /// kept under one is never asked for.
 #[cfg(test)]
-const RETIRED_RECIPES: [u16; 24] = [
+const RETIRED_RECIPES: [u16; 26] = [
     0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8009, 0x800a, 0x800b, 0x800c,
     0x800d, 0x800e, 0x800f, 0x8010, 0x8011, 0x8012, 0x8013, 0x8014, 0x8015, 0x8016, 0x8017, 0x8018,
+    0x8019, 0x801a,
 ];
 
 /// Both recipes of the edit's pictures, in the order they are looked

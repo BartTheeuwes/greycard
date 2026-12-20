@@ -434,6 +434,15 @@ impl Baked {
             .filter(|_| self.source.is_scene())
     }
 
+    /// The exposure a range mask samples the picture at: the global
+    /// exposure plus a merge's headroom, without the body's baseline,
+    /// so a merge's lightness and chroma read at its reference frame's
+    /// scale ([`sample`]).
+    #[inline]
+    pub fn sample_exposure(&self) -> f32 {
+        self.light.exposure + self.source.headroom()
+    }
+
     /// Whether the output is AgX's rail rather than the gamut op: a
     /// scene under AgX with no camera profile's curve in its place. The
     /// look table then clips at its entry, as before the op
@@ -574,9 +583,11 @@ impl Local {
 
     /// Its mask refined against `picture`, the picture `aspect` (height
     /// over width) tall, at the global `exposure` and shown `stops`
-    /// over the picture as developed (the baseline and the exposure),
-    /// when its Refine edge is on: the one way the viewport and the
-    /// export both make it.
+    /// Refine this mask against `picture` at the range masks' sample
+    /// `exposure` (global exposure plus a merge's headroom) and shown
+    /// `stops` over the picture as developed (the baseline and the
+    /// exposure), when its Refine edge is on: the one way the viewport
+    /// and the export both make it.
     pub fn refine(
         &mut self,
         picture: &crate::refine::MaskPicture,
@@ -649,10 +660,11 @@ impl Local {
 /// the vignette or any local. So a range mask never moves under its
 /// own adjustment, another's, or the Detail section.
 ///
-/// `exposure` is the global exposure alone, not the baseline a raw is
-/// shown brighter by (`Source::baseline`), so a lightness of 1 is the
-/// sensor's white at an exposure of nothing and the highlights above
-/// the display's white stay apart on the scale.
+/// `exposure` is the global exposure plus a merge's headroom
+/// ([`Baked::sample_exposure`]), not the body baseline a raw is shown
+/// brighter by (`Source::baseline`), so a lightness of 1 is the
+/// reference frame's sensor white at an exposure of nothing and the
+/// highlights above the display's white stay apart on the scale.
 pub fn sample(px: [f32; 3], ab: Option<[f32; 2]>, exposure: f32) -> Sample {
     let gain = 2f32.powf(exposure);
     let lab = oklab(px.map(|v| v * gain));
@@ -2812,9 +2824,9 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
         Some((local, wide)) => (Some(local), wide),
         None => (None, None),
     };
-    // The range masks' sample, at the global exposure alone, and the
-    // same mean of their picture only when a color window reads it:
-    // the mixer's when that is the same picture.
+    // The range masks' sample, at the global exposure plus a merge's
+    // headroom, and the same mean of their picture only when a color
+    // window reads it: the mixer's when that is the same picture.
     let reads = locals.iter().any(Local::reads_picture);
     let source = sampled.filter(|s| s.width == image.width && s.height == image.height);
     let mean = locals
@@ -2824,7 +2836,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
             (Some(_), None) => None,
             _ => Some(local_ab_at(source.unwrap_or(image), reach)),
         });
-    let exposure = global.light.exposure;
+    let exposure = global.sample_exposure();
     // The bands only where a local puts some on, and only of the
     // picture's own size.
     let detail = detail
@@ -7401,6 +7413,180 @@ mod tests {
         );
         assert_eq!(px(&out, 0), want(0, 1.0));
         assert_eq!(px(&out, 1), px(&bare, 1));
+    }
+
+    /// A Luminance or Color range mask on a merge with headroom samples
+    /// at the reference frame's levels (adding headroom to the global
+    /// exposure), so its selection matches the reference frame's, and
+    /// highlights past reference white stay inside a window up to 1.0.
+    #[test]
+    fn a_range_mask_on_a_merge_with_headroom_matches_its_reference_frame() {
+        use greycard_edit::mask::{Component, Shape};
+        // Five patches: dark grey, midtone grey, bright grey, HDR
+        // highlight (3x reference white), and skin color.
+        let colors = [
+            [0.02; 3],
+            [0.18; 3],
+            [0.7; 3],
+            [3.0; 3],
+            from_lch(0.55, 55.0, 0.05),
+        ];
+        let (w, h) = (25usize, 5usize);
+        let make_image = |scale: f32| {
+            let mut img = WorkingImage::new(w, h);
+            for (i, px) in img.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                *px = colors[(i % w) / 5].map(|v| v / scale);
+            }
+            img
+        };
+        let reference = make_image(1.0);
+        let stops = 3.0f32;
+        let merged = make_image(stops.exp2());
+        let middle = |k: usize| 2 * w + k * 5 + 2;
+        let m = crate::export::Space::Srgb.matrix();
+
+        let ref_global = plain_look();
+        let mut merged_global = plain_look();
+        merged_global.source = Source::Scene(Baseline::DEFAULT.with_headroom(stops));
+        assert_eq!(merged_global.sample_exposure(), stops);
+
+        let local = |shape: Shape| {
+            let mut look = greycard_edit::Look::default();
+            look.light.exposure = 1.0;
+            Local {
+                baked: Baked::of(&look),
+                mask: Mask {
+                    components: vec![Component {
+                        shape,
+                        ..Default::default()
+                    }],
+                    invert: false,
+                    ..Default::default()
+                },
+                aspect: 1.0,
+                enabled: true,
+                rasters: vec![None],
+                refined: None,
+                depth: None,
+                opacity: 1.0,
+            }
+        };
+        let render = |img: &WorkingImage, global: &Baked, locals: &[Local]| -> Vec<u8> {
+            finish_with(
+                img,
+                None,
+                global,
+                locals,
+                |x, y| ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / w as f32),
+                |_, _| (0.0, None),
+                None,
+                None,
+                None,
+                &m,
+                |v| (v * 255.0).round() as u8,
+            )
+        };
+        let px = |out: &[u8], k: usize| out[middle(k) * 3..middle(k) * 3 + 3].to_vec();
+
+        // Without headroom in `sample`, a 3-stop merge's lightness
+        // reads half of the reference's (2^-3 -> cube root 0.5).
+        assert!(
+            (sample(colors[2].map(|v| v / 8.0), None, 0.0).lightness
+                / sample(colors[2], None, 0.0).lightness
+                - 0.5)
+                .abs()
+                < 1e-3
+        );
+        // With headroom, the Luminance window (0.7..=1.0), a midtone
+        // Luminance window (0.45..=0.65), and the Skin color window all
+        // match the reference frame's rendered output pixel-for-pixel,
+        // and the open-ended 1.0 top includes the 3x HDR highlight.
+        let mid = Shape::Luminance {
+            low: 0.45,
+            high: 0.65,
+            low_feather: 0.05,
+            high_feather: 0.05,
+        };
+        for shape in [Shape::LUMINANCE, mid, Shape::skin()] {
+            let l = local(shape);
+            let ref_out = render(&reference, &ref_global, std::slice::from_ref(&l));
+            let merged_out = render(&merged, &merged_global, std::slice::from_ref(&l));
+            for k in 0..5 {
+                assert_eq!(px(&merged_out, k), px(&ref_out, k), "patch {k}");
+            }
+        }
+        // Confirm the open-ended high=1.0 window takes the HDR patch
+        // (sample lightness > 1.0) at full weight.
+        let hdr_sample = sample(
+            colors[3].map(|v| v / 8.0),
+            None,
+            merged_global.sample_exposure(),
+        );
+        assert!(hdr_sample.lightness > 1.3);
+        assert_eq!(Shape::LUMINANCE.of_sample(hdr_sample), 1.0);
+
+        // When Light is switched off with a nonzero exposure slider,
+        // `Baked::global` uses `effective()` (exposure 0), so sampling
+        // reads `0.0 + headroom` and still matches the reference.
+        let mut light_off = greycard_edit::Edit::default();
+        light_off.light.enabled = false;
+        light_off.light.exposure = -2.5;
+        let baked_off = Baked::global(&light_off, merged_global.source);
+        assert_eq!(baked_off.sample_exposure(), stops);
+
+        // With `sampled = Some(...)` (the picture from before Detail),
+        // sampling still applies `sample_exposure()`.
+        let mut swapped = merged.clone();
+        for (i, px) in swapped.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            *px = colors[[2, 1, 0, 3, 4][(i % w) / 5]].map(|v| v / stops.exp2());
+        }
+        let l = local(Shape::LUMINANCE);
+        let out_sampled = finish_with(
+            &merged,
+            Some(&swapped),
+            &merged_global,
+            std::slice::from_ref(&l),
+            |x, y| ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / w as f32),
+            |_, _| (0.0, None),
+            None,
+            None,
+            None,
+            &m,
+            |v| (v * 255.0).round() as u8,
+        );
+        let out_bare = render(&merged, &merged_global, &[]);
+        // Patch 0 now samples the bright patch (`colors[2]`), so it moves,
+        // while patch 2 samples the dark patch (`colors[0]`) and stays bare.
+        assert_ne!(px(&out_sampled, 0), px(&out_bare, 0));
+        assert_eq!(px(&out_sampled, 2), px(&out_bare, 2));
+
+        // Refined range mask on a merge with headroom matches the
+        // refined mask on the reference frame.
+        let ref_pic = crate::refine::mask_picture(&reference);
+        let merged_pic = crate::refine::mask_picture(&merged);
+        let aspect = h as f32 / w as f32;
+        let mut ref_local = local(Shape::LUMINANCE);
+        ref_local.mask.refine = 0.5;
+        let ref_stops = ref_global.source.baseline(&ref_global.light) + ref_global.light.exposure;
+        ref_local.refine(&ref_pic, aspect, ref_global.sample_exposure(), ref_stops);
+        let mut merged_local = local(Shape::LUMINANCE);
+        merged_local.mask.refine = 0.5;
+        let merged_stops =
+            merged_global.source.baseline(&merged_global.light) + merged_global.light.exposure;
+        merged_local.refine(
+            &merged_pic,
+            aspect,
+            merged_global.sample_exposure(),
+            merged_stops,
+        );
+        let ref_r = ref_local.refined.expect("ref refined");
+        let merged_r = merged_local.refined.expect("merged refined");
+        for (a, b) in ref_r.0.data().iter().zip(merged_r.0.data()) {
+            assert!(
+                a.abs_diff(*b) <= 1,
+                "refined merge mask differed: {a} vs {b}"
+            );
+        }
     }
 
     // Issue 132: Whites down as the white point and its roll over white.

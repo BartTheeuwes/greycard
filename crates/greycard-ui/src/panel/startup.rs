@@ -1587,15 +1587,15 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // the worker when that develop came without one.
                     let own = crate::panel::viewport::own_develop(st) == Some(0);
                     let guide = st.develop.drawn_guide.clone();
+                    let light = edit.light.effective();
                     crate::panel::mask::refine_locals(
                         &edit,
                         &mut locals,
                         &mut st.develop.refined,
                         guide.picture.as_ref().filter(|_| own),
                         sh / sw.max(1.0),
-                        edit.light.exposure,
-                        st.develop.drawn_kind.lifted(&edit).baseline(&edit.light)
-                            + edit.light.exposure,
+                        light.exposure + st.develop.drawn_kind.headroom(),
+                        st.develop.drawn_kind.lifted(&edit).baseline(&light) + light.exposure,
                     );
                     if crate::panel::mask::picture_wanted(st, &edit) {
                         let generation = st.develop.drawn_generation;

@@ -1099,7 +1099,8 @@ impl RefinedKey {
 
 /// The baked `locals` of `edit` refined where their Refine edge is on,
 /// against `picture` (the one on the GPU's, when it is the open frame's
-/// own at its turn), at the global `exposure` and shown `stops` over
+/// own at its turn), at the range masks' sample `exposure` (global
+/// exposure plus a merge's headroom) and shown `stops` over
 /// the picture as developed: each made again only when what it is made
 /// from changed, so a look slider moved under a refined mask costs
 /// nothing. A mask switched off is refined too, since its overlay can

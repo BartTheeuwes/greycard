@@ -3111,7 +3111,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     let px: [f32; 3] =
                         std::array::from_fn(|r| m[r][0] * px[0] + m[r][1] * px[1] + m[r][2] * px[2]);
                     let edit = read_edit(&app, &st.develop.edit, st.develop.target);
-                    let s = finish::sample(px, None, edit.light.effective().exposure);
+                    let s = finish::sample(
+                        px,
+                        None,
+                        edit.light.effective().exposure + drawn_kind(&st).headroom(),
+                    );
                     app.set_range_hue(s.hue());
                     // Under the floor the hue is the pixel's noise, and
                     // the window would not take it in anyway: say so.

@@ -228,7 +228,16 @@ pub const VERSION: u32 = 10;
 /// shadows match its reference frame and recovered HDR highlights keep
 /// local contrast, 2026-12-21. A file with no headroom, or an edit with
 /// local contrast at zero globally and in every mask, renders as at 16.
-pub const PROCESS: u32 = 17;
+///
+/// 18: range masks sample a merge's lightness and chroma at its
+/// reference frame's exposure (adding the merge's headroom), so
+/// Luminance and Color range masks match the reference frame instead of
+/// reading darker by the headroom; with Light off and a nonzero
+/// exposure, a refined range mask also follows the effective exposure
+/// in the viewport and export, as the finish already did, 2026-12-21.
+/// Any other non-headroom file, or an edit with no range mask, renders
+/// as at 17.
+pub const PROCESS: u32 = 18;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

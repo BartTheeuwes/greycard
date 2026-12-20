@@ -181,7 +181,8 @@ struct Params {
     // once here: 0 nothing, 1 the lightness, 2 the color too (the
     // mean about the pixel); in y draw the shown mask's weight alone,
     // as grey, for measuring it against `Local::weight_sampled`; in z
-    // the sample's exposure, the global one without the baseline; in
+    // the sample's exposure, the global one plus a merge's headroom,
+    // without the body's baseline; in
     // w which local's mask the scopes weigh by (its index plus one;
     // nothing at zero), whose coverage then goes out in the alpha for
     // `scope.wgsl` to read. Only the scopes' analysis draw sets it.
@@ -653,8 +654,9 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var weights: array<f32, 16>;
     let uv = at / p.image.x;
     // The picture as the range masks read it, as `finish::sample`:
-    // the source before any look, at the global exposure alone (not
-    // the baseline, the vignette or the locals), in Oklab; its own
+    // the source before any look, at the global exposure plus a merge's
+    // headroom (not the body's baseline, the vignette, or the locals),
+    // in Oklab; its own
     // lightness, not clipped, and for a color window the mean a and b
     // about it. The mean is made once, at no exposure, and kept for
     // the mixer below. With the Detail section on, the picture from
