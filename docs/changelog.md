@@ -59,6 +59,8 @@ design note behind it.
 - The app's words are held to one vocabulary: frame, folder, keyword, menu, panel, selected, delete, offline, and full words in place of contractions.
 - Escape with no tool in hand and no mask handles showing steps out of the mask to Global. Thanks to @BartTheeuwes (PR 747, issue 686)!
 - **Shift+L** steps the canvas through its shades, and **Ctrl+B** and **Ctrl+Shift+B** set white and black and go back on a second press (issue 569). Thanks to @jcl4e (PR 738, [§965](https://github.com/jessolmstead/greycard/blob/master/docs/notes/965-the-canvas-from-the-keys.md))!
+- Old `.part` files are removed only from greycard's own model folders, never from a chosen folder that holds other things. Thanks to @GinIsTheAnswer (PR 795, [§986](https://github.com/jessolmstead/greycard/blob/master/docs/notes/986-the-part-sweep-only-in-greycards-folders.md))!
+- Choosing a models folder whose mark is a link no longer writes over the file the link points to. Thanks to @GinIsTheAnswer (PR 797, [§985](https://github.com/jessolmstead/greycard/blob/master/docs/notes/985-a-models-mark-that-is-a-link.md))!
 
 ### Develop
 
@@ -258,6 +260,7 @@ design note behind it.
 - Two frames one above the other are laid flat or on a cylinder about their own turn, which changes such a panorama's shape a little.
 - Lining a merge's frames up is 8 to 15% quicker, with the same result. Thanks to @Ragua1 (PR 765, [§963](https://github.com/jessolmstead/greycard/blob/master/docs/notes/963-the-registration-warps-rows-out-of-the-closure.md))!
 - Dehaze on an HDR merge works at its reference frame's levels, so edges stay sharp and halos no wider than on a single frame. Thanks to @BartTheeuwes (PR 810, [§984](https://github.com/jessolmstead/greycard/blob/master/docs/notes/984-dehaze-on-a-merge-with-headroom.md))!
+- A merge refuses a link where its hidden work folder goes, instead of emptying the folder the link points to. Thanks to @GinIsTheAnswer (PR 794, [§987](https://github.com/jessolmstead/greycard/blob/master/docs/notes/987-a-merges-work-folder-is-never-a-link.md))!
 
 ## 0.14.1, 2026-12-12
 

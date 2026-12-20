@@ -1,4 +1,4 @@
-# A models mark that is a link
+# §985. A models mark that is a link
 
 Choosing a folder for the models writes `.greycard-models` in it, so
 that `Store::found` knows the folder again when a drive is plugged

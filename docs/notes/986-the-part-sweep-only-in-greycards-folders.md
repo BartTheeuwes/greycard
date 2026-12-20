@@ -1,4 +1,4 @@
-# The part sweep only in greycard's folders
+# §986. The part sweep only in greycard's folders
 
 At every start the editor and the command line sweep the user's model
 store on a thread of their own (`Store::sweep_user_in_background`):

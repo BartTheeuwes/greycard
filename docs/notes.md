@@ -996,3 +996,6 @@ in its section; the roadmap and the changelog only point at it.
 - [§982. The Negative section in the Film tab](notes/982-the-negative-section-in-the-film-tab.md) (2026-12-20)
 - [§983. The negative's points measured past noise and the holder](notes/983-the-negatives-points-measured-past-noise-and-the-holder.md) (2026-12-20)
 - [§984. Dehaze on a merge, at its reference frame's levels](notes/984-dehaze-on-a-merge-with-headroom.md) (2026-12-20)
+- [§985. A models mark that is a link](notes/985-a-models-mark-that-is-a-link.md) (2026-12-20)
+- [§986. The part sweep only in greycard's folders](notes/986-the-part-sweep-only-in-greycards-folders.md) (2026-12-20)
+- [§987. A merge's work folder is never a link](notes/987-a-merges-work-folder-is-never-a-link.md) (2026-12-20)

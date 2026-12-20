@@ -1,4 +1,4 @@
-# A merge's work folder is never a link
+# §987. A merge's work folder is never a link
 
 An HDR merge, a panorama, and a focus stack each hold their output's
 name through `Reserved`: a hidden folder `.<name>.merging` beside the
