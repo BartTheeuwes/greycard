@@ -1381,7 +1381,8 @@ pub fn hold(sources: &dyn Sources, out: &Path, on_exists: OnExists) -> Result<Re
 /// finds the lock held and is refused, rather than writing over the
 /// first's. A folder whose lock is free was left by a merge cut short
 /// (killed, or the window quit): its files are cleared and the folder
-/// taken over. It holds the file until its rename and a panorama's
+/// taken over. A link or a file at the folder's name is refused, never
+/// followed. It holds the file until its rename and a panorama's
 /// spilled frames, and is removed with all in it however the merge
 /// ends, the lock let go first, since Windows removes no open file.
 pub struct Reserved {
@@ -1407,6 +1408,13 @@ impl Reserved {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(writing(e)),
+        }
+        // A link at the name would have the folder it points to emptied.
+        if !std::fs::symlink_metadata(&dir).map_err(writing)?.is_dir() {
+            bail!(
+                "{} is not a folder: a merge's work folder is never a link or a file; remove it",
+                dir.display()
+            );
         }
         let lock = std::fs::OpenOptions::new()
             .create(true)
@@ -1438,8 +1446,11 @@ impl Reserved {
     }
 
     /// Everything in the folder but the lock removed; whether there
-    /// was anything.
+    /// was anything. Nothing is removed through a link.
     fn clear(&self) -> bool {
+        if !std::fs::symlink_metadata(&self.dir).is_ok_and(|m| m.is_dir()) {
+            return false;
+        }
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return false;
         };
@@ -1863,6 +1874,40 @@ mod tests {
         drop(held);
         assert!(!folder.exists());
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A link where the folder goes, as one in a folder unpacked from an
+    /// archive can be, is refused, naming it, and the folder it points
+    /// to is left as it was; nor is anything cleared through one when
+    /// a name held is let go.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_folders_place_is_refused() {
+        let dir = scratch("linked");
+        let elsewhere = scratch("linked-elsewhere");
+        let kept = elsewhere.join("kept.txt");
+        std::fs::write(&kept, b"kept").unwrap();
+        let folder = dir.join(".merged.dng.merging");
+        let _ = std::fs::remove_file(&folder);
+        std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+        let held = hold(&Files(&[]), &dir.join("merged.dng"), OnExists::Overwrite);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"kept");
+        assert!(!elsewhere.join(LOCK).exists());
+        assert_eq!(
+            held.map(|_| ()).unwrap_err().to_string(),
+            format!(
+                "{} is not a folder: a merge's work folder is never a link or a file; remove it",
+                folder.display()
+            )
+        );
+        drop(Reserved {
+            dir: folder.clone(),
+            lock: None,
+            out: dir.join("merged.dng"),
+        });
+        assert_eq!(std::fs::read(&kept).unwrap(), b"kept");
+        greycard_core::testing::remove_dir_retry(&dir);
+        greycard_core::testing::remove_dir_retry(&elsewhere);
     }
 
     /// The file lands beside the first frame as `<stem>-HDR.dng`, a
