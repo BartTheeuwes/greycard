@@ -155,6 +155,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Masks, fill, and models
 
+- [ ] Show mask as the mask itself in black and white, white where it
+      acts, chosen beside the red, for judging an edge (issue 734)
 - [ ] Adding to and taking from an AI mask made obvious: a mask holds
       shapes with Add and Subtract, so a brush stroke can add to a Sky
       mask or cut from it, and an experienced tester could not find
@@ -675,6 +677,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       raw's sidecar; a stable person ID behind the names; scanning
       apart from labeling, unknown apart from unconfirmed, bulk
       confirms that never freeze the window (issue 351, 2026-12-19)
+- [ ] Each face's box drawn on the picture while naming in the people
+      review view, so the person named is plain in a frame of several
+      (issue 351)
 - [ ] A choice of the name a new XMP sidecar gets, IMG_0001.xmp or
       IMG_0001.ext.xmp as digiKam and darktable write; one already
       there keeps its name (issue 779)
