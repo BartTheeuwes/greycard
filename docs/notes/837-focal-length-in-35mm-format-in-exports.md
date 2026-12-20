@@ -10,7 +10,8 @@ equivalent.
 
 `greycard_core::decode::focal_length_35mm` reads `0xA405` from the
 source file's EXIF IFD using `style`'s bounded reader—for TIFF-based
-raws and TIFFs, JPEGs, Fujifilm RAFs (via the embedded JPEG), and
+raws and TIFFs, JPEGs, PNGs (via the `eXIf` chunk, where it comes
+before the picture data), Fujifilm RAFs (via the embedded JPEG), and
 Canon CR3s (via `CMT2`). Values of `0` (meaning unknown in EXIF) are
 treated as absent.
 

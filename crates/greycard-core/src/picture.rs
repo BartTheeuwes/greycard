@@ -527,24 +527,7 @@ pub fn probe_path(path: &Path) -> Result<Probe> {
             crate::decode::read_rest(&mut file, &mut bytes)?;
             Some(bytes)
         }
-        Some(container) => loop {
-            match container.exif(&bytes) {
-                Scan::Found(range) => break Some(bytes[range].to_vec()),
-                Scan::None => break None,
-                Scan::NeedMore(want) => {
-                    let had = bytes.len();
-                    crate::decode::read_rest(
-                        &mut file.by_ref().take((want - had) as u64),
-                        &mut bytes,
-                    )?;
-                    if bytes.len() == had {
-                        // The file ends inside a segment: whatever
-                        // EXIF it had is not whole.
-                        break None;
-                    }
-                }
-            }
-        },
+        Some(container) => container.read_exif(&mut file, bytes)?,
         None => {
             #[cfg(target_os = "macos")]
             if is_heif(&bytes) {
@@ -616,6 +599,46 @@ impl Container {
             Container::Tiff => Scan::Found(0..buf.len()),
         }
     }
+
+    /// The EXIF's TIFF structure from `file`, whose first bytes are
+    /// already in `bytes`, reading on only while it is not yet whole.
+    fn read_exif(
+        self,
+        file: &mut impl std::io::Read,
+        mut bytes: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>> {
+        use std::io::Read;
+        loop {
+            match self.exif(&bytes) {
+                Scan::Found(range) => return Ok(Some(bytes[range].to_vec())),
+                Scan::None => return Ok(None),
+                Scan::NeedMore(want) => {
+                    let had = bytes.len();
+                    crate::decode::read_rest(
+                        &mut file.by_ref().take((want - had) as u64),
+                        &mut bytes,
+                    )?;
+                    if bytes.len() == had {
+                        // The file ends inside a segment: whatever
+                        // EXIF it had is not whole.
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The TIFF structure in the `eXIf` chunk of the PNG `file` starts at,
+/// read as [`probe_path`] reads it: `None` where no whole one comes
+/// before the picture data.
+pub(crate) fn png_exif_of(file: &mut impl std::io::Read) -> Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let mut bytes = Vec::with_capacity(PROBE_HEAD);
+    file.by_ref()
+        .take(PROBE_HEAD as u64)
+        .read_to_end(&mut bytes)?;
+    Container::Png.read_exif(file, bytes)
 }
 
 /// Walk a JPEG's segments from the SOI to the start of scan: an

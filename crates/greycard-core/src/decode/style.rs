@@ -2069,6 +2069,12 @@ pub(crate) fn focal_length_35mm_stream(mut file: impl Read + Seek) -> Result<Opt
         };
         return tiff_focal_length_35mm(std::io::Cursor::new(exif));
     }
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let Some(exif) = crate::picture::png_exif_of(&mut file)? else {
+            return Ok(None);
+        };
+        return tiff_focal_length_35mm(std::io::Cursor::new(exif));
+    }
     if head.starts_with(b"II") || head.starts_with(b"MM") {
         return tiff_focal_length_35mm(file);
     }
@@ -7081,7 +7087,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn focal_length_35mm_is_read_from_tiff_jpeg_and_raf() {
+    fn focal_length_35mm_is_read_from_tiff_jpeg_raf_and_png() {
         let with_exif = |entries: &[(u16, u16, u32, Vec<u8>)]| {
             let exif = tiff(entries);
             // Put the Exif IFD's entries at offset `8 + 2 + 12 + 4 = 26`.
@@ -7127,6 +7133,37 @@ pub(crate) mod tests {
 
         // Non-EXIF bytes.
         assert_eq!(read(b"\x89PNG\r\n\x1a\n"), None);
+
+        // PNG carrying the same TIFF in its eXIf chunk, after the header
+        // and a chunk longer than the probe's first read.
+        let png = |chunks: &[(&[u8; 4], &[u8])]| {
+            let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+            for (kind, data) in chunks {
+                out.extend((data.len() as u32).to_be_bytes());
+                out.extend(*kind);
+                out.extend(*data);
+                // The walk passes over the CRC unread.
+                out.extend([0u8; 4]);
+            }
+            out
+        };
+        let (header, long) = ([0u8; 13], vec![0u8; crate::picture::PROBE_HEAD]);
+        let around = |exif: &[u8]| {
+            png(&[
+                (b"IHDR", &header),
+                (b"iCCP", &long),
+                (b"eXIf", exif),
+                (b"IDAT", &[0]),
+            ])
+        };
+        assert_eq!(read(&around(&tiff_70)), Some(70));
+        assert_eq!(read(&around(&tiff_0)), None);
+        assert_eq!(read(&around(&tiff_none)), None);
+
+        // PNG with no eXIf, and one cut off inside it.
+        assert_eq!(read(&png(&[(b"IHDR", &header), (b"IDAT", &[0])])), None);
+        let whole = png(&[(b"IHDR", &header), (b"eXIf", &tiff_70)]);
+        assert_eq!(read(&whole[..whole.len() - 10]), None);
     }
 
     // Ricoh GR. The byte patterns are a GR III HDF's, as its notes hold
