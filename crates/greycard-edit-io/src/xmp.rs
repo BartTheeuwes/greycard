@@ -615,13 +615,13 @@ impl Said {
     /// them. A `/` in a part of Lightroom's (`Music|AC/DC`) is a slash
     /// within the part.
     fn paths(&self) -> impl Iterator<Item = String> + '_ {
-        let flat = self.flat.as_deref().unwrap_or_default();
+        let index = self.index();
         let lightroom = self
             .lightroom
             .iter()
             .flatten()
             .filter(|e| !internal(e, '|'))
-            .map(move |e| join_parts(lightroom_parts(e, flat)));
+            .map(move |e| join_parts(lightroom_parts(e, &index)));
         let digikam = self
             .digikam
             .iter()
@@ -632,13 +632,18 @@ impl Said {
         lightroom.chain(digikam).filter(|k| !k.is_empty())
     }
 
-    /// Whether a word is one of `dc:subject`'s, under the keywords'
-    /// case rule.
-    fn says_flat(&self, word: &str) -> bool {
-        self.flat
-            .iter()
-            .flatten()
-            .any(|w| same(w.trim(), word.trim()))
+    /// The flat words indexed for reading the Lightroom entries.
+    fn index(&self) -> FlatIndex {
+        FlatIndex::new(
+            self.flat.as_deref().unwrap_or_default(),
+            self.lightroom.iter().flatten(),
+        )
+    }
+
+    /// `dc:subject`'s words as [`word_key`] compares them, under the
+    /// keywords' case rule and whatever the spaces around a `|`.
+    fn flat_keys(&self) -> std::collections::HashSet<String> {
+        self.flat.iter().flatten().map(|w| word_key(w)).collect()
     }
 
     /// The keywords an Adobe tool keeps out of the flat list (Include
@@ -651,8 +656,13 @@ impl Said {
         if !self.adobe {
             return Vec::new();
         }
+        let flat = self.flat_keys();
         self.paths()
-            .filter(|p| !parts(p).last().is_some_and(|leaf| self.says_flat(leaf)))
+            .filter(|p| {
+                !parts(p)
+                    .last()
+                    .is_some_and(|leaf| flat.contains(&word_key(leaf)))
+            })
             .collect()
     }
 
@@ -666,43 +676,184 @@ impl Said {
     }
 }
 
+/// A keyword or a piece of one as the reader matches it: lowercased
+/// ([`same`]'s rule) and trimmed around each `|`, so the flat word
+/// `A | B`, the path part `A|B`, and the run of pieces `A`, `B` are one
+/// word to [`lightroom_parts`], [`Said::flat_keys`], and
+/// [`keywords_read`] alike.
+fn word_key(word: &str) -> String {
+    word.split('|')
+        .map(|p| p.trim().to_lowercase())
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// A packet's flat words as [`lightroom_parts`] matches runs of an
+/// entry's pieces against them: each piece lowercased and trimmed once
+/// ([`word_key`]) and named by a number, and the words a trie of those
+/// numbers. Built once for the packet's entries, with one budget of
+/// trie steps for all of them ([`Steps`]).
+struct FlatIndex {
+    ids: std::collections::HashMap<String, u32>,
+    /// Per node, its children by piece number, sorted; node 0 the root.
+    children: Vec<Vec<(u32, u32)>>,
+    /// Whether a word ends at the node.
+    ends: Vec<bool>,
+    steps: Steps,
+}
+
+/// The trie steps [`lightroom_parts`] may still take over one packet:
+/// a few per byte of the words and entries, and a floor no real
+/// keyword list reaches, so a crafted packet costs the reader time in
+/// proportion to its size. Past it an entry is split at every `|`.
+struct Steps {
+    left: std::cell::Cell<usize>,
+    #[cfg(test)]
+    taken: std::cell::Cell<usize>,
+}
+
+impl Steps {
+    fn new(bytes: usize) -> Self {
+        Self {
+            left: std::cell::Cell::new(bytes.saturating_mul(4).saturating_add(1 << 16)),
+            #[cfg(test)]
+            taken: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Takes one step; false when none is left.
+    fn take(&self) -> bool {
+        let left = self.left.get();
+        if left == 0 {
+            return false;
+        }
+        self.left.set(left - 1);
+        #[cfg(test)]
+        self.taken.set(self.taken.get() + 1);
+        true
+    }
+}
+
+/// The number of a piece no flat word holds.
+const NO_PIECE: u32 = u32::MAX;
+
+impl FlatIndex {
+    /// The index of `flat`, with a budget for `entries` read against it.
+    fn new<'a>(flat: &[String], entries: impl IntoIterator<Item = &'a String>) -> Self {
+        let mut index = Self {
+            ids: std::collections::HashMap::new(),
+            children: vec![Vec::new()],
+            ends: vec![false],
+            steps: Steps::new(0),
+        };
+        let mut bytes: usize = entries.into_iter().map(String::len).sum();
+        for word in flat {
+            bytes += word.len();
+            let mut node = 0;
+            for piece in word.split('|') {
+                let key = piece.trim().to_lowercase();
+                let next = index.ids.len() as u32;
+                let id = *index.ids.entry(key).or_insert(next);
+                node = match index.children[node].binary_search_by_key(&id, |&(p, _)| p) {
+                    Ok(at) => index.children[node][at].1 as usize,
+                    Err(at) => {
+                        let child = index.children.len();
+                        index.children[node].insert(at, (id, child as u32));
+                        index.children.push(Vec::new());
+                        index.ends.push(false);
+                        child
+                    }
+                };
+            }
+            index.ends[node] = true;
+        }
+        index.steps = Steps::new(bytes);
+        index
+    }
+
+    fn id(&self, piece: &str) -> u32 {
+        self.ids
+            .get(&piece.to_lowercase())
+            .copied()
+            .unwrap_or(NO_PIECE)
+    }
+
+    fn child(&self, node: usize, id: u32) -> Option<usize> {
+        let children = &self.children[node];
+        children
+            .binary_search_by_key(&id, |&(p, _)| p)
+            .ok()
+            .map(|at| children[at].1 as usize)
+    }
+
+    /// Whether a single piece is a flat word.
+    fn is_word(&self, id: u32) -> bool {
+        self.child(0, id).is_some_and(|node| self.ends[node])
+    }
+}
+
 /// A Lightroom entry's parts: split at its `|`, and where a piece is
 /// not one of the flat words, the pieces joined back where that makes
 /// every part one of them, fewest parts first, so a keyword with a `|`
 /// of its own (`Music|A|B` beside the flat word `A|B`) reads back
 /// whole. Split at every `|` when that leaves every part a flat word,
-/// or when no joining does (a part kept out of the flat list).
-fn lightroom_parts(entry: &str, flat: &[String]) -> Vec<String> {
-    let pieces: Vec<&str> = entry.split('|').map(str::trim).collect();
-    let is_word = |w: &str| flat.iter().any(|f| same(f.trim(), w));
-    if pieces.iter().all(|p| is_word(p)) || pieces.len() > 32 {
-        return pieces.into_iter().map(str::to_string).collect();
+/// or when no joining does (a part kept out of the flat list). A run
+/// matches a word whatever the spaces around its `|` ([`word_key`]),
+/// and is kept as the entry spells it, so `Music|A | B` beside `A | B`
+/// reads back as `Music/A | B`. Where two cuts make as few parts, the
+/// one whose last part is shortest wins: `A|B|C` beside `A`, `C`,
+/// `A|B`, and `B|C` reads `A|B`, `C` (a build before 2026-12-20 took
+/// the longest, `A`, `B|C`). Either way the keywords written back from
+/// a read read the same again.
+///
+/// The runs are walked in a trie of the words ([`FlatIndex`]) from
+/// each place a part can start, so the cost is the trie steps taken,
+/// one for each piece a run reaches that still begins some word: a
+/// part with many `|` of its own reads back whole like one with a few.
+/// Once the packet's [`Steps`] are spent, an entry is split at every
+/// `|`.
+fn lightroom_parts(entry: &str, index: &FlatIndex) -> Vec<String> {
+    let raw: Vec<&str> = entry.split('|').collect();
+    let pieces: Vec<&str> = raw.iter().map(|p| p.trim()).collect();
+    let split = |pieces: Vec<&str>| pieces.into_iter().map(str::to_string).collect();
+    let ids: Vec<u32> = pieces.iter().map(|p| index.id(p)).collect();
+    if ids.iter().all(|&id| index.is_word(id)) {
+        return split(pieces);
     }
-    // best[i]: the fewest parts the first i pieces make, and where the
-    // last of them starts.
     let n = pieces.len();
+    // best[i]: the fewest parts the first i pieces make, and where the
+    // last of them starts. Every run into `end` starts before it, so
+    // best[start] is settled when its runs are walked; a tie replaces
+    // the best so far, so the latest start, the shortest last part,
+    // wins.
     let mut best: Vec<Option<(usize, usize)>> = vec![None; n + 1];
     best[0] = Some((0, 0));
-    for end in 1..=n {
-        for start in 0..end {
-            let Some((count, _)) = best[start] else {
-                continue;
+    for start in 0..n {
+        let Some((count, _)) = best[start] else {
+            continue;
+        };
+        let mut node = 0;
+        for end in start + 1..=n {
+            if !index.steps.take() {
+                return split(pieces);
+            }
+            let Some(next) = index.child(node, ids[end - 1]) else {
+                break;
             };
-            if is_word(&pieces[start..end].join("|"))
-                && best[end].is_none_or(|(c, _)| count + 1 < c)
-            {
+            node = next;
+            if index.ends[node] && best[end].is_none_or(|(c, _)| count < c) {
                 best[end] = Some((count + 1, start));
             }
         }
     }
     if best[n].is_none() {
-        return pieces.into_iter().map(str::to_string).collect();
+        return split(pieces);
     }
     let mut out = Vec::new();
     let mut end = n;
     while end > 0 {
         let (_, start) = best[end].unwrap_or((0, 0));
-        out.push(pieces[start..end].join("|"));
+        out.push(raw[start..end].join("|").trim().to_string());
         end = start;
     }
     out.reverse();
@@ -767,32 +918,40 @@ fn keywords_read(said: &Said) -> Vec<String> {
         })
         .filter(|w| !w.is_empty())
         .collect();
+    // Each set is built once, so a packet of many keywords reads in
+    // time in proportion to its size. `same` is equality after
+    // lowercasing.
+    let flat_keys = said.flat_keys();
     let mut out: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for path in said.paths() {
         let leaf = parts(&path).pop().unwrap_or_default();
-        let stands = said.flat.is_none() || said.adobe || said.says_flat(&leaf);
-        if stands && !out.iter().any(|p| same(p, &path)) {
+        let stands = said.flat.is_none() || said.adobe || flat_keys.contains(&word_key(&leaf));
+        if stands && seen.insert(path.to_lowercase()) {
             out.push(path);
         }
     }
     // Whether a flat word is a part of a path, or a run of its parts
     // (a word with a `|` of its own, which Lightroom's form split).
-    let implied = |path: &str, word: &[String]| {
-        let path = parts(path);
-        let word: Vec<&str> = match word {
-            [one] if path.iter().any(|p| same(p, one)) => return true,
-            [one] => one.split('|').map(str::trim).collect(),
+    // Compared as `lightroom_parts` matches ([`word_key`]).
+    let path_keys: Vec<Vec<String>> = out
+        .iter()
+        .map(|p| parts(p).iter().map(|part| word_key(part)).collect())
+        .collect();
+    let part_keys: std::collections::HashSet<&String> = path_keys.iter().flatten().collect();
+    let implied = |word: &[String]| {
+        let word: Vec<String> = match word {
+            [one] if part_keys.contains(&word_key(one)) => return true,
+            [one] if one.contains('|') => one.split('|').map(word_key).collect(),
             _ => return false,
         };
-        word.len() <= path.len()
-            && (0..=path.len() - word.len())
-                .any(|at| path[at..].iter().zip(&word).all(|(a, b)| same(a, b)))
+        path_keys.iter().any(|path| {
+            word.len() <= path.len()
+                && (0..=path.len() - word.len()).any(|at| path[at..].starts_with(&word))
+        })
     };
-    let paths = out.len();
     for word in words {
-        let one = parts(&word);
-        let implied = out[..paths].iter().any(|p| implied(p, &one));
-        if !implied && !out[..paths].iter().any(|p| same(p, &word)) {
+        if !implied(&parts(&word)) && !seen.contains(&word.to_lowercase()) {
             out.push(word);
         }
     }
@@ -1919,11 +2078,11 @@ fn theirs(prop: Prop, meta: &Meta, before: Option<&Said>) -> Vec<String> {
         return Vec::new();
     };
     let read = keywords_read(before);
-    let flat = before.flat.as_deref().unwrap_or_default();
+    let index = before.index();
     let written = keyword_items(Prop::Subject, meta, Some(before));
     let left = |entry: &str| {
         let keyword = if sep == '|' {
-            join_parts(lightroom_parts(entry, flat))
+            join_parts(lightroom_parts(entry, &index))
         } else {
             join_parts(entry.split('/'))
         };
@@ -5716,6 +5875,110 @@ mod tests {
             meta_of(&fresh(&meta, None)).keywords,
             ["Music/A/B", "A", "B"]
         );
+    }
+
+    /// A part with many `|` of its own, or spaces around one, reads
+    /// back whole as `A|B` does. The weekly fuzz run found 80 pieces
+    /// split at every `|`, which moved the keyword to the end of the
+    /// list; under a parent, that and `A | B` lost the parent.
+    #[test]
+    fn a_long_or_spaced_bar_within_a_part_comes_back_whole() {
+        let long = (0..40)
+            .map(|i| format!("p{i}"))
+            .collect::<Vec<_>>()
+            .join("|");
+        for typed in [
+            vec!["Places/Skye".to_string(), long.clone(), "Sea".to_string()],
+            vec![format!("Music/{long}")],
+            vec!["Music/A | B".to_string()],
+            vec!["Music/A| B|".to_string(), "Sea".to_string()],
+        ] {
+            let mut meta = Meta::default();
+            for word in &typed {
+                meta.add_keyword(word);
+            }
+            let fresh = fresh(&meta, None);
+            assert_eq!(meta_of(&fresh).keywords, meta.keywords, "{fresh}");
+            let xml = packet_of(&bag("dc:subject", &["Old"]));
+            let out = write(&xml, &meta, None).unwrap();
+            assert_eq!(meta_of(&out).keywords, meta.keywords, "{out}");
+        }
+    }
+
+    /// The flat word `A | B` is the part `A|B` of Lightroom's
+    /// `Music|A|B` for every step of the read: the entry's cut, the leaf
+    /// that lets the path stand, and the flat word the path implies.
+    #[test]
+    fn spaces_around_a_bar_match_in_every_step_of_the_read() {
+        for (flat, entry, read) in [
+            (["Music", "A | B"], "Music|A|B", "Music/A|B"),
+            (["Music", "A|B"], "Music|A | B", "Music/A | B"),
+            (["music", "a  |b"], "Music| A|B ", "Music/A|B"),
+        ] {
+            let body = format!(
+                "{}\n{}",
+                bag("dc:subject", &flat),
+                bag("lr:hierarchicalSubject", &[entry]),
+            );
+            assert_eq!(meta_of(&packet_of(&body)).keywords, [read], "{body}");
+        }
+    }
+
+    /// An entry is cut in trie steps of the packet's flat words, a few
+    /// per piece, however long the pieces or the words: the shape that
+    /// took seconds a read when every run was joined and hashed (1000
+    /// pieces of 100 bytes beside words of up to 180 pieces) takes a
+    /// step or two a piece. And a packet built to take the most steps
+    /// (every run a word but the last piece) is bounded by its size,
+    /// past which its entries are split at every `|`.
+    #[test]
+    fn an_entry_is_cut_in_steps_in_proportion_to_the_packet() {
+        let piece = "a".repeat(100);
+        let mut flat = vec![piece.clone()];
+        flat.extend((2..=180).map(|len| vec!["x"; len].join("|")));
+        let entry = vec![piece.as_str(); 1000].join("|") + "|zz";
+        let tie: Vec<String> = ["A", "C", "A|B", "B|C"].map(String::from).into();
+        let tied = lightroom_parts("A|B|C", &FlatIndex::new(&tie, []));
+        assert_eq!(tied, ["A|B", "C"]);
+        let index = FlatIndex::new(&flat, [&entry]);
+        let parts = lightroom_parts(&entry, &index);
+        assert_eq!(parts.len(), 1001);
+        assert!(parts[..1000].iter().all(|p| *p == piece) && parts[1000] == "zz");
+        assert!(
+            index.steps.taken.get() <= 2 * 1001,
+            "{}",
+            index.steps.taken.get()
+        );
+
+        // Every run of `a` a word, up to 2000 pieces, and an entry of
+        // 4000 `a` that no cut reads whole: each start walks far.
+        let flat: Vec<String> = (1..=2000).map(|len| vec!["a"; len].join("|")).collect();
+        let entries: Vec<String> = (0..20).map(|_| vec!["a"; 4000].join("|") + "|zz").collect();
+        let index = FlatIndex::new(&flat, &entries);
+        let bytes = flat.iter().chain(&entries).map(String::len).sum::<usize>();
+        for entry in &entries {
+            assert_eq!(lightroom_parts(entry, &index).len(), 4001);
+        }
+        assert!(index.steps.taken.get() <= 4 * bytes + (1 << 16));
+
+        // Through the whole read, many such entries in one packet.
+        let flat: Vec<String> = (1..=180)
+            .map(|len| match len {
+                1 => piece.clone(),
+                _ => vec!["x"; len].join("|"),
+            })
+            .collect();
+        let flat: Vec<&str> = flat.iter().map(String::as_str).collect();
+        let entry = vec![piece.as_str(); 1000].join("|") + "|zz";
+        let body = format!(
+            "{}\n{}",
+            bag("dc:subject", &flat),
+            bag("lr:hierarchicalSubject", &[entry.as_str(); 10]),
+        );
+        // The steps above bound the cost; no clock here, for a slow
+        // runner's sake.
+        let meta = meta_of(&packet_of(&body));
+        assert!(meta.keywords.len() >= 180);
     }
 
     /// Lightroom leaves a keyword whose Include on Export is off out of

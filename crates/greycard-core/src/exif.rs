@@ -580,11 +580,7 @@ pub fn hierarchy<'a>(paths: impl IntoIterator<Item = &'a str>, words: &[String])
         let Some(path) = statement(path) else {
             continue;
         };
-        let kept = path
-            .split('|')
-            .map(str::trim)
-            .all(|part| words.iter().any(|w| same(w, part)));
-        if !kept || out.iter().any(|k| same(k, &path)) {
+        if !said_by(&path, words) || out.iter().any(|k| same(k, &path)) {
             continue;
         }
         let size = escape(&path).len();
@@ -595,6 +591,39 @@ pub fn hierarchy<'a>(paths: impl IntoIterator<Item = &'a str>, words: &[String])
         out.push(path);
     }
     out
+}
+
+/// Whether a path's parts are all among `words`, a part holding a `|`
+/// of its own (`Music|A|B` beside the word `A|B`) matched whole: the
+/// path's `|`-pieces covered by runs that each, joined back with `|`,
+/// are a word, whatever the spaces around a `|` (`A | B`). Words are
+/// matched whatever their case. greycard-edit-io's XMP reader splits an
+/// entry the same way.
+fn said_by(path: &str, words: &[String]) -> bool {
+    let bare = |w: &str| {
+        w.split('|')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join("|")
+            .to_lowercase()
+    };
+    let words: Vec<String> = words.iter().map(|w| bare(w)).collect();
+    let pieces: Vec<&str> = path.split('|').map(str::trim).collect();
+    let mut lengths: Vec<usize> = words.iter().map(|w| w.split('|').count()).collect();
+    lengths.sort_unstable();
+    lengths.dedup();
+    // reach[i]: the first i pieces are covered.
+    let mut reach = vec![false; pieces.len() + 1];
+    reach[0] = true;
+    for end in 1..=pieces.len() {
+        reach[end] = lengths.iter().take_while(|&&len| len <= end).any(|&len| {
+            reach[end - len] && {
+                let run = pieces[end - len..end].join("|").to_lowercase();
+                words.contains(&run)
+            }
+        });
+    }
+    reach[pieces.len()]
 }
 
 /// `s`, trimmed, cut at `max` bytes on a character's boundary; None
@@ -3129,6 +3158,11 @@ mod tests {
             .with_keywords(["A", "B"])
             .with_hierarchy(["A|B"]);
         assert_eq!(Rights::default().over(&under).hierarchy, ["A|B"]);
+        // A part with a `|` of its own is the word whole, spaced or not.
+        let bars = Rights::default()
+            .with_keywords(["Music", "A|B", "X | Y"])
+            .with_hierarchy(["Music|A|B", "Music|X | Y", "Music|A|C"]);
+        assert_eq!(bars.hierarchy, ["Music|A|B", "Music|X | Y"]);
         let own = Rights::default().with_keywords(["Sea"]);
         assert!(own.over(&under).hierarchy.is_empty());
         for packet in packets(&framed().with_keywords(["Sea"])) {

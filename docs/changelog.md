@@ -210,6 +210,7 @@ design note behind it.
 - The jobs list keeps showing Index Photos while a slow network share's folders are still being read, instead of dropping the row early.
 - A file with a damaged directory no longer takes tens of GB as the library reads it; it is listed as unreadable (issue 328,
   [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
+- A keyword with a `|` inside it keeps its parent across a reload, and its path goes into an export's metadata.
 
 ### Camera match
 
