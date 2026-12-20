@@ -63,6 +63,7 @@ design note behind it.
 ### Develop
 
 - X-Trans frames develop without colored streaks in flat skies and walls by default, and a Mimizan blend joins the **Demosaic** menu. Thanks to @jeffreycjohnson (PR 764, [§979](https://github.com/jessolmstead/greycard/blob/master/docs/notes/979-the-x-trans-demosaic-blended-where-flat.md))!
+- The **Demosaic** menu lays its methods out in rows of two, the same on Bayer and X-Trans raws.
 - Sony raws saved at the M or S size develop at the camera's white balance; saturated warm colors came out red or pink before.
 - The Linear mask has a **Curvature** that bends its gradient into an arc, by its slider or the wheel over the middle handle (issue 512). Thanks to @haecksenwerk (PR 743, [§974](https://github.com/jessolmstead/greycard/blob/master/docs/notes/974-a-curvature-on-the-linear-mask.md))!
 - A Depth shape's Near and Far are one **Range** row with two handles, and the Negative section's Black and White one **Points** row. Thanks to @TobiasGrothmann (PR 751, [§975](https://github.com/jessolmstead/greycard/blob/master/docs/notes/975-a-range-slider.md))!

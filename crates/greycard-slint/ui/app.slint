@@ -2800,8 +2800,8 @@ export component App inherits Window {
     in-out property <string> demosaic: "amaze-vng4";
     // The open raw's mosaic's choices, its default first.
     in property <[string]> demosaics;
-    // How many of them a row holds where their names are too long for
-    // one line (X-Trans's, with its blends); 0 for one row.
+    // How many of them a row holds: two for a mosaic's methods, on
+    // Bayer and X-Trans alike; 0 for one row.
     in property <int> demosaics-per-row: 0;
     // What the edit stores. The menu shows the choice resolved for the
     // open raw's mosaic; only a pick changes what is stored.

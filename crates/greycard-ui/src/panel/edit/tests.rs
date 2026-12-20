@@ -974,11 +974,11 @@ fn the_wheel_lets_go_of_a_section_being_brought_into_view() {
     assert_eq!(app.get_panel_scroll(), 0.0, "and it stays there");
 }
 
-/// X-Trans's six methods take three rows of two, each shown by the
-/// name presets and the command line use; Bayer's six and a resting
-/// menu's one stay on one line.
+/// Each mosaic's six methods take three rows of two, alike on Bayer and
+/// X-Trans, each shown by the name presets and the command line use;
+/// a resting menu's one stays on one line.
 #[test]
-fn the_x_trans_demosaics_take_three_rows() {
+fn the_demosaics_take_three_rows_of_two() {
     use crate::panel::browser::OpenMosaic;
     use greycard_core::raw::Mosaic;
     let app = window(1);
@@ -998,18 +998,31 @@ fn the_x_trans_demosaics_take_three_rows() {
     );
     assert_eq!(app.get_demosaic(), "markesteijn-3-bilinear");
     show_demosaic(OpenMosaic::Known(Mosaic::Bayer), Demosaic::default(), &app);
-    assert_eq!(app.get_demosaics().row_count(), 6);
-    assert_eq!(app.get_demosaics_per_row(), 0);
+    let shown: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        shown,
+        ["amaze-vng4", "rcd-vng4", "amaze", "rcd", "vng4", "bilinear"]
+    );
+    assert_eq!(app.get_demosaics_per_row(), 2);
+    assert_eq!(app.get_demosaic(), "amaze-vng4");
     show_demosaic(OpenMosaic::Unknown, Demosaic::Markesteijn3Bilinear, &app);
+    assert_eq!(app.get_demosaics_per_row(), 0);
+    show_demosaic(
+        OpenMosaic::Known(Mosaic::OtherRgb),
+        Demosaic::default(),
+        &app,
+    );
+    assert_eq!(app.get_demosaics().row_count(), 1);
     assert_eq!(app.get_demosaics_per_row(), 0);
 }
 
-/// The X-Trans menu, its names drawn in the panel's font, fits the
-/// panel at its narrowest and widest with room to spare: no option runs
-/// past the panel's view, and each row's names at their own width take
-/// at most 90% of the row, so a font a tenth wider still fits.
+/// The Bayer and X-Trans menus, their names drawn in the panel's font,
+/// lie in three rows of two, in the menu's order, and fit the panel at
+/// its narrowest and widest with room to spare: no option runs past the
+/// panel's view, and each row's names at their own width take at most
+/// 90% of the row, so a font a tenth wider still fits.
 #[test]
-fn the_x_trans_demosaics_fit_the_panel_with_room() {
+fn the_demosaics_fit_the_panel_with_room() {
     use crate::panel::browser::OpenMosaic;
     use greycard_core::raw::Mosaic;
     use i_slint_backend_testing::ElementHandle;
@@ -1039,8 +1052,7 @@ fn the_x_trans_demosaics_fit_the_panel_with_room() {
         });
         found
     };
-    let mosaic = Mosaic::XTrans;
-    {
+    for mosaic in [Mosaic::Bayer, Mosaic::XTrans] {
         for width in [280.0, 334.0] {
             app.set_right_size(width);
             show_demosaic(OpenMosaic::Known(mosaic), Demosaic::default(), &app);
@@ -1060,6 +1072,20 @@ fn the_x_trans_demosaics_fit_the_panel_with_room() {
                 names.len(),
                 "{mosaic:?}: every method drawn at {width}"
             );
+            // Three rows, each the menu's next two, top to bottom.
+            let mut rows: Vec<Vec<String>> = Vec::new();
+            let mut last_y = f32::NAN;
+            for e in &options {
+                let y = e.absolute_position().y;
+                if (y - last_y).abs() > 0.5 || last_y.is_nan() {
+                    rows.push(Vec::new());
+                    last_y = y;
+                }
+                let label = e.accessible_label().unwrap_or_default().to_string();
+                rows.last_mut().unwrap().push(label);
+            }
+            let want: Vec<Vec<String>> = names.chunks(2).map(|r| r.to_vec()).collect();
+            assert_eq!(rows, want, "{mosaic:?} at {width}: three rows of two");
             for e in &options {
                 let end = e.absolute_position().x + e.size().width;
                 assert!(
