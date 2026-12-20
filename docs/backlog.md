@@ -1372,6 +1372,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       Adobe DNG of an R5 Mark II for its tag; looks fitted on
       DNG-shooting bodies were fitted at the old brightness (§931)
 - [ ] A test that a virtual copy's develop key in the index takes a file's decode version in, for a DNG and an ARW (§981); and a raw with no embedded preview keeps its quick-develop thumbnail across a decode change.
+- [ ] Sizes a file claims, checked before rawler allocates (the 2026-12-20 fuzz crash): the raw image of a DNG (data in the file for uncompressed and lossless JPEG, and a cap near a gigapixel), its masks, and a Sinar STI thumbnail are still unchecked; the fix belongs upstream in rawler's decode_strips and decode_tiles, and a patch is written.
+- [ ] A root thumbnail over 16 megapixels is refused: check a phone DNG whose only preview is a full-size root (a 48 MP ProRAW), and raise the cap for compressed roots if one is.
 
 ### Masks, fill, and models
 

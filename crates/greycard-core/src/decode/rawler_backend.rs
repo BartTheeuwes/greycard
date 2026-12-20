@@ -733,6 +733,9 @@ fn preview_source(source: &RawSource, thumbnail: bool, want: PreviewSize) -> Res
     let decoder = decoder_of(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let thumb = || {
+        if !thumbnail_believed(decoder.as_ref(), source) {
+            return None;
+        }
         decoder
             .thumbnail_image(source, &params)
             .ok()
@@ -753,7 +756,12 @@ fn preview_source(source: &RawSource, thumbnail: bool, want: PreviewSize) -> Res
             .map(|i| i.to_rgb8());
         pef_preview(source.buf(), theirs, want).or_else(|| thumbnail.then(thumb).flatten())
     } else {
-        match decoder.preview_image(source, &params) {
+        let theirs = if preview_believed(decoder.as_ref(), source) {
+            decoder.preview_image(source, &params)
+        } else {
+            Ok(None)
+        };
+        match theirs {
             Ok(Some(i)) => Some(i.to_rgb8()),
             _ if thumbnail => thumb(),
             _ => None,
@@ -1159,16 +1167,146 @@ fn sample_strip_pieces(
 /// the file is read whole.
 const MAX_THUMBNAIL_PIECES: usize = 4096;
 
+/// The most pixels a picture rawler's `dynamic_image_from_ifd` decodes
+/// for us (a DNG's root thumbnail, a NEF's root) is believed for: a
+/// full-size picture's, where a thumbnail is a few hundred pixels on
+/// its edge.
+/// Its buffer, at most 3 samples of 4 bytes a pixel, stays under
+/// 200 MB.
+const MAX_THUMBNAIL_PIXELS: u64 = 16 << 20;
+
+/// Whether rawler's `dynamic_image_from_ifd` may be handed `ifd` of a
+/// file `len` bytes long, or why not. rawler sizes its buffer by the
+/// tags (`plain_image_from_ifd` through `decode_strips` or
+/// `decode_tiles`) before it looks at a byte of the samples, so a
+/// damaged width asks for tens of GB, an abort and no error (the
+/// weekly fuzz run's, 2026-12-20). Passed over, all of which it fails
+/// on anyway after the allocation: a size or sample count missing,
+/// samples a pixel neither 1 nor 3, uncompressed samples more than the
+/// file holds; and beside those, past [`MAX_THUMBNAIL_PIXELS`] (tiles
+/// counted whole, as rawler's buffer holds them).
+fn ifd_image_believed(
+    ifd: &::rawler::formats::tiff::IFD,
+    len: u64,
+) -> std::result::Result<(), String> {
+    use ::rawler::tags::TiffCommonTag;
+    let first = |tag| tag_values(ifd, tag).first().copied();
+    let (Some(w), Some(h), Some(spp), Some(bits)) = (
+        first(TiffCommonTag::ImageWidth),
+        first(TiffCommonTag::ImageLength),
+        first(TiffCommonTag::SamplesPerPixel),
+        first(TiffCommonTag::BitsPerSample),
+    ) else {
+        return Err("no size, samples, or bits".into());
+    };
+    if !matches!(spp, 1 | 3) {
+        return Err(format!("{spp} samples a pixel"));
+    }
+    let tiles = !ifd.has_entry(TiffCommonTag::StripOffsets);
+    let (w, h) = if tiles {
+        let (Some(tw), Some(th)) = (
+            first(TiffCommonTag::TileWidth),
+            first(TiffCommonTag::TileLength),
+        ) else {
+            return Err("tiles of no size".into());
+        };
+        if tw == 0 || th == 0 {
+            return Err("tiles of no size".into());
+        }
+        (
+            w.div_ceil(tw).saturating_mul(tw),
+            h.div_ceil(th).saturating_mul(th),
+        )
+    } else {
+        (w, h)
+    };
+    let pixels = w.saturating_mul(h);
+    if pixels == 0 || pixels > MAX_THUMBNAIL_PIXELS {
+        return Err(format!("{w}x{h} pixels"));
+    }
+    let compression = first(TiffCommonTag::Compression).unwrap_or(1);
+    let bytes = pixels
+        .saturating_mul(spp)
+        .saturating_mul(bits.max(1))
+        .div_ceil(8);
+    if compression == 1 && bytes > len {
+        return Err(format!("{bytes} bytes of samples in a file of {len}"));
+    }
+    Ok(())
+}
+
+/// Whether rawler's `thumbnail_image` may be called on `source`: a
+/// DNG's is its root decoded when the root is a thumbnail, by
+/// [`ifd_image_believed`]; another format's is let through.
+///
+/// Not judged: a Sinar STI's, its eighth directory decoded alike, and
+/// a raw's own samples (`raw_image`), which rawler sizes by their tags
+/// as well: rawler's to bound (owed upstream).
+fn thumbnail_believed(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> bool {
+    let Some(root) = dng_ifd(decoder, source, ::rawler::decoders::WellKnownIFD::Root) else {
+        return true;
+    };
+    if !is_thumbnail(&root) {
+        return true;
+    }
+    match ifd_image_believed(&root, source.buf().len() as u64) {
+        Ok(()) => true,
+        Err(why) => {
+            log::debug!("DNG thumbnail passed over: {why}");
+            false
+        }
+    }
+}
+
+/// Whether rawler's `preview_image` may be called on `source`, of
+/// another format than a DNG or a PEF: a NEF's with no JPEG preview
+/// decodes its root's samples, by [`ifd_image_believed`]; a NEF's JPEG,
+/// read by its length within the file, and another format's preview
+/// are let through.
+fn preview_believed(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> bool {
+    if decoder.format_hint() != ::rawler::decoders::FormatHint::NEF {
+        return true;
+    }
+    let Some(ifd) = decoder
+        .ifd(
+            source,
+            &RawDecodeParams::default(),
+            ::rawler::decoders::WellKnownIFD::Preview,
+        )
+        .ok()
+        .flatten()
+    else {
+        return true;
+    };
+    // rawler's pick of a JPEG: a reduced picture with a JPEG's length.
+    if is_thumbnail(&ifd) && ifd.has_entry(::rawler::tags::ExifTag::JPEGInterchangeFormatLength) {
+        return true;
+    }
+    match ifd_image_believed(&ifd, source.buf().len() as u64) {
+        Ok(()) => true,
+        Err(why) => {
+            log::debug!("NEF preview passed over: {why}");
+            false
+        }
+    }
+}
+
+/// Whether a directory is a reduced picture (`NewSubFileType` 1), as
+/// rawler asks of a DNG's root and a NEF's JPEG.
+fn is_thumbnail(root: &::rawler::formats::tiff::IFD) -> bool {
+    root.get_entry(::rawler::tags::TiffCommonTag::NewSubFileType)
+        .map(|e| e.force_u16(0))
+        == Some(1)
+}
+
 /// The file's bytes rawler's `thumbnail_image` reads of a DNG whose
 /// root is `root`: the root's strips or tiles when the root is a
-/// thumbnail, else none. `None` for more than [`MAX_THUMBNAIL_PIECES`].
-fn dng_thumbnail_pieces(root: &::rawler::formats::tiff::IFD) -> Option<Vec<(u64, u64)>> {
+/// thumbnail rawler is let decode ([`ifd_image_believed`] in a file
+/// `len` bytes long), else none. `None` for more than
+/// [`MAX_THUMBNAIL_PIECES`].
+fn dng_thumbnail_pieces(root: &::rawler::formats::tiff::IFD, len: u64) -> Option<Vec<(u64, u64)>> {
     use ::rawler::tags::TiffCommonTag;
-    let thumbnail = root
-        .get_entry(TiffCommonTag::NewSubFileType)
-        .map(|e| e.force_u16(0))
-        == Some(1);
-    if !thumbnail {
+    if !is_thumbnail(root) || ifd_image_believed(root, len).is_err() {
         return Some(Vec::new());
     }
     let values = |tag| tag_values(root, tag);
@@ -1256,7 +1394,7 @@ fn dng_plan(source: &RawSource, want: PreviewSize) -> Option<DngPlan> {
     Some(DngPlan {
         sizes: previews.iter().map(|p| (p.width, p.height)).collect(),
         tries,
-        thumbnail: dng_thumbnail_pieces(&root)?,
+        thumbnail: dng_thumbnail_pieces(&root, len)?,
     })
 }
 
@@ -1310,6 +1448,7 @@ fn dng_step(source: &RawSource, want: PreviewSize, plan: &DngPlan, at: Option<us
     }
     let image = match at {
         Some(i) => dng_preview_tried(&previews[i], source, want),
+        None if !thumbnail_believed(decoder.as_ref(), source) => None,
         None => decoder
             .thumbnail_image(source, &RawDecodeParams::default())
             .ok()
