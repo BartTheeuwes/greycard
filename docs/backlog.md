@@ -909,6 +909,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### The interface
 
+- [ ] The failure messages rewritten so they survive translation, after
+      the patterns in issue 792: the rules in ui-words.md first, then
+      the pieces glued at run time, then by area, then the German
+      catalog (issue 792)
 - [ ] Opening the crop keeps the current zoom and position, so Draw can
       start a crop at that magnification (issue 770)
 - [ ] A Favorites tab: a star in a section's heading puts it in a tab
