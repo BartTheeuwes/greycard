@@ -478,6 +478,47 @@ mod tests {
         assert!(!grey_axis_seen(&look, &at).holds());
     }
 
+    /// A split tone whose shadows several frames show, but whose
+    /// highlights are missing from the frames: the seen shadow stretch
+    /// lowers what is measured, yet the unseen highlight drift still
+    /// exceeds the limit and is refused. With the full ramp shown, the
+    /// same look holds.
+    #[test]
+    fn a_split_tone_with_unseen_highlights_is_refused() {
+        let look = split_tone(0.02);
+        let (x_all, f_all) = ramp(16, 3);
+        let y_all: Vec<_> = x_all.iter().map(|v| look(*v)).collect();
+
+        // Full ramp seen across three frames: holds.
+        let at_all = seen(&x_all, &y_all, &f_all, &look);
+        assert!(at_all[1..STEPS - 1].iter().all(|s| *s), "{at_all:?}");
+        let full = grey_axis_seen(&look, &at_all);
+        assert!(full.drift > DRIFT_MAX, "{full:?}");
+        assert_eq!(full.unseen, 0.0);
+        assert!(full.holds(), "{full:?}");
+
+        // Dark half only (highlights missing): dark steps are seen and
+        // excuse the shadow stretch, but the unseen highlight drift still
+        // exceeds `DRIFT_MAX` and is refused.
+        let mut x_dark = Vec::new();
+        let mut y_dark = Vec::new();
+        let mut f_dark = Vec::new();
+        for ((&xi, &yi), &fi) in x_all.iter().zip(&y_all).zip(&f_all) {
+            if xi[0] < 0.45 {
+                x_dark.push(xi);
+                y_dark.push(yi);
+                f_dark.push(fi);
+            }
+        }
+        let at_dark = seen(&x_dark, &y_dark, &f_dark, &look);
+        assert!(at_dark[1..=14].iter().all(|s| *s), "{at_dark:?}");
+        assert!(!at_dark[15..STEPS - 1].iter().any(|s| *s), "{at_dark:?}");
+        let partial = grey_axis_seen(&look, &at_dark);
+        assert!(partial.unseen < partial.drift, "{partial:?}");
+        assert!(partial.unseen > DRIFT_MAX, "{partial:?}");
+        assert!(!partial.holds(), "{partial:?}");
+    }
+
     /// Greys are seen at their own lightness, with weight enough from
     /// frames enough, and a colored pair sees nothing.
     #[test]
