@@ -317,8 +317,10 @@ impl Store {
     }
 
     /// The [`RETIRED`] files removed from the user's store on a thread
-    /// of its own, since hashing one takes a while: for the editor and
-    /// the CLI to call once as they start, and never a test.
+    /// of its own, since hashing one takes a while, and its old parts
+    /// ([`Store::sweep_parts`], only where the folder is greycard's):
+    /// for the editor and the CLI to call once as they start, and never
+    /// a test.
     pub fn sweep_user_in_background() {
         let spawned = std::thread::Builder::new()
             .name("model store sweep".into())
@@ -394,20 +396,40 @@ impl Store {
     /// under way ([`Store::hold`]) is left, its lock held while it is
     /// removed. The lock files themselves stay: they are empty, and
     /// removing one could let two fetchers each lock a file of its name.
-    /// What was removed.
+    /// Only greycard's folders are looked in: a chosen folder must carry
+    /// the mark ([`Store::mark`]), the cache's is greycard's by its path,
+    /// and in either only the folders greycard makes are swept (each
+    /// model's, each runtime's, and each [`RETIRED`] model's), never
+    /// another program's beside them. What was removed.
     pub fn sweep_parts(&self, older_than: std::time::Duration) -> Vec<PathBuf> {
         let mut removed = Vec::new();
-        let Ok(dirs) = std::fs::read_dir(&self.root) else {
+        if self.chosen && !(self.root.is_absolute() && self.root.join(MARK).is_file()) {
+            log::warn!(
+                "model store: {} not swept: it has no {MARK}, so it may not be greycard's",
+                self.root.display()
+            );
             return removed;
-        };
+        }
+        let mut dirs: Vec<PathBuf> = crate::registry::MODELS
+            .iter()
+            .map(|m| self.dir(m))
+            .chain(
+                crate::registry::RUNTIMES
+                    .iter()
+                    .map(|r| self.runtime_dir(r)),
+            )
+            .chain(RETIRED.iter().map(|r| self.root.join(r.dir)))
+            .collect();
+        dirs.sort();
+        dirs.dedup();
         let now = std::time::SystemTime::now();
-        for dir in dirs.flatten() {
+        for dir in dirs {
             // Only a directory of the store's own: a link to one
             // elsewhere is not followed out of it.
-            if !dir.file_type().is_ok_and(|t| t.is_dir()) || dir.file_name() == LOCKS {
+            if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
                 continue;
             }
-            let Ok(entries) = std::fs::read_dir(dir.path()) else {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
             for entry in entries.flatten() {
@@ -2802,7 +2824,7 @@ mod tests {
     #[test]
     fn the_part_sweep_removes_only_old_parts() {
         let root = scratch("partsweep");
-        let dir = root.join("some-model");
+        let dir = root.join(crate::registry::SAM.dir());
         std::fs::create_dir_all(&dir).unwrap();
         let old = dir.join("a.onnx.0123456789ab.part");
         let fresh = dir.join("b.onnx.0123456789ab.part");
@@ -2823,7 +2845,7 @@ mod tests {
                 .unwrap();
         }
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(crate::registry::DEPTH.dir())).unwrap();
         let store = Store::at(&root);
         let holding = store.lock_file(&busy).unwrap();
         holding.lock().unwrap();
@@ -2842,7 +2864,7 @@ mod tests {
     #[test]
     fn the_part_sweep_takes_a_moves_leftovers() {
         let root = scratch("movesweep");
-        let dir = root.join("some-model");
+        let dir = root.join(crate::registry::SAM.dir());
         std::fs::create_dir_all(&dir).unwrap();
         let copy = dir.join("a.onnx.moving");
         let aside = dir.join("b.onnx.moving-old");
@@ -2866,6 +2888,37 @@ mod tests {
         assert_eq!(removed, vec![copy, aside, aside_1]);
         assert!(fresh.exists() && whole.exists());
         assert!(!root.join(LOCKS).exists(), "no lock taken for them");
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A chosen folder without the mark is not swept at all, since the
+    /// user may keep anything there; marked, only the model folders are,
+    /// and a part in a folder of someone else's stays.
+    #[test]
+    fn the_part_sweep_leaves_a_folder_not_greycards() {
+        let root = scratch("unmarkedsweep");
+        let theirs = root.join("sub").join("x.part");
+        let ours = root
+            .join(crate::registry::SAM.dir())
+            .join("a.onnx.0123456789ab.part");
+        let long_ago = std::time::SystemTime::now() - PART_KEPT_FOR * 2;
+        for p in [&theirs, &ours] {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"bytes").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        let store = Store::user_in(Some(root.clone())).unwrap();
+        assert!(store.sweep_parts(PART_KEPT_FOR).is_empty());
+        assert!(theirs.exists() && ours.exists());
+        assert!(!root.join(LOCKS).exists(), "nothing written to it");
+        store.mark().unwrap();
+        assert_eq!(store.sweep_parts(PART_KEPT_FOR), vec![ours.clone()]);
+        assert!(theirs.exists());
         greycard_core::testing::remove_dir_retry(&root);
     }
 
