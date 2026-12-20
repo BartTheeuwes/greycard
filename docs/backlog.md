@@ -1501,6 +1501,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       of a raw under a film cannot run beside the others; the Exposure
       and Light switch tests under the Film use a picture instead
 - [ ] The Film tab on every frame (§982): a test that Shift+F opens it on a picture; the tool's translator comment and the Shift+F keys line name only the film look; NEGATIVE shows a drag handle where it is the tab's only section.
+- [ ] The Negative stretches each channel between its points and then applies one gamma to all three, so a film whose red contrast is under its green's shows magenta shadows (§983): stretch in density, each channel between its own points, then one gamma; a new process.
+- [ ] The Negative's dim channel: samples at zero in the raw become huge positives and ring yellow in a downscaled export (§983); replace samples at the floor or far under their neighbors' median before the log.
+- [ ] The Negative's blue points come from colored content, not neutrals (§983): try a neutral-axis estimate over the cells.
+- [ ] The Negative's auto points (§983): a leak wider than the holder's edge band, or light through the film over 0.1% of the picture, still stands for the clearest film; bright detail smaller than a cell no longer sets the white; the grid is not mirror-symmetric.
 
 ### Library, sidecars, culling, and search
 

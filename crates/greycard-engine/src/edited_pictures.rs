@@ -141,7 +141,9 @@ pub const REDUCED_RECIPE: u16 = 0x8016;
 /// alone, or the develop past the masks' tap, raises both recipes and
 /// this with it. One re-keyed by the DNG or the Sony decode alone
 /// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`,
-/// `greycard_edit::key::PROCESS_BY_SONY_DECODE`) leaves both.
+/// `greycard_edit::key::PROCESS_BY_SONY_DECODE`), or by the Negative's
+/// measure in the develop key
+/// (`greycard_edit::key::PROCESS_BY_NEGATIVE_MEASURE`), leaves both.
 #[cfg(test)]
 const RECIPE_FOR_PROCESS: (u32, u16) = (12, 0x8015);
 
@@ -2160,6 +2162,7 @@ pub mod tests {
             greycard_edit::key::PROCESS_BY_DNG_DECODE
                 .iter()
                 .chain(greycard_edit::key::PROCESS_BY_SONY_DECODE)
+                .chain(greycard_edit::key::PROCESS_BY_NEGATIVE_MEASURE)
                 .any(|&(q, _)| q == p)
         };
         assert!(

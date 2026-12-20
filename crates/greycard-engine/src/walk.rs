@@ -3462,7 +3462,9 @@ fn cpu_op(
         }
         Stage::Negative(options) => {
             let mut image = owned(working(&mut st.buf));
-            walked.negative = Some(negative::negative(&mut image, options));
+            let stats = negative::negative(&mut image, options);
+            log_negative(&stats, image.width, image.height);
+            walked.negative = Some(stats);
             st.buf = Buf::Working(Arc::new(image));
         }
         Stage::Dehaze(options) => {
@@ -3571,6 +3573,36 @@ fn cpu_op(
         }
     }
     Ok(())
+}
+
+/// What the Negative stage used, in one line of the log: the base,
+/// the points, and, for auto points, what the measure read and left
+/// out.
+fn log_negative(stats: &NegativeStats, width: usize, height: usize) {
+    let round = |v: [f32; 3]| v.map(|x| (x * 1000.0).round() / 1000.0);
+    let measured = stats.measured.map_or(String::new(), |m| {
+        format!(
+            "; read {} of {}x{} cells, left out {} outside the crop, {} holder, \
+             {} light past the film, {} outside the picture area {:?}",
+            m.cells,
+            m.grid.0,
+            m.grid.1,
+            m.outside_crop,
+            m.holder,
+            m.bright,
+            m.border,
+            m.area.map(|a| a.map(|x| (x * 1000.0).round() / 1000.0)),
+        )
+    });
+    tracing::info!(
+        "negative at {width}x{height}: base {:?}, {} black {:?}, white {:?}, \
+         {} pixels at the floor{measured}",
+        round(stats.base),
+        if stats.auto { "auto" } else { "manual" },
+        round(stats.black),
+        round(stats.white),
+        stats.clipped,
+    );
 }
 
 /// `corrections` made of camera RGB `rgb`, `width` by `height`, in

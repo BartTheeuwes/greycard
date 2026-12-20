@@ -77,7 +77,9 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// in [`PROCESS_BY_DNG_DECODE`], so no other file's pictures or rasters
 /// move; one that changes how a Sony ARW alone is read,
 /// [`greycard_core::decode::SONY_DECODE`] and [`PROCESS_BY_SONY_DECODE`]
-/// likewise. 2: the gamut op, by the engine's recipes (0x8005 and 0x8006).
+/// likewise; one that changes how the Negative section measures its
+/// points alone, [`NEGATIVE_MEASURE`] and [`PROCESS_BY_NEGATIVE_MEASURE`]
+/// likewise, so no edit but one measuring them moves. 2: the gamut op, by the engine's recipes (0x8005 and 0x8006).
 /// 3: the capture sharpen at a merge's exposed scale, by the engine's
 /// recipes (0x8007 and 0x8008): the sharpen is past the masks' tap, so
 /// no raster moves. 4: a monochrome DNG's bad-pixel lists, by
@@ -99,7 +101,9 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// 12: the X-Trans default demosaic blended with bilinear where the
 /// picture is flat, by the engine's recipes (0x8015 and 0x8016), as at
 /// 7. 13: a Sony M or S size raw's camera gains, by `sony-decode-1`.
-pub const PROCESS_KEYED: u32 = 13;
+/// 14: the Negative's points measured on a grid and inside a holder, by
+/// `negative-measure-2`.
+pub const PROCESS_KEYED: u32 = 14;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
@@ -109,6 +113,11 @@ pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[(4, "dng-decode-2"), (10, "d
 /// The processes re-keyed by [`greycard_core::decode::SONY_DECODE`],
 /// as [`PROCESS_BY_DNG_DECODE`] by the DNG decode's.
 pub const PROCESS_BY_SONY_DECODE: &[(u32, &str)] = &[(13, "sony-decode-1")];
+
+/// The processes re-keyed by [`NEGATIVE_MEASURE`], as
+/// [`PROCESS_BY_DNG_DECODE`] by the DNG decode's: only an edit whose
+/// conversion measures its points takes it into its key.
+pub const PROCESS_BY_NEGATIVE_MEASURE: &[(u32, &str)] = &[(14, "negative-measure-2")];
 
 /// The capture sharpen's guide, by version: taken into the key of an
 /// edit whose sharpen reads one ([`Edit::sharpen_reads_guide`]), so
@@ -206,6 +215,18 @@ pub const OUTPUT_SHARPEN: &str = "output-sharpen-1";
 /// its color (issue 232), 2026-11-28; a color table reads as it did, to
 /// the bit.
 pub const LOOK_READ: &str = "look-read-2";
+
+/// How the Negative section measures its automatic black and white
+/// points, by version: taken into the key of an edit whose conversion
+/// measures them ([`crate::Negative::measures_points`]), so the
+/// pictures kept of such an edit are made again and those of every
+/// other edit are kept. 2: the points read off the picture averaged
+/// into a grid of the frame's shares, not pixel by pixel, so noise
+/// and the floor's stray zeros of a dim channel no longer set them;
+/// and with no crop, a frame in a holder measured inside the picture
+/// area found, the holder, light past the film, and a clear border
+/// left out, 2026-12-19. Manual points convert as they did, to the bit.
+pub const NEGATIVE_MEASURE: &str = "negative-measure-2";
 
 /// The highlight fill's versions this build has, by the names an edit
 /// writes: `greycard_ai::highlight::VERSIONS`' names, which this crate
@@ -533,6 +554,11 @@ impl Edit {
                 hasher.update(stage.as_bytes());
             }
         }
+        if self.negative.measures_points() {
+            hasher.update(b"negative measure\0");
+            hasher.update(&(NEGATIVE_MEASURE.len() as u64).to_le_bytes());
+            hasher.update(NEGATIVE_MEASURE.as_bytes());
+        }
         if self.film.acts() {
             hasher.update(b"film\0");
             hasher.update(&(FILM.len() as u64).to_le_bytes());
@@ -577,9 +603,9 @@ mod tests {
             crate::PROCESS,
             super::PROCESS_KEYED,
             "PROCESS was raised: raise DEVELOP_RECIPE (or take the process into \
-             the key, or raise DNG_DECODE or SONY_DECODE and name it in \
-             PROCESS_BY_DNG_DECODE or PROCESS_BY_SONY_DECODE) and set \
-             PROCESS_KEYED to it"
+             the key, or raise DNG_DECODE, SONY_DECODE, or NEGATIVE_MEASURE and \
+             name it in PROCESS_BY_DNG_DECODE, PROCESS_BY_SONY_DECODE, or \
+             PROCESS_BY_NEGATIVE_MEASURE) and set PROCESS_KEYED to it"
         );
         // The DNG decode's 1 came before there were processes; the
         // Sony decode's 1 was raised for one.
@@ -596,6 +622,13 @@ mod tests {
                 super::PROCESS_BY_SONY_DECODE,
                 0,
             ),
+            // The measure's 1 came before there were processes too.
+            (
+                "negative-measure-",
+                super::NEGATIVE_MEASURE,
+                super::PROCESS_BY_NEGATIVE_MEASURE,
+                1,
+            ),
         ] {
             let version = |v: &str| -> u32 {
                 v.strip_prefix(prefix)
@@ -611,13 +644,20 @@ mod tests {
                 last = (process, decode);
             }
         }
-        for (process, _) in super::PROCESS_BY_SONY_DECODE {
-            assert!(
-                !super::PROCESS_BY_DNG_DECODE
-                    .iter()
-                    .any(|(p, _)| p == process),
-                "{process}"
-            );
+        let all = [
+            super::PROCESS_BY_DNG_DECODE,
+            super::PROCESS_BY_SONY_DECODE,
+            super::PROCESS_BY_NEGATIVE_MEASURE,
+        ];
+        for (i, by) in all.iter().enumerate() {
+            for (process, _) in *by {
+                assert!(
+                    !all[i + 1..]
+                        .iter()
+                        .any(|other| other.iter().any(|(p, _)| p == process)),
+                    "{process}"
+                );
+            }
         }
     }
 
@@ -853,6 +893,28 @@ mod tests {
         assert_eq!(key(&edit, None), key_before_the_aspect_frame(&edit));
         edit.look_lut = Default::default();
         assert_eq!(key(&edit, None), key_before_the_aspect_frame(&edit));
+    }
+
+    /// A conversion that measures its points carries
+    /// [`NEGATIVE_MEASURE`], so its kept pictures are made again; one
+    /// with manual points, a slide, and the section off key as before.
+    #[test]
+    fn the_negative_measure_is_keyed_only_where_the_points_are_measured() {
+        let kept = |edit: &Edit| key(edit, None) == key_before_the_aspect_frame(edit);
+        let mut edit = Edit {
+            negative: crate::Negative::on(crate::NegativeKind::ColorNegative),
+            ..Edit::default()
+        };
+        assert!(edit.negative.measures_points());
+        assert!(!kept(&edit), "auto points");
+        edit.negative.auto_black_white = false;
+        assert!(kept(&edit), "manual points");
+        edit.negative = crate::Negative::on(crate::NegativeKind::Slide);
+        assert!(kept(&edit), "a slide");
+        edit.negative = crate::Negative::on(crate::NegativeKind::BlackWhiteNegative);
+        assert!(!kept(&edit), "black and white, auto");
+        edit.negative.enabled = false;
+        assert!(kept(&edit), "the section off");
     }
 
     /// An output sharpen that acts carries [`OUTPUT_SHARPEN`]; one at no

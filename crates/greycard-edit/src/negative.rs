@@ -282,6 +282,18 @@ impl Negative {
         }
     }
 
+    /// Whether the section converts the frame: on, and not a slide,
+    /// which adds no stage.
+    pub fn converts(&self) -> bool {
+        self.enabled && !matches!(self.film_type.known(), NegativeKind::Slide)
+    }
+
+    /// Whether the conversion measures its black and white points off
+    /// the frame: converting, with the points on auto.
+    pub fn measures_points(&self) -> bool {
+        self.converts() && self.auto_black_white
+    }
+
     /// Whether the conversion shares one black and one white point
     /// across the channels: always for black and white film, and
     /// for color when the link is on and the points are manual.

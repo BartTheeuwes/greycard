@@ -479,12 +479,17 @@ pub fn plan(
         // with no log shows it.
         if raw {
             eprintln!(
-                "{}: {}",
+                "{}: {}{}",
                 greycard_edit_io::on_disk::file_name(&source),
                 if edit.wants_own_render() {
                     "own render"
                 } else {
                     "ordinary develop"
+                },
+                if edit.negative.converts() {
+                    ", negative converted"
+                } else {
+                    ""
                 }
             );
         }
