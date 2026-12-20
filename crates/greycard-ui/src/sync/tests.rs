@@ -1170,16 +1170,17 @@ fn a_followed_frames_save_at_the_quit_reaches_its_copy() {
         vec![(copy.as_path(), "saved as the window closed")]
     );
     // The older save's job ends; the quit's write goes after it, so
-    // the copy ends on the newer save and it is recorded.
+    // the copy ends on the newer save and it is recorded. The writer
+    // records the write, then clears its row: two steps, so it waits
+    // for both, or a slow disk asks for the row between them.
     land_sent(&state, &app, &worker);
     let start = std::time::Instant::now();
-    while recorded() != latest(&state) {
+    while recorded() != latest(&state) || !pending_for(&db, &nas).is_empty() {
         assert!(start.elapsed() < Duration::from_secs(20), "never written");
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(on_copy().current().light.exposure, 1.4);
     assert!(exposures_of(&on_copy()).contains(&1.2));
-    assert!(pending_for(&db, &nas).is_empty());
     // Another machine saved the copy meanwhile: the quit's save is
     // joined with it, and neither edit is lost.
     laptop_saves(&copy, -2.0);
