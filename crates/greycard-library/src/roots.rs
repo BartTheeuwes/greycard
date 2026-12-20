@@ -1533,12 +1533,16 @@ mod tests {
         while let Ok(batch) = got.recv_timeout(Duration::from_millis(600)) {
             all.extend(batch);
         }
-        assert!(
-            all.iter().any(|c| c.path() == shoot),
-            "the shoot is passed over: {all:?}"
-        );
-        // FSEvents may still name a folder above; inotify and
-        // ReadDirectoryChangesW name only what changed.
+        // FSEvents may name only a folder above, the root at times;
+        // inotify and ReadDirectoryChangesW name what changed.
+        let passed = |c: &Change| {
+            if cfg!(target_os = "macos") {
+                shoot.starts_with(c.path())
+            } else {
+                c.path() == shoot
+            }
+        };
+        assert!(all.iter().any(passed), "the shoot is passed over: {all:?}");
         if !cfg!(target_os = "macos") {
             assert!(
                 all.iter().all(|c| c.path().starts_with(&shoot)),
