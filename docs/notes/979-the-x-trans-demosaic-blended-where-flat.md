@@ -1,4 +1,4 @@
-# The X-Trans demosaic blended with bilinear where the picture is flat
+# §979. The X-Trans demosaic blended with bilinear where the picture is flat
 
 Markesteijn's demosaic chooses, at every pixel, the direction in
 which the picture is most even. On flat noise there is no such
