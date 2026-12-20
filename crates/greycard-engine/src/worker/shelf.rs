@@ -673,6 +673,10 @@ impl Shelf {
         decoded: Option<Decoded>,
     ) -> bool {
         if !Self::takes(&held, stands_in) {
+            // What it holds on the device goes here, as a frame put does
+            // at its shelve: before the next develop asks the card for
+            // room, not when the let-go thread gets to it.
+            held.kept.forget_device();
             self.let_go.give(Gone::Held(Box::new(held)));
             return false;
         }
@@ -1884,6 +1888,40 @@ mod tests {
         shelf.let_go = let_go;
         assert!(!shelf.put(file("a"), paired(0.5), false));
         assert_eq!(kinds(&given), ["pair", "frame"], "a frame over the budget");
+    }
+
+    /// A frame the shelf declines lets go of what it holds on the device
+    /// on the worker, in the put, as a frame put does at its shelve; only
+    /// what is in memory goes to the let-go thread.
+    #[test]
+    fn a_declined_frame_lets_its_device_go_on_the_worker() {
+        let Some(ctx) = greycard_gpu::Context::own().ok() else {
+            super::super::tests::skipped("the declined frame's device");
+            return;
+        };
+        let frame = raw(400, 320);
+        let mut gpu = Some(ctx);
+        let mut base = None;
+        super::super::tests::develop_once(&frame, &mut base, &mut gpu);
+        let mut held = base.expect("developed");
+        let uploaded = held.kept.upload().expect("uploaded").clone();
+        // Stood in for a learned denoiser that is to be had now: declined.
+        held.meta.stood_in = Some(NoLearned::Failed("declined".into()));
+        let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+        let (let_go, given) = LetGo::keeping();
+        shelf.let_go = let_go;
+        assert!(!shelf.put(file("a"), held, false));
+        assert_eq!((shelf.len(), shelf.bytes()), (0, 0));
+        let given = given.lock().expect("given");
+        let [Gone::Held(h)] = given.as_slice() else {
+            panic!("the frame handed to the let-go thread");
+        };
+        assert!(h.kept.upload().is_none(), "its upload let go");
+        assert_eq!(Arc::strong_count(&uploaded), 1, "and freed in the put");
+        assert!(
+            h.kept.picture(Keep::Base).is_some(),
+            "its base to the thread"
+        );
     }
 
     /// For a removal short of room, and for a base to be made, the

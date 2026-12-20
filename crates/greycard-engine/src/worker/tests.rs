@@ -384,7 +384,7 @@ pub(super) fn aberrated_frame_on(
 
 /// `develop_job` on `frame` under the default edit with `gpu`,
 /// from `base`: the outcome and the picture.
-fn develop_once(
+pub(super) fn develop_once(
     frame: &Arc<RawFrame>,
     base: &mut Option<FrameKept>,
     gpu: &mut Option<greycard_gpu::Context>,

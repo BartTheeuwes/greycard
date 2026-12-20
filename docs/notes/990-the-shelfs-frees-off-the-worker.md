@@ -20,6 +20,13 @@ dropped and the last of what it was given is freed. Where no thread
 can be made, and on a shelf made in a test, everything is freed in
 place.
 
+A frame the shelf declines (a stand-in no open would take, a
+picture's base, or no base) lets go of what it holds on the device first, on the worker
+(`Kept::forget_device`, as `Kept::shelve` does for a frame put), and
+only what it holds in memory goes to the thread. Its upload and device
+pictures are then gone before the next develop asks the card for room,
+as they were when the whole frame was dropped on the worker.
+
 Three places still free in place, because what follows them needs the
 room: `size_for` (the budget shrank for the frame being opened),
 `room_to_make` (a prefetch makes a base right after), and
