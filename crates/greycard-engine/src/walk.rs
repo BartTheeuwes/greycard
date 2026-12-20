@@ -3666,7 +3666,8 @@ fn log_negative(stats: &NegativeStats, width: usize, height: usize) {
 }
 
 /// `corrections` made of camera RGB `rgb`, `width` by `height`, in
-/// place.
+/// place. A correction that moves no pixel, such as a panorama's
+/// vignetting, changes the samples where they lie, with no second frame.
 fn lens_in_camera(
     rgb: &mut Vec<f32>,
     width: usize,
@@ -3679,7 +3680,7 @@ fn lens_in_camera(
             height,
             data: std::mem::take(rgb),
         };
-        *rgb = greycard_core::develop::lens::correct(&image, c).0.data;
+        *rgb = greycard_core::develop::lens::correct_owned(image, c).0.data;
     }
 }
 
@@ -8576,6 +8577,22 @@ mod tests {
                 assert_eq!(bits(&kept), before);
                 assert_eq!(bits(&out), bits(&want));
             }
+        }
+
+        #[test]
+        fn a_frame_in_camera_space_is_vignetted_where_it_lies() {
+            // One correction, as in the first test: after two, a copy
+            // could land where the freed frame was and pass for it.
+            let corrections = [VIGNETTING];
+            let want = corrected(&picture(97, 61), &corrections);
+            let mut rgb = picture(97, 61).data;
+            let at = rgb.as_ptr();
+            lens_in_camera(&mut rgb, 97, 61, &corrections);
+            assert_eq!(rgb.as_ptr(), at);
+            assert_eq!(
+                rgb.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                bits(&want)
+            );
         }
     }
 }
