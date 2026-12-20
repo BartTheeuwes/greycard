@@ -37,9 +37,9 @@ fn the_shaders_parse_and_validate() {
 
 /// No shader of the window's writes where FXC, the DX12 compiler where
 /// wgpu finds no DXC, cannot (`greycard_gpu::fxc`): with one, the
-/// window's pipeline is refused and the start dies (issue 600). A
-/// variant is the full shader with parts left out, so the full one
-/// stands for them.
+/// window's pipeline is refused and the start dies (issue 600). Nor
+/// has one a loop FXC drops (#808). A variant is the full shader with
+/// parts left out, so the full one stands for them.
 #[test]
 fn no_shader_writes_where_fxc_cannot() {
     let shaders = [
@@ -77,6 +77,8 @@ fn no_shader_writes_where_fxc_cannot() {
             bad.is_empty(),
             "{name}: writes FXC cannot compile: {bad:#?}"
         );
+        let dropped = greycard_gpu::fxc::dropped_loops(source);
+        assert!(dropped.is_empty(), "{name}: loops FXC drops: {dropped:#?}");
     }
 }
 

@@ -26,6 +26,19 @@
 //! count from a constant to a constant, those around the calls that
 //! reach it included. The variable is a function's, a private one, or
 //! one a pointer argument points to.
+//!
+//! FXC also drops a loop it reckons runs no times, with a warning
+//! (X3557) and no error, so the pipeline is made and the shader runs
+//! as if the loop were not there. It so reckons an unsigned loop from
+//! `y - 1u` to `y + 1u`, to `y`, and from `y + 1u` down to `y - 2u`,
+//! where `y` is an argument's member or a uniform (#808: Markesteijn's
+//! `homogeneity` and `output` around a site). From `y` to `y + 2u`,
+//! over `i32`, to a bound of another value, or to `!=` a bound, it
+//! counts right. We hold every shader to having no unsigned loop whose
+//! start and bound are one value with a constant added or subtracted,
+//! a subtraction in at least one ([`dropped_loops`]), though FXC was
+//! seen to count one from `y * 2u - 1u` to `y * 2u + 1u` right; such a
+//! loop counts from zero instead, and the index carries the offset.
 
 use wgpu::naga;
 
@@ -62,28 +75,7 @@ pub struct Write {
 /// which must parse; and every call in a loop to a function that
 /// writes a component or calls one that does ([`Write::through`]).
 pub fn dynamic_array_writes(source: &str) -> Vec<Write> {
-    let module = naga::front::wgsl::parse_str(source)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
-    let functions: Vec<(Option<naga::Handle<naga::Function>>, &naga::Function)> = module
-        .functions
-        .iter()
-        .map(|(h, f)| (Some(h), f))
-        .chain(module.entry_points.iter().map(|e| (None, &e.function)))
-        .collect();
-    let mut out = Vec::new();
-    let mut calls = Vec::new();
-    for &(handle, function) in &functions {
-        let mut walk = Walk {
-            module: &module,
-            function,
-            handle,
-            source,
-            loops: Vec::new(),
-            out: &mut out,
-            calls: &mut calls,
-        };
-        walk.block(&function.body);
-    }
+    let (module, Found { mut out, calls, .. }) = walk(source);
     // The functions FXC unrolls around: those with a component write,
     // and those that call one, to a fixed point.
     let name =
@@ -139,6 +131,57 @@ pub fn unaddressable_writes(source: &str) -> Vec<Write> {
         .collect()
 }
 
+/// A loop FXC drops as one of no iterations (X3557).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DroppedLoop {
+    /// The function it is in.
+    pub function: String,
+    /// Its line in the WGSL, from one.
+    pub line: u32,
+}
+
+/// Every loop in `source`, which must parse, of the shape FXC drops:
+/// an unsigned counter whose start and bound are one value with a
+/// constant added or subtracted, a subtraction in at least one (see
+/// the module's text).
+pub fn dropped_loops(source: &str) -> Vec<DroppedLoop> {
+    walk(source).1.dropped
+}
+
+/// What a walk over every function finds.
+#[derive(Default)]
+struct Found {
+    out: Vec<Write>,
+    calls: Vec<Call>,
+    dropped: Vec<DroppedLoop>,
+}
+
+/// Parses `source`, which must parse, and walks every function and
+/// entry point in it.
+fn walk(source: &str) -> (naga::Module, Found) {
+    let module = naga::front::wgsl::parse_str(source)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+    let functions: Vec<(Option<naga::Handle<naga::Function>>, &naga::Function)> = module
+        .functions
+        .iter()
+        .map(|(h, f)| (Some(h), f))
+        .chain(module.entry_points.iter().map(|e| (None, &e.function)))
+        .collect();
+    let mut found = Found::default();
+    for &(handle, function) in &functions {
+        let mut walk = Walk {
+            module: &module,
+            function,
+            handle,
+            source,
+            loops: Vec::new(),
+            found: &mut found,
+        };
+        walk.block(&function.body);
+    }
+    (module, found)
+}
+
 /// A call, as found.
 struct Call {
     /// The calling function's name, and its handle (none for an entry
@@ -159,8 +202,7 @@ struct Walk<'a> {
     /// For each loop around the statement, whether it has a constant
     /// bound.
     loops: Vec<bool>,
-    out: &'a mut Vec<Write>,
-    calls: &'a mut Vec<Call>,
+    found: &'a mut Found,
 }
 
 impl Walk<'_> {
@@ -170,6 +212,8 @@ impl Walk<'_> {
         // counter declared inside another loop starts by a store, not
         // by its variable's initializer.
         let mut set = Vec::new();
+        // The value each local was last stored in this block.
+        let mut stored = Vec::new();
         for (statement, span) in block.span_iter() {
             match statement {
                 S::Block(b) => self.block(b),
@@ -185,6 +229,12 @@ impl Walk<'_> {
                 S::Loop {
                     body, continuing, ..
                 } => {
+                    if self.dropped(body, &stored) {
+                        self.found.dropped.push(DroppedLoop {
+                            function: self.function.name.clone().unwrap_or_default(),
+                            line: span.location(self.source).line_number,
+                        });
+                    }
                     self.loops.push(self.constant_bound(body, &set));
                     self.block(body);
                     self.block(continuing);
@@ -192,12 +242,14 @@ impl Walk<'_> {
                 }
                 S::Store { pointer, value } => {
                     if let naga::Expression::LocalVariable(v) = self.function.expressions[*pointer]
-                        && self.is_constant(*value)
                     {
-                        set.push(v);
+                        stored.push((v, *value));
+                        if self.is_constant(*value) {
+                            set.push(v);
+                        }
                     }
                     if let Some((nested, component)) = self.dynamic_index(*pointer) {
-                        self.out.push(Write {
+                        self.found.out.push(Write {
                             function: self.function.name.clone().unwrap_or_default(),
                             line: span.location(self.source).line_number,
                             nested,
@@ -209,7 +261,7 @@ impl Walk<'_> {
                         });
                     }
                 }
-                S::Call { function, .. } => self.calls.push(Call {
+                S::Call { function, .. } => self.found.calls.push(Call {
                     function: self.function.name.clone().unwrap_or_default(),
                     caller: self.handle,
                     callee: *function,
@@ -319,15 +371,7 @@ impl Walk<'_> {
         set: &[naga::Handle<naga::LocalVariable>],
     ) -> bool {
         use naga::Expression as E;
-        use naga::Statement as S;
-        let Some(condition) = body.iter().find_map(|s| match s {
-            S::If {
-                condition,
-                accept,
-                reject,
-            } if accept.is_empty() && matches!(reject.first(), Some(S::Break)) => Some(*condition),
-            _ => None,
-        }) else {
+        let Some(condition) = break_test(body) else {
             return false;
         };
         let E::Binary { left, right, .. } = self.function.expressions[condition] else {
@@ -347,6 +391,152 @@ impl Walk<'_> {
         };
         (counter(left) && self.is_constant(right)) || (counter(right) && self.is_constant(left))
     }
+
+    /// Whether FXC drops a loop with `body` as one of no iterations
+    /// (X3557): its first test orders a `u32` counter against a bound,
+    /// and the counter's start, the last value `stored` in it before
+    /// the loop, and the bound are one expression with a constant added
+    /// or subtracted, a subtraction in at least one of them.
+    fn dropped(
+        &self,
+        body: &naga::Block,
+        stored: &[(
+            naga::Handle<naga::LocalVariable>,
+            naga::Handle<naga::Expression>,
+        )],
+    ) -> bool {
+        use naga::BinaryOperator as B;
+        use naga::Expression as E;
+        let expressions = &self.function.expressions;
+        let Some(condition) = break_test(body) else {
+            return false;
+        };
+        let E::Binary { op, left, right } = expressions[condition] else {
+            return false;
+        };
+        if !matches!(op, B::Less | B::LessEqual | B::Greater | B::GreaterEqual) {
+            return false;
+        }
+        let counter = |e: naga::Handle<naga::Expression>| match expressions[e] {
+            E::Load { pointer } => match expressions[pointer] {
+                E::LocalVariable(v) => Some(v),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (v, bound) = match (counter(left), counter(right)) {
+            (Some(v), _) => (v, right),
+            (_, Some(v)) => (v, left),
+            _ => return false,
+        };
+        if !matches!(
+            self.module.types[self.function.local_variables[v].ty].inner,
+            naga::TypeInner::Scalar(naga::Scalar {
+                kind: naga::ScalarKind::Uint,
+                ..
+            })
+        ) {
+            return false;
+        }
+        let Some(start) = stored.iter().rev().find(|(s, _)| *s == v).map(|&(_, e)| e) else {
+            return false;
+        };
+        let (Some((from, less)), Some((to, under))) = (self.offset(start), self.offset(bound))
+        else {
+            return false;
+        };
+        (less || under) && self.same(from, to)
+    }
+
+    /// `e` as a base that is no constant and a constant added to it or
+    /// subtracted from it: the base, and whether it is subtracted.
+    /// None where `e` is a constant.
+    fn offset(
+        &self,
+        e: naga::Handle<naga::Expression>,
+    ) -> Option<(naga::Handle<naga::Expression>, bool)> {
+        use naga::BinaryOperator as B;
+        use naga::Expression as E;
+        let (base, less) = match self.function.expressions[e] {
+            E::Binary {
+                op: B::Add,
+                left,
+                right,
+            } if self.is_constant(right) => (left, false),
+            E::Binary {
+                op: B::Add,
+                left,
+                right,
+            } if self.is_constant(left) => (right, false),
+            E::Binary {
+                op: B::Subtract,
+                left,
+                right,
+            } if self.is_constant(right) => (left, true),
+            _ => (e, false),
+        };
+        (!self.is_constant(base)).then_some((base, less))
+    }
+
+    /// Whether `a` and `b` are the same expression, written twice or
+    /// once: `id.y` in a loop's start and in its bound.
+    fn same(&self, a: naga::Handle<naga::Expression>, b: naga::Handle<naga::Expression>) -> bool {
+        use naga::Expression as E;
+        a == b
+            || match (&self.function.expressions[a], &self.function.expressions[b]) {
+                (E::AccessIndex { base: x, index: i }, E::AccessIndex { base: y, index: j }) => {
+                    i == j && self.same(*x, *y)
+                }
+                (E::Access { base: x, index: i }, E::Access { base: y, index: j }) => {
+                    self.same(*x, *y) && self.same(*i, *j)
+                }
+                (E::Load { pointer: p }, E::Load { pointer: q }) => self.same(*p, *q),
+                (
+                    E::Binary {
+                        op: o,
+                        left: l,
+                        right: r,
+                    },
+                    E::Binary {
+                        op: p,
+                        left: m,
+                        right: s,
+                    },
+                ) => o == p && self.same(*l, *m) && self.same(*r, *s),
+                (
+                    E::As {
+                        expr: x,
+                        kind: k,
+                        convert: c,
+                    },
+                    E::As {
+                        expr: y,
+                        kind: l,
+                        convert: d,
+                    },
+                ) => k == l && c == d && self.same(*x, *y),
+                (E::Literal(x), E::Literal(y)) => x == y,
+                (E::Constant(x), E::Constant(y)) => x == y,
+                (E::FunctionArgument(x), E::FunctionArgument(y)) => x == y,
+                (E::GlobalVariable(x), E::GlobalVariable(y)) => x == y,
+                (E::LocalVariable(x), E::LocalVariable(y)) => x == y,
+                _ => false,
+            }
+    }
+}
+
+/// A loop's first test, `if cond {} else { break }`, as naga lowers a
+/// `for`: its condition.
+fn break_test(body: &naga::Block) -> Option<naga::Handle<naga::Expression>> {
+    use naga::Statement as S;
+    body.iter().find_map(|s| match s {
+        S::If {
+            condition,
+            accept,
+            reject,
+        } if accept.is_empty() && matches!(reject.first(), Some(S::Break)) => Some(*condition),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -512,6 +702,52 @@ fn frame(@builtin(global_invocation_id) id: vec3<u32>) {
         assert_eq!(bad.len(), 2, "{bad:?}");
     }
 
+    /// The loops FXC was seen to drop (X3557, a constant 0 stored for
+    /// the count) and those it was seen to keep, compiled from HLSL of
+    /// the same shape with `fxc /T cs_5_1 /Ges` from the Windows SDK
+    /// 10.0.26100, and the rewrite in Markesteijn's `homogeneity`
+    /// (#808).
+    const LOOPS: &str = "
+@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+@group(0) @binding(1) var<uniform> n: u32;
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let y = id.y;
+    var count = 0u;
+    for (var r = y - 1u; r <= y + 1u; r++) { count += 1u; }
+    for (var r = id.y - 1u; r < id.y + 2u; r++) { count += 1u; }
+    for (var r = y - 1u; r <= y; r++) { count += 1u; }
+    for (var r = n - 1u; r <= n + 1u; r++) { count += 1u; }
+    for (var r = y + 1u; r > y - 2u; r--) { count += 1u; }
+    for (var d = 0u; d < n; d++) {
+        for (var c = y - 2u; c <= y + 2u; c++) { count += 1u; }
+    }
+    for (var r = y; r <= y + 2u; r++) { count += 1u; }
+    for (var r = y + 1u; r <= y + 3u; r++) { count += 1u; }
+    for (var r = y - 1u; r <= n; r++) { count += 1u; }
+    for (var r = y - 1u; r <= id.x + 1u; r++) { count += 1u; }
+    for (var r = y - 1u; r != y + 2u; r++) { count += 1u; }
+    for (var r = i32(y) - 1; r <= i32(y) + 1; r++) { count += 1u; }
+    for (var r = 0u; r <= y + 1u; r++) { count += 1u; }
+    for (var r = y - 1u; r <= 5u; r++) { count += 1u; }
+    for (var r = y - n; r <= y + n; r++) { count += 1u; }
+    for (var r = y * 2u - 1u; r <= y * 2u + 1u; r++) { count += 1u; }
+    for (var r = 0u; r < 3u; r++) { count += out[y + r - 1u]; }
+    out[0] = count;
+}
+";
+
+    #[test]
+    fn loops_fxc_drops_are_found() {
+        let lines: Vec<u32> = dropped_loops(LOOPS).iter().map(|l| l.line).collect();
+        // From `y - k` to `y + m`, to `y`, from `y + k` down to
+        // `y - m`, over a uniform, and one in another loop, its counter
+        // set by a store. And from `y * 2u - 1u` to `y * 2u + 1u`,
+        // which FXC counts right: the check holds every base to it.
+        assert_eq!(lines, [8, 9, 10, 11, 12, 14, 25], "{lines:?}");
+        assert!(dropped_loops(LOOPS).iter().all(|l| l.function == "main"));
+    }
+
     /// Every module this crate builds, as it builds it, by the files it
     /// is built from.
     fn shipped() -> Vec<(Vec<&'static str>, String)> {
@@ -621,5 +857,19 @@ fn frame(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
         assert!(bad.is_empty(), "writes FXC cannot compile: {bad:#?}");
+    }
+
+    /// No shader of the engine's has a loop FXC drops (#808): on a DX12
+    /// device without `dxcompiler.dll` it would run as if the loop were
+    /// not there, and no test on Vulkan sees it.
+    #[test]
+    fn no_shader_has_a_loop_fxc_drops() {
+        let mut bad = Vec::new();
+        for (files, source) in shipped() {
+            for l in dropped_loops(&source) {
+                bad.push(format!("{}:{} in {}", files.join("+"), l.line, l.function));
+            }
+        }
+        assert!(bad.is_empty(), "loops FXC drops: {bad:#?}");
     }
 }
