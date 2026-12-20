@@ -106,7 +106,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: version
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -201,7 +201,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Native libraries
         # The set CI installs bar lcms2: fontconfig and wayland for
@@ -408,7 +408,7 @@ jobs:
       # build it unless a package workflow has run on master for theirs.
       - name: cargo-about from the cache
         id: cargo-about
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/cargo-about
@@ -584,7 +584,7 @@ jobs:
       # A Windows zip goes up with its setup, below, so that a leg
       # whose installer fails or is never signed ships neither; the
       # ARM64 Linux tarball with its AppImage, for the same reason.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os != 'Windows' && matrix.package != 'aarch64-linux'
         with:
           name: package-${{ matrix.package }}
@@ -646,7 +646,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass \
             -File scripts/windows-setup-check.ps1 -Setup "$SETUP" -Version "$VERSION" "${signed[@]}"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Windows'
         with:
           name: package-${{ matrix.package }}
@@ -654,7 +654,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Windows'
         with:
           name: package-${{ matrix.package }}-setup
@@ -683,7 +683,7 @@ jobs:
           "$mnt/greycard.app/Contents/MacOS/greycard" --version
           hdiutil detach -quiet "$mnt"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'macOS'
         with:
           name: package-${{ matrix.package }}-dmg
@@ -726,7 +726,7 @@ jobs:
 
       # The ARM64 Linux tarball, now that its AppImage is built and
       # checked too; see the tarball's upload above.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.package == 'aarch64-linux'
         with:
           name: package-${{ matrix.package }}
@@ -734,7 +734,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Linux'
         with:
           name: package-${{ matrix.package }}-appimage
@@ -751,11 +751,11 @@ jobs:
       contents: write
     steps:
       # Only the changelog is read; the write token stays out of .git.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: package-*
           path: target/dist
@@ -813,7 +813,7 @@ jobs:
           sha256sum -c SHA256SUMS
 
       - name: Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: |
             target/dist/SHA256SUMS
