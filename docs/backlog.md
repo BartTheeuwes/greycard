@@ -675,6 +675,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       raw's sidecar; a stable person ID behind the names; scanning
       apart from labeling, unknown apart from unconfirmed, bulk
       confirms that never freeze the window (issue 351, 2026-12-19)
+- [ ] A choice of the name a new XMP sidecar gets, IMG_0001.xmp or
+      IMG_0001.ext.xmp as digiKam and darktable write; one already
+      there keeps its name (issue 779)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -802,6 +805,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Exported keywords also written where Immich reads tags
       (TagsList, HierarchicalSubject, IPTC Keywords), checked against
       Immich first (issue 351)
+- [ ] Several export presets checked at once in the Export menu, each
+      written as its own set on the selection (discussion 774)
 
 ### Speed and memory
 
@@ -1114,6 +1119,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       a build (an email, 2026-12-16)
 - [ ] A crop shrunk by a turn grows back to the size set when the
       angle comes back and it fits again (issue 770)
+- [ ] Tabs of one's own in Develop, named, with sections chosen from
+      Edit, Effects, and Film, built-in tabs hidden, and the tabs
+      reordered (discussion 788)
 
 ## Leftovers
 
