@@ -628,6 +628,7 @@ impl Detail {
     pub fn dehaze_options(&self) -> Option<DehazeOptions> {
         (self.enabled && self.dehaze != 0.0).then_some(DehazeOptions {
             amount: self.dehaze.clamp(-1.0, 1.0),
+            level_scale: 1.0,
         })
     }
 }

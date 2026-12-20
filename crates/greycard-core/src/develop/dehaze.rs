@@ -97,6 +97,44 @@ pub struct DehazeOptions {
     /// one the prior is believed whole, and a negative amount puts
     /// haze in instead.
     pub amount: f32,
+    /// What the picture's levels are multiplied by to read as the
+    /// scene was exposed: the guided filter's regularization against
+    /// the guide's variance and the airlight floor are scaled to it.
+    /// One for every file but a merge of ours with headroom, which
+    /// stores its samples that many times under its reference frame's
+    /// ([`DehazeOptions::at_headroom`]); read at its own levels, the
+    /// filter's epsilon is off by the headroom squared, softening the
+    /// transmission and widening halos.
+    pub level_scale: f32,
+}
+
+impl DehazeOptions {
+    /// Options for `amount` at the scene's own levels (`level_scale: 1.0`).
+    pub fn new(amount: f32) -> Self {
+        Self {
+            amount,
+            level_scale: 1.0,
+        }
+    }
+
+    /// These options on a file whose samples are `stops` under the
+    /// scene's exposure: a merge's headroom, zero for any other file,
+    /// which keeps the options as they are.
+    pub fn at_headroom(self, stops: f32) -> Self {
+        Self {
+            level_scale: stops.exp2(),
+            ..self
+        }
+    }
+}
+
+impl Default for DehazeOptions {
+    fn default() -> Self {
+        Self {
+            amount: 0.0,
+            level_scale: 1.0,
+        }
+    }
 }
 
 /// What a dehaze did.
@@ -491,7 +529,10 @@ pub struct Reduced {
     factor: usize,
     rgb: Vec<f32>,
     luminance: Vec<f32>,
-    airlight: [f32; 3],
+    /// The unfloored mean of the brightest of the haziest pixels;
+    /// [`floor_airlight`] puts the floor and neutrality hold on it at
+    /// the picture's scale.
+    airlight_raw: [f32; 3],
     /// The box means of the guide and of its square.
     mean_g: Vec<f32>,
     corr_gg: Vec<f32>,
@@ -536,7 +577,7 @@ impl Reduced {
                 factor,
                 rgb,
                 luminance: Vec::new(),
-                airlight: [0.0; 3],
+                airlight_raw: [0.0; 3],
                 mean_g: Vec::new(),
                 corr_gg: Vec::new(),
             };
@@ -547,7 +588,7 @@ impl Reduced {
             .par_iter()
             .map(|px| LUMA[0] * px[0] + LUMA[1] * px[1] + LUMA[2] * px[2])
             .collect();
-        let airlight = airlight(&rgb, &luminance, width, height);
+        let airlight_raw = airlight_raw(&rgb, &luminance, width, height);
         let mean_g = box_mean(&luminance, width, height, GUIDE_WINDOW);
         let gg: Vec<f32> = luminance.par_iter().map(|g| g * g).collect();
         let corr_gg = box_mean(&gg, width, height, GUIDE_WINDOW);
@@ -557,7 +598,7 @@ impl Reduced {
             factor,
             rgb,
             luminance,
-            airlight,
+            airlight_raw,
             mean_g,
             corr_gg,
         }
@@ -573,8 +614,12 @@ impl Reduced {
         &self.rgb
     }
 
+    /// The airlight at the picture's own levels (`level_scale: 1.0`).
     pub fn airlight(&self) -> [f32; 3] {
-        self.airlight
+        if self.width == 0 || self.height == 0 {
+            return [0.0; 3];
+        }
+        floor_airlight(self.airlight_raw, 1.0)
     }
 
     /// Fit the model at `options`' amount: take the dark channel for
@@ -583,7 +628,7 @@ impl Reduced {
     /// zero, or the picture is empty, and the dehaze does nothing.
     pub fn model(&self, options: &DehazeOptions) -> Option<Model> {
         let amount = options.amount.clamp(-1.0, 1.0);
-        self.fit_at(amount, amount * FULL_STRENGTH)
+        self.fit_at(amount, amount * FULL_STRENGTH, options.level_scale)
     }
 
     /// Fit the model at a strength given as it is, unclamped: the
@@ -593,16 +638,29 @@ impl Reduced {
     /// both its multiples, so the model at any strength is that one's
     /// scaled.
     pub fn fit(&self, strength: f32) -> Option<Model> {
-        self.fit_at(strength / FULL_STRENGTH, strength)
+        self.fit_at_scale(strength, 1.0)
     }
 
-    fn fit_at(&self, amount: f32, strength: f32) -> Option<Model> {
+    /// [`Self::fit`] with the picture's levels `level_scale` under
+    /// the scene's exposure (`DehazeOptions::level_scale`): one for
+    /// any file without headroom.
+    pub fn fit_at_scale(&self, strength: f32, level_scale: f32) -> Option<Model> {
+        self.fit_at(strength / FULL_STRENGTH, strength, level_scale)
+    }
+
+    fn fit_at(&self, amount: f32, strength: f32, level_scale: f32) -> Option<Model> {
         let (rw, rh) = (self.width, self.height);
         if strength == 0.0 || rw == 0 || rh == 0 {
             return None;
         }
+        let scale = if level_scale.is_finite() && level_scale > 0.0 {
+            level_scale
+        } else {
+            1.0
+        };
         let n = rw * rh;
-        let airlight = self.airlight;
+        let airlight = floor_airlight(self.airlight_raw, scale);
+        let eps = (GUIDE_EPS / (scale * scale)).max(f32::MIN_POSITIVE);
         let (luminance, mean_g, corr_gg) = (&self.luminance, &self.mean_g, &self.corr_gg);
 
         // The transmission the prior reads: one minus the strength's
@@ -628,7 +686,7 @@ impl Reduced {
             .map(|i| {
                 let var = (corr_gg[i] - mean_g[i] * mean_g[i]).max(0.0);
                 let cov = corr_gt[i] - mean_g[i] * mean_t[i];
-                let a = cov / (var + GUIDE_EPS);
+                let a = cov / (var + eps);
                 (a, mean_t[i] - a * mean_g[i])
             })
             .unzip();
@@ -687,11 +745,10 @@ fn divide(sums: &mut [f32], w: usize, h: usize, factor: usize) {
         });
 }
 
-/// The airlight: the mean color of the brightest of the haziest
+/// The raw airlight: the mean color of the brightest of the haziest
 /// pixels, where hazy is the top of the dark channel and bright the
-/// top of the luminance among those, darktable's estimate; then held
-/// near neutral, see [`AIRLIGHT_NEUTRALITY`].
-fn airlight(rgb: &[f32], luminance: &[f32], w: usize, h: usize) -> [f32; 3] {
+/// top of the luminance among those, darktable's estimate.
+fn airlight_raw(rgb: &[f32], luminance: &[f32], w: usize, h: usize) -> [f32; 3] {
     let mut dark: Vec<f32> = rgb
         .as_chunks::<3>()
         .0
@@ -716,18 +773,18 @@ fn airlight(rgb: &[f32], luminance: &[f32], w: usize, h: usize) -> [f32; 3] {
         }
     }
     let count = count.max(1) as f64;
-    let a = [
+    [
         (sum[0] / count) as f32,
         (sum[1] / count) as f32,
         (sum[2] / count) as f32,
     ]
-    .map(|v| {
-        if v.is_finite() {
-            v.max(MIN_AIRLIGHT)
-        } else {
-            MIN_AIRLIGHT
-        }
-    });
+}
+
+/// Floor the raw airlight at `MIN_AIRLIGHT` (at the picture's scale)
+/// and hold it near neutral, see [`AIRLIGHT_NEUTRALITY`].
+fn floor_airlight(raw: [f32; 3], level_scale: f32) -> [f32; 3] {
+    let min = (MIN_AIRLIGHT / level_scale).clamp(f32::MIN_POSITIVE, f32::MAX);
+    let a = raw.map(|v| if v.is_finite() { v.max(min) } else { min });
     let floor = a[0].max(a[1]).max(a[2]) * AIRLIGHT_NEUTRALITY;
     a.map(|v| v.max(floor))
 }
@@ -979,10 +1036,10 @@ mod tests {
     fn zero_is_the_identity() {
         let scene = clear_scene(96, 64);
         let mut image = scene.clone();
-        let stats = dehaze(&mut image, &DehazeOptions { amount: 0.0 });
+        let stats = dehaze(&mut image, &DehazeOptions::new(0.0));
         assert_eq!(image.data, scene.data);
         assert_eq!(stats.transmission_mean, 1.0);
-        let (_, t) = dehaze_with_map(&mut scene.clone(), &DehazeOptions { amount: 0.0 });
+        let (_, t) = dehaze_with_map(&mut scene.clone(), &DehazeOptions::new(0.0));
         assert!(t.iter().all(|&v| v == 1.0));
     }
 
@@ -990,7 +1047,7 @@ mod tests {
     fn a_clear_scene_barely_changes() {
         let scene = clear_scene(192, 128);
         let mut image = scene.clone();
-        let stats = dehaze(&mut image, &DehazeOptions { amount: 0.5 });
+        let stats = dehaze(&mut image, &DehazeOptions::new(0.5));
         // Every window has a channel near zero, so the prior reads
         // almost no haze and the transmission stays near one.
         assert!(
@@ -1027,7 +1084,7 @@ mod tests {
         let airlight = [0.95, 0.85, 0.70];
         let (hazy, known) = hazed(&scene, airlight);
         let (w, h) = (hazy.width, hazy.height);
-        let (stats, found) = dehaze_with_map(&mut hazy.clone(), &DehazeOptions { amount: 1.0 });
+        let (stats, found) = dehaze_with_map(&mut hazy.clone(), &DehazeOptions::new(1.0));
         let a = stats.airlight;
         let s = FULL_STRENGTH;
         for c in 0..3 {
@@ -1049,7 +1106,7 @@ mod tests {
         assert!(err < 0.05, "transmission off by {err:.3} on average");
 
         let mut image = hazy.clone();
-        let stats = dehaze(&mut image, &DehazeOptions { amount: 1.0 });
+        let stats = dehaze(&mut image, &DehazeOptions::new(1.0));
         assert!(stats.transmission_min >= MIN_TRANSMISSION);
         let clear = std_dev(&pick(&luminance(&scene), body(w, h)));
         let veiled = std_dev(&pick(&luminance(&hazy), body(w, h)));
@@ -1097,7 +1154,7 @@ mod tests {
         let airlight = [0.95, 0.85, 0.70];
         let (hazy, _) = hazed(&scene, airlight);
         let mut image = hazy.clone();
-        let stats = dehaze(&mut image, &DehazeOptions { amount: 1.0 });
+        let stats = dehaze(&mut image, &DehazeOptions::new(1.0));
         assert_eq!(stats.strength, FULL_STRENGTH);
         let least_share = image
             .data
@@ -1135,7 +1192,7 @@ mod tests {
     fn a_neutral_scene_is_read_as_hazy() {
         let scene = neutral_scene(192, 128);
         let mut image = scene.clone();
-        let stats = dehaze(&mut image, &DehazeOptions { amount: 0.5 });
+        let stats = dehaze(&mut image, &DehazeOptions::new(0.5));
         let before = luminance(&scene);
         let after = luminance(&image);
         let mean_change = before
@@ -1172,7 +1229,7 @@ mod tests {
         let (hazy, _) = hazed(&scene, [0.9, 0.9, 0.9]);
         let (w, h) = (hazy.width, hazy.height);
         let mut image = hazy.clone();
-        let stats = dehaze(&mut image, &DehazeOptions { amount: -0.5 });
+        let stats = dehaze(&mut image, &DehazeOptions::new(-0.5));
         assert!(stats.transmission_mean > 1.0);
         let before = std_dev(&pick(&luminance(&hazy), body(w, h)));
         let after = std_dev(&pick(&luminance(&image), body(w, h)));
@@ -1187,13 +1244,13 @@ mod tests {
     fn black_and_clipped_white_stay_finite_and_where_they_are() {
         for amount in [1.0, -1.0, 0.3] {
             let mut black = WorkingImage::new(64, 48);
-            let stats = dehaze(&mut black, &DehazeOptions { amount });
+            let stats = dehaze(&mut black, &DehazeOptions::new(amount));
             assert!(black.data.iter().all(|&v| v.is_finite() && v.abs() < 1e-3));
             assert!(stats.airlight.iter().all(|v| v.is_finite()));
 
             let mut white = WorkingImage::new(64, 48);
             white.data.fill(8.0);
-            dehaze(&mut white, &DehazeOptions { amount });
+            dehaze(&mut white, &DehazeOptions::new(amount));
             assert!(
                 white
                     .data
@@ -1209,7 +1266,7 @@ mod tests {
                     split.data[(y * 64 + x) * 3..][..3].fill(8.0);
                 }
             }
-            dehaze(&mut split, &DehazeOptions { amount });
+            dehaze(&mut split, &DehazeOptions::new(amount));
             assert!(split.data.iter().all(|v| v.is_finite()));
         }
     }
@@ -1234,7 +1291,7 @@ mod tests {
             big
         };
         assert!(reduce_factor(big.width, big.height) > 1);
-        let options = DehazeOptions { amount: 1.0 };
+        let options = DehazeOptions::new(1.0);
         let (_, small) = dehaze_with_map(&mut hazy.clone(), &options);
         let (_, large) = dehaze_with_map(&mut big, &options);
         let sampled: Vec<f32> = (0..hazy.height)
@@ -1303,7 +1360,7 @@ mod tests {
         let mut lines = Vec::new();
         for (name, image, amount) in recorded_cases() {
             let mut image = image;
-            let stats = dehaze(&mut image, &DehazeOptions { amount });
+            let stats = dehaze(&mut image, &DehazeOptions::new(amount));
             lines.push(format!(
                 "{name}: {:016x} {:08x} {:08x} {:08x} {:08x} {} {:.6}",
                 hash(&image.data),
@@ -1351,7 +1408,7 @@ mod tests {
             let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
             assert_eq!(bits(from_sums.means()), bits(made.means()), "{name}");
             assert_eq!(from_sums.grid(), made.grid(), "{name}");
-            let options = DehazeOptions { amount };
+            let options = DehazeOptions::new(amount);
             let (a, b) = (
                 from_sums.model(&options).unwrap(),
                 made.model(&options).unwrap(),
@@ -1369,11 +1426,11 @@ mod tests {
         }
         assert!(
             Reduced::new(&clear_scene(8, 8))
-                .model(&DehazeOptions { amount: 0.0 })
+                .model(&DehazeOptions::new(0.0))
                 .is_none()
         );
         // An empty picture has nothing to fit and does nothing.
-        let options = DehazeOptions { amount: 0.5 };
+        let options = DehazeOptions::new(0.5);
         for (w, h) in [(0, 0), (0, 5), (7, 0)] {
             let mut empty = WorkingImage::new(w, h);
             assert_eq!(dehaze(&mut empty, &options), identity_stats(&options));
@@ -1425,7 +1482,7 @@ clipped 1700x30: ede667fe46900a45 41000000 41000000 41000000 3f051eb8 2 0.520000
         let unit = reduced.fit(1.0).expect("a model");
         let haze = unit.haze(&image);
         for amount in [1.0, 0.6, 0.2, -0.4, -1.0] {
-            let options = DehazeOptions { amount };
+            let options = DehazeOptions::new(amount);
             let (_, map) = dehaze_with_map(&mut image.clone(), &options);
             let s = amount * FULL_STRENGTH;
             let a = reduced.airlight();
@@ -1435,5 +1492,160 @@ clipped 1700x30: ede667fe46900a45 41000000 41000000 41000000 3f051eb8 2 0.520000
             }
         }
         assert_eq!(local_clearing(0.7, 0.0, &[0.1; 3], &[0.8; 3]), 0.0);
+    }
+
+    /// A merge with headroom stores its samples divided by 2^headroom.
+    /// Scaling the guided filter's epsilon by headroom squared and the
+    /// airlight floor by headroom makes it dehaze as its reference frame
+    /// does; without the scale, the transmission softens across edges.
+    #[test]
+    fn a_merge_with_headroom_is_dehazed_as_its_reference_frame_is() {
+        let (reference, _) = hazed(&clear_scene(160, 120), [0.9, 0.85, 0.78]);
+        let scaled = |stops: f32| {
+            let e = stops.exp2();
+            WorkingImage {
+                data: reference.data.iter().map(|&v| v / e).collect(),
+                ..reference.clone()
+            }
+        };
+
+        // Power-of-two headroom (3 stops = 8x, epsilon 64x smaller):
+        // every transmission and pixel matches the reference frame.
+        for amount in [0.8, -0.5] {
+            let mut ref_out = reference.clone();
+            let (_, ref_map) = dehaze_with_map(&mut ref_out, &DehazeOptions::new(amount));
+
+            let mut merged = scaled(3.0);
+            let (_, merged_map) =
+                dehaze_with_map(&mut merged, &DehazeOptions::new(amount).at_headroom(3.0));
+            let worst_map = ref_map
+                .iter()
+                .zip(&merged_map)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                worst_map < 1e-6,
+                "amount {amount}: scaled map differed by {worst_map}"
+            );
+            let worst_px = ref_out
+                .data
+                .iter()
+                .zip(&merged.data)
+                .map(|(a, b)| (a - b * 8.0).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                worst_px < 1e-5,
+                "amount {amount}: scaled pixels differed by {worst_px}"
+            );
+
+            // Without headroom scaling, the 64x-too-large epsilon
+            // noticeably softens the transmission map at edges.
+            let (_, unscaled_map) = dehaze_with_map(&mut scaled(3.0), &DehazeOptions::new(amount));
+            let unscaled_gap = ref_map
+                .iter()
+                .zip(&unscaled_map)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                unscaled_gap > 0.02,
+                "amount {amount}: unscaled gap was only {unscaled_gap}"
+            );
+        }
+
+        // Non-power-of-two headroom (1.55 stops).
+        let mut ref_out = reference.clone();
+        let (_, ref_map) = dehaze_with_map(&mut ref_out, &DehazeOptions::new(0.7));
+        let mut merged = scaled(1.55);
+        let (_, merged_map) =
+            dehaze_with_map(&mut merged, &DehazeOptions::new(0.7).at_headroom(1.55));
+        let worst_map = ref_map
+            .iter()
+            .zip(&merged_map)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(worst_map < 1e-5, "1.55 stops map differed by {worst_map}");
+
+        // Mask path (`fit_at_scale`): haze plane matches the reference
+        // and its airlight scales with the merge.
+        let ref_unit = Reduced::new(&reference).fit(1.0).unwrap();
+        let ref_haze = ref_unit.haze(&reference);
+        let merged_img = scaled(3.0);
+        let merged_unit = Reduced::new(&merged_img).fit_at_scale(1.0, 8.0).unwrap();
+        let merged_haze = merged_unit.haze(&merged_img);
+        let worst_haze = ref_haze
+            .iter()
+            .zip(&merged_haze)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(worst_haze < 1e-6, "mask haze differed by {worst_haze}");
+        for (ra, ma) in ref_unit.airlight().iter().zip(merged_unit.airlight()) {
+            assert!((ra - ma * 8.0).abs() < 1e-6);
+        }
+
+        // Dark scene near `MIN_AIRLIGHT`: without scaling the airlight
+        // floor by headroom, `2.5e-5` would clamp up to `1e-4` and
+        // under-report haze.
+        let dark_ref = WorkingImage {
+            data: reference.data.iter().map(|&v| v * 3e-4).collect(),
+            ..reference.clone()
+        };
+        let dark_merged = WorkingImage {
+            data: dark_ref.data.iter().map(|&v| v / 8.0).collect(),
+            ..dark_ref.clone()
+        };
+        let (ref_stats, ref_dark_map) =
+            dehaze_with_map(&mut dark_ref.clone(), &DehazeOptions::new(0.8));
+        let (merged_stats, merged_dark_map) = dehaze_with_map(
+            &mut dark_merged.clone(),
+            &DehazeOptions::new(0.8).at_headroom(3.0),
+        );
+        let (unscaled_stats, _) =
+            dehaze_with_map(&mut dark_merged.clone(), &DehazeOptions::new(0.8));
+        assert!(merged_stats.airlight[0] < MIN_AIRLIGHT);
+        assert!(unscaled_stats.airlight[0] >= MIN_AIRLIGHT);
+        for (ra, ma) in ref_stats.airlight.iter().zip(merged_stats.airlight) {
+            assert!((ra - ma * 8.0).abs() < 1e-8);
+        }
+        let dark_gap = ref_dark_map
+            .iter()
+            .zip(&merged_dark_map)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(dark_gap < 1e-6, "dark merge map differed by {dark_gap}");
+
+        // Zero headroom is bit-identical to 1.0, and invalid or extreme
+        // scales fall back or stay finite.
+        assert_eq!(
+            DehazeOptions::new(0.5)
+                .at_headroom(0.0)
+                .level_scale
+                .to_bits(),
+            1.0f32.to_bits()
+        );
+        let baseline_map = dehaze_with_map(&mut reference.clone(), &DehazeOptions::new(0.5)).1;
+        for bad in [0.0, -2.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut img = reference.clone();
+            let (_, map) = dehaze_with_map(
+                &mut img,
+                &DehazeOptions {
+                    amount: 0.5,
+                    level_scale: bad,
+                },
+            );
+            assert_eq!(map, baseline_map, "bad scale {bad:?}");
+        }
+        for extreme in [1e30f32, 1e-36f32] {
+            let mut img = reference.clone();
+            let (stats, map) = dehaze_with_map(
+                &mut img,
+                &DehazeOptions {
+                    amount: 0.5,
+                    level_scale: extreme,
+                },
+            );
+            assert!(stats.airlight.iter().all(|v| v.is_finite()));
+            assert!(map.iter().all(|v| v.is_finite()));
+            assert!(img.data.iter().all(|v| v.is_finite()));
+        }
     }
 }

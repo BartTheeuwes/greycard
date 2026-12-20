@@ -1044,7 +1044,7 @@ fn the_shaders_range_masks_read_the_picture_from_before_detail() {
     let mut after = before.clone();
     greycard_core::develop::dehaze::dehaze(
         &mut after,
-        &greycard_core::develop::dehaze::DehazeOptions { amount: 0.6 },
+        &greycard_core::develop::dehaze::DehazeOptions::new(0.6),
     );
     // The premise: read off the dehazed field, a window moves.
     let locals = range_locals();

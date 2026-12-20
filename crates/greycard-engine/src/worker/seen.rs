@@ -333,7 +333,7 @@ mod tests {
         Steps {
             steps: vec![
                 Step::Op(Stage::Dehaze(
-                    greycard_core::develop::dehaze::DehazeOptions { amount: 0.3 },
+                    greycard_core::develop::dehaze::DehazeOptions::new(0.3),
                 )),
                 Step::Op(Stage::Sharpen(options, Delta::No)),
             ],

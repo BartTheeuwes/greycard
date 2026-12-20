@@ -1385,6 +1385,7 @@ fn run_develop(
             frame.dng.has_gain_maps(),
         ))
         .over_measured_ca(developed.chromatic_aberration.is_some());
+    let headroom = greycard_edit::baseline::shown(greycard_edit::baseline::headroom(&frame));
     let sharpened = correct_and_sharpen(
         &mut developed.image,
         (&frame.make, &frame.model, &frame.shot, true),
@@ -1393,14 +1394,10 @@ fn run_develop(
         lens,
         db.as_ref(),
         detail,
-        after.dehaze,
-        targets.dehaze_map.as_deref(),
         // A merge's levels read as its reference frame's.
-        after.sharpen.map(|o| {
-            o.at_headroom(greycard_edit::baseline::shown(
-                greycard_edit::baseline::headroom(&frame),
-            ))
-        }),
+        after.dehaze.map(|o| o.at_headroom(headroom)),
+        targets.dehaze_map.as_deref(),
+        after.sharpen.map(|o| o.at_headroom(headroom)),
         developed.sharpen_radius,
         developed.clip_level,
     )?;
@@ -2180,7 +2177,7 @@ mod tests {
             level_scale: 1.0,
             pixels_per_site: 1.0,
         };
-        let dehazing = DehazeOptions { amount: 0.6 };
+        let dehazing = DehazeOptions::new(0.6);
         let mut got = source.clone();
         let shot = Shot::default();
         correct_and_sharpen(

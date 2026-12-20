@@ -910,21 +910,24 @@ struct KeptPlanes {
     steps: Vec<Step>,
     wants: DetailWants,
     haze_after: Option<greycard_core::develop::local_contrast::LocalContrastOptions>,
+    level_scale: f32,
     planes: Arc<DetailPlanes>,
 }
 
 impl KeptPlanes {
     /// Whether these are the bands of the picture `to` makes, with
-    /// every band `wants` asks for and a haze read after `haze_after`.
+    /// every band `wants` asks for and a haze read after `haze_after`
+    /// at `level_scale`.
     fn serves(
         &self,
         to: &[Step],
         wants: &DetailWants,
         haze_after: Option<greycard_core::develop::local_contrast::LocalContrastOptions>,
+        level_scale: f32,
     ) -> bool {
         same_picture(&self.steps, to)
             && self.wants.covers(wants)
-            && (!wants.haze || self.haze_after == haze_after)
+            && (!wants.haze || (self.haze_after == haze_after && self.level_scale == level_scale))
     }
 }
 
@@ -1409,7 +1412,10 @@ impl Kept {
                 self.planes
                     .as_ref()
                     .filter(|k| {
-                        k.wants.covers(&bands) && (!wants.haze || k.haze_after == haze_after)
+                        k.wants.covers(&bands)
+                            && (!wants.haze
+                                || (k.haze_after == haze_after
+                                    && k.level_scale == sharpen.level_scale))
                     })
                     .map(|k| k.planes.clone())?,
             )
@@ -2222,11 +2228,14 @@ fn start(
                 .enumerate()
                 .find_map(|(t, s)| match s {
                     Step::Tap(Tap::Planes {
-                        wants, haze_after, ..
+                        wants,
+                        haze_after,
+                        level_scale,
+                        ..
                     }) => kept
                         .planes
                         .as_ref()
-                        .filter(|k| k.serves(&steps.steps[..t], wants, *haze_after))
+                        .filter(|k| k.serves(&steps.steps[..t], wants, *haze_after, *level_scale))
                         .map(|k| k.planes.clone()),
                     _ => None,
                 });
@@ -2450,13 +2459,14 @@ fn attempt(
                     Tap::Planes {
                         wants,
                         haze_after,
+                        level_scale,
                         beside,
                     } => {
                         let to = steps.steps[..i].to_vec();
                         let kept_planes =
                             kept.planes.as_ref().filter(|k| same_picture(&k.steps, &to));
                         match kept_planes {
-                            Some(k) if k.serves(&to, wants, *haze_after) => {
+                            Some(k) if k.serves(&to, wants, *haze_after, *level_scale) => {
                                 st.taps.planes = Some(k.planes.clone());
                             }
                             k => {
@@ -2468,15 +2478,17 @@ fn attempt(
                                         to,
                                         *haze_after,
                                         st.meta.clip_level,
+                                        *level_scale,
                                         *wants,
                                         reuse,
                                     );
                                 } else {
                                     let started = Instant::now();
-                                    st.taps.planes = DetailPlanes::make(
+                                    st.taps.planes = DetailPlanes::make_at_scale(
                                         image,
                                         *haze_after,
                                         st.meta.clip_level,
+                                        *level_scale,
                                         *wants,
                                     )
                                     .map(Arc::new);
@@ -4287,6 +4299,7 @@ struct PlanesJob {
     steps: Vec<Step>,
     wants: DetailWants,
     haze_after: Option<greycard_core::develop::local_contrast::LocalContrastOptions>,
+    level_scale: f32,
     started: Instant,
 }
 
@@ -4306,6 +4319,7 @@ impl PlanesJob {
         steps: Vec<Step>,
         haze_after: Option<greycard_core::develop::local_contrast::LocalContrastOptions>,
         clip_level: f32,
+        level_scale: f32,
         wants: DetailWants,
         reuse: Option<Arc<DetailPlanes>>,
     ) -> Option<Self> {
@@ -4319,6 +4333,7 @@ impl PlanesJob {
                     &patched,
                     haze_after,
                     clip_level,
+                    level_scale,
                     wants,
                     reuse.as_deref(),
                     &stop,
@@ -4334,6 +4349,7 @@ impl PlanesJob {
                 steps,
                 wants,
                 haze_after,
+                level_scale,
                 started: Instant::now(),
             }),
             Err(e) => {
@@ -4364,6 +4380,7 @@ impl PlanesJob {
             steps: self.steps.clone(),
             wants: self.wants,
             haze_after: self.haze_after,
+            level_scale: self.level_scale,
             planes,
         });
         planes

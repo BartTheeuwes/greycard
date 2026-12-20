@@ -102,8 +102,10 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// picture is flat, by the engine's recipes (0x8015 and 0x8016), as at
 /// 7. 13: a Sony M or S size raw's camera gains, by `sony-decode-1`.
 /// 14: the Negative's points measured on a grid and inside a holder, by
-/// `negative-measure-2`.
-pub const PROCESS_KEYED: u32 = 14;
+/// `negative-measure-2`. 15: Dehaze at a merge's exposed scale, by the
+/// engine's recipes (0x8017 and 0x8018), as at 3: Dehaze is past the
+/// masks' tap.
+pub const PROCESS_KEYED: u32 = 15;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
