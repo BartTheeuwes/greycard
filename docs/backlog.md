@@ -810,8 +810,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Exported keywords also written where Immich reads tags
       (TagsList, HierarchicalSubject, IPTC Keywords), checked against
       Immich first (issue 351)
-- [ ] Several export presets checked at once in the Export menu, each
-      written as its own set on the selection (discussion 774)
+- [ ] Several export presets checked at once in the Export menu, in
+      groups that check together, each written as its own set on the
+      selection (discussion 774)
 
 ### Speed and memory
 
