@@ -8448,8 +8448,11 @@ impl CameraWhite {
 
 /// The camera's as-shot white and its calibrations, from rawler's
 /// dummy image as [`stance_path`] reads the crop: what a frame that is
-/// not open needs for the kelvin its As shot means. The same answer
-/// [`frame_from_rawler`] gives the decoded frame.
+/// not open needs for the kelvin its As shot means, when a preset's or
+/// a Sync's white balance lands on it (the engine's
+/// `preset_fit::as_shot_at`). The
+/// same answer [`frame_from_rawler`] gives the decoded frame, a Sony
+/// reduced-size raw's camera balance taken in alike.
 pub fn white_path(path: &Path) -> Result<CameraWhite> {
     guarded(|| half_copy_at(path), || white_unguarded(path))
 }

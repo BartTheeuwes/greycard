@@ -121,7 +121,8 @@ pub const VERSION: u32 = 10;
 /// Not in the pictures' key while one process exists: raising it must
 /// re-key them (`key::DEVELOP_RECIPE`, or for a change to the finish
 /// alone the engine's `edited_pictures::EDITED_RECIPE`, or for one to
-/// how a DNG alone is read `greycard_core::decode::DNG_DECODE`, and
+/// how a DNG alone is read `greycard_core::decode::DNG_DECODE`, or a
+/// Sony ARW alone `greycard_core::decode::SONY_DECODE`, and
 /// `key::PROCESS_KEYED` with it, which a test holds to this).
 ///
 /// 2: the gamut op at the output in the clamp's place (the floor before
@@ -187,7 +188,13 @@ pub const VERSION: u32 = 10;
 /// loses the colored strokes along the rows and columns that
 /// Markesteijn alone draws in it, 2026-12-18. A Bayer or monochrome
 /// file, or an X-Trans one with a demosaic chosen, renders as at 11.
-pub const PROCESS: u32 = 12;
+///
+/// 13: a Sony raw saved at the M or S size develops at the camera's
+/// white balance, its gains read from the SR2 directory and taken as
+/// the analog balance, where rawler's gains of one put the white far
+/// below the locus, 2026-12-19. Any other file, and a full-size ARW,
+/// renders as at 12.
+pub const PROCESS: u32 = 13;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

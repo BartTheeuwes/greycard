@@ -113,6 +113,37 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
             Some("dng-decode-2".to_string())
         ]
     );
+    // An ARW's, made on a base the Sony decode moves, likewise; before
+    // it there was no version.
+    let arw = Path::new("/f/DSC00001.ARW");
+    assert_ne!(
+        fill_slot(root, arw, &patch, &region, size, window),
+        old_slot(root, arw, &patch, &region, size, window)
+    );
+    assert_eq!(
+        fill_slot(root, arw, &patch, &region, size, window),
+        fill_slot_under(
+            root,
+            arw,
+            &patch,
+            &region,
+            size,
+            window,
+            Some("sony-decode-1")
+        )
+    );
+    assert_eq!(
+        earlier_fill_slots(root, arw, &patch, &region, size, window),
+        [old_slot(root, arw, &patch, &region, size, window)]
+    );
+    assert_eq!(earlier_sony_decodes(), [None]);
+    // A RAF's slot is the one it had.
+    let raf = Path::new("/f/DSCF0001.RAF");
+    assert_eq!(
+        fill_slot(root, raf, &patch, &region, size, window),
+        old_slot(root, raf, &patch, &region, size, window)
+    );
+    assert!(earlier_fill_slots(root, raf, &patch, &region, size, window).is_empty());
     assert_eq!(
         earlier_headrooms(),
         [

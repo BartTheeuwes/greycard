@@ -539,6 +539,29 @@ pub const DNG_DECODE: &str = "dng-decode-3";
 /// the names of the fills kept under them, for their removal.
 pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1", "dng-decode-2"];
 
+/// Whether the file at `path` is a Sony ARW, by its name alone: what
+/// the keys of the pictures kept of a frame take [`SONY_DECODE`] in by,
+/// since they are made without a decode. Every ARW, though only the M
+/// and S sizes read otherwise: the size is in the file, not its name.
+pub fn may_be_arw(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("arw"))
+}
+
+/// How a Sony ARW's samples are read that no other file's are, for the
+/// keys of whatever is kept of a frame [`may_be_arw`]: raise it when
+/// that changes, and the pictures, fills, and mask bases kept of every
+/// ARW are made again, those of every other file found again as they
+/// were, as with [`DNG_DECODE`].
+/// 1: the camera's gains read from SR2 and taken as the analog balance
+/// of an M or S size raw, which rawler hands out balanced, 2026-12-19.
+pub const SONY_DECODE: &str = "sony-decode-1";
+
+/// What [`SONY_DECODE`] was called at each earlier version, 1 first:
+/// the names of the fills kept under them, for their removal.
+pub const EARLIER_SONY_DECODES: &[&str] = &[];
+
 /// Whether the file at `path` is of a kind [`camera_frame_path`] can
 /// find a frame in, by its name alone: what spares every other file a
 /// read of its head.
@@ -1230,6 +1253,31 @@ mod tests {
             assert!(!super::may_have_headroom(&p), "{name}");
         }
         assert!(!super::is_raw_path(Path::new("/shoot/GOPR0001.GPR.xmp")));
+    }
+
+    /// Sony's `.ARW` is an ARW in any case to the keys, and no other
+    /// raw is.
+    #[test]
+    fn only_an_arw_may_be_an_arw() {
+        for name in ["DSC00001.ARW", "dsc00001.arw", "DSC00001.Arw"] {
+            let p = Path::new("/shoot").join(name);
+            assert!(super::is_raw_path(&p), "{name}");
+            assert!(super::may_be_arw(&p), "{name}");
+            assert!(!super::may_be_dng(&p), "{name}");
+            assert!(!super::may_have_headroom(&p), "{name}");
+        }
+        for name in [
+            "a.DNG",
+            "a.CR3",
+            "a.NEF",
+            "a.RAF",
+            "a.SR2",
+            "a.ARW.xmp",
+            "a.jpg",
+            "ARW",
+        ] {
+            assert!(!super::may_be_arw(Path::new(name)), "{name}");
+        }
     }
 
     /// Canon's `.CRW` is a raw in any case and an ordinary one; a

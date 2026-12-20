@@ -122,7 +122,8 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// implementation ([`HIGHLIGHT_FILL`]), how a look table is read
 /// ([`LOOK_READ`]), the saturation table's version
 /// ([`greycard_core::decode::HEADROOM`]), how a DNG is read
-/// ([`greycard_core::decode::DNG_DECODE`]), the lens
+/// ([`greycard_core::decode::DNG_DECODE`]), how a Sony ARW is read
+/// ([`greycard_core::decode::SONY_DECODE`]), the lens
 /// database's name as the caller gives
 /// it, and the look and profile directories as they stand (each file's
 /// name, length and modification time, the looks' subfolders included;
@@ -198,9 +199,10 @@ pub fn keys_made_under_in(
         "recipe {DEVELOP_RECIPE}; masks {SKY_PIPELINE} {LANDSCAPE_PIPELINE} {PART_PIPELINE} \
          {PERSON_EDGE}; {SHARPEN_GUIDE}; {MIDTONES_SHAPE}; {WHITES_SHAPE}; {LINEAR_RAMP}; \
          {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; {LOOK_READ}; {}; {}; \
-         lenses {lenses:?}; files {}",
+         {}; lenses {lenses:?}; files {}",
         greycard_core::decode::HEADROOM,
         greycard_core::decode::DNG_DECODE,
+        greycard_core::decode::SONY_DECODE,
         &files.to_hex()[..16]
     )
 }
@@ -338,6 +340,7 @@ mod tests {
             LOOK_READ,
             greycard_core::decode::HEADROOM,
             greycard_core::decode::DNG_DECODE,
+            greycard_core::decode::SONY_DECODE,
         ] {
             assert!(first.contains(&format!("; {part};")), "{part}: {first}");
         }

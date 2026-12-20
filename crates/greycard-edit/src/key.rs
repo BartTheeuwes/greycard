@@ -75,7 +75,9 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// print leaves the finish out. A process that changes how a DNG alone
 /// is read raises [`greycard_core::decode::DNG_DECODE`] instead, named
 /// in [`PROCESS_BY_DNG_DECODE`], so no other file's pictures or rasters
-/// move. 2: the gamut op, by the engine's recipes (0x8005 and 0x8006).
+/// move; one that changes how a Sony ARW alone is read,
+/// [`greycard_core::decode::SONY_DECODE`] and [`PROCESS_BY_SONY_DECODE`]
+/// likewise. 2: the gamut op, by the engine's recipes (0x8005 and 0x8006).
 /// 3: the capture sharpen at a merge's exposed scale, by the engine's
 /// recipes (0x8007 and 0x8008): the sharpen is past the masks' tap, so
 /// no raster moves. 4: a monochrome DNG's bad-pixel lists, by
@@ -96,13 +98,17 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// 0x8014), as at 7: the denoise is before the masks' tap.
 /// 12: the X-Trans default demosaic blended with bilinear where the
 /// picture is flat, by the engine's recipes (0x8015 and 0x8016), as at
-/// 7.
-pub const PROCESS_KEYED: u32 = 12;
+/// 7. 13: a Sony M or S size raw's camera gains, by `sony-decode-1`.
+pub const PROCESS_KEYED: u32 = 13;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
 /// engine's recipes stay where they were for these, as its test knows.
 pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[(4, "dng-decode-2"), (10, "dng-decode-3")];
+
+/// The processes re-keyed by [`greycard_core::decode::SONY_DECODE`],
+/// as [`PROCESS_BY_DNG_DECODE`] by the DNG decode's.
+pub const PROCESS_BY_SONY_DECODE: &[(u32, &str)] = &[(13, "sony-decode-1")];
 
 /// The capture sharpen's guide, by version: taken into the key of an
 /// edit whose sharpen reads one ([`Edit::sharpen_reads_guide`]), so
@@ -339,11 +345,31 @@ pub fn dng_decode_key(key: u64, dng: bool) -> u64 {
     u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("eight bytes"))
 }
 
-/// [`headroom_key`] and [`dng_decode_key`] of `key`, each where the
-/// file at `path` may need it: the decode's part of a picture's key.
+/// The key of an edit's picture on a Sony ARW (`arw`, by
+/// [`greycard_core::decode::may_be_arw`] of its file): `key` with
+/// [`greycard_core::decode::SONY_DECODE`] taken in, as
+/// [`dng_decode_key`] takes the DNG decode in, so only ARWs' pictures
+/// are made again when how an ARW is read changes. Taken before
+/// [`framed_key`].
+pub fn sony_decode_key(key: u64, arw: bool) -> u64 {
+    if !arw {
+        return key;
+    }
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"greycard sony decode\0");
+    hasher.update(&key.to_le_bytes());
+    hasher.update(greycard_core::decode::SONY_DECODE.as_bytes());
+    let hash = hasher.finalize();
+    u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("eight bytes"))
+}
+
+/// [`headroom_key`], [`dng_decode_key`], and [`sony_decode_key`] of
+/// `key`, each where the file at `path` may need it: the decode's part
+/// of a picture's key.
 pub fn decode_key(key: u64, path: &std::path::Path) -> u64 {
     let key = headroom_key(key, greycard_core::decode::may_have_headroom(path));
-    dng_decode_key(key, greycard_core::decode::may_be_dng(path))
+    let key = dng_decode_key(key, greycard_core::decode::may_be_dng(path));
+    sony_decode_key(key, greycard_core::decode::may_be_arw(path))
 }
 
 /// A file the develop of an edit reads outside the sidecar, as the key
@@ -542,30 +568,56 @@ impl Edit {
 mod tests {
     /// A new process renders differently, so the pictures kept under
     /// the old one must be made again: raising [`crate::PROCESS`]
-    /// without the key fails here. One re-keyed by the DNG decode names
-    /// the version raised for it, each later than the last and none past
-    /// the one in force.
+    /// without the key fails here. One re-keyed by the DNG or the Sony
+    /// decode names the version raised for it, each later than the last
+    /// and none past the one in force, and no process is both's.
     #[test]
     fn a_new_process_re_keys_the_pictures() {
         assert_eq!(
             crate::PROCESS,
             super::PROCESS_KEYED,
             "PROCESS was raised: raise DEVELOP_RECIPE (or take the process into \
-             the key, or raise DNG_DECODE and name it in PROCESS_BY_DNG_DECODE) \
-             and set PROCESS_KEYED to it"
+             the key, or raise DNG_DECODE or SONY_DECODE and name it in \
+             PROCESS_BY_DNG_DECODE or PROCESS_BY_SONY_DECODE) and set \
+             PROCESS_KEYED to it"
         );
-        let version = |v: &str| -> u32 {
-            v.strip_prefix("dng-decode-")
-                .and_then(|n| n.parse().ok())
-                .expect("dng-decode-N")
-        };
-        let now = version(greycard_core::decode::DNG_DECODE);
-        let mut last = (1, 1);
-        for &(process, decode) in super::PROCESS_BY_DNG_DECODE {
-            let decode = version(decode);
-            assert!(process > last.0 && process <= crate::PROCESS, "{process}");
-            assert!(decode > last.1 && decode <= now, "{decode}");
-            last = (process, decode);
+        // The DNG decode's 1 came before there were processes; the
+        // Sony decode's 1 was raised for one.
+        for (prefix, now, by, first) in [
+            (
+                "dng-decode-",
+                greycard_core::decode::DNG_DECODE,
+                super::PROCESS_BY_DNG_DECODE,
+                1,
+            ),
+            (
+                "sony-decode-",
+                greycard_core::decode::SONY_DECODE,
+                super::PROCESS_BY_SONY_DECODE,
+                0,
+            ),
+        ] {
+            let version = |v: &str| -> u32 {
+                v.strip_prefix(prefix)
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or_else(|| panic!("{prefix}N: {v}"))
+            };
+            let now = version(now);
+            let mut last = (1, first);
+            for &(process, decode) in by {
+                let decode = version(decode);
+                assert!(process > last.0 && process <= crate::PROCESS, "{process}");
+                assert!(decode > last.1 && decode <= now, "{decode}");
+                last = (process, decode);
+            }
+        }
+        for (process, _) in super::PROCESS_BY_SONY_DECODE {
+            assert!(
+                !super::PROCESS_BY_DNG_DECODE
+                    .iter()
+                    .any(|(p, _)| p == process),
+                "{process}"
+            );
         }
     }
 
@@ -1311,5 +1363,54 @@ mod tests {
         hasher.update(b"linearization-1");
         let before = u64::from_le_bytes(hasher.finalize().as_bytes()[..8].try_into().unwrap());
         assert_ne!(dng, before);
+    }
+
+    /// The Sony decode's version is in the key of an ARW's pictures and
+    /// of no other file's, so its raise leaves every other file's key
+    /// as it was.
+    #[test]
+    fn the_sony_decode_is_keyed_only_for_an_arw() {
+        use std::path::Path;
+        let key = key(&Edit::default(), None);
+        assert_eq!(sony_decode_key(key, false), key);
+        let arw = sony_decode_key(key, true);
+        assert_ne!(arw, key);
+        assert_ne!(arw, dng_decode_key(key, true));
+        assert_ne!(arw, headroom_key(key, true));
+        assert_eq!(sony_decode_key(key, true), arw, "the same for the same key");
+        assert_ne!(sony_decode_key(key ^ 1, true), arw);
+        assert_eq!(decode_key(key, Path::new("a/DSC00001.ARW")), arw);
+        assert_eq!(decode_key(key, Path::new("b.arw")), arw);
+        assert_eq!(decode_key(key, Path::new("x.arw.gcd")), key);
+    }
+
+    /// Every other file's decode key is the one it had before the Sony
+    /// decode was keyed: the headroom's and the DNG decode's alone, by
+    /// the same hashes, so the pictures, fills, and mask bases kept of
+    /// it are found again.
+    #[test]
+    fn the_sony_decode_leaves_every_other_files_key() {
+        use greycard_core::decode::{RAW_EXTENSIONS, may_be_dng, may_have_headroom};
+        use std::path::Path;
+        let before = |key: u64, path: &Path| {
+            dng_decode_key(headroom_key(key, may_have_headroom(path)), may_be_dng(path))
+        };
+        let edit = key(&Edit::default(), None);
+        for key in [edit, 0, u64::MAX, 0x0123_4567_89ab_cdef] {
+            for ext in RAW_EXTENSIONS
+                .iter()
+                .copied()
+                .chain(["jpg", "tif", "heic", "png"])
+            {
+                for name in [format!("a.{ext}"), format!("A.{}", ext.to_uppercase())] {
+                    let path = Path::new(&name);
+                    if ext == "arw" {
+                        assert_ne!(decode_key(key, path), before(key, path), "{name}");
+                    } else {
+                        assert_eq!(decode_key(key, path), before(key, path), "{name}");
+                    }
+                }
+            }
+        }
     }
 }

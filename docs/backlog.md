@@ -1362,6 +1362,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] The DNG neutral rests on the R6 Mark II's 0.36 alone: read an
       Adobe DNG of an R5 Mark II for its tag; looks fitted on
       DNG-shooting bodies were fitted at the old brightness (§931)
+- [ ] A test that a virtual copy's develop key in the index takes a file's decode version in, for a DNG and an ARW (§981); and a raw with no embedded preview keeps its quick-develop thumbnail across a decode change.
 
 ### Masks, fill, and models
 

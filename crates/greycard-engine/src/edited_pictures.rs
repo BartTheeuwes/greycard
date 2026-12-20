@@ -139,8 +139,9 @@ pub const REDUCED_RECIPE: u16 = 0x8016;
 /// The process the edit's recipes were last raised for, and the recipe:
 /// a new process (`greycard_edit::PROCESS`) that changes the finish
 /// alone, or the develop past the masks' tap, raises both recipes and
-/// this with it. One re-keyed by the DNG decode alone
-/// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`) leaves both.
+/// this with it. One re-keyed by the DNG or the Sony decode alone
+/// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`,
+/// `greycard_edit::key::PROCESS_BY_SONY_DECODE`) leaves both.
 #[cfg(test)]
 const RECIPE_FOR_PROCESS: (u32, u16) = (12, 0x8015);
 
@@ -2152,17 +2153,19 @@ pub mod tests {
     #[test]
     fn the_edits_recipes_are_new_and_apart() {
         // Raised for this build's process (`greycard_edit::key::PROCESS_KEYED`),
-        // unless each process since was the DNG decode's to re-key.
+        // unless each process since was the DNG or the Sony decode's to
+        // re-key.
         assert_eq!(RECIPE_FOR_PROCESS.1, EDITED_RECIPE & !FP16_CHECKED_MAC);
         let by_decode = |p| {
             greycard_edit::key::PROCESS_BY_DNG_DECODE
                 .iter()
+                .chain(greycard_edit::key::PROCESS_BY_SONY_DECODE)
                 .any(|&(q, _)| q == p)
         };
         assert!(
             (RECIPE_FOR_PROCESS.0 + 1..=greycard_edit::PROCESS).all(by_decode),
-            "a new process: raise both recipes (or DEVELOP_RECIPE, or DNG_DECODE) \
-             and RECIPE_FOR_PROCESS"
+            "a new process: raise both recipes (or DEVELOP_RECIPE, DNG_DECODE, or \
+             SONY_DECODE) and RECIPE_FOR_PROCESS"
         );
         assert!(RECIPE_FOR_PROCESS.0 <= greycard_edit::PROCESS);
         assert_ne!(EDITED_RECIPE, REDUCED_RECIPE);
@@ -2269,6 +2272,21 @@ pub mod tests {
         assert_eq!(edited.key_of(Path::new("not-there/a.dng"), &edit), dng);
         let cr3 = edited.key_known(Path::new("not-there/a.CR3"), &edit);
         assert_eq!(cr3, greycard_edit::key::headroom_key(own, true));
+    }
+
+    /// An ARW's pictures are keyed with the Sony decode's version, as
+    /// its index row is; a RAF's and a NEF's are not.
+    #[test]
+    fn an_arws_pictures_take_the_sony_decode_in() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let edit = Edit::default();
+        let raf = Path::new("not-there/a.RAF");
+        let own = edited.key_known(raf, &edit);
+        let arw = greycard_edit::key::sony_decode_key(own, true);
+        assert_ne!(arw, own);
+        assert_eq!(edited.key_known(Path::new("not-there/a.ARW"), &edit), arw);
+        assert_eq!(edited.key_of(Path::new("not-there/a.arw"), &edit), arw);
+        assert_eq!(edited.key_of(Path::new("not-there/a.NEF"), &edit), own);
     }
 
     /// What the camera's frames are known by: a read only where asked

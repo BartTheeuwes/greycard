@@ -104,6 +104,10 @@ pub fn print(file: Option<&Path>, edit: &Edit, turn: u8, size: Size) -> Print {
             if greycard_core::decode::may_be_dng(&file) {
                 greycard_core::decode::DNG_DECODE.hash(&mut h);
             }
+            // A Sony ARW: how it is read (`SONY_DECODE`), likewise.
+            if greycard_core::decode::may_be_arw(&file) {
+                greycard_core::decode::SONY_DECODE.hash(&mut h);
+            }
             let meta = std::fs::metadata(&file).ok();
             meta.as_ref().map(|m| m.len()).hash(&mut h);
             meta.and_then(|m| m.modified().ok())
@@ -475,6 +479,47 @@ mod tests {
         }
         assert!(tried > 200, "{tried} edits tried");
         assert!(reached > 20, "{reached} reached a base");
+    }
+
+    /// A file's decode versions are in its print by its name: the
+    /// headroom's for a CR3, the DNG decode's for a DNG, the Sony
+    /// decode's for an ARW, and none for any other raw, whose print is
+    /// the one it had before the Sony decode was keyed.
+    #[test]
+    fn a_files_print_takes_its_decodes_version_alone() {
+        use greycard_core::decode::{DNG_DECODE, HEADROOM, SONY_DECODE};
+        let edit = Edit::default();
+        let lenses = (edit.lens.enabled && edit.lens.profile)
+            .then(crate::edited_pictures::lens_database)
+            .flatten();
+        // `print` of a file that is not there, written out.
+        let by_hand = |name: &str, version: Option<&str>| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            "greycard mask base".hash(&mut h);
+            Path::new(name).to_path_buf().hash(&mut h);
+            if let Some(v) = version {
+                v.hash(&mut h);
+            }
+            None::<u64>.hash(&mut h);
+            None::<u128>.hash(&mut h);
+            greycard_edit_io::key::develop_key(&base_edit(&edit, Size::Full), lenses.as_deref())
+                .hash(&mut h);
+            0u8.hash(&mut h);
+            Size::Full.hash(&mut h);
+            h.finish()
+        };
+        for (name, version) in [
+            ("not-there/a.ARW", Some(SONY_DECODE)),
+            ("not-there/a.arw", Some(SONY_DECODE)),
+            ("not-there/a.DNG", Some(DNG_DECODE)),
+            ("not-there/a.CR3", Some(HEADROOM)),
+            ("not-there/a.NEF", None),
+            ("not-there/a.RAF", None),
+            ("not-there/a.ORF", None),
+        ] {
+            let made = print(Some(Path::new(name)), &edit, 0, Size::Full).hash;
+            assert_eq!(made, by_hand(name, version), "{name}");
+        }
     }
 
     /// The print moves with what the base is made from: the white

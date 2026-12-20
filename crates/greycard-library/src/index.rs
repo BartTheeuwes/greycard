@@ -5011,9 +5011,9 @@ fn summary_of(
     // at the write (by its blend) has one too; a develop with no edit
     // to read gets the mark that says so.
     // Keyed with the headroom's version where the raw may decode with
-    // one, and the DNG decode's for a DNG, as the
-    // engine keys what it keeps (`decode_key`). A state whose masks wait
-    // on the frame's shape is no picture to key.
+    // one, the DNG decode's for a DNG, and the Sony decode's for an
+    // ARW, as the engine keys what it keeps (`decode_key`). A state
+    // whose masks wait on the frame's shape is no picture to key.
     let develop_key = if p.current.is_some()
         && let Some(current) = sidecar.ready()
     {
@@ -14192,8 +14192,9 @@ pub(crate) mod tests {
         assert_ne!(cr3.develop_key, nef.develop_key);
     }
 
-    /// A row's key takes the DNG decode's version in for a DNG, as
-    /// the engine's does, and for a CR3 or a RAF not.
+    /// A row's key takes the DNG decode's version in for a DNG, and the
+    /// Sony decode's for an ARW, as the engine's does, and for a CR3 or
+    /// a RAF neither.
     #[test]
     fn a_dng_rows_key_takes_the_dng_decode_in() {
         let _held = lens_name_held();
@@ -14217,6 +14218,10 @@ pub(crate) mod tests {
         assert_eq!(
             row("x.cr3").develop_key,
             Some(greycard_edit::key::headroom_key(own, true))
+        );
+        assert_eq!(
+            row("x.ARW").develop_key,
+            Some(greycard_edit::key::sony_decode_key(own, true))
         );
     }
 

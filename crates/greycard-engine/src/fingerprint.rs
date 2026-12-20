@@ -576,6 +576,10 @@ mod tests {
                 "d8622126ea3f1f14e5729b8943474bd5148a3d5dc610887c742b6fc34e4a4ccb",
                 "ecb5fee01c77397911f8295f338f9cd94047ebd73e796e79ba0b11d12772ecbd",
             )),
+            13 => Some((
+                "887e63b79b8768d25e720585eaf791c8d3554ab443b0b8eef935e4a72252c099",
+                "d2eda67374c5ac2c81f61a2ee6baad335d5b632b12197208177d82487296589d",
+            )),
             _ => None,
         };
         if greycard_render::export::SOFTWARE == "greycard 0.14.1"
