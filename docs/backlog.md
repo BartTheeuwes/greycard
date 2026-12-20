@@ -898,6 +898,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       keeps settings, library, cache, models, and logs in a Data folder
       there; the library's roots are full paths, so a new drive letter
       still means adding them again (issue 687)
+- [ ] On Windows, the engine's ai::card test
+      an_export_waits_for_1024_before_it_falls_to_512 fails and the
+      headless export tests lock up in one process (pull request 773)
 
 ### The interface
 
