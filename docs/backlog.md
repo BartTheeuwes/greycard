@@ -1135,6 +1135,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Tabs of one's own in Develop, named, with sections chosen from
       Edit, Effects, and Film, built-in tabs hidden, and the tabs
       reordered (discussion 788)
+- [ ] A setting for the plain wheel to zoom the picture, in either
+      direction, for a Mac's smooth-scrolling mouse (issue 793)
 
 ## Leftovers
 
