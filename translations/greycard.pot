@@ -1931,6 +1931,7 @@ msgstr ""
 msgid "Lightbox"
 msgstr ""
 
+#. Spoken by a screen reader for a thumbnail: unrated
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "No stars"
 msgstr ""
@@ -1942,10 +1943,12 @@ msgid_plural "{n} stars"
 msgstr[0] ""
 msgstr[1] ""
 
+#. A thumbnail's flag: the pick, or its button under the pointer
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Pick"
 msgstr ""
 
+#. A thumbnail's flag: the reject, or its button under the pointer
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Reject"
 msgstr ""

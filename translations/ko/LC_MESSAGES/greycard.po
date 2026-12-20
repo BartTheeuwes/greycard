@@ -1993,6 +1993,7 @@ msgstr "라이트 박스 닫기"
 msgid "Lightbox"
 msgstr "라이트 박스"
 
+#. Spoken by a screen reader for a thumbnail: unrated
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "No stars"
 msgstr "별 없음"
@@ -2003,10 +2004,12 @@ msgid "{n} star"
 msgid_plural "{n} stars"
 msgstr[0] "별 {n}개"
 
+#. A thumbnail's flag: the pick, or its button under the pointer
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Pick"
 msgstr "채택"
 
+#. A thumbnail's flag: the reject, or its button under the pointer
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Reject"
 msgstr "제외"

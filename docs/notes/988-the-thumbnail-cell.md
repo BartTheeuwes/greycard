@@ -1,4 +1,4 @@
-# The thumbnail cell
+# §988. The thumbnail cell
 
 The grid and the filmstrip share one three-line thumbnail cell layout, with click-to-rate and click-to-flag controls below the image. Reusable components live in `widgets/thumb-chrome.slint`, and `panel/grid.slint` and `panel/strip.slint` arrange them.
 

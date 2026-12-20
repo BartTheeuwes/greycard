@@ -2016,6 +2016,7 @@ msgstr "Zamknij podświetlarkę"
 msgid "Lightbox"
 msgstr "Podświetlarka"
 
+#. Spoken by a screen reader for a thumbnail: unrated
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "No stars"
 msgstr "Bez gwiazdek"
@@ -2028,10 +2029,12 @@ msgstr[0] "{n} gwiazdka"
 msgstr[1] "{n} gwiazdki"
 msgstr[2] "{n} gwiazdek"
 
+#. A thumbnail's flag: the pick, or its button under the pointer
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Pick"
 msgstr "Wybierz"
 
+#. A thumbnail's flag: the reject, or its button under the pointer
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Reject"
 msgstr "Odrzuć"

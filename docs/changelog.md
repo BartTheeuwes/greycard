@@ -61,6 +61,8 @@ design note behind it.
 - **Shift+L** steps the canvas through its shades, and **Ctrl+B** and **Ctrl+Shift+B** set white and black and go back on a second press (issue 569). Thanks to @jcl4e (PR 738, [§965](https://github.com/jessolmstead/greycard/blob/master/docs/notes/965-the-canvas-from-the-keys.md))!
 - Old `.part` files are removed only from greycard's own model folders, never from a chosen folder that holds other things. Thanks to @GinIsTheAnswer (PR 795, [§986](https://github.com/jessolmstead/greycard/blob/master/docs/notes/986-the-part-sweep-only-in-greycards-folders.md))!
 - Choosing a models folder whose mark is a link no longer writes over the file the link points to. Thanks to @GinIsTheAnswer (PR 797, [§985](https://github.com/jessolmstead/greycard/blob/master/docs/notes/985-a-models-mark-that-is-a-link.md))!
+- Thumbnails in the grid and the filmstrip share one cell: name and file kind above, stars and flags below, set by a click. Thanks to @alanqchen (PR 717, [§988](https://github.com/jessolmstead/greycard/blob/master/docs/notes/988-the-thumbnail-cell.md))!
+- **Fill** chosen in the Navigator stays the default view across frames, and a click on the photo zooms to the Navigator's level (issue 777). Thanks to @alanqchen (PR 781)!
 
 ### Develop
 

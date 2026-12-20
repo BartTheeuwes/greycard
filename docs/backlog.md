@@ -631,11 +631,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The METADATA section's fields chosen in Settings, shown as one
       plain list whatever IPTC section each belongs to (issue 106,
       2026-12-06)
-- [ ] Stars, flag, and label set by the mouse on the picture's own
-      marks: five outline stars when none is set, a click to rate and
-      the same click to clear, and beside them pick and reject as
-      buttons, for whoever does not use the keys; in the grid too
-      (issue 123, 2026-11-12)
+- [ ] A color label set by the mouse on a thumbnail, as stars and
+      flags are since §988 (issue 123, 2026-11-12)
 - [ ] A record of the frames ever imported, so a frame deleted from
       disk is not copied again from the same card, behind a switch on
       the Import sheet (issues 539 and 645)
