@@ -5155,12 +5155,18 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr "从中性色块取白平衡：吸管"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
-msgstr "新建线性渐变蒙版，由下一次拖动放置"
+#, fuzzy
+#| msgid "Show the mask"
+msgid "Show or hide the Masks tab"
+msgstr "显示蒙版"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "New mask with a Radial, placed by the next drag"
 msgstr "新建径向渐变蒙版，由下一次拖动放置"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "On the Masks tab, remove the selected shape, or a mask with no shapes"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Brush size, smaller and bigger"
@@ -9117,10 +9123,6 @@ msgid "{name} could not be fetched: {message}"
 msgstr "无法获取 {name}：{message}"
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
-msgstr "绘制；滚动调整大小；按 Esc 结束"
-
-#: crates/greycard-ui/src/panel/mask.rs
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"
 msgstr "单击添加，右键单击排除，或拖出一个框；按 Esc 结束"
 
@@ -9134,8 +9136,18 @@ msgstr "单击添加天空，右键单击移除；按 Esc 结束"
 #| "drag to place; drag an end line to turn and stretch, Alt to move just "
 #| "that end"
 msgid ""
-"drag to place; drag an end line to rotate and stretch, Alt to move just that "
-"end"
+"drag to place, then drag an end line to move it (Alt or Ctrl+Alt for both) "
+"or the ring to rotate"
+msgstr "拖动以放置；拖动端线可旋转和拉伸，按住 Alt 只移动该端"
+
+#: crates/greycard-ui/src/panel/mask.rs
+#, fuzzy
+#| msgid ""
+#| "drag to place; drag an end line to turn and stretch, Alt to move just "
+#| "that end"
+msgid ""
+"drag to place, then drag an end line to move that end (Alt for both) or the "
+"ring to rotate"
 msgstr "拖动以放置；拖动端线可旋转和拉伸，按住 Alt 只移动该端"
 
 #: crates/greycard-ui/src/panel/mask.rs
@@ -11373,6 +11385,12 @@ msgstr "正在检查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在浏览器中打开发布页面：{url}"
+
+#~ msgid "New mask with a Linear, placed by the next drag"
+#~ msgstr "新建线性渐变蒙版，由下一次拖动放置"
+
+#~ msgid "paint; scroll for size; Esc to finish"
+#~ msgstr "绘制；滚动调整大小；按 Esc 结束"
 
 #~ msgid "Auto scale"
 #~ msgstr "自动缩放"

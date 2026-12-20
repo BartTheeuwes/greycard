@@ -5240,12 +5240,18 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr "Equilíbrio de branco a partir de uma área neutra: o conta-gotas"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
-msgstr "Nova máscara com um Linear, posto pelo próximo arraste"
+#, fuzzy
+#| msgid "Show the mask"
+msgid "Show or hide the Masks tab"
+msgstr "Mostrar a máscara"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "New mask with a Radial, placed by the next drag"
 msgstr "Nova máscara com um Radial, posto pelo próximo arraste"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "On the Masks tab, remove the selected shape, or a mask with no shapes"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Brush size, smaller and bigger"
@@ -9463,10 +9469,6 @@ msgid "{name} could not be fetched: {message}"
 msgstr "{name} não pôde ser baixado: {message}"
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
-msgstr "pinte; role para o tamanho; Esc para terminar"
-
-#: crates/greycard-ui/src/panel/mask.rs
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"
 msgstr ""
 "clique para adicionar, clique direito para excluir, ou arraste uma caixa; "
@@ -9483,8 +9485,20 @@ msgstr ""
 #| "drag to place; drag an end line to turn and stretch, Alt to move just "
 #| "that end"
 msgid ""
-"drag to place; drag an end line to rotate and stretch, Alt to move just that "
-"end"
+"drag to place, then drag an end line to move it (Alt or Ctrl+Alt for both) "
+"or the ring to rotate"
+msgstr ""
+"arraste para posicionar; arraste uma linha da ponta para girar e esticar, "
+"Alt move só essa ponta"
+
+#: crates/greycard-ui/src/panel/mask.rs
+#, fuzzy
+#| msgid ""
+#| "drag to place; drag an end line to turn and stretch, Alt to move just "
+#| "that end"
+msgid ""
+"drag to place, then drag an end line to move that end (Alt for both) or the "
+"ring to rotate"
 msgstr ""
 "arraste para posicionar; arraste uma linha da ponta para girar e esticar, "
 "Alt move só essa ponta"
@@ -11847,6 +11861,12 @@ msgstr "Verificando..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "a página da versão está aberta no navegador: {url}"
+
+#~ msgid "New mask with a Linear, placed by the next drag"
+#~ msgstr "Nova máscara com um Linear, posto pelo próximo arraste"
+
+#~ msgid "paint; scroll for size; Esc to finish"
+#~ msgstr "pinte; role para o tamanho; Esc para terminar"
 
 #~ msgid "Auto scale"
 #~ msgstr "Escala automática"

@@ -5175,12 +5175,18 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr "중립 영역으로 화이트 밸런스 지정: 스포이트"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
-msgstr "선형 모양의 새 마스크, 다음 드래그로 배치"
+#, fuzzy
+#| msgid "Show the mask"
+msgid "Show or hide the Masks tab"
+msgstr "마스크 표시"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "New mask with a Radial, placed by the next drag"
 msgstr "방사형 모양의 새 마스크, 다음 드래그로 배치"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "On the Masks tab, remove the selected shape, or a mask with no shapes"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Brush size, smaller and bigger"
@@ -9237,10 +9243,6 @@ msgid "{name} could not be fetched: {message}"
 msgstr "{name}을(를) 받을 수 없습니다: {message}"
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
-msgstr "칠하기; 스크롤로 크기 조절; Esc로 끝내기"
-
-#: crates/greycard-ui/src/panel/mask.rs
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"
 msgstr ""
 "클릭하여 추가, 오른쪽 클릭하여 제외, 또는 드래그하여 상자 지정; Esc로 끝내기"
@@ -9255,8 +9257,18 @@ msgstr "클릭하여 하늘 추가, 오른쪽 클릭하여 제거; Esc로 끝내
 #| "drag to place; drag an end line to turn and stretch, Alt to move just "
 #| "that end"
 msgid ""
-"drag to place; drag an end line to rotate and stretch, Alt to move just that "
-"end"
+"drag to place, then drag an end line to move it (Alt or Ctrl+Alt for both) "
+"or the ring to rotate"
+msgstr "드래그하여 배치; 끝 선을 드래그하여 회전 및 늘이기, Alt로 그 끝만 이동"
+
+#: crates/greycard-ui/src/panel/mask.rs
+#, fuzzy
+#| msgid ""
+#| "drag to place; drag an end line to turn and stretch, Alt to move just "
+#| "that end"
+msgid ""
+"drag to place, then drag an end line to move that end (Alt for both) or the "
+"ring to rotate"
 msgstr "드래그하여 배치; 끝 선을 드래그하여 회전 및 늘이기, Alt로 그 끝만 이동"
 
 #: crates/greycard-ui/src/panel/mask.rs
@@ -11526,6 +11538,12 @@ msgstr "확인 중..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "브라우저에서 릴리스 페이지를 열었습니다: {url}"
+
+#~ msgid "New mask with a Linear, placed by the next drag"
+#~ msgstr "선형 모양의 새 마스크, 다음 드래그로 배치"
+
+#~ msgid "paint; scroll for size; Esc to finish"
+#~ msgstr "칠하기; 스크롤로 크기 조절; Esc로 끝내기"
 
 #~ msgid "Auto scale"
 #~ msgstr "자동 비율"

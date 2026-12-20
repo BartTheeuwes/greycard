@@ -4970,11 +4970,15 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
+msgid "Show or hide the Masks tab"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "New mask with a Radial, placed by the next drag"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "On the Masks tab, remove the selected shape, or a mask with no shapes"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -8748,10 +8752,6 @@ msgid "{name} could not be fetched: {message}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
-msgstr ""
-
-#: crates/greycard-ui/src/panel/mask.rs
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"
 msgstr ""
 
@@ -8761,8 +8761,14 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid ""
-"drag to place; drag an end line to rotate and stretch, Alt to move just that "
-"end"
+"drag to place, then drag an end line to move it (Alt or Ctrl+Alt for both) "
+"or the ring to rotate"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/mask.rs
+msgid ""
+"drag to place, then drag an end line to move that end (Alt for both) or the "
+"ring to rotate"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs

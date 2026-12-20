@@ -5184,12 +5184,18 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr "ニュートラルな部分からホワイトバランス：スポイト"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
-msgstr "線形の新規マスク。次のドラッグで配置"
+#, fuzzy
+#| msgid "Show the mask"
+msgid "Show or hide the Masks tab"
+msgstr "マスクを表示"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "New mask with a Radial, placed by the next drag"
 msgstr "円形の新規マスク。次のドラッグで配置"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "On the Masks tab, remove the selected shape, or a mask with no shapes"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Brush size, smaller and bigger"
@@ -9248,10 +9254,6 @@ msgid "{name} could not be fetched: {message}"
 msgstr "{name}を取得できませんでした：{message}"
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
-msgstr "ペイント。スクロールでサイズを変更。Escで終了"
-
-#: crates/greycard-ui/src/panel/mask.rs
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"
 msgstr ""
 "クリックで追加、右クリックで除外、またはドラッグで範囲を指定。Escで終了"
@@ -9266,8 +9268,18 @@ msgstr "クリックで空を追加、右クリックで削除。Escで終了"
 #| "drag to place; drag an end line to turn and stretch, Alt to move just "
 #| "that end"
 msgid ""
-"drag to place; drag an end line to rotate and stretch, Alt to move just that "
-"end"
+"drag to place, then drag an end line to move it (Alt or Ctrl+Alt for both) "
+"or the ring to rotate"
+msgstr "ドラッグで配置。端の線をドラッグで回転・伸縮、Altでその端だけを移動"
+
+#: crates/greycard-ui/src/panel/mask.rs
+#, fuzzy
+#| msgid ""
+#| "drag to place; drag an end line to turn and stretch, Alt to move just "
+#| "that end"
+msgid ""
+"drag to place, then drag an end line to move that end (Alt for both) or the "
+"ring to rotate"
 msgstr "ドラッグで配置。端の線をドラッグで回転・伸縮、Altでその端だけを移動"
 
 #: crates/greycard-ui/src/panel/mask.rs
@@ -11542,6 +11554,12 @@ msgstr "確認中..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "ブラウザーでリリースページを開きました：{url}"
+
+#~ msgid "New mask with a Linear, placed by the next drag"
+#~ msgstr "線形の新規マスク。次のドラッグで配置"
+
+#~ msgid "paint; scroll for size; Esc to finish"
+#~ msgstr "ペイント。スクロールでサイズを変更。Escで終了"
 
 #~ msgid "Auto scale"
 #~ msgstr "自動スケール"

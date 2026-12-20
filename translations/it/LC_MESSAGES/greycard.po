@@ -5256,14 +5256,19 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr "Bilanciamento del bianco da una zona neutra: il contagocce"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
-msgstr ""
-"Nuova maschera con un Lineare, posizionato dal trascinamento successivo"
+#, fuzzy
+#| msgid "Show the mask"
+msgid "Show or hide the Masks tab"
+msgstr "Mostra la maschera"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "New mask with a Radial, placed by the next drag"
 msgstr ""
 "Nuova maschera con un Radiale, posizionato dal trascinamento successivo"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "On the Masks tab, remove the selected shape, or a mask with no shapes"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Brush size, smaller and bigger"
@@ -9516,10 +9521,6 @@ msgid "{name} could not be fetched: {message}"
 msgstr "non è stato possibile scaricare {name}: {message}"
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
-msgstr "dipingi; scorri per la dimensione; Esc per finire"
-
-#: crates/greycard-ui/src/panel/mask.rs
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"
 msgstr ""
 "clic per aggiungere, clic destro per escludere, o trascina un riquadro; Esc "
@@ -9535,8 +9536,20 @@ msgstr "clic per aggiungere cielo, clic destro per toglierlo; Esc per finire"
 #| "drag to place; drag an end line to turn and stretch, Alt to move just "
 #| "that end"
 msgid ""
-"drag to place; drag an end line to rotate and stretch, Alt to move just that "
-"end"
+"drag to place, then drag an end line to move it (Alt or Ctrl+Alt for both) "
+"or the ring to rotate"
+msgstr ""
+"trascina per posizionare; trascina una linea finale per ruotare e allungare, "
+"Alt per muovere solo quell'estremità"
+
+#: crates/greycard-ui/src/panel/mask.rs
+#, fuzzy
+#| msgid ""
+#| "drag to place; drag an end line to turn and stretch, Alt to move just "
+#| "that end"
+msgid ""
+"drag to place, then drag an end line to move that end (Alt for both) or the "
+"ring to rotate"
 msgstr ""
 "trascina per posizionare; trascina una linea finale per ruotare e allungare, "
 "Alt per muovere solo quell'estremità"
@@ -11929,6 +11942,13 @@ msgstr "Verifica..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "la pagina della release è aperta nel browser: {url}"
+
+#~ msgid "New mask with a Linear, placed by the next drag"
+#~ msgstr ""
+#~ "Nuova maschera con un Lineare, posizionato dal trascinamento successivo"
+
+#~ msgid "paint; scroll for size; Esc to finish"
+#~ msgstr "dipingi; scorri per la dimensione; Esc per finire"
 
 #~ msgid "Auto scale"
 #~ msgstr "Scala auto"

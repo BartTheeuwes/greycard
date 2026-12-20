@@ -63,6 +63,8 @@ design note behind it.
 - Choosing a models folder whose mark is a link no longer writes over the file the link points to. Thanks to @GinIsTheAnswer (PR 797, [§985](https://github.com/jessolmstead/greycard/blob/master/docs/notes/985-a-models-mark-that-is-a-link.md))!
 - Thumbnails in the grid and the filmstrip share one cell: name and file kind above, stars and flags below, set by a click. Thanks to @alanqchen (PR 717, [§988](https://github.com/jessolmstead/greycard/blob/master/docs/notes/988-the-thumbnail-cell.md))!
 - **Fill** chosen in the Navigator stays the default view across frames, and a click on the photo zooms to the Navigator's level (issue 777). Thanks to @alanqchen (PR 781)!
+- Radial and Linear shapes gain feather and rotation handles on the picture, every shape shows a pin, and Delete removes the selected shape. Thanks to @alanqchen (PR 733)!
+- **M** shows or hides the Masks tab, where it started a mask with a Linear before; Shift+M still starts one with a Radial.
 
 ### Develop
 

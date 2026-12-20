@@ -5266,12 +5266,18 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr "Witbalans van een neutraal vlak: de pipet"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
-msgstr "Nieuw masker met een Lineair, geplaatst met de volgende sleep"
+#, fuzzy
+#| msgid "Show the mask"
+msgid "Show or hide the Masks tab"
+msgstr "Het masker tonen"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "New mask with a Radial, placed by the next drag"
 msgstr "Nieuw masker met een Radiaal, geplaatst met de volgende sleep"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "On the Masks tab, remove the selected shape, or a mask with no shapes"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Brush size, smaller and bigger"
@@ -9539,10 +9545,6 @@ msgid "{name} could not be fetched: {message}"
 msgstr "{name} kon niet worden opgehaald: {message}"
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
-msgstr "schilder; scroll voor de grootte; Esc om te stoppen"
-
-#: crates/greycard-ui/src/panel/mask.rs
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"
 msgstr ""
 "klik om toe te voegen, rechtsklik om uit te sluiten, of sleep een kader; Esc "
@@ -9559,8 +9561,20 @@ msgstr ""
 #| "drag to place; drag an end line to turn and stretch, Alt to move just "
 #| "that end"
 msgid ""
-"drag to place; drag an end line to rotate and stretch, Alt to move just that "
-"end"
+"drag to place, then drag an end line to move it (Alt or Ctrl+Alt for both) "
+"or the ring to rotate"
+msgstr ""
+"sleep om te plaatsen; sleep een eindlijn om te draaien en uit te rekken, Alt "
+"om alleen dat eind te verplaatsen"
+
+#: crates/greycard-ui/src/panel/mask.rs
+#, fuzzy
+#| msgid ""
+#| "drag to place; drag an end line to turn and stretch, Alt to move just "
+#| "that end"
+msgid ""
+"drag to place, then drag an end line to move that end (Alt for both) or the "
+"ring to rotate"
 msgstr ""
 "sleep om te plaatsen; sleep een eindlijn om te draaien en uit te rekken, Alt "
 "om alleen dat eind te verplaatsen"
@@ -11938,6 +11952,12 @@ msgstr "Controleren..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "de releasepagina is geopend in de browser: {url}"
+
+#~ msgid "New mask with a Linear, placed by the next drag"
+#~ msgstr "Nieuw masker met een Lineair, geplaatst met de volgende sleep"
+
+#~ msgid "paint; scroll for size; Esc to finish"
+#~ msgstr "schilder; scroll voor de grootte; Esc om te stoppen"
 
 #~ msgid "Auto scale"
 #~ msgstr "Automatisch schalen"
