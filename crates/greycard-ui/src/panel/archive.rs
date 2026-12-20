@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use crate::tr;
 use greycard_library::{Change, Pairing, Roots};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::archive::{self, Ask, Beat, COPY_WAIT, Direction, Frames, Heard, Plan, Report};
 
@@ -469,7 +469,12 @@ pub(crate) fn menu_asked(st: &State, app: &App) {
         (Side::None, _) => String::new(),
     };
     app.set_archive_verb(verb.into());
-    app.set_archive_choices(labels(st, &choices));
+    // Reuse the existing model when rows are unchanged to avoid triggering
+    // an unnecessary native menu rebuild.
+    let names = labels(st, &choices);
+    if !app.get_archive_choices().iter().eq(names.iter()) {
+        app.set_archive_choices(names);
+    }
 }
 
 /// Where a copy is pressed from.

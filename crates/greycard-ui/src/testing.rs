@@ -150,6 +150,9 @@ pub(crate) fn window(count: usize) -> App {
     // of its own among them.
     crate::panel::pop_menu::install(&app);
     crate::panel::wire_globals(&app);
+    // Hide the drawn menu bar in tests so layout coordinates match macOS/Windows.
+    // Menu shortcuts are still matched by Slint.
+    app.set_menu_bar_drawn(false);
     // English, whatever the machine's locale, which Slint would pick
     // for its bundled catalogs on its own. `GREYCARD_TEST_LANG` names a
     // catalog to run the suite in instead: what fails then is a test

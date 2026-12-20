@@ -150,6 +150,11 @@ export component SettingsSheet inherits Rectangle {
     /// Opening one of the panel's sections folds the others.
     in-out property <bool> one-section;
     callback one-section-changed();
+    // Where the menu bar is drawn in the window (Linux), whether it is
+    // shown: the View menu's Menu bar and Ctrl+M as well.
+    in property <bool> menu-bar-hideable;
+    in-out property <bool> menu-bar-shown;
+    callback menu-bar-changed();
     // Whether any view's sections are out of their first order, and the
     // button that puts them all back.
     in property <bool> section-order-moved;
@@ -743,6 +748,12 @@ export component SettingsSheet inherits Rectangle {
                                     label: @tr("One section open at a time");
                                     checked <=> root.one-section;
                                     toggled => { root.one-section-changed(); }
+                                }
+                                if root.menu-bar-hideable: Toggle {
+                                    // Workspace: the menu bar drawn in the window (Linux)
+                                    label: @tr("Show the menu bar");
+                                    checked <=> root.menu-bar-shown;
+                                    toggled => { root.menu-bar-changed(); }
                                 }
                                 HorizontalLayout {
                                     reset-order-button := PanelButton {

@@ -299,8 +299,10 @@ fn f11_is_bound_everywhere_but_a_mac() {
     };
     assert!(full(false));
     assert!(!full(true));
-    // F11's line and Ctrl+Q's (`ctrl_q_is_bound_everywhere_but_a_mac`).
-    assert_eq!(rows("", true).len() + 2, rows("", false).len());
+    // F11's line and Ctrl+Q's (`ctrl_q_is_bound_everywhere_but_a_mac`),
+    // and Ctrl+M's where it is bound (`LINUX_ONLY`).
+    let linux = usize::from(here("Ctrl+M", false));
+    assert_eq!(rows("", true).len() + 2 + linux, rows("", false).len());
 }
 
 /// Ctrl+Q quits (issue 300) but on a Mac, where Slint reads Cmd+Q as
@@ -3022,4 +3024,49 @@ fn a_saved_linear_mask_binding_lands_on_the_masks_panel() {
         map.saved(),
         BTreeMap::from([("masks-panel".to_string(), "K".to_string())])
     );
+}
+
+/// The menu bar's shortcuts: a chord with Ctrl as Slint's
+/// Control, Shift and the key kept, a rebinding followed. A single
+/// key, an unknown chord and a chord with no key give none, and nothing at all
+/// while the window's keys are not its own.
+#[test]
+fn the_menu_shows_a_chord_with_a_modifier_as_bound_now() {
+    let keys = |parts: &[&str]| slint::Keys::from_parts(parts.iter().copied()).unwrap();
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    assert_eq!(menu_keys("Ctrl+Z", true), keys(&["Control", "Z"]));
+    assert_eq!(
+        menu_keys("Ctrl+Shift+E", true),
+        keys(&["Control", "Shift", "E"])
+    );
+    assert_eq!(menu_keys("Ctrl+,", true), keys(&["Control", ","]));
+    // Redo's chord is no action's default, and shows as it is.
+    assert_eq!(
+        menu_keys("Ctrl+Shift+Z", true),
+        keys(&["Control", "Shift", "Z"])
+    );
+    for single in ["P", "1", "Delete", "F7", "\\"] {
+        assert_eq!(menu_keys(single, true), slint::Keys::default(), "{single}");
+    }
+    assert_eq!(menu_keys("Ctrl+Z", false), slint::Keys::default());
+
+    KEYMAP.with(|m| m.borrow_mut().set("undo", "Ctrl+U"));
+    assert_eq!(menu_keys("Ctrl+Z", true), keys(&["Control", "U"]));
+    // Moved to a single key: the window's alone, and the menu's none.
+    KEYMAP.with(|m| m.borrow_mut().set("undo", "U"));
+    assert_eq!(menu_keys("Ctrl+Z", true), slint::Keys::default());
+    KEYMAP.with(|m| m.borrow_mut().clear("undo"));
+    assert_eq!(menu_keys("Ctrl+Z", true), slint::Keys::default());
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    // Another action moved onto a menu item's chord: the keys give it
+    // that action, so the menu, which hears the chord first, gives it
+    // up rather than run its own item.
+    KEYMAP.with(|m| m.borrow_mut().set("crop", "Ctrl+E"));
+    assert_eq!(menu_keys("Ctrl+E", true), slint::Keys::default());
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    assert_eq!(menu_keys("Ctrl+E", true), keys(&["Control", "E"]));
+
+    assert_eq!(menu_chord_keys("Ctrl++"), Some(keys(&["Control", "+"])));
+    assert_eq!(menu_chord_keys("Shift+A"), None);
+    assert_eq!(menu_chord_keys("Ctrl+"), None);
 }

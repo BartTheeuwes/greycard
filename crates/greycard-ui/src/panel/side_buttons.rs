@@ -43,6 +43,9 @@ pub(crate) struct SideButtons {
     /// The left button was let go, and a slider's hold is still to end
     /// with it unless the slider has ended it.
     released: Rc<Cell<bool>>,
+    /// Logical cursor y from the latest pointer move, used to detect clicks
+    /// outside a peeking menu bar.
+    cursor_y: f32,
 }
 
 impl SideButtons {
@@ -52,12 +55,16 @@ impl SideButtons {
     pub(crate) fn event(&mut self, app: &App, event: &WindowEvent) -> EventResult {
         menu_up(app);
         heard(event);
+        crate::keys::menu_repeat::heard(event);
         // Before a press that comes ahead of the timer takes a hold of
         // its own.
         if self.released.take() {
             crate::panel::edit::hold_ends(app);
         }
         match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor_y = position.y as f32 / app.window().scale_factor();
+            }
             WindowEvent::ModifiersChanged(m) => {
                 self.shift = m.state().shift_key();
             }
@@ -67,8 +74,12 @@ impl SideButtons {
             WindowEvent::Focused(false) => {
                 self.held = [false; 2];
                 crate::panel::edit::hold_ends(app);
+                app.invoke_alt_peek_cancel(true);
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                if *state == ElementState::Pressed {
+                    app.invoke_alt_peek_cancel(self.cursor_y > app.get_bar_h());
+                }
                 // Not ours, but the section drags': a left release ends
                 // any that no header in hand will end (app.slint,
                 // `section-release-seen`). It goes on to Slint as ever.
@@ -78,6 +89,9 @@ impl SideButtons {
                 // moves back until it, and they are still the drag's.
                 if *button == MouseButton::Left && *state == ElementState::Released {
                     app.invoke_section_release_seen();
+                    // Refresh menu-bar state in case a panel button changed
+                    // selection facts without changing the active photo.
+                    app.invoke_bar_refresh();
                     self.released.set(true);
                     let (released, app) = (self.released.clone(), app.as_weak());
                     slint::Timer::single_shot(std::time::Duration::ZERO, move || {

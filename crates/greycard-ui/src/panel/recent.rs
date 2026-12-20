@@ -32,6 +32,10 @@ pub(crate) struct Recent {
     /// its rows replaced only when they change, so a watcher's or the
     /// index's report redrawing the roots leaves an open menu be.
     pub(crate) rows: Rc<VecModel<RecentFolder>>,
+    /// The menu bar's own copy of `rows`, caught up only while no popup
+    /// is up (`bar-sync`): an open drawn menu loses a click to any row
+    /// of it changing, and `rows` changes in place.
+    pub(crate) bar_rows: Rc<VecModel<RecentFolder>>,
 }
 
 /// The one folder `files` are all in: a folder opened, or a file
@@ -174,6 +178,7 @@ pub(crate) fn show(st: &State, app: &App) {
     let model = &st.views.recent.rows;
     if !model.iter().eq(rows.iter().cloned()) {
         model.set_vec(rows);
+        app.invoke_bar_sync();
     }
 }
 
@@ -274,7 +279,23 @@ fn checked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, dir: &Path, there
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
-    app.set_recent_folders(ModelRc::from(state.borrow().views.recent.rows.clone()));
+    let (rows, bar_rows) = {
+        let st = state.borrow();
+        (
+            st.views.recent.rows.clone(),
+            st.views.recent.bar_rows.clone(),
+        )
+    };
+    app.set_recent_folders(ModelRc::from(rows.clone()));
+    app.set_bar_recent(ModelRc::from(bar_rows.clone()));
+    // Asked only with no popup up; the models alone, no state borrowed,
+    // since `show` asks with the state held.
+    app.on_bar_recent_asked(move || {
+        if !bar_rows.iter().eq(rows.iter()) {
+            bar_rows.set_vec(rows.iter().collect::<Vec<_>>());
+        }
+    });
+    app.invoke_bar_sync();
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
         app.on_recent_chosen(move |path| {

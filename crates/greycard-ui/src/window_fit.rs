@@ -17,6 +17,7 @@ use crate::App;
 
 pub(crate) mod full_screen;
 pub(crate) mod kept;
+pub(crate) mod menu_bar;
 pub(crate) mod scale;
 pub(crate) mod work_area;
 

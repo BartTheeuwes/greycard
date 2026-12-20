@@ -38,6 +38,7 @@ thread_local! {
 /// toggle.
 pub(crate) fn install(app: &App) {
     BEFORE.with(|b| b.set(None));
+    app.set_menu_bar_leaves_full_screen(!cfg!(target_os = "macos"));
     let app_weak = app.as_weak();
     app.on_full_screen_toggled(move || {
         if let Some(app) = app_weak.upgrade() {

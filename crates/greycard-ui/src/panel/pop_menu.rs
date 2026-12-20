@@ -104,6 +104,12 @@ fn shut_above(app: &App, depth: i32) {
 }
 
 pub(crate) fn install(app: &App) {
+    // The menu bar's items held still while a popup is up (`bar-sync`).
+    let weak = app.as_weak();
+    app.on_popup_up(move || {
+        weak.upgrade()
+            .is_some_and(|app| crate::panel::side_buttons::popups(&app) > 0)
+    });
     let menus = app.global::<MenuState>();
     let weak = app.as_weak();
     menus.on_opening(move |sub| {

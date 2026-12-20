@@ -1026,6 +1026,40 @@ mod tests {
         teardown(s);
     }
 
+    /// Verify that menu-bar stack state tracks the active photo and
+    /// restores after dismissing a context menu opened on another photo.
+    #[test]
+    fn the_bars_stack_state_follows_the_selection_and_returns_after_a_context_menu() {
+        let s = setup("bar-facts");
+        let app = &s.app;
+        choose(&s, 2, &[0]);
+        app.invoke_stack_make();
+        assert_eq!(rows(app), ["x1.tif", "x2.tif [2]", "x3.tif", "x4.tif"]);
+
+        app.invoke_select(row(&s, cell(&s, 2)));
+        app.invoke_bar_facts_asked();
+        assert_eq!(app.get_menu_stack(), 2);
+        app.invoke_select(row(&s, cell(&s, 3)));
+        app.invoke_bar_facts_asked();
+        assert_eq!(app.get_menu_stack(), 0);
+
+        // Select x3 while also including the stack top (x2). Right-clicking x2
+        // keeps the selection and loads x2's stack state.
+        choose(&s, 3, &[2]);
+        app.set_menu_up(true);
+        app.invoke_frame_menu_asked(row(&s, cell(&s, 2)));
+        assert_eq!(app.get_menu_stack(), 2);
+        // Refreshes are skipped while the context menu is open.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(400));
+        assert_eq!(app.get_menu_stack(), 2);
+        // After closing the menu without picking an item, bar state returns to x3.
+        app.set_menu_up(false);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(400));
+        assert_eq!(app.get_menu_stack(), 0);
+        teardown(s);
+    }
+
     /// Culling's arrows step over a closed stack as one frame and through
     /// an open one's members; closing it from a member opens its top.
     #[test]

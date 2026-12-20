@@ -198,6 +198,10 @@ pub struct Settings {
     /// Whether Cull shows the developed picture rather than the
     /// camera's JPEG. Written as the switch is flipped.
     pub cull_developed: bool,
+    /// Whether the in-window menu bar is pinned visible on Linux (View › Menu
+    /// bar, Ctrl+M, or Settings › Workspace). Defaults to false (hidden until
+    /// Alt is tapped); ignored on macOS and Windows.
+    pub menu_bar_shown: bool,
     /// Whether the lens profiles' download, offered unprompted the
     /// first time a picture opens with no database on the machine,
     /// was answered Not now. It is asked once: from then on the LENS
@@ -1010,6 +1014,7 @@ impl Default for Settings {
             cull_move_on: false,
             loupe_cull: false,
             cull_developed: false,
+            menu_bar_shown: false,
             lenses_declined: false,
             models_asked: false,
             rawtherapee_answered: Vec::new(),
@@ -1692,6 +1697,7 @@ mod tests {
             cull_move_on: true,
             loupe_cull: true,
             cull_developed: true,
+            menu_bar_shown: true,
             lenses_declined: true,
             models_asked: true,
             rawtherapee_answered: vec!["/home/x/Pictures/rt".into()],

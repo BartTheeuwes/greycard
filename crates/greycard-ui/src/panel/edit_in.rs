@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use greycard_library::collections::Reference;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use crate::edit_in::{self as how, EditInApp, Platform, Stamp, Takes};
 use crate::export::{Format, OnExists};
@@ -480,15 +480,23 @@ pub(crate) fn offer(app: &App, edit_in: &mut EditIn) {
         .iter()
         .map(|o| o.takes == Takes::Tiff || raw_frame)
         .collect();
-    app.set_edit_in_apps(Rc::new(slint::VecModel::from(names)).into());
+    // Reuse existing models when rows are unchanged to avoid triggering
+    // unnecessary native menu rebuilds.
+    if !app.get_edit_in_apps().iter().eq(names.iter().cloned()) {
+        app.set_edit_in_apps(Rc::new(slint::VecModel::from(names)).into());
+    }
     let sends: Vec<bool> = edit_in
         .offered
         .iter()
         .map(|o| o.takes == Takes::Raw)
         .collect();
-    app.set_edit_in_enabled(Rc::new(slint::VecModel::from(enabled)).into());
+    if !app.get_edit_in_enabled().iter().eq(enabled.iter().copied()) {
+        app.set_edit_in_enabled(Rc::new(slint::VecModel::from(enabled)).into());
+    }
     app.set_edit_in_any_sends(sends.contains(&true));
-    app.set_edit_in_sends(Rc::new(slint::VecModel::from(sends)).into());
+    if !app.get_edit_in_sends().iter().eq(sends.iter().copied()) {
+        app.set_edit_in_sends(Rc::new(slint::VecModel::from(sends)).into());
+    }
 }
 
 /// The frame menu is built for cell `c`: whether its raw apps are
