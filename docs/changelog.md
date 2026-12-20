@@ -227,6 +227,7 @@ design note behind it.
 
 ### Export
 
+- An export from a PNG keeps the 35 mm equivalent focal length when the PNG's metadata carries one. Thanks to @julianajuliano (PR 773)!
 - An export in a wide or grey color space always carries its profile, so it no longer looks flat elsewhere; **Embed profile** decides only for sRGB (issue 555)
   ([§951](https://github.com/jessolmstead/greycard/blob/master/docs/notes/951-the-profile-always-embedded-outside-srgb.md)).
 - An **Export** button in the top bar opens quick JPEG exports, recent presets, and the Export menu from any module; Develop's **Export...** button is gone. Thanks to @alanqchen (PR 685, [§945](https://github.com/jessolmstead/greycard/blob/master/docs/notes/945-the-export-menu-in-the-top-bar.md))!

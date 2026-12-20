@@ -1,4 +1,4 @@
-# The pinned Actions moved off Node.js 20 (2026-12-19)
+# §977. The pinned Actions moved off Node.js 20 (2026-12-19)
 
 GitHub deprecated Node.js 20 for Actions and runs Node 20 Actions on
 Node 24 with a warning on every run, for as long as it keeps forcing
@@ -43,18 +43,18 @@ What each major's release notes break, and why none reaches us:
   is stored under is unchanged, so caches saved by v4 still restore:
   this change's own run restored one.
 - **upload-artifact v7** adds unzipped single-file uploads behind a
-  new `archive` input that defaults to the old behaviour. The inputs
+  new `archive` input that defaults to the old behavior. The inputs
   we pass (`name`, `path`, `if-no-files-found`, `retention-days`,
   `overwrite`) are unchanged.
 - **download-artifact v5** changes where a single artifact downloaded
   by ID lands; the release job downloads by `pattern` with
   `merge-multiple`, which is unchanged. **v8** fails the step on a
-  digest mismatch instead of warning, the behaviour we want, and
+  digest mismatch instead of warning, the behavior we want, and
   skips unzipping what was uploaded unzipped, which we never do. The
   pair moves together, as the Dependabot comment asks.
 - **action-gh-release v3.0.0** changes only the runtime, and its
   inputs and their defaults are the same as v2.6.2's. The 3.0.x
-  patches up to v3.0.6 change behaviour we do not use: reusing a
+  patches up to v3.0.6 change behavior we do not use: reusing a
   draft for a prerelease, skipping an update whose metadata did not
   change, dropping a file two globs both match (ours do not
   overlap), and replacing generated notes on a re-run (we pass

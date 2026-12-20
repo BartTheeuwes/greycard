@@ -1695,8 +1695,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] An export's History record matched by the state's id, not by
       the edit as shown: a frame turned after it was queued gets no
       record today (history-step-back's reviews)
-- [ ] The 35 mm equivalent focal length kept from HEIC and PNG sources,
-      and carried by merges and stacks (pull request 454)
+- [ ] The 35 mm equivalent focal length kept from HEIC sources, and
+      carried by merges and stacks (pull request 454)
 - [ ] `with_packet` writes an XMP packet's length as a `u16` unchecked:
       the fields' bounds keep it under 65,504 bytes today, and a guard
       would hold it there whatever is added (issue 498's review)
