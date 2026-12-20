@@ -1137,6 +1137,13 @@ Requests nobody has agreed to yet. A line here is not a promise.
       reordered (discussion 788)
 - [ ] A setting for the plain wheel to zoom the picture, in either
       direction, for a Mac's smooth-scrolling mouse (issue 793)
+- [ ] The Info tab's size line shows the size after the crop, as an
+      export at full size writes it (issue 801)
+- [ ] A focused slider marked more plainly than the thin ring on its
+      handle (issue 804)
+- [ ] A key held while dragging a crop's corner switches between the
+      shape Aspect holds and a free one, for that drag, as Capture One
+      does (issue 770)
 
 ## Leftovers
 
