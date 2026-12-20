@@ -989,3 +989,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§975. A range slider, for a Depth shape and a negative's points](notes/975-a-range-slider.md) (2026-12-19)
 - [§976. The comment guard](notes/976-the-comment-guard.md) (2026-12-19)
 - [§977. The pinned Actions moved off Node.js 20](notes/977-actions-off-node-20.md) (2026-12-19)
+- [§978. The shelf without the learned pair](notes/978-the-shelf-without-the-learned-pair.md) (2026-12-19)

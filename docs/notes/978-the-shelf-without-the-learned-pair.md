@@ -1,4 +1,4 @@
-# The shelf without the learned pair
+# §978. The shelf without the learned pair
 
 A frame left behind under the learned denoiser took three pictures to
 the shelf: the pair and the base blended from it (#695). At 45 MP that
@@ -44,6 +44,14 @@ so it is not one the budget lets go. It is missing where the worker
 has no cache (the folder could not be had, or the write failed) or
 where the files were removed under the editor. The "no disk cache" row
 was made that way, by a local patch that runs the worker without one.
+
+**The pair made again is the cache's.** After a return, the first
+move of the strength reads the denoiser's answer from the disk cache,
+whose 16-bit store rounds it, where the pair kept before was the fresh
+answer. So the picture after that move can differ from the one before
+this change by up to 6 levels of 255 in the shadows: the same gap a
+frame opened again later already has. The returned base itself is the
+same bits.
 
 Not measured: a held drag of the strength slider, a 24 MP frame, the
 other tiers, and a machine whose network runs on the CPU.

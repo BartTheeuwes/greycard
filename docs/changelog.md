@@ -139,6 +139,8 @@ design note behind it.
   [§949](https://github.com/jessolmstead/greycard/blob/master/docs/notes/949-a-faster-move-into-the-working-space.md))!
 - Stepping back to a recent frame, or onto one developed ahead, no longer decodes its raw file again. Thanks to @Ragua1 (PR 740,
   [§956](https://github.com/jessolmstead/greycard/blob/master/docs/notes/956-the-decode-kept-on-the-shelf.md))!
+- Frames left under the learned denoiser take 63% less memory, so more stay ready; the first Strength move after returning is slower. Thanks to @Ragua1 (PR 789,
+  [§978](https://github.com/jessolmstead/greycard/blob/master/docs/notes/978-the-shelf-without-the-learned-pair.md))!
 - The lens correction on the CPU no longer copies the picture when it corrects only the vignetting. Thanks to @Ragua1 (PR 741,
   [§957](https://github.com/jessolmstead/greycard/blob/master/docs/notes/957-the-lens-correction-without-a-copy.md))!
 - The LENS section has a row for each lens fault with its own Auto, Manual, or Off, and chromatic aberration correction can be turned off. Thanks to @jeffreycjohnson (PR 732,
