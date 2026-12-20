@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock};
 
 use greycard_ai::registry::File;
 use greycard_ai::store::{Error, Progress};
-use greycard_film::{Pack, PackEntry, SPEKTRAFILM, SPEKTRAFILM_BW, Store};
+use greycard_film::{NEGS, Pack, PackEntry, SPEKTRAFILM, SPEKTRAFILM_BW, Store};
 
 /// What a file of the pack may be used under, for the window to say.
 pub use greycard_film::{FileLicense, License};
@@ -25,9 +25,9 @@ pub const NOTE: &str = "LICENSE.txt";
 /// The pack the editor offers, by whose name the download goes.
 pub const ENTRY: PackEntry = SPEKTRAFILM;
 
-/// What the one download fetches, in order: the pack, then the black
-/// and white profiles read into it.
-pub const ENTRIES: [PackEntry; 2] = [SPEKTRAFILM, SPEKTRAFILM_BW];
+/// What the one download fetches, in order: the pack, then the extra
+/// profile packs read into it.
+pub const ENTRIES: [PackEntry; 3] = [SPEKTRAFILM, SPEKTRAFILM_BW, NEGS];
 
 /// [`ENTRIES`]' files as the downloader takes them, an entry a list;
 /// none when an entry has nowhere to be fetched from.
@@ -160,7 +160,7 @@ pub fn fetch(stop: &Arc<AtomicBool>, mut progress: impl FnMut(Progress)) -> Resu
     match read {
         Some(p) if complete(Some(&p)) => Ok(()),
         Some(_) => {
-            tracing::warn!("film: the black and white profiles came but do not read");
+            tracing::warn!("film: extra profiles came but do not read");
             Err(unread.into())
         }
         None => Err(unread.into()),
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn the_pack_is_fetched_from_upstream_at_its_commit() {
         let lists = FILES.as_deref().unwrap();
-        assert_eq!(lists.len(), 2);
+        assert_eq!(lists.len(), 3);
         for (list, (entry, base)) in lists.iter().zip([
             (
                 SPEKTRAFILM,
@@ -284,6 +284,10 @@ mod tests {
                 SPEKTRAFILM_BW,
                 "https://raw.githubusercontent.com/darktable-org/darktable-spektrafilm/b15cfe18fb35ec15084f78c986b0ebc730338e6e/packs/0.3.3",
             ),
+            (
+                NEGS,
+                "https://raw.githubusercontent.com/noahhaasis/negs/d3d6a6ea26696e30e3494fb491b8285bb7a37c5f/data",
+            ),
         ]) {
             assert_eq!(list.len(), entry.files.len());
             for (f, p) in list.iter().zip(entry.files) {
@@ -292,8 +296,11 @@ mod tests {
             }
         }
         assert_eq!(host(), Some("raw.githubusercontent.com"));
-        assert_eq!(bytes(), SPEKTRAFILM.bytes() + SPEKTRAFILM_BW.bytes());
-        assert!((11_000_000..13_000_000).contains(&bytes()));
+        assert_eq!(
+            bytes(),
+            SPEKTRAFILM.bytes() + SPEKTRAFILM_BW.bytes() + NEGS.bytes()
+        );
+        assert!((12_000_000..14_000_000).contains(&bytes()));
         assert!(offerable());
         // One line of licenses for both: the profiles' CC BY-SA 4.0 in
         // each, the rest the spektrafilm repository's.
@@ -421,14 +428,17 @@ mod tests {
         }
         assert!(complete(Some(&pack)));
         let mut base_alone = pack.clone();
-        for f in SPEKTRAFILM_BW.files {
+        for f in SPEKTRAFILM_BW.files.iter().chain(NEGS.files) {
             base_alone.hashes.remove(f.path);
         }
         assert!(SPEKTRAFILM.is_in(&base_alone));
         assert!(!complete(Some(&base_alone)));
         // Offered, the rest's size alone; with nothing or everything
         // read, the whole.
-        assert_eq!(bytes_wanted(Some(&base_alone)), SPEKTRAFILM_BW.bytes());
+        assert_eq!(
+            bytes_wanted(Some(&base_alone)),
+            SPEKTRAFILM_BW.bytes() + NEGS.bytes()
+        );
         assert_eq!(bytes_wanted(None), bytes());
         assert_eq!(bytes_wanted(Some(&pack)), bytes());
         let mut one_missing = pack.clone();

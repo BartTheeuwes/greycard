@@ -452,12 +452,76 @@ pub const SPEKTRAFILM_BW: PackEntry = PackEntry {
     ],
 };
 
+/// Additional black and white film and paper profiles from Negs
+/// (five B&W films adapted from Fotufilm by MUAStudio Inc., plus Kodak
+/// Tri-X 400 and Ilford Multigrade RC prepared by Negs), pinned at one
+/// commit of `noahhaasis/negs`, fetched unmodified with the film data
+/// and read into [`SPEKTRAFILM`]'s pack ([`Store::load_with`]). Every
+/// profile is CC BY-SA 4.0, as each file's `metadata.license` and the
+/// repository's `data/FOTUFILM_LICENSE.txt` and
+/// `data/SPEKTRAFILM_LICENSE.txt` state.
+pub const NEGS: PackEntry = PackEntry {
+    id: "negs-bw-d3d6a6e",
+    name: "Negs black and white film profiles (Negs, Fotufilm / MUAStudio, Andrea Volpato)",
+    source: "Additional black and white film and paper profiles from Negs, https://github.com/noahhaasis/negs (data/ at d3d6a6e), including profiles adapted from Fotufilm by MUAStudio Inc. (https://fotufilm.com) and datasheet profiles in spektrafilm's format, under CC BY-SA 4.0 (https://github.com/noahhaasis/negs/blob/d3d6a6ea26696e30e3494fb491b8285bb7a37c5f/data/FOTUFILM_LICENSE.txt and data/SPEKTRAFILM_LICENSE.txt)",
+    upstream: Some(Upstream {
+        raw: "https://raw.githubusercontent.com/noahhaasis/negs",
+        commit: "d3d6a6ea26696e30e3494fb491b8285bb7a37c5f",
+        dir: "data",
+    }),
+    mirror: None,
+    files: &[
+        PackFile {
+            path: "profiles/fujifilm_acros_100_ii.json",
+            bytes: 86_422,
+            sha256: "15fbc8294c13677fc861526e9f17e4bfdc85a33418913406b81646f3fb0b9576",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/ilford_delta_3200.json",
+            bytes: 103_367,
+            sha256: "b83c32d1dffd9770cc94a8eeaa47a8cf23a9a2d4550a295416c74dd4461c4773",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/ilford_fp4_plus.json",
+            bytes: 84_799,
+            sha256: "942e8ed067e381af98c202f86c4b5b6813e43c170cb8acd5016e7274d0df3903",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/ilford_hp5_plus.json",
+            bytes: 86_228,
+            sha256: "372a13c189606f20a3ba85e1c57b086ed84c097a054f77a3192cd63a1326755c",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/ilford_mgrc_deluxe_grade2.json",
+            bytes: 69_155,
+            sha256: "12c5cb28e875b687bcc9a21078b8c95b8faa4b5ba7051e13f71e2a60f0f308da",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_tmax_100.json",
+            bytes: 66_507,
+            sha256: "b8bb051bf838e64dc0a3b1e07a15c50f8127c81b03e7701dc9b648ddcbc45bec",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_trix400_d76_8min.json",
+            bytes: 82_407,
+            sha256: "9f75031fbd6afe8a40b4ed91d4aa7d7855a536fba8487d92713698b18c57f381",
+            license: CC_BY_SA_4,
+        },
+    ],
+};
+
 /// The packs this build knows, newest first.
-pub const PACKS: &[PackEntry] = &[SPEKTRAFILM, SPEKTRAFILM_BW];
+pub const PACKS: &[PackEntry] = &[SPEKTRAFILM, SPEKTRAFILM_BW, NEGS];
 
 /// The entries of profiles alone read into [`SPEKTRAFILM`]'s pack when
 /// they are here ([`Store::load_with`]).
-pub const EXTRA_PROFILES: &[PackEntry] = &[SPEKTRAFILM_BW];
+pub const EXTRA_PROFILES: &[PackEntry] = &[SPEKTRAFILM_BW, NEGS];
 
 /// The store tests hand in for the user's ([`Store::user`]).
 #[cfg(any(test, feature = "testing"))]
@@ -840,7 +904,7 @@ mod tests {
     #[test]
     fn the_black_and_white_entry_is_whole() {
         let e = SPEKTRAFILM_BW;
-        assert_eq!(EXTRA_PROFILES, [SPEKTRAFILM_BW]);
+        assert_eq!(EXTRA_PROFILES, [SPEKTRAFILM_BW, NEGS]);
         assert!(PACKS.contains(&e));
         assert!(e.mirror.is_none());
         let paths: Vec<&str> = e.files.iter().map(|f| f.path).collect();
@@ -876,6 +940,55 @@ mod tests {
         assert_eq!(note.matches("CC BY-SA 4.0").count(), 3);
         assert!(note.contains("Andrea Volpato"));
         assert!(note.contains(&format!("darktable-spektrafilm/blob/{}/LICENSE", up.commit)));
+    }
+
+    /// The Negs entry: 7 additional B&W profiles at one whole commit, each
+    /// pinned, CC BY-SA 4.0, no file but profiles, none overlapping
+    /// `SPEKTRAFILM` or `SPEKTRAFILM_BW`.
+    #[test]
+    fn the_negs_entry_is_whole() {
+        let e = NEGS;
+        assert!(PACKS.contains(&e));
+        assert!(EXTRA_PROFILES.contains(&e));
+        assert!(e.mirror.is_none());
+        assert_eq!(e.files.len(), 7);
+        let mut paths: Vec<&str> = e.files.iter().map(|f| f.path).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), e.files.len());
+        for f in e.files {
+            assert!(
+                f.path.starts_with("profiles/") && f.path.ends_with(".json"),
+                "{}",
+                f.path
+            );
+            assert_eq!(f.sha256.len(), 64);
+            assert!(
+                f.sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+            assert_eq!(f.license, CC_BY_SA_4);
+            assert!(SPEKTRAFILM.files.iter().all(|b| b.path != f.path));
+            assert!(SPEKTRAFILM_BW.files.iter().all(|b| b.path != f.path));
+        }
+        assert!((500_000..700_000).contains(&e.bytes()));
+        assert!(e.offerable());
+        assert_eq!(e.licenses(), (Some(CC_BY_SA_4), None));
+        let up = e.upstream.unwrap();
+        assert_eq!(up.commit.len(), 40);
+        assert!(e.id.ends_with(&up.commit[..7]));
+        assert_eq!(
+            e.url(&e.files[0]).unwrap(),
+            format!(
+                "https://raw.githubusercontent.com/noahhaasis/negs/{}/data/{}",
+                up.commit, e.files[0].path
+            )
+        );
+        let note = e.license_note();
+        assert_eq!(note.matches("CC BY-SA 4.0").count(), e.files.len() + 1);
+        assert!(note.contains("fotufilm.com"));
+        assert!(note.contains("noahhaasis/negs"));
     }
 
     #[test]

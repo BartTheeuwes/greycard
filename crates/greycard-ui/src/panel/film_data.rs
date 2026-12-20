@@ -363,14 +363,14 @@ mod tests {
             "{}",
             line.purpose
         );
-        assert_eq!(line.size, "12 MB");
+        assert_eq!(line.size, "13 MB");
         assert_eq!(line.status, not_fetched());
         assert_eq!(app.get_film_data_fetch_label(), tr!("Download"));
         assert!(app.get_film_data_fetch_enabled());
         // Shown with the models' lines.
         app.set_film_data_line(ModelLine::default());
         crate::panel::models::show(&mut state.borrow_mut(), &app);
-        assert_eq!(app.get_film_data_line().size, "12 MB");
+        assert_eq!(app.get_film_data_line().size, "13 MB");
     }
 
     /// Download sends one fetch and puts a row on the jobs list with a
@@ -549,7 +549,7 @@ mod tests {
             assert_eq!(app.get_film_data_line().status, not_fetched());
             assert!(app.get_film_data_fetch_enabled());
             // The rest's size, not the whole's.
-            assert_eq!(app.get_film_data_line().size, "0.3 MB");
+            assert_eq!(app.get_film_data_line().size, "0.9 MB");
             fetch(&mut state.borrow_mut(), &app);
             assert_eq!(state.borrow().sheets.film.sent, 1);
         });
@@ -558,7 +558,7 @@ mod tests {
             show(&state.borrow(), &app);
             assert_eq!(app.get_film_data_line().status, tr!("in the store"));
             assert!(!app.get_film_data_fetch_enabled());
-            assert_eq!(app.get_film_data_line().size, "12 MB");
+            assert_eq!(app.get_film_data_line().size, "13 MB");
         });
         state.borrow_mut().sheets.film.landed = false;
         with_read(Some(whole_pack()), || {
@@ -666,7 +666,7 @@ mod tests {
         );
         let line = app.get_film_data_line();
         assert!(line.license.contains("CC BY-SA 4.0"), "{}", line.license);
-        assert_eq!(in_place(&app), format!("12 MB · {}", not_fetched()));
+        assert_eq!(in_place(&app), format!("13 MB · {}", not_fetched()));
         assert_eq!(
             app.get_film_data_panel_purpose(),
             tr!(
@@ -703,7 +703,7 @@ mod tests {
         );
         assert_eq!(
             in_place(&app),
-            format!("12 MB · {}", tr!("downloading {pct}%", pct = 50))
+            format!("13 MB · {}", tr!("downloading {pct}%", pct = 50))
         );
         // The status bar rounds as the line's size does.
         let mb = |b: u64| (b + 500_000) / 1_000_000;
@@ -745,7 +745,7 @@ mod tests {
         crate::testing::settle(&app);
         assert_eq!(
             in_place(&app),
-            format!("12 MB · {}", tr!("failed: {why}", why = "no network"))
+            format!("13 MB · {}", tr!("failed: {why}", why = "no network"))
         );
         assert!(!in_place(&app).contains("fetching x"));
         assert!(app.get_film_data_fetch_enabled());
@@ -768,7 +768,7 @@ mod tests {
         assert_eq!(crate::testing::count_id(&app, "FilmSection::root"), 0);
         crate::panel::film::answered(&app, None, false);
         assert!(app.get_film_offered());
-        assert_eq!(app.get_film_data_line().size, "12 MB");
+        assert_eq!(app.get_film_data_line().size, "13 MB");
         crate::testing::settle(&app);
         assert_eq!(crate::testing::count_id(&app, "FilmSection::root"), 1);
     }

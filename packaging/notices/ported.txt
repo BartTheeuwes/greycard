@@ -260,6 +260,22 @@ license written beside it there.
     at commit b15cfe18fb35ec15084f78c986b0ebc730338e6e), fetched
     unmodified from that commit with the film data: CC BY-SA 4.0, as
     that repository's LICENSE states.
+  The additional black and white film and paper profiles via Negs by
+    Noah Haasis (https://github.com/noahhaasis/negs, data/profiles at
+    commit d3d6a6ea26696e30e3494fb491b8285bb7a37c5f), fetched unmodified
+    from that commit with the film data:
+    - Five B&W film profiles (Acros 100 II, Delta 3200, FP4 Plus,
+      HP5 Plus, and T-MAX 100) adapted from Fotufilm by MUAStudio Inc.
+      (https://fotufilm.com, https://github.com/DhaliwalX/fotufilm-engine):
+      CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/),
+      as Negs's data/FOTUFILM_LICENSE.txt states.
+    - Datasheet-derived B&W profiles (Kodak Tri-X 400 and Ilford
+      Multigrade RC) prepared by Negs (https://github.com/noahhaasis/negs)
+      using the profile format and method of spektrafilm by Andrea Volpato
+      (https://github.com/andreavolpato/spektrafilm): CC BY-SA 4.0
+      (https://creativecommons.org/licenses/by-sa/4.0/), as each
+      profile's metadata.license and Negs's data/SPEKTRAFILM_LICENSE.txt
+      state.
 
 
 ================================================================================

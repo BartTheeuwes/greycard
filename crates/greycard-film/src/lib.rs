@@ -99,8 +99,8 @@ pub use parts::ModelCache;
 pub use pixel::{Model, Params, Path, Taps};
 pub use spectra::{BANDS, Illuminant, Spectrum};
 pub use store::{
-    EXTRA_PROFILES, FileLicense, License, PACKS, PackEntry, PackFile, SPEKTRAFILM, SPEKTRAFILM_BW,
-    Store, Upstream,
+    EXTRA_PROFILES, FileLicense, License, NEGS, PACKS, PackEntry, PackFile, SPEKTRAFILM,
+    SPEKTRAFILM_BW, Store, Upstream,
 };
 
 /// The environment variable that names a pack directory, laid out as
