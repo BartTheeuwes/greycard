@@ -157,6 +157,7 @@ design note behind it.
   [§960](https://github.com/jessolmstead/greycard/blob/master/docs/notes/960-the-edits-pictures-shrunk-on-the-card.md))!
 - **Auto** in PERSPECTIVE sets the correction from the picture's own straight lines, upright and level (issue 630). Thanks to @jeffreycjohnson (PR 755, [§966](https://github.com/jessolmstead/greycard/blob/master/docs/notes/966-perspective-from-the-pictures-own-lines.md))!
 - Moving two sliders one after the other records two history steps, so Undo takes back one at a time (issue 436). Thanks to @iblazhko (PR 745, [§967](https://github.com/jessolmstead/greycard/blob/master/docs/notes/967-one-setting-a-history-step.md))!
+- A step between frames no longer waits while greycard frees the frames and learned pairs it lets go of. Thanks to @Ragua1 (PR 814, [§990](https://github.com/jessolmstead/greycard/blob/master/docs/notes/990-the-shelfs-frees-off-the-worker.md))!
 
 ### Library
 
@@ -215,6 +216,7 @@ design note behind it.
 - A file with a damaged directory no longer takes tens of GB as the library reads it; it is listed as unreadable (issue 328,
   [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
 - A keyword with a `|` inside it keeps its parent across a reload, and its path goes into an export's metadata.
+- A folder copied into a large library root on Windows shows up in about a second, where it waited on a walk of its parent folder. Thanks to @dtrtuser (PR 799, [§989](https://github.com/jessolmstead/greycard/blob/master/docs/notes/989-a-folders-own-modify-is-not-a-change.md))!
 
 ### Camera match
 

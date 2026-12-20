@@ -1000,3 +1000,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§986. The part sweep only in greycard's folders](notes/986-the-part-sweep-only-in-greycards-folders.md) (2026-12-20)
 - [§987. A merge's work folder is never a link](notes/987-a-merges-work-folder-is-never-a-link.md) (2026-12-20)
 - [§988. The thumbnail cell](notes/988-the-thumbnail-cell.md) (2026-12-20)
+- [§989. A folder's own modify is not a change](notes/989-a-folders-own-modify-is-not-a-change.md) (2026-12-20)
+- [§990. The shelf's frees off the worker](notes/990-the-shelfs-frees-off-the-worker.md) (2026-12-20)

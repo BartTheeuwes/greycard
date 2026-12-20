@@ -1,4 +1,4 @@
-# A folder's own modify is not a change (2026-12-20)
+# §989. A folder's own modify is not a change
 
 A shoot copied into a large root on Windows took minutes to show up in
 the library. The watcher saw it within half a second, but then walked

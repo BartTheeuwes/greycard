@@ -1,4 +1,4 @@
-# The shelf's frees off the worker
+# §990. The shelf's frees off the worker
 
 A learned pair or a frame the shelf lets go of on a step was freed on
 the worker, between the open and the develop. At 45 MP the pair is two
