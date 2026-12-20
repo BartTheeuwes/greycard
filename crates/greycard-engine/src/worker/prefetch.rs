@@ -1039,7 +1039,11 @@ pub(super) fn prefetch(
         .charged(kind)
     });
     let making = super::shelf::COST
-        .making(pixels, kind)
+        .making(
+            pixels,
+            kind,
+            super::shelf::Uses::of_frame(&n.edit, &facts).xtrans_blend,
+        )
         .saturating_add(sharpen);
     let made_room = match shelf.room_to_make(&key, (estimate, making), keep) {
         Ok(gone) => gone,

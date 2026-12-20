@@ -616,7 +616,7 @@ pub(super) fn run(
                     shelf.size_for(
                         crate::memory::pixels(&b.facts),
                         super::shelf::Gpu::of(gpu.as_ref()),
-                        super::shelf::Uses::of(edit),
+                        super::shelf::Uses::of_frame(edit, &b.facts),
                     );
                 }
                 // What the remove holds between fills on unified memory,
@@ -1847,7 +1847,7 @@ pub(super) fn run(
                         on_shelf.size_for(
                             crate::memory::pixels(&opened.walked().facts(0)),
                             super::shelf::Gpu::of(gpu.as_ref()),
-                            super::shelf::Uses::of(&edit),
+                            super::shelf::Uses::of_frame(&edit, &opened.walked().facts(0)),
                         );
                         let left_decode = input.clone().zip(left_metadata).zip(left_ends).map(
                             |((input, metadata), ends)| Decoded {

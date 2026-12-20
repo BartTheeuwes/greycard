@@ -180,7 +180,14 @@ pub const VERSION: u32 = 10;
 /// threshold read too, 2026-12-18. So a textured frame can move with
 /// the profiled denoise off. A frame whose line is not held renders as
 /// at 10 with the profiled denoise off or on a monochrome sensor.
-pub const PROCESS: u32 = 11;
+///
+/// 12: an X-Trans frame whose demosaic is left at its default develops
+/// with Markesteijn's three passes where there is detail and bilinear
+/// where there is only noise (`markesteijn-3-bilinear`), so flat noise
+/// loses the colored strokes along the rows and columns that
+/// Markesteijn alone draws in it, 2026-12-18. A Bayer or monochrome
+/// file, or an X-Trans one with a demosaic chosen, renders as at 11.
+pub const PROCESS: u32 = 12;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

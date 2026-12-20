@@ -151,6 +151,8 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum LensFilter::Red", 32, "variant"),
     ("enum LensFilter::Green", 32, "variant"),
     ("enum LensFilter::Blue", 32, "variant"),
+    ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
+    ("enum Demosaic::MimizanBilinear", 33, "variant"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -332,7 +334,9 @@ fn demosaic_enum() -> Enum<Demosaic> {
         Demosaic::Bilinear => "Bilinear",
         Demosaic::Markesteijn1 => "Markesteijn1",
         Demosaic::Markesteijn3 => "Markesteijn3",
+        Demosaic::Markesteijn3Bilinear => "Markesteijn3Bilinear",
         Demosaic::Mimizan => "Mimizan",
+        Demosaic::MimizanBilinear => "MimizanBilinear",
     })
 }
 
@@ -1883,7 +1887,9 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
                 ("Bilinear", "`bilinear`"),
                 ("Markesteijn1", "`markesteijn-1`"),
                 ("Markesteijn3", "`markesteijn-3`"),
+                ("Markesteijn3Bilinear", "`markesteijn-3-bilinear`"),
                 ("Mimizan", "`mimizan`"),
+                ("MimizanBilinear", "`mimizan-bilinear`"),
             ],
         ),
         "HotPixels" => (

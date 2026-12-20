@@ -2582,7 +2582,10 @@ fn attempt(
                             let own = match stage {
                                 Stage::LensBlur(_) => Own::LensBlur,
                                 Stage::Film(_) => Own::Film,
-                                Stage::Demosaic(DemosaicMethod::Mimizan, _) => Own::Mimizan,
+                                Stage::Demosaic(
+                                    DemosaicMethod::Mimizan | DemosaicMethod::MimizanBilinear,
+                                    _,
+                                ) => Own::Mimizan,
                                 _ => Own::Card,
                             };
                             if let Some(retry) =
@@ -2891,8 +2894,32 @@ fn demosaic_on_device(
         DemosaicMethod::Markesteijn3 => {
             ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::Three)
         }
+        // The device's Markesteijn, and the reference's blend into it:
+        // the mask and the bilinear half are a fraction of the time.
+        DemosaicMethod::Markesteijn3Bilinear => {
+            let mut rgb = ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::Three)?;
+            core_develop::dual::blend_xtrans_bilinear(&mut rgb, samples, w, h, pattern, contrast())
+                .map_err(|e| greycard_gpu::Error::Unsupported(e.to_string()))?;
+            Ok(rgb)
+        }
         DemosaicMethod::Mimizan => {
             ctx.demosaic_mimizan_until(samples, w, h, pattern, Some(prepared.gains), give_way)
+        }
+        // The device's Mimizan and the reference's blend, as for
+        // Markesteijn's; a give-way is the device's error, before it.
+        DemosaicMethod::MimizanBilinear => {
+            let mut rgb =
+                ctx.demosaic_mimizan_until(samples, w, h, pattern, Some(prepared.gains), give_way)?;
+            core_develop::dual::blend_mimizan_bilinear(
+                &mut rgb,
+                samples,
+                w,
+                h,
+                pattern,
+                contrast(),
+            )
+            .map_err(|e| greycard_gpu::Error::Unsupported(e.to_string()))?;
+            Ok(rgb)
         }
         m => Err(greycard_gpu::Error::Unsupported(format!(
             "{} has no device version",
@@ -7325,6 +7352,23 @@ mod tests {
             .demosaic_mimizan(&prepared.samples, w, h, pattern, None)
             .unwrap();
         assert!(apart(&unbalanced) > 2e-4, "the gains change nothing here");
+        // Blended with bilinear: the device's Mimizan, the same blend,
+        // within the same tolerance.
+        let blended = DevelopSettings {
+            demosaic: DemosaicMethod::MimizanBilinear,
+            ..settings
+        };
+        let prepared = core_develop::prepare_before_ca(&frame, &blended, false).unwrap();
+        assert_eq!(prepared.demosaic, DemosaicMethod::MimizanBilinear);
+        let device =
+            demosaic_on_device(&ctx, prepared.demosaic, &prepared, &blended, &|| false).unwrap();
+        let cpu = demosaic_prepared(&prepared, &blended).unwrap().0;
+        let apart = device
+            .iter()
+            .zip(&cpu)
+            .map(|(a, b)| (a - b).abs() / b.max(1.0))
+            .fold(0.0, f32::max);
+        assert!(apart <= 2e-4, "blended, {apart} apart");
     }
 
     /// A card out of memory for the Mimizan demosaic is asked once more,

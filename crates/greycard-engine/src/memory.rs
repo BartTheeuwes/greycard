@@ -125,7 +125,15 @@ impl Held {
 /// two planes), and the reads and the rest: 34.75 measured at 20 MP,
 /// 0.7 GB there and 1.6 GB at 45 MP
 /// (`the_gpu_x_trans_ca_is_within_its_figure`). The making counts the
-/// larger of that and its own, which it is under. The defringe holds
+/// larger of that and its own, which it is under. The X-Trans blend
+/// into a demosaic (`xtrans_blend`) runs on the CPU at the making's
+/// end, on a device's demosaic read back as on the CPU's: the decode
+/// and the prepared mosaic (6.2), the picture (12), and the mask's
+/// lightness, mask, and the opening's or the blur's scratch (12), 30
+/// in memory at its peak, worked out, not measured. Charged only to
+/// an X-Trans frame whose method blends (`Uses::xtrans_blend`), it is
+/// that making's figure on a discrete card, over the 18 measured
+/// before it, and under the others. The defringe holds
 /// the picture's upload (12) and a fixed 236 MB of bands, and reads
 /// the picture back into memory (12): under 45 from 12 MP, and 12 in
 /// memory against 18 (`the_gpu_defringe_is_under_the_making_figure`).
@@ -195,6 +203,11 @@ pub struct Cost {
     /// its run inside a base's making and let go before the
     /// demosaic's.
     pub ca_xtrans: u64,
+    /// The X-Trans blend into a demosaic, made on the CPU at the end of
+    /// a base's making whichever made the demosaic
+    /// (`dual::blend_xtrans_bilinear`, `walk::demosaic_on_device`): the
+    /// making's peak in memory, a pixel, where it is the larger.
+    pub xtrans_blend: u64,
     /// The picture before the sharpen kept on the device after the
     /// local contrast, and after the dehaze.
     pub after_local_contrast: u64,
@@ -218,6 +231,7 @@ pub const COST: Cost = Cost {
     sharpen: (16, 2 * (96 << 20)),
     local_contrast: 24,
     ca_xtrans: 35,
+    xtrans_blend: 30,
     after_local_contrast: 12,
     after_dehaze: 12,
     bands: Held {
@@ -248,6 +262,9 @@ pub struct Uses {
     pub delta: bool,
     pub sample: bool,
     pub refined: bool,
+    /// The X-Trans blend into the demosaic at the making's end: an
+    /// X-Trans frame whose method blends ([`Cost::xtrans_blend`]).
+    pub xtrans_blend: bool,
 }
 
 impl Uses {
@@ -259,6 +276,7 @@ impl Uses {
         delta: false,
         sample: false,
         refined: false,
+        xtrans_blend: false,
     };
 
     /// What `edit` asks for, as the window's walk keeps it
@@ -273,6 +291,26 @@ impl Uses {
             delta: wants.sharpen,
             sample: edit.samples_before_detail(),
             refined: greycard_render::refine::refines(edit),
+            xtrans_blend: false,
+        }
+    }
+
+    /// What `edit` asks for of the frame `facts` describes: [`Uses::of`],
+    /// and the X-Trans blend where the frame is X-Trans and its method,
+    /// resolved for it, blends.
+    pub fn of_frame(edit: &greycard_edit::Edit, facts: &Facts) -> Self {
+        use greycard_edit::Demosaic;
+        let xtrans = matches!(
+            &facts.input,
+            InputKind::Raw { pattern: Some(p), .. } if p.is_xtrans()
+        );
+        Self {
+            xtrans_blend: xtrans
+                && matches!(
+                    edit.demosaic.resolve(greycard_core::raw::Mosaic::XTrans),
+                    Demosaic::Markesteijn3Bilinear | Demosaic::MimizanBilinear
+                ),
+            ..Self::of(edit)
         }
     }
 }
@@ -314,24 +352,33 @@ impl Cost {
                 });
                 (
                     per(self.held_unified + memory + device),
-                    self.making(pixels, gpu).max(sets),
+                    self.making(pixels, gpu, uses.xtrans_blend).max(sets),
                 )
             }
-            Gpu::Discrete => (per(self.held_memory + memory), per(self.making_memory)),
-            Gpu::None => (per(self.held_cpu + memory), per(self.making_cpu)),
+            Gpu::Discrete => (
+                per(self.held_memory + memory),
+                self.making(pixels, gpu, uses.xtrans_blend),
+            ),
+            Gpu::None => (
+                per(self.held_cpu + memory),
+                self.making(pixels, gpu, uses.xtrans_blend),
+            ),
         }
     }
 
     /// What making a base of `pixels` adds while it is made, as the
-    /// machine's memory counts it with `gpu`.
-    pub fn making(&self, pixels: u64, gpu: Gpu) -> u64 {
+    /// machine's memory counts it with `gpu`, with the X-Trans blend at
+    /// its end where `blend`.
+    pub fn making(&self, pixels: u64, gpu: Gpu, blend: bool) -> u64 {
+        let blend = if blend { self.xtrans_blend } else { 0 };
         pixels.saturating_mul(match gpu {
             // The X-Trans CA's set, made and let go inside the making
             // before the demosaic's, is the making's peak where it is
             // the larger of the two.
-            Gpu::Unified => self.making_unified.max(self.ca_xtrans),
-            Gpu::Discrete => self.making_memory,
-            Gpu::None => self.making_cpu,
+            // The X-Trans blend's planes, at the making's end, likewise.
+            Gpu::Unified => self.making_unified.max(self.ca_xtrans).max(blend),
+            Gpu::Discrete => self.making_memory.max(blend),
+            Gpu::None => self.making_cpu.max(blend),
         })
     }
 
@@ -491,6 +538,97 @@ mod tests {
         assert_eq!(Machine::of(3 * G).allowance, 0);
     }
 
+    /// The X-Trans blend's planes are charged to the making of a frame
+    /// that blends wherever they are more than the making's own figure
+    /// (on a discrete card, where they are), and to no other frame's;
+    /// they cover what the blend holds, the decode and the prepared
+    /// mosaic, the picture, and three planes of f32.
+    #[test]
+    fn a_making_counts_the_x_trans_blend_where_the_frame_blends() {
+        let px = 1000;
+        const { assert!(COST.xtrans_blend >= 6 + 12 + 3 * 4) };
+        let blends = Uses {
+            xtrans_blend: true,
+            ..Uses::NONE
+        };
+        assert_eq!(COST.making(px, Gpu::Discrete, true), COST.xtrans_blend * px);
+        assert_eq!(
+            COST.making(px, Gpu::Discrete, false),
+            COST.making_memory * px
+        );
+        assert_eq!(
+            COST.charged(px, Gpu::Discrete, blends).1,
+            COST.xtrans_blend * px
+        );
+        assert_eq!(
+            COST.charged(px, Gpu::Discrete, Uses::NONE).1,
+            COST.making_memory * px
+        );
+        for gpu in [Gpu::Unified, Gpu::Discrete, Gpu::None] {
+            assert!(
+                COST.making(px, gpu, true) >= COST.xtrans_blend * px,
+                "{gpu:?}"
+            );
+        }
+        let more = Cost {
+            xtrans_blend: 70,
+            ..COST
+        };
+        for gpu in [Gpu::Unified, Gpu::Discrete, Gpu::None] {
+            assert_eq!(more.making(px, gpu, true), 70 * px, "{gpu:?}");
+            assert!(more.making(px, gpu, false) < 70 * px, "{gpu:?}");
+        }
+    }
+
+    /// A frame blends where it is X-Trans and its method, resolved for
+    /// it, is one of the blends: the default included, which resolves
+    /// to one; never a Bayer frame, nor a picture.
+    #[test]
+    fn only_an_x_trans_frame_that_blends_is_charged_the_blend() {
+        use crate::stages::Identity;
+        use greycard_core::raw::{CfaPattern, Orientation, Shot};
+        use greycard_edit::Demosaic;
+        let raw = |pattern| Facts {
+            input: InputKind::Raw {
+                pattern: Some(pattern),
+                crop: (60, 40),
+                tag: Orientation::Normal,
+                warp: None,
+                shading: false,
+                merged: false,
+                headroom: 0.0,
+                makers: None,
+                own_render: false,
+                lens_corrected: false,
+                monochrome: false,
+                white: None,
+                gains: None,
+            },
+            identity: Identity {
+                make: "FUJIFILM".into(),
+                model: "X-T5".into(),
+                shot: Shot::default(),
+            },
+            turn: 0,
+        };
+        let xtrans = raw(CfaPattern::xtrans());
+        let bayer = raw(CfaPattern::rggb());
+        let mut edit = greycard_edit::Edit::default();
+        assert!(Uses::of_frame(&edit, &xtrans).xtrans_blend);
+        assert!(!Uses::of_frame(&edit, &bayer).xtrans_blend);
+        assert!(!Uses::of(&edit).xtrans_blend);
+        for (d, blends) in [
+            (Demosaic::Markesteijn3Bilinear, true),
+            (Demosaic::MimizanBilinear, true),
+            (Demosaic::Markesteijn3, false),
+            (Demosaic::Mimizan, false),
+        ] {
+            edit.demosaic = d;
+            assert_eq!(Uses::of_frame(&edit, &xtrans).xtrans_blend, blends, "{d:?}");
+            assert!(!Uses::of_frame(&edit, &bayer).xtrans_blend, "{d:?}");
+        }
+    }
+
     /// The room beside the open frame is one making or, on unified
     /// memory, the sharpen's working set with the local contrast's
     /// planes where the edit runs it, whichever is more, never the
@@ -499,7 +637,7 @@ mod tests {
     #[test]
     fn the_room_is_a_making_or_the_sets() {
         let px = 100_000_000;
-        let making = COST.making(px, Gpu::Unified);
+        let making = COST.making(px, Gpu::Unified, false);
         let sharpen = COST.sharpen(px);
         assert_eq!(sharpen, 16 * px + (192 << 20));
         let lc = Uses {
@@ -535,6 +673,7 @@ mod tests {
             delta: true,
             sample: true,
             refined: true,
+            xtrans_blend: false,
         };
         let held = |gpu, uses| COST.charged(px, gpu, uses).0;
         assert_eq!(held(Gpu::Unified, Uses::NONE), 53 * px);

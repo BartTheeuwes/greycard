@@ -1380,6 +1380,9 @@ export component DemosaicSection inherits Section {
     in property <string> source-note;
     in-out property <string> demosaic;
     in property <[string]> demosaics;
+    // How many choices a row holds, for names too long for one line;
+    // 0 for one row.
+    in property <int> per-row: 0;
     // Why the menu rests (the raw's mosaic not read yet), or "".
     in property <string> menu-hint;
     // A pick from the menu: the window stores it in the edit.
@@ -1399,6 +1402,7 @@ export component DemosaicSection inherits Section {
         tab-stop: false;
         name: @tr("Demosaic");
         options: root.demosaics;
+        per-row: root.per-row;
         enabled: root.menu-hint == "";
         current <=> root.demosaic;
         selected(v) => { root.picked(v); }

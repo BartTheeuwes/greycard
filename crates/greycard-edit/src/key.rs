@@ -94,7 +94,10 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// 11: the profiled denoise's inverse corrected for the share of the
 /// noise the demosaic kept, by the engine's recipes (0x8013 and
 /// 0x8014), as at 7: the denoise is before the masks' tap.
-pub const PROCESS_KEYED: u32 = 11;
+/// 12: the X-Trans default demosaic blended with bilinear where the
+/// picture is flat, by the engine's recipes (0x8015 and 0x8016), as at
+/// 7.
+pub const PROCESS_KEYED: u32 = 12;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the

@@ -1150,9 +1150,32 @@ pub(crate) fn show_demosaic(
             .map(|d| slint::SharedString::from(d.name()))
             .collect::<Vec<_>>(),
     )));
+    app.set_demosaics_per_row(demosaics_per_row(&choices));
     app.set_demosaic(shown.name().into());
     app.set_demosaic_hint(hint.into());
     app.set_demosaic_stored(stored.name().into());
+}
+
+/// The most letters of names one row of the menu takes: at the
+/// panel's narrowest a row of 48 (X-Trans's Markesteijns) fills it to
+/// the pixel in one font and runs past it in a wider one, so a row is
+/// held to 40, a sixth under, and the names wrap onto more rows. Bayer's
+/// six (38) stay on one line.
+const DEMOSAIC_ROW_LETTERS: usize = 40;
+
+/// How many of `choices` a row of the menu holds: the most whose rows,
+/// filled in order, each keep to [`DEMOSAIC_ROW_LETTERS`]; 0 when that
+/// is all of them, one row.
+pub(crate) fn demosaics_per_row(choices: &[Demosaic]) -> i32 {
+    let fits = |per: usize| {
+        choices
+            .chunks(per)
+            .all(|row| row.iter().map(|d| d.name().len()).sum::<usize>() <= DEMOSAIC_ROW_LETTERS)
+    };
+    match (1..=choices.len()).rev().find(|&per| fits(per)) {
+        Some(per) if per < choices.len() => per as i32,
+        _ => 0,
+    }
 }
 
 /// The menu's choices, its selection and its hint for `stored` on a

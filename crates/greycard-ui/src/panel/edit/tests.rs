@@ -974,6 +974,128 @@ fn the_wheel_lets_go_of_a_section_being_brought_into_view() {
     assert_eq!(app.get_panel_scroll(), 0.0, "and it stays there");
 }
 
+/// X-Trans's six methods take three rows of two, each shown by the
+/// name presets and the command line use; Bayer's six and a resting
+/// menu's one stay on one line.
+#[test]
+fn the_x_trans_demosaics_take_three_rows() {
+    use crate::panel::browser::OpenMosaic;
+    use greycard_core::raw::Mosaic;
+    let app = window(1);
+    show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::default(), &app);
+    assert_eq!(app.get_demosaics_per_row(), 2);
+    let shown: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        shown,
+        [
+            "markesteijn-3-bilinear",
+            "markesteijn-3",
+            "markesteijn-1",
+            "mimizan-bilinear",
+            "mimizan",
+            "bilinear"
+        ]
+    );
+    assert_eq!(app.get_demosaic(), "markesteijn-3-bilinear");
+    show_demosaic(OpenMosaic::Known(Mosaic::Bayer), Demosaic::default(), &app);
+    assert_eq!(app.get_demosaics().row_count(), 6);
+    assert_eq!(app.get_demosaics_per_row(), 0);
+    show_demosaic(OpenMosaic::Unknown, Demosaic::Markesteijn3Bilinear, &app);
+    assert_eq!(app.get_demosaics_per_row(), 0);
+}
+
+/// The X-Trans menu, its names drawn in the panel's font, fits the
+/// panel at its narrowest and widest with room to spare: no option runs
+/// past the panel's view, and each row's names at their own width take
+/// at most 90% of the row, so a font a tenth wider still fits.
+#[test]
+fn the_x_trans_demosaics_fit_the_panel_with_room() {
+    use crate::panel::browser::OpenMosaic;
+    use greycard_core::raw::Mosaic;
+    use i_slint_backend_testing::ElementHandle;
+    crate::testing::drawing_backend();
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let _st = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Develop".into());
+    for (_, _, set) in FOLDS {
+        set(&app, true);
+    }
+    app.set_collapsed_demosaic(false);
+    app.set_raw_input(true);
+    // The options drawn for `names`, in the menu's order.
+    let drawn = |names: &[String]| -> Vec<ElementHandle> {
+        let mut found: Vec<_> = ElementHandle::find_by_element_id(&app, "Segmented::seg")
+            .filter(|e| {
+                e.accessible_label()
+                    .is_some_and(|l| names.contains(&l.to_string()))
+            })
+            .collect();
+        found.sort_by(|a, b| {
+            let at = |e: &ElementHandle| (e.absolute_position().y, e.absolute_position().x);
+            at(a).partial_cmp(&at(b)).unwrap()
+        });
+        found
+    };
+    let mosaic = Mosaic::XTrans;
+    {
+        for width in [280.0, 334.0] {
+            app.set_right_size(width);
+            show_demosaic(OpenMosaic::Known(mosaic), Demosaic::default(), &app);
+            crate::testing::settle(&app);
+            let names: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
+            let per = match app.get_demosaics_per_row() {
+                0 => names.len(),
+                n => n as usize,
+            };
+            let view = ElementHandle::find_by_element_id(&app, "App::panel-view")
+                .next()
+                .expect("the panel's view");
+            let right = view.absolute_position().x + view.size().width;
+            let options = drawn(&names);
+            assert_eq!(
+                options.len(),
+                names.len(),
+                "{mosaic:?}: every method drawn at {width}"
+            );
+            for e in &options {
+                let end = e.absolute_position().x + e.size().width;
+                assert!(
+                    end <= right + 0.5,
+                    "{:?} ends at {end}, past the panel's {right}, at {width}",
+                    e.accessible_label()
+                );
+            }
+            // Each row as laid out spans the menu's width; its options
+            // at their own width are what a row of them alone, past a
+            // name too long for any row, gives each: the least.
+            let spans: Vec<f32> = options
+                .chunks(per)
+                .map(|row| {
+                    let (first, last) = (&row[0], &row[row.len() - 1]);
+                    last.absolute_position().x + last.size().width - first.absolute_position().x
+                })
+                .collect();
+            for (row, span) in names.chunks(per).zip(spans) {
+                let mut alone: Vec<slint::SharedString> =
+                    row.iter().map(|n| n.as_str().into()).collect();
+                alone.push("w".repeat(120).into());
+                app.set_demosaics(slint::ModelRc::new(slint::VecModel::from(alone)));
+                app.set_demosaics_per_row(0);
+                crate::testing::settle(&app);
+                let least: f32 = drawn(row).iter().map(|e| e.size().width + 2.0).sum::<f32>() - 2.0;
+                assert!(
+                    least <= 0.9 * span,
+                    "{mosaic:?} at {width}: {row:?} want {least} of the row's {span}, \
+                     over 90%"
+                );
+            }
+        }
+    }
+}
+
 /// The DEMOSAIC menu lists the open raw's mosaic's methods and
 /// selects what its develop runs; read back untouched it keeps the
 /// stored choice; a pick through the window's callback is stored,
@@ -989,15 +1111,22 @@ fn the_demosaic_menu_follows_the_open_raw_s_mosaic() {
     show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::Amaze, &app);
     assert_eq!(
         names(&app),
-        ["markesteijn-3", "markesteijn-1", "mimizan", "bilinear"]
+        [
+            "markesteijn-3-bilinear",
+            "markesteijn-3",
+            "markesteijn-1",
+            "mimizan-bilinear",
+            "mimizan",
+            "bilinear"
+        ]
     );
-    assert_eq!(app.get_demosaic(), "markesteijn-3");
+    assert_eq!(app.get_demosaic(), "markesteijn-3-bilinear");
     assert_eq!(app.get_demosaic_hint(), "");
     // Opening, or another slider: the stored choice stays.
     assert_eq!(read_demosaic(&app), Demosaic::Amaze);
     // A click on the method already shown stores it.
-    app.invoke_demosaic_picked("markesteijn-3".into());
-    assert_eq!(read_demosaic(&app), Demosaic::Markesteijn3);
+    app.invoke_demosaic_picked("markesteijn-3-bilinear".into());
+    assert_eq!(read_demosaic(&app), Demosaic::Markesteijn3Bilinear);
     // One, then three: three.
     app.invoke_demosaic_picked("markesteijn-1".into());
     app.invoke_demosaic_picked("markesteijn-3".into());

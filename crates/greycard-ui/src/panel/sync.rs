@@ -344,16 +344,42 @@ pub(crate) fn demosaic_fits(preset: &Preset, mosaic: Option<Mosaic>) -> bool {
         || mosaic.is_none_or(|m| preset.edit.demosaic.method().takes_kind(m))
 }
 
+/// Whether `preset`'s demosaic reaches a frame of `mosaic` as the
+/// edit's default: it carries the section, and its method is that
+/// mosaic's default, which the edit's default resolves to. Carried as
+/// its name, a source's default would hold the name's feature level
+/// (`markesteijn-3-bilinear`'s 33) and pin the frame to it, where the
+/// frame never had a demosaic chosen.
+pub(crate) fn demosaic_as_default(preset: &Preset, mosaic: Option<Mosaic>) -> bool {
+    preset.sections.contains(&Section::Demosaic)
+        && preset.edit.demosaic != greycard_edit::Demosaic::default()
+        && mosaic
+            .is_some_and(|m| preset.edit.demosaic == greycard_edit::Demosaic::default().resolve(m))
+}
+
+/// `preset` with its demosaic the edit's default.
+fn with_default_demosaic(preset: &Preset) -> Preset {
+    let mut p = preset.clone();
+    p.edit.demosaic = greycard_edit::Demosaic::default();
+    p
+}
+
 /// `preset` as it reaches frame `file`, for its demosaic: itself, or
 /// with Demosaic taken out, and `true`, when the frame's mosaic does
-/// not take the method ([`demosaic_fits`]).
+/// not take the method ([`demosaic_fits`]); a method that is the
+/// frame's mosaic's default goes as the edit's default
+/// ([`demosaic_as_default`]).
 pub(crate) fn preset_for_mosaic(st: &mut State, preset: &Preset, file: usize) -> (Preset, bool) {
     if !needs_mosaic(preset) {
         return (preset.clone(), false);
     }
     let mosaic = crate::panel::browser::mosaic_of(st, file);
     if demosaic_fits(preset, mosaic) {
-        (preset.clone(), false)
+        if demosaic_as_default(preset, mosaic) {
+            (with_default_demosaic(preset), false)
+        } else {
+            (preset.clone(), false)
+        }
     } else {
         let mut without = preset.clone();
         without.sections.retain(|s| *s != Section::Demosaic);
@@ -514,6 +540,7 @@ fn lay_shifted_over_targets(
     let mut fits = Vec::new();
     let mut left_off = Vec::new();
     let mut demosaic_off = Vec::new();
+    let mut as_default = Vec::new();
     let mut seeded = Vec::new();
     for &f in targets {
         // The line's own wait for its ISO: a version made from the
@@ -526,8 +553,13 @@ fn lay_shifted_over_targets(
         // The mosaic only when the method is not every mosaic's, and
         // through the session's cache: a frame read once is not read
         // again.
-        if wants_mosaic && !demosaic_fits(preset, crate::panel::browser::mosaic_of(st, f)) {
-            demosaic_off.push(f);
+        if wants_mosaic {
+            let mosaic = crate::panel::browser::mosaic_of(st, f);
+            if !demosaic_fits(preset, mosaic) {
+                demosaic_off.push(f);
+            } else if demosaic_as_default(preset, mosaic) {
+                as_default.push(f);
+            }
         }
         if wants_seed
             && let Some(p) = &probed
@@ -599,24 +631,33 @@ fn lay_shifted_over_targets(
             .collect()
     };
     // Each target with the sections it cannot take left out: the
-    // camera profile for another body, the demosaic for another mosaic.
-    let without = |camera: bool, demosaic: bool| {
-        let mut p = preset.clone();
+    // camera profile for another body, the demosaic for another mosaic;
+    // and its mosaic's default demosaic as the edit's default.
+    let without = |camera: bool, demosaic: bool, default: bool| {
+        let mut p = if default {
+            with_default_demosaic(preset)
+        } else {
+            preset.clone()
+        };
         p.sections
             .retain(|s| !(camera && *s == Section::Camera || demosaic && *s == Section::Demosaic));
         p
     };
     let mut moved = Vec::new();
     for camera in [false, true] {
-        for demosaic in [false, true] {
+        for (demosaic, default) in [(false, false), (false, true), (true, false)] {
             let cells: Vec<usize> = fits
                 .iter()
                 .chain(&left_off)
                 .copied()
-                .filter(|f| left_off.contains(f) == camera && demosaic_off.contains(f) == demosaic)
+                .filter(|f| {
+                    left_off.contains(f) == camera
+                        && demosaic_off.contains(f) == demosaic
+                        && as_default.contains(f) == default
+                })
                 .collect();
             if !cells.is_empty() {
-                moved.extend(lay(st, &cells, &without(camera, demosaic)));
+                moved.extend(lay(st, &cells, &without(camera, demosaic, default)));
             }
         }
     }

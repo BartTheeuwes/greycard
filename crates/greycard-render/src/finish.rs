@@ -3435,7 +3435,7 @@ mod tests {
             ..Edit::default()
         };
         let edit = Edit {
-            demosaic: Demosaic::Markesteijn3,
+            demosaic: Demosaic::Markesteijn3Bilinear,
             ..Edit::default()
         };
         assert!(not_previewed(&edit, &shown, Some(Mosaic::XTrans)).is_empty());

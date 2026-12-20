@@ -794,14 +794,23 @@ Fujifilm's X-series cameras (other than the GFX) use an X-Trans
 sensor, whose colors are laid out differently. On an X-Trans raw the
 menu lists only the methods made for it:
 
-- **markesteijn-3**, the default, makes three passes and keeps the
-  most detail.
+- **markesteijn-3-bilinear**, the default, uses markesteijn-3 where
+  the picture has detail and a soft fill where it is flat, so a sky or
+  a wall keeps fine, even grain instead of short colored streaks along
+  the rows and columns. Edges are as sharp as markesteijn-3's.
+- **markesteijn-3** makes three passes and keeps the most detail, the
+  streaks in flat noise with it.
 - **markesteijn-1** makes one pass and takes about half the time.
 - **mimizan** separates brightness and color as signals instead of
   filling in missing colors, using a model it fits to each frame. It
   takes much longer than the others: a few seconds a frame on a fast
   graphics card, and about ten times that without one. Earlier
   versions of greycard open a frame that uses it read-only.
+- **mimizan-bilinear** uses mimizan where the picture has detail and
+  mostly the default's soft fill where it is flat: the most detail of
+  any method, with flat areas free of streaks and less colored noise
+  than the default's. It takes as long as mimizan. Earlier versions
+  of greycard open a frame that uses it read-only.
 - **bilinear** is the softest.
 
 A method made for the other kind of sensor, carried by a preset, a

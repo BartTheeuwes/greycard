@@ -26,11 +26,20 @@
 //!
 //! Lightness is kept in the reference's units, L* times 327.68, so the
 //! constants read as they do in the source.
+//!
+//! X-Trans has a pair of its own, ours rather than RawTherapee's
+//! (which has no X-Trans dual): Markesteijn's three passes where there
+//! is detail and bilinear where there is only noise
+//! ([`demosaic_markesteijn_bilinear`]), by the same mask and
+//! thresholds. Its mask drops specks a pixel wide and grows what is
+//! left by [`XTRANS_GROW`] before the blur, since bilinear's error at
+//! an edge is far larger than VNG4's.
 
 use rayon::prelude::*;
 
 use super::noise::NoiseModel;
-use super::{DemosaicMethod, demosaic_cfa, vng4};
+use super::xtrans::Passes;
+use super::{DemosaicMethod, bilinear_pixel, demosaic_cfa, vng4};
 use crate::error::{Error, Result};
 use crate::raw::CfaPattern;
 
@@ -178,27 +187,191 @@ pub fn demosaic_dual(
     let (threshold, source) = threshold_for(contrast, &out, width, height);
     let reported = threshold.at(MID_GREY_L * L_SCALE);
     if threshold.is_zero() || width < 5 || height < 5 {
-        return Ok((
-            out,
-            DualStats {
-                threshold: reported,
-                source,
-                flat_fraction: 0.0,
-            },
-        ));
+        return Ok((out, stats(reported, source, &[])));
     }
 
     let blend = blend_mask(&lightness(&out, width, height), width, height, &threshold);
     // The soft half is blended in band by band as it is made, so the
     // frame is never held twice.
     let vng = vng4::Vng4::new(samples, width, height, pattern)?;
-    out.par_chunks_mut(vng4::BAND * width * 3)
-        .zip(blend.par_chunks(vng4::BAND * width))
+    blend_in(&mut out, &blend, width, vng4::BAND, |y0, y1, flat| {
+        vng.rows(y0, y1, flat)
+    });
+    Ok((out, stats(reported, source, &blend)))
+}
+
+/// Pixels the X-Trans blend grows its detail by before the mask's blur
+/// ([`blend_mask_grown`]). Without it the blur lays bilinear over the
+/// first two pixels of an edge, where its zipper is worst, and the
+/// blend scores under Markesteijn alone on a clean edge; with it, over
+/// (notes, the X-Trans blend). Four gives back flat area for nothing.
+pub const XTRANS_GROW: usize = 2;
+
+/// The share of Mimizan that Mimizan blended with bilinear keeps on
+/// flat ground. Bilinear's flat noise is colored, Mimizan's grey; a
+/// quarter of Mimizan takes the color down by a fifth and scores over
+/// bilinear alone there, its noise partly Mimizan's own and averaged
+/// out (notes, the X-Trans blend). A lower threshold took back less and
+/// brought the maze back at high noise.
+pub const MIMIZAN_FLOOR: f32 = 0.25;
+
+/// Mimizan blended with bilinear's blend into `mimizan`: the X-Trans
+/// blend with [`MIMIZAN_FLOOR`].
+pub fn blend_mimizan_bilinear(
+    mimizan: &mut [f32],
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    contrast: DualContrast,
+) -> Result<DualStats> {
+    blend_xtrans_bilinear_tuned(
+        mimizan,
+        samples,
+        width,
+        height,
+        pattern,
+        contrast,
+        1.0,
+        MIMIZAN_FLOOR,
+    )
+}
+
+/// Markesteijn's three passes where there is detail, bilinear where
+/// there is only noise, blended by local contrast as [`demosaic_dual`]
+/// blends Bayer's.
+///
+/// On flat noise Markesteijn's direction choice follows the noise, and
+/// the noise comes out in short colored strokes along the rows and
+/// columns, a faint maze. Bilinear has no direction to choose: every
+/// 3x3 window of X-Trans holds all three colors, and it takes their
+/// means. It is soft and zippers at an edge, which the mask keeps it
+/// from. VNG4, Bayer's flat half, is Bayer's alone.
+pub fn demosaic_markesteijn_bilinear(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    contrast: DualContrast,
+) -> Result<(Vec<f32>, DualStats)> {
+    let mut out =
+        super::xtrans::demosaic_markesteijn(samples, width, height, pattern, Passes::Three)?;
+    let stats = blend_xtrans_bilinear(&mut out, samples, width, height, pattern, contrast)?;
+    Ok((out, stats))
+}
+
+/// The blend of [`demosaic_markesteijn_bilinear`] into a detail result
+/// made elsewhere: the device's Markesteijn, or any X-Trans demosaic's
+/// interleaved RGB of the same `samples`. The threshold, the mask and
+/// the bilinear half are this function's either way.
+pub fn blend_xtrans_bilinear(
+    detail: &mut [f32],
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    contrast: DualContrast,
+) -> Result<DualStats> {
+    blend_xtrans_bilinear_tuned(detail, samples, width, height, pattern, contrast, 1.0, 0.0)
+}
+
+/// [`blend_xtrans_bilinear`] with its threshold times `scale` (under 1
+/// takes more for detail) and at least `floor` of the detail kept on
+/// flat ground: `floor + (1 - floor) * mask`. 1 and 0 are the blend.
+#[allow(clippy::too_many_arguments)]
+pub fn blend_xtrans_bilinear_tuned(
+    detail: &mut [f32],
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    contrast: DualContrast,
+    scale: f32,
+    floor: f32,
+) -> Result<DualStats> {
+    if !pattern.is_xtrans() {
+        return Err(Error::Unsupported(format!(
+            "the X-Trans blend takes an X-Trans mosaic, not {pattern}"
+        )));
+    }
+    if detail.len() != width * height * 3 || samples.len() != width * height {
+        return Err(Error::Unsupported(format!(
+            "a {width}x{height} blend given {} samples and {} values",
+            samples.len(),
+            detail.len()
+        )));
+    }
+    let (threshold, source) = threshold_for(contrast, detail, width, height);
+    let threshold = if scale == 1.0 {
+        threshold
+    } else {
+        match threshold {
+            Threshold::Uniform(t) => Threshold::Uniform(t * scale),
+            Threshold::ByLightness(table) => {
+                Threshold::ByLightness(table.into_iter().map(|t| t * scale).collect())
+            }
+        }
+    };
+    let reported = threshold.at(MID_GREY_L * L_SCALE);
+    if threshold.is_zero() || width < 5 || height < 5 || floor >= 1.0 {
+        return Ok(stats(reported, source, &[]));
+    }
+    let mut blend = blend_mask_grown(
+        &lightness(detail, width, height),
+        width,
+        height,
+        &threshold,
+        XTRANS_GROW,
+    );
+    if floor > 0.0 {
+        for b in &mut blend {
+            *b = floor + (1.0 - floor) * *b;
+        }
+    }
+    blend_in(detail, &blend, width, FLAT_BAND, |y0, _, rows| {
+        for (k, row) in rows.chunks_exact_mut(width * 3).enumerate() {
+            for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                *px = bilinear_pixel(samples, width, height, pattern, y0 + k, x);
+            }
+        }
+    });
+    Ok(stats(reported, source, &blend))
+}
+
+/// Rows in a band of the X-Trans blend's bilinear half.
+const FLAT_BAND: usize = 16;
+
+/// What a blend by `blend` reports; an empty mask is the detail alone.
+fn stats(threshold: f32, source: ThresholdSource, blend: &[f32]) -> DualStats {
+    let flat_fraction = if blend.is_empty() {
+        0.0
+    } else {
+        1.0 - blend.iter().sum::<f32>() / blend.len() as f32
+    };
+    DualStats {
+        threshold,
+        source,
+        flat_fraction,
+    }
+}
+
+/// Blends a soft half into `out` by `blend` (1 keeps `out`), `band` rows
+/// at a time on rayon's threads. `soft(y0, y1, rows)` fills interleaved
+/// RGB for rows `y0..y1`.
+fn blend_in(
+    out: &mut [f32],
+    blend: &[f32],
+    width: usize,
+    band: usize,
+    soft: impl Fn(usize, usize, &mut [f32]) + Sync,
+) {
+    out.par_chunks_mut(band * width * 3)
+        .zip(blend.par_chunks(band * width))
         .enumerate()
         .for_each(|(k, (rows, blend))| {
-            let y0 = k * vng4::BAND;
+            let y0 = k * band;
             let mut flat = vec![0.0f32; rows.len()];
-            vng.rows(y0, y0 + rows.len() / (width * 3), &mut flat);
+            soft(y0, y0 + rows.len() / (width * 3), &mut flat);
             for ((px, soft), &b) in rows
                 .as_chunks_mut::<3>()
                 .0
@@ -211,15 +384,6 @@ pub fn demosaic_dual(
                 }
             }
         });
-    let flat_fraction = 1.0 - blend.iter().sum::<f32>() / blend.len() as f32;
-    Ok((
-        out,
-        DualStats {
-            threshold: reported,
-            source,
-            flat_fraction,
-        },
-    ))
 }
 
 /// L* of mid grey.
@@ -332,6 +496,19 @@ fn contrast_at(l: &[f32], width: usize, y: usize, x: usize) -> f32 {
 /// nearest measured pixel, blurred. The share of each pixel that is
 /// the detail demosaic's.
 pub fn blend_mask(l: &[f32], width: usize, height: usize, threshold: &Threshold) -> Vec<f32> {
+    blend_mask_grown(l, width, height, threshold, 0)
+}
+
+/// [`blend_mask`] with the detail grown by `grow` pixels each way (the
+/// mask's largest value in a square of that radius) before the blur, so
+/// the blur's spread falls on the flat side of an edge and not on it.
+pub fn blend_mask_grown(
+    l: &[f32],
+    width: usize,
+    height: usize,
+    threshold: &Threshold,
+    grow: usize,
+) -> Vec<f32> {
     let mut blend = vec![1.0f32; width * height];
     blend
         .par_chunks_mut(width)
@@ -361,8 +538,37 @@ pub fn blend_mask(l: &[f32], width: usize, height: usize, threshold: &Threshold)
         row[width - 1] = row[width - 3];
         row[width - 2] = row[width - 3];
     }
+    if grow > 0 {
+        // A speck of noise over the threshold is shrunk away first, so
+        // only detail wider than a pixel or two grows.
+        grow_by(&mut blend, width, height, 1, f32::min);
+        grow_by(&mut blend, width, height, 1 + grow, f32::max);
+    }
     gaussian_blur(&mut blend, width, height, MASK_BLUR_SIGMA);
     blend
+}
+
+/// Each value `pick`'s (min or max) of the square of radius `r` round
+/// it, clamped at the frame's edges: along the rows, then down the
+/// columns.
+fn grow_by(data: &mut [f32], width: usize, height: usize, r: usize, pick: fn(f32, f32) -> f32) {
+    let mut rows = vec![0.0f32; data.len()];
+    rows.par_chunks_mut(width)
+        .zip(data.par_chunks(width))
+        .for_each(|(out, row)| {
+            for (x, o) in out.iter_mut().enumerate() {
+                let (a, b) = (x.saturating_sub(r), (x + r).min(width - 1));
+                *o = row[a + 1..=b].iter().copied().fold(row[a], pick);
+            }
+        });
+    data.par_chunks_mut(width).enumerate().for_each(|(y, out)| {
+        let (a, b) = (y.saturating_sub(r), (y + r).min(height - 1));
+        for (x, o) in out.iter_mut().enumerate() {
+            *o = (a + 1..=b)
+                .map(|yy| rows[yy * width + x])
+                .fold(rows[a * width + x], pick);
+        }
+    });
 }
 
 /// The reference's automatic threshold: search for the flattest mid-tone
@@ -864,5 +1070,284 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// A noise model of shot and read noise, `sigma` at mid grey.
+    fn model_at(sigma: f32) -> NoiseModel {
+        NoiseModel {
+            a: [sigma * sigma / 0.18 * 0.99; 3],
+            b: [(0.1 * sigma) * (0.1 * sigma); 3],
+        }
+    }
+
+    /// `rgb` mosaicked through `pattern` with the noise of `model`.
+    fn noisy_mosaic(
+        rgb: &[f32],
+        w: usize,
+        h: usize,
+        pattern: &CfaPattern,
+        model: &NoiseModel,
+        seed: &mut u64,
+    ) -> Vec<f32> {
+        (0..w * h)
+            .map(|i| {
+                let c = pattern.color_at(i / w, i % w).rgb_index().unwrap();
+                let v = rgb[i * 3 + c];
+                v + model.sigma(c, v) * gaussian(seed)
+            })
+            .collect()
+    }
+
+    /// The tuned X-Trans blend at scale 1 and floor 0 is the blend; a
+    /// floor keeps its share of the detail on flat ground, and a lower
+    /// threshold blends less.
+    #[test]
+    fn the_tuned_blend_keeps_its_floor_and_its_threshold() {
+        let (w, h) = (96, 96);
+        let pattern = CfaPattern::xtrans().shifted(1, 3);
+        let grey = vec![0.18f32; w * h * 3];
+        let model = model_at(0.01);
+        let cfa = noisy_mosaic(&grey, w, h, &pattern, &model, &mut 0x5DEECE66D);
+        let detail =
+            crate::develop::xtrans::demosaic_markesteijn(&cfa, w, h, &pattern, Passes::Three)
+                .unwrap();
+        let tuned = |scale, floor| {
+            let mut out = detail.clone();
+            let stats = blend_xtrans_bilinear_tuned(
+                &mut out,
+                &cfa,
+                w,
+                h,
+                &pattern,
+                DualContrast::Noise(model),
+                scale,
+                floor,
+            )
+            .unwrap();
+            (out, stats)
+        };
+        // Scale 1 and floor 0 are the blend, to the bit.
+        let mut plain = detail.clone();
+        let plain_stats =
+            blend_xtrans_bilinear(&mut plain, &cfa, w, h, &pattern, DualContrast::Noise(model))
+                .unwrap();
+        let (same, same_stats) = tuned(1.0, 0.0);
+        assert!(
+            same.iter()
+                .zip(&plain)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert_eq!(same_stats, plain_stats);
+        assert!(plain_stats.flat_fraction > 0.95, "{plain_stats:?}");
+        // A floor keeps that share of the detail where the blend took
+        // it all: floor * detail + (1 - floor) * bilinear, the mask's
+        // own share elsewhere.
+        let (floored, stats) = tuned(1.0, 0.25);
+        assert!((stats.flat_fraction - 0.75 * plain_stats.flat_fraction).abs() < 1e-4);
+        let (y, x) = (h / 2, w / 2);
+        let i = (y * w + x) * 3;
+        let bil = super::super::bilinear_pixel(&cfa, w, h, &pattern, y, x);
+        for c in 0..3 {
+            let want = 0.25 * detail[i + c] + 0.75 * bil[c];
+            assert!(
+                (floored[i + c] - want).abs() < 1e-3,
+                "{c}: {} vs {want}",
+                floored[i + c]
+            );
+        }
+        // A floor of 1 is the detail; a threshold under 1 takes less.
+        let (kept, _) = tuned(1.0, 1.0);
+        assert!(
+            kept.iter()
+                .zip(&detail)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        let (_, lower) = tuned(0.5, 0.0);
+        assert!(lower.flat_fraction < plain_stats.flat_fraction, "{lower:?}");
+        assert!(lower.threshold < plain_stats.threshold);
+    }
+
+    /// The X-Trans blend is Markesteijn's three passes on hard stripes
+    /// and bilinear on flat noise, with the threshold from the noise.
+    #[test]
+    fn the_x_trans_blend_is_markesteijn_on_detail_and_bilinear_on_noise() {
+        let (w, h) = (192, 96);
+        let pattern = CfaPattern::xtrans().shifted(2, 2);
+        let rgb: Vec<f32> = (0..w * h)
+            .flat_map(|i| {
+                let x = i % w;
+                if x < w / 2 || (x / 4) % 2 == 0 {
+                    [0.18, 0.18, 0.18]
+                } else {
+                    [0.6, 0.55, 0.5]
+                }
+            })
+            .collect();
+        let model = model_at(0.01);
+        let cfa = noisy_mosaic(&rgb, w, h, &pattern, &model, &mut 0x2545F4914F6CDD1D);
+        let detail =
+            crate::develop::xtrans::demosaic_markesteijn(&cfa, w, h, &pattern, Passes::Three)
+                .unwrap();
+        let soft = crate::develop::demosaic_bilinear(&cfa, w, h, &pattern);
+        let (out, stats) =
+            demosaic_markesteijn_bilinear(&cfa, w, h, &pattern, DualContrast::Noise(model))
+                .unwrap();
+        assert_eq!(stats.source, ThresholdSource::Noise);
+        assert!(
+            stats.flat_fraction > 0.35 && stats.flat_fraction < 0.6,
+            "{stats:?}"
+        );
+        let diff = |a: &[f32], b: &[f32], x0: usize, x1: usize| -> f32 {
+            let mut d = 0.0f32;
+            for y in 10..h - 10 {
+                for x in x0..x1 {
+                    for c in 0..3 {
+                        d = d.max((a[(y * w + x) * 3 + c] - b[(y * w + x) * 3 + c]).abs());
+                    }
+                }
+            }
+            d
+        };
+        assert!(
+            diff(&out, &soft, 10, w / 2 - 20) < 2e-3,
+            "flat is not bilinear"
+        );
+        assert!(
+            diff(&out, &detail, w / 2 + 20, w - 10) < 1e-3,
+            "stripes are not Markesteijn"
+        );
+        assert!(
+            diff(&detail, &soft, 10, w / 2 - 20) > 1e-2,
+            "the two halves must differ for the test to mean anything"
+        );
+    }
+
+    /// Against the scene it was mosaicked from, the blend scores above
+    /// Markesteijn alone on flat noise and at least as well on edges,
+    /// clean or noisy: the grown detail keeps bilinear off the edges.
+    #[test]
+    fn the_x_trans_blend_loses_nothing_at_an_edge() {
+        let (w, h) = (144, 144);
+        let pattern = CfaPattern::xtrans();
+        let angle = 5f32.to_radians();
+        let squares: Vec<f32> = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                let u = x * angle.cos() + y * angle.sin();
+                let v = -x * angle.sin() + y * angle.cos();
+                if (((u / 36.0).floor() + (v / 36.0).floor()) as i32).rem_euclid(2) == 0 {
+                    [0.6, 0.5, 0.35]
+                } else {
+                    [0.04, 0.06, 0.09]
+                }
+            })
+            .collect();
+        let flat = vec![0.18f32; w * h * 3];
+        let error = |a: &[f32], b: &[f32]| -> f64 {
+            let mut sum = 0.0f64;
+            let mut n = 0;
+            for y in 8..h - 8 {
+                for x in 8..w - 8 {
+                    for c in 0..3 {
+                        let i = (y * w + x) * 3 + c;
+                        sum += ((a[i] - b[i]) as f64).powi(2);
+                        n += 1;
+                    }
+                }
+            }
+            sum / n as f64
+        };
+        for (scene, sigma, name) in [
+            (&squares, 0.0, "clean edges"),
+            (&squares, 0.005, "edges"),
+            (&squares, 0.02, "noisy edges"),
+            (&flat, 0.01, "flat noise"),
+        ] {
+            let model = model_at(sigma);
+            let cfa = noisy_mosaic(scene, w, h, &pattern, &model, &mut 0x9E3779B97F4A7C15);
+            // Clean, the tile search finds no flat mid-tone tile here and
+            // blends nothing; the reference's own default of 20 does.
+            let contrast = if sigma > 0.0 {
+                DualContrast::Noise(model)
+            } else {
+                DualContrast::Fixed(0.2)
+            };
+            let alone =
+                crate::develop::xtrans::demosaic_markesteijn(&cfa, w, h, &pattern, Passes::Three)
+                    .unwrap();
+            let (blend, stats) =
+                demosaic_markesteijn_bilinear(&cfa, w, h, &pattern, contrast).unwrap();
+            assert!(stats.flat_fraction > 0.3, "{name}: {stats:?}");
+            let (a, b) = (error(&alone, scene), error(&blend, scene));
+            assert!(
+                b <= a,
+                "{name}: the blend's error {b} over Markesteijn's {a}"
+            );
+            if name == "flat noise" {
+                assert!(b < 0.7 * a, "{name}: {b} against {a}");
+            }
+        }
+    }
+
+    /// A speck one pixel wide is shrunk away before the detail grows;
+    /// a stripe wider than that grows by the grow on both sides.
+    #[test]
+    fn only_detail_wider_than_a_speck_grows() {
+        let (w, h) = (40, 20);
+        let mut mask = vec![0.0f32; w * h];
+        mask[10 * w + 5] = 1.0;
+        for y in 0..h {
+            for x in 20..24 {
+                mask[y * w + x] = 1.0;
+            }
+        }
+        let mut grown = mask.clone();
+        grow_by(&mut grown, w, h, 1, f32::min);
+        grow_by(&mut grown, w, h, 1 + XTRANS_GROW, f32::max);
+        assert_eq!(grown[10 * w + 5], 0.0, "the speck grew");
+        let row: Vec<f32> = grown[10 * w..11 * w].to_vec();
+        let lit: Vec<usize> = (0..w).filter(|&x| row[x] == 1.0).collect();
+        assert_eq!(
+            lit,
+            (20 - XTRANS_GROW..24 + XTRANS_GROW).collect::<Vec<_>>()
+        );
+    }
+
+    /// A zero threshold is Markesteijn alone, to the bit; the blend into
+    /// a detail result made elsewhere is the method's; and a mosaic that
+    /// is not X-Trans is refused.
+    #[test]
+    fn the_x_trans_blend_s_edges_of_use() {
+        let (w, h) = (60, 48);
+        let pattern = CfaPattern::xtrans().shifted(1, 4);
+        let mut seed = 7u64;
+        let cfa: Vec<f32> = (0..w * h).map(|_| 0.3 + 0.05 * noise(&mut seed)).collect();
+        let alone =
+            crate::develop::xtrans::demosaic_markesteijn(&cfa, w, h, &pattern, Passes::Three)
+                .unwrap();
+        let (zero, stats) =
+            demosaic_markesteijn_bilinear(&cfa, w, h, &pattern, DualContrast::Fixed(0.0)).unwrap();
+        assert_eq!(stats.flat_fraction, 0.0);
+        assert!(
+            zero.iter()
+                .zip(&alone)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+
+        let contrast = DualContrast::Fixed(0.3);
+        let (method, _) = demosaic_markesteijn_bilinear(&cfa, w, h, &pattern, contrast).unwrap();
+        let mut elsewhere = alone.clone();
+        blend_xtrans_bilinear(&mut elsewhere, &cfa, w, h, &pattern, contrast).unwrap();
+        assert!(
+            method
+                .iter()
+                .zip(&elsewhere)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+
+        let bayer = CfaPattern::rggb();
+        let mut rgb = vec![0.0f32; w * h * 3];
+        assert!(blend_xtrans_bilinear(&mut rgb, &cfa, w, h, &bayer, contrast).is_err());
+        assert!(blend_xtrans_bilinear(&mut rgb[3..], &cfa, w, h, &pattern, contrast).is_err());
     }
 }

@@ -559,13 +559,19 @@ fn the_gpu_x_trans_ca_is_within_its_figure() {
     let held = ctx.ca_xtrans_held(w, h, true) as f64 / px as f64;
     println!("the X-Trans CA holds {held:.2} B a pixel with its follower");
     assert!(held <= COST.ca_xtrans as f64, "{held} a pixel");
-    assert_eq!(COST.making(px, Gpu::Unified), COST.making_unified * px);
+    assert_eq!(
+        COST.making(px, Gpu::Unified, false),
+        COST.making_unified * px
+    );
     let more = Cost {
         ca_xtrans: 60,
         ..COST
     };
-    assert_eq!(more.making(px, Gpu::Unified), 60 * px);
-    assert_eq!(more.making(px, Gpu::Discrete), COST.making_memory * px);
+    assert_eq!(more.making(px, Gpu::Unified, false), 60 * px);
+    assert_eq!(
+        more.making(px, Gpu::Discrete, false),
+        COST.making_memory * px
+    );
 }
 
 /// `develop_job` on `frame` under `edit` at the frame's `turn`,
@@ -4474,7 +4480,7 @@ fn a_prefetch_counts_the_sharpen_s_set_still_held() {
     assert!(set > 0, "the develop's sharpen holds its set");
     let (dir, paths) = dngs("prefetch-set", &["pf-set-n.dng"], 96, 64);
     let n = neighbor_at(&paths[0], Edit::default(), Side::Next);
-    let made = (96 * 64 * 12) + COST.making(96 * 64, Gpu::Unified);
+    let made = (96 * 64 * 12) + COST.making(96 * 64, Gpu::Unified, false);
     // Sized as a frame of one pixel on the CPU would be, so the room
     // the budget keeps is a making's and not the set's.
     let (held, room) = COST.charged(1, Gpu::None, Uses::NONE);

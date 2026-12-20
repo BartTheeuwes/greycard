@@ -888,9 +888,10 @@ fn a_sync_carries_the_exposure_s_zero_with_the_exposure() {
 
 /// The demosaic goes as the source frame runs it, and only to the
 /// frames of a mosaic that takes it: an X-Trans frame's stored
-/// Bayer choice, never picked there, travels as Markesteijn's three
-/// passes and is left off a Bayer frame; a Bayer frame's RCD is left
-/// off an X-Trans one.
+/// Bayer choice, never picked there, travels as the X-Trans default,
+/// stored as the edit's default so it holds no level, and is left off
+/// a Bayer frame; a Bayer frame's RCD is left off an X-Trans one; a
+/// method chosen goes by its name.
 #[test]
 fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
     use greycard_core::raw::Mosaic;
@@ -925,10 +926,7 @@ fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
     assert_eq!(synced.demosaic_left_off, [2]);
     {
         let st = state.borrow();
-        assert_eq!(
-            st.sidecars[1].current().demosaic,
-            greycard_edit::Demosaic::Markesteijn3
-        );
+        assert_eq!(st.sidecars[1].current().demosaic, Edit::default().demosaic);
         assert_eq!(st.sidecars[2].current().demosaic, Edit::default().demosaic);
         assert!(
             profile_left_off_words(&st, &synced)
@@ -971,6 +969,33 @@ fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
     assert!(demosaic_fits(&preset, Some(Mosaic::XTrans)));
     assert!(!demosaic_fits(&preset, Some(Mosaic::Bayer)));
     assert!(demosaic_fits(&preset, None));
+    drop(st);
+    // A method chosen on the source, not its mosaic's default, goes
+    // by its name.
+    for chosen in [
+        greycard_edit::Demosaic::Markesteijn3,
+        greycard_edit::Demosaic::MimizanBilinear,
+    ] {
+        // Away first, so leaving the source keeps no panel over the
+        // state recorded on it.
+        open_row(&mut state.borrow_mut(), &app, &worker, 2, false);
+        {
+            let mut e = state.borrow().sidecars[0].current().clone();
+            e.demosaic = chosen;
+            state.borrow_mut().sidecars[0].record(e);
+        }
+        open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
+        state.borrow_mut().views.picked = vec![0, 1];
+        let synced = sync_selection(
+            &mut state.borrow_mut(),
+            &app,
+            &[Section::Demosaic],
+            &[],
+            mosaics,
+        );
+        assert!(synced.demosaic_left_off.is_empty());
+        assert_eq!(state.borrow().sidecars[1].current().demosaic, chosen);
+    }
 }
 
 /// A raw whose row shows Auto, the aberration measured, with the
@@ -1079,10 +1104,7 @@ fn a_sync_takes_the_mosaics_from_the_library_and_reads_no_file() {
     );
     assert_eq!(synced.demosaic_left_off, [2]);
     let st = state.borrow();
-    assert_eq!(
-        st.sidecars[1].current().demosaic,
-        greycard_edit::Demosaic::Markesteijn3
-    );
+    assert_eq!(st.sidecars[1].current().demosaic, Edit::default().demosaic);
     assert!(
         st.develop.mosaics.is_empty() && st.develop.stances.is_empty(),
         "no file was read"

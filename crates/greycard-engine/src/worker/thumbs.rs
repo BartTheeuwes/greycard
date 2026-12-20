@@ -9,7 +9,7 @@ use super::*;
 /// core names this constant), and every entry made the old way is a
 /// miss and is made again. The long edge is in the key already, so a
 /// change of the sizes made (`made::MADE`) needs no bump.
-pub const THUMB_RECIPE: u16 = 5;
+pub const THUMB_RECIPE: u16 = 6;
 
 /// How a picture file's thumbnails and local previews (a JPEG, PNG or
 /// TIFF, not a raw) are made, past [`THUMB_RECIPE`]: raise it when

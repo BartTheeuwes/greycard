@@ -732,6 +732,9 @@ impl Sharpen {
 /// no released build reads (0.6 reads up to 4), so they took no bump of
 /// their own. `mimizan` came after schema 10 and holds feature level 25
 /// (`levels.rs`): a build before it reads the name as the default.
+/// `markesteijn-3-bilinear`, the X-Trans default since process 12,
+/// holds level 33 when it is stored: chosen, or carried by a sync.
+/// `mimizan-bilinear` came with it and holds 33 too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Demosaic {
@@ -746,7 +749,11 @@ pub enum Demosaic {
     Markesteijn1,
     #[serde(rename = "markesteijn-3")]
     Markesteijn3,
+    #[serde(rename = "markesteijn-3-bilinear")]
+    Markesteijn3Bilinear,
     Mimizan,
+    #[serde(rename = "mimizan-bilinear")]
+    MimizanBilinear,
 }
 
 impl Demosaic {
@@ -759,7 +766,9 @@ impl Demosaic {
         Demosaic::Bilinear,
         Demosaic::Markesteijn1,
         Demosaic::Markesteijn3,
+        Demosaic::Markesteijn3Bilinear,
         Demosaic::Mimizan,
+        Demosaic::MimizanBilinear,
     ];
 
     pub fn method(self) -> DemosaicMethod {
@@ -772,7 +781,9 @@ impl Demosaic {
             Demosaic::Bilinear => DemosaicMethod::Bilinear,
             Demosaic::Markesteijn1 => DemosaicMethod::Markesteijn1,
             Demosaic::Markesteijn3 => DemosaicMethod::Markesteijn3,
+            Demosaic::Markesteijn3Bilinear => DemosaicMethod::Markesteijn3Bilinear,
             Demosaic::Mimizan => DemosaicMethod::Mimizan,
+            Demosaic::MimizanBilinear => DemosaicMethod::MimizanBilinear,
         }
     }
 
@@ -1466,7 +1477,12 @@ mod tests {
     /// frame's show what the develop will run.
     #[test]
     fn x_trans_choices_round_trip_and_resolve_by_the_mosaic() {
-        for d in [Demosaic::Markesteijn1, Demosaic::Markesteijn3] {
+        for d in [
+            Demosaic::Markesteijn1,
+            Demosaic::Markesteijn3,
+            Demosaic::Markesteijn3Bilinear,
+            Demosaic::MimizanBilinear,
+        ] {
             let edit = Edit {
                 demosaic: d,
                 ..Edit::default()
@@ -1485,8 +1501,10 @@ mod tests {
         assert_eq!(
             Demosaic::for_pattern(&xtrans),
             vec![
+                Demosaic::Markesteijn3Bilinear,
                 Demosaic::Markesteijn3,
                 Demosaic::Markesteijn1,
+                Demosaic::MimizanBilinear,
                 Demosaic::Mimizan,
                 Demosaic::Bilinear
             ]
@@ -1494,7 +1512,7 @@ mod tests {
         assert_eq!(Demosaic::for_pattern(&bayer)[0], Demosaic::AmazeVng4);
         assert_eq!(
             Demosaic::AmazeVng4.for_mosaic(&xtrans),
-            Demosaic::Markesteijn3
+            Demosaic::Markesteijn3Bilinear
         );
         assert_eq!(
             Demosaic::Markesteijn1.for_mosaic(&bayer),

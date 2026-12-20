@@ -237,13 +237,23 @@ pub enum DemosaicMethod {
     /// about half the time of three. See [`xtrans`].
     Markesteijn1,
     /// Markesteijn's X-Trans demosaic in three passes and eight
-    /// directions, the X-Trans default: the sharper. See [`xtrans`].
+    /// directions: the sharper. See [`xtrans`].
     Markesteijn3,
+    /// Markesteijn's three passes where there is detail, bilinear where
+    /// there is only noise, the X-Trans default: the colored strokes
+    /// Markesteijn draws in flat noise gone, its edges kept. See
+    /// [`dual::demosaic_markesteijn_bilinear`].
+    Markesteijn3Bilinear,
     /// Dragan Bojovic's Mimizan, X-Trans only: luminance and color
     /// separated by their carriers under a prior searched on the frame
     /// itself, not interpolated. Many times the time of Markesteijn.
     /// See [`mimizan`].
     Mimizan,
+    /// Mimizan where there is detail and three quarters bilinear where
+    /// there is only noise, by the X-Trans blend's mask: Mimizan's
+    /// detail, with flat noise even and less colored than the
+    /// default's. Mimizan's time. See [`dual::blend_mimizan_bilinear`].
+    MimizanBilinear,
 }
 
 impl DemosaicMethod {
@@ -256,7 +266,9 @@ impl DemosaicMethod {
         DemosaicMethod::AmazeVng4,
         DemosaicMethod::Markesteijn1,
         DemosaicMethod::Markesteijn3,
+        DemosaicMethod::Markesteijn3Bilinear,
         DemosaicMethod::Mimizan,
+        DemosaicMethod::MimizanBilinear,
     ];
 
     /// A Bayer mosaic's methods, the default first.
@@ -271,8 +283,10 @@ impl DemosaicMethod {
 
     /// An X-Trans mosaic's methods, the default first.
     const XTRANS: &[DemosaicMethod] = &[
+        DemosaicMethod::Markesteijn3Bilinear,
         DemosaicMethod::Markesteijn3,
         DemosaicMethod::Markesteijn1,
+        DemosaicMethod::MimizanBilinear,
         DemosaicMethod::Mimizan,
         DemosaicMethod::Bilinear,
     ];
@@ -298,7 +312,8 @@ impl DemosaicMethod {
     }
 
     /// The method a `mosaic` takes when nothing else is asked:
-    /// AMaZE+VNG4 on Bayer, Markesteijn's three passes on X-Trans.
+    /// AMaZE+VNG4 on Bayer, Markesteijn's three passes blended with
+    /// bilinear on X-Trans.
     pub fn default_for_kind(mosaic: Mosaic) -> DemosaicMethod {
         Self::for_kind(mosaic).first().copied().unwrap_or_default()
     }
@@ -340,7 +355,13 @@ impl DemosaicMethod {
 
     /// Whether this blends two demosaics by contrast (see [`dual`]).
     pub fn is_dual(self) -> bool {
-        matches!(self, DemosaicMethod::RcdVng4 | DemosaicMethod::AmazeVng4)
+        matches!(
+            self,
+            DemosaicMethod::RcdVng4
+                | DemosaicMethod::AmazeVng4
+                | DemosaicMethod::Markesteijn3Bilinear
+                | DemosaicMethod::MimizanBilinear
+        )
     }
 
     pub fn name(self) -> &'static str {
@@ -353,7 +374,9 @@ impl DemosaicMethod {
             DemosaicMethod::AmazeVng4 => "amaze-vng4",
             DemosaicMethod::Markesteijn1 => "markesteijn-1",
             DemosaicMethod::Markesteijn3 => "markesteijn-3",
+            DemosaicMethod::Markesteijn3Bilinear => "markesteijn-3-bilinear",
             DemosaicMethod::Mimizan => "mimizan",
+            DemosaicMethod::MimizanBilinear => "mimizan-bilinear",
         }
     }
 }
@@ -442,7 +465,8 @@ pub fn demosaic_cfa_balanced(
 }
 
 /// [`demosaic_cfa_balanced`], asking `give_way` part way through a
-/// method slow enough to stop there, [`DemosaicMethod::Mimizan`] alone:
+/// method slow enough to stop there, [`DemosaicMethod::Mimizan`] and
+/// [`DemosaicMethod::MimizanBilinear`] alone:
 /// None when it said yes. The others run through and never ask.
 #[allow(clippy::too_many_arguments)]
 fn demosaic_cfa_until(
@@ -497,11 +521,25 @@ fn demosaic_cfa_until(
             pattern,
             xtrans::Passes::Three,
         )),
+        DemosaicMethod::Markesteijn3Bilinear => {
+            dual::demosaic_markesteijn_bilinear(samples, width, height, pattern, contrast)
+                .map(|(rgb, stats)| (rgb, Some(stats)))
+        }
         DemosaicMethod::Mimizan => {
             return mimizan::demosaic_mimizan_until(
                 samples, width, height, pattern, gains, give_way,
             )
             .map(|rgb| rgb.map(|rgb| (rgb, None)));
+        }
+        DemosaicMethod::MimizanBilinear => {
+            let Some(mut rgb) =
+                mimizan::demosaic_mimizan_until(samples, width, height, pattern, gains, give_way)?
+            else {
+                return Ok(None);
+            };
+            let stats =
+                dual::blend_mimizan_bilinear(&mut rgb, samples, width, height, pattern, contrast)?;
+            Ok((rgb, Some(stats)))
         }
     }
     .map(Some)
@@ -3581,13 +3619,15 @@ pub(crate) mod tests {
         );
         assert_eq!(
             DemosaicMethod::default_for(&xtrans),
-            DemosaicMethod::Markesteijn3
+            DemosaicMethod::Markesteijn3Bilinear
         );
         assert_eq!(
             DemosaicMethod::for_pattern(&xtrans),
             &[
+                DemosaicMethod::Markesteijn3Bilinear,
                 DemosaicMethod::Markesteijn3,
                 DemosaicMethod::Markesteijn1,
+                DemosaicMethod::MimizanBilinear,
                 DemosaicMethod::Mimizan,
                 DemosaicMethod::Bilinear
             ]
@@ -3614,16 +3654,73 @@ pub(crate) mod tests {
         let bayer = CfaPattern::rggb().shifted(1, 0);
         let xtrans = CfaPattern::xtrans();
         use DemosaicMethod::*;
-        assert_eq!(Amaze.for_mosaic(&xtrans), Markesteijn3);
-        assert_eq!(AmazeVng4.for_mosaic(&xtrans), Markesteijn3);
+        assert_eq!(Amaze.for_mosaic(&xtrans), Markesteijn3Bilinear);
+        assert_eq!(AmazeVng4.for_mosaic(&xtrans), Markesteijn3Bilinear);
+        assert_eq!(Markesteijn3.for_mosaic(&xtrans), Markesteijn3);
+        assert_eq!(Markesteijn3Bilinear.for_mosaic(&bayer), AmazeVng4);
         assert_eq!(Markesteijn1.for_mosaic(&bayer), AmazeVng4);
         assert_eq!(Markesteijn3.for_mosaic(&bayer), AmazeVng4);
         assert_eq!(Markesteijn1.for_mosaic(&xtrans), Markesteijn1);
         assert_eq!(Mimizan.for_mosaic(&xtrans), Mimizan);
         assert_eq!(Mimizan.for_mosaic(&bayer), AmazeVng4);
+        assert_eq!(MimizanBilinear.for_mosaic(&xtrans), MimizanBilinear);
+        assert_eq!(MimizanBilinear.for_mosaic(&bayer), AmazeVng4);
         assert_eq!(Rcd.for_mosaic(&bayer), Rcd);
         assert_eq!(Bilinear.for_mosaic(&xtrans), Bilinear);
         assert_eq!(Bilinear.for_mosaic(&bayer), Bilinear);
+    }
+
+    /// Mimizan blended with bilinear is Mimizan, then its blend, a floor
+    /// of Mimizan kept, to the bit, and reports it; asked to give way it
+    /// gives way, as Mimizan does.
+    #[test]
+    fn mimizan_bilinear_is_mimizan_then_the_blend() {
+        let (w, h) = (72, 60);
+        let pattern = CfaPattern::xtrans().shifted(2, 1);
+        let mut seed = 0x9E3779B97F4A7C15u64;
+        let samples: Vec<f32> = (0..w * h)
+            .map(|i| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let edge = if i % w < w / 2 { 0.15 } else { 0.5 };
+                edge + 0.02 * ((seed >> 40) as f32 / (1u64 << 24) as f32 - 0.5)
+            })
+            .collect();
+        let contrast = dual::DualContrast::Fixed(0.3);
+        let gains = Some([1.8, 1.0, 1.5]);
+        let (got, stats) = demosaic_cfa_balanced(
+            &samples,
+            w,
+            h,
+            &pattern,
+            DemosaicMethod::MimizanBilinear,
+            contrast,
+            gains,
+        )
+        .unwrap();
+        let mut want = mimizan::demosaic_mimizan(&samples, w, h, &pattern, gains).unwrap();
+        let blended =
+            dual::blend_mimizan_bilinear(&mut want, &samples, w, h, &pattern, contrast).unwrap();
+        assert!(
+            got.iter()
+                .zip(&want)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert_eq!(stats, Some(blended));
+        assert!(blended.flat_fraction > 0.0, "{blended:?}");
+        let gave_way = demosaic_cfa_until(
+            &samples,
+            w,
+            h,
+            &pattern,
+            DemosaicMethod::MimizanBilinear,
+            contrast,
+            gains,
+            &|| true,
+        )
+        .unwrap();
+        assert!(gave_way.is_none());
     }
 
     /// The demosaic itself refuses a method of the other mosaic, in
@@ -3715,9 +3812,10 @@ pub(crate) mod tests {
     }
 
     /// Every stage before the demosaic runs on X-Trans, the demosaic is
-    /// Markesteijn's or bilinear, and a flat grey comes out flat and
+    /// an X-Trans one or bilinear, and a flat grey comes out flat and
     /// grey whatever the method. The frame is flat and clean, so no
-    /// stage finds anything to do.
+    /// stage finds anything to do. Only a blend reports what it decided:
+    /// the default, and every Bayer method, which resolves to it.
     #[test]
     fn an_xtrans_frame_develops_under_every_method() {
         let frame = xtrans_frame();
@@ -3741,10 +3839,10 @@ pub(crate) mod tests {
                 "{method:?}: {:?}",
                 d.noise
             );
-            assert!(
-                d.denoise.is_some_and(|s| s.scales == 0) && d.dual.is_none(),
-                "{method:?}"
-            );
+            assert!(d.denoise.is_some_and(|s| s.scales == 0), "{method:?}");
+            let ran = d.demosaic.expect("a mosaic");
+            assert_eq!(ran, method.for_mosaic(&CfaPattern::xtrans()));
+            assert_eq!(d.dual.is_some(), ran.is_dual(), "{method:?}");
             let first = d.image.pixels().next().unwrap();
             for px in d.image.pixels() {
                 for c in 0..3 {

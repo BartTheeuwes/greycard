@@ -238,6 +238,22 @@ pub const LEVELS: &[Level] = &[
         name: "film.filter",
         holds: |e| e.film.filter != crate::LensFilter::None,
     },
+    // 2026-12-18: a demosaic blended with bilinear (Markesteijn's or
+    // Mimizan's) stored, chosen or carried by a sync. An earlier build
+    // reads the name as its default (`newer_loose`), develops an
+    // X-Trans frame with Markesteijn alone, and would write the default
+    // over it. Its default resolving to the blend stores nothing, and
+    // holds nothing.
+    Level {
+        level: 33,
+        name: "Demosaic, blended with bilinear",
+        holds: |e| {
+            matches!(
+                e.demosaic,
+                crate::Demosaic::Markesteijn3Bilinear | crate::Demosaic::MimizanBilinear
+            )
+        },
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -430,17 +446,18 @@ mod tests {
         assert_eq!(write_floor([&edit]), VERSION);
     }
 
-    /// The Mimizan demosaic holds level 25; every other choice holds
-    /// none, and a film beside it still 25.
+    /// The Mimizan demosaic holds level 25 and either blended with
+    /// bilinear 33; every other choice holds none, and a film beside
+    /// Mimizan still 25.
     #[test]
-    fn the_mimizan_demosaic_holds_level_25() {
+    fn the_later_demosaics_hold_their_levels() {
         let mut edit = Edit::default();
         for d in crate::Demosaic::ALL {
             edit.demosaic = *d;
-            let want = if *d == crate::Demosaic::Mimizan {
-                25
-            } else {
-                VERSION
+            let want = match d {
+                crate::Demosaic::Mimizan => 25,
+                crate::Demosaic::Markesteijn3Bilinear | crate::Demosaic::MimizanBilinear => 33,
+                _ => VERSION,
             };
             assert_eq!(write_floor([&edit]), want, "{d:?}");
         }
