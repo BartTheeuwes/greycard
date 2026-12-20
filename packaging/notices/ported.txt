@@ -183,8 +183,11 @@ From rawler (https://github.com/dnglab/dnglab), LGPL-2.1, copyright
 up (rawler/src/dng/camera_profile_tags.rs,
 rawler/src/dng/profile_render/gain_table_map.rs), and the ramp of a
 negative BaselineExposure in a profile's tone curve
-(rawler/src/dng/profile_render/tone_curve.rs). Its license's text
-is with the crates' notices: rawler is one of them.
+(rawler/src/dng/profile_render/tone_curve.rs); and the cipher of a
+Sony ARW's SR2 directory (rawler/src/decoders/arw.rs, after Dave
+Coffin's dcraw), copyright Pedro Côrte-Real and Daniel Vogelbacher.
+Its license's text is with the crates' notices: rawler is one of
+them.
 
 From OpenColorIO (https://opencolorio.org), the shadows curve of its
 GradingToneTransform (src/OpenColorIO/ops/gradingtone), used by AgX's

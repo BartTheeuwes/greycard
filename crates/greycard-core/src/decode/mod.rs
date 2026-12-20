@@ -17,6 +17,7 @@ mod pef;
 mod rating;
 pub mod rawler_backend;
 mod sequence;
+mod sony;
 mod sparse;
 pub mod style;
 pub(crate) mod tiff_budget;
