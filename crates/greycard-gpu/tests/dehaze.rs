@@ -423,7 +423,7 @@ fn a_hazy_picture_matches_the_reference() {
         let image = hazy(w, h, [0.95, 0.85, 0.70], 1);
         for amount in [1.0, 0.5, -0.5, -1.0] {
             let what = format!("hazy {w}x{h} at {amount}");
-            let (moved, _) = compare(&ctx, &what, &image, &DehazeOptions { amount });
+            let (moved, _) = compare(&ctx, &what, &image, &DehazeOptions::new(amount));
             assert!(moved > 1e-2, "{what}: the op did nothing worth checking");
         }
     }
@@ -456,7 +456,7 @@ fn the_edge_sizes_match_the_reference() {
                 &ctx,
                 &format!("{w}x{h} (factor {}) at {amount}", reduce_factor(w, h)),
                 &image,
-                &DehazeOptions { amount },
+                &DehazeOptions::new(amount),
             );
         }
     }
@@ -470,7 +470,7 @@ fn zero_is_the_identity() {
     let image = hazy(96, 64, [0.9, 0.9, 0.9], 3);
     let mut gpu = image.clone();
     let stats = ctx
-        .dehaze_image(&mut gpu, &DehazeOptions { amount: 0.0 })
+        .dehaze_image(&mut gpu, &DehazeOptions::new(0.0))
         .expect("runs");
     assert_eq!(gpu.data, image.data);
     assert_eq!(stats.transmission_mean, 1.0);
@@ -488,7 +488,7 @@ fn the_viewport_texture_holds_the_picture_with_alpha_zero() {
     let model = ctx
         .dehaze_reduced(&uploaded)
         .expect("sums")
-        .model(&DehazeOptions { amount: 0.7 })
+        .model(&DehazeOptions::new(0.7))
         .expect("a model");
     let (full, full_stats) = ctx.dehaze(&uploaded, &model).expect("runs");
     let full = ctx.download(&full).expect("reads back");
@@ -527,7 +527,7 @@ fn a_device_error_is_an_error_not_a_panic() {
     let model = ctx
         .dehaze_reduced(&uploaded)
         .expect("sums")
-        .model(&DehazeOptions { amount: 0.5 })
+        .model(&DehazeOptions::new(0.5))
         .expect("a model");
     let wrong = ctx.device().create_texture(&wgpu::TextureDescriptor {
         label: Some("not writable by a shader"),
@@ -804,7 +804,7 @@ fn the_gpu_dehaze_is_the_reference_over_random_settings() {
     let mut drift = (0f32, 0f32);
     Sweep::from_env(60).run("dehaze", &device, draw, |what, d| {
         let mut image = drawn_scene(d.scene, d.scene_seed, d.width, d.height);
-        let options = DehazeOptions { amount: d.amount };
+        let options = DehazeOptions::new(d.amount);
         if let Some((lc, clip)) = &d.local_contrast {
             let mut cpu = image.clone();
             greycard_core::develop::local_contrast::local_contrast(&mut cpu, lc, *clip);
@@ -852,7 +852,7 @@ fn banded_dispatches_are_the_whole_to_the_bit() {
     };
     for (w, h) in [(256, 160), (1601, 801)] {
         let image = hazy(w, h, [0.95, 0.85, 0.70], 3);
-        let options = DehazeOptions { amount: 0.7 };
+        let options = DehazeOptions::new(0.7);
         let run = |rows: u32| {
             ctx.dehaze_rows_a_submission(Some(rows));
             let _ = ctx.take_dehaze_run();
@@ -876,6 +876,48 @@ fn banded_dispatches_are_the_whole_to_the_bit() {
     }
 }
 
+/// On a merge with headroom (samples scaled down by 2^headroom), the
+/// GPU dehaze matches the CPU reference at `at_headroom(headroom)` and
+/// reproduces the dehazed reference frame scaled down.
+#[test]
+fn a_merge_with_headroom_matches_the_reference_on_gpu() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let reference = hazy(256, 160, [0.95, 0.85, 0.70], 11);
+    let stops = 3.0f32;
+    let e = stops.exp2();
+    let merged = WorkingImage {
+        data: reference.data.iter().map(|&v| v / e).collect(),
+        ..reference.clone()
+    };
+    for amount in [0.8, -0.5] {
+        let options = DehazeOptions::new(amount).at_headroom(stops);
+        compare(
+            &ctx,
+            &format!("merged 3 stops at {amount}"),
+            &merged,
+            &options,
+        );
+        let mut ref_gpu = reference.clone();
+        ctx.dehaze_image(&mut ref_gpu, &DehazeOptions::new(amount))
+            .expect("ref runs");
+        let mut merged_gpu = merged.clone();
+        ctx.dehaze_image(&mut merged_gpu, &options)
+            .expect("merged runs");
+        let worst = ref_gpu
+            .data
+            .iter()
+            .zip(&merged_gpu.data)
+            .map(|(a, b)| (a - b * e).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst < 1e-4,
+            "amount {amount}: GPU merged vs reference differed by {worst}"
+        );
+    }
+}
+
 /// What pacing costs a fast card: a 6000 by 4000 frame, four times in
 /// one context with pacing as shipped (its rates start cold) and four
 /// in a fresh one with every dispatch whole, each run's wall time (with
@@ -886,7 +928,7 @@ fn banded_dispatches_are_the_whole_to_the_bit() {
 #[ignore]
 fn pacing_cost() {
     let image = hazy(6000, 4000, [0.95, 0.85, 0.70], 9);
-    let options = DehazeOptions { amount: 0.7 };
+    let options = DehazeOptions::new(0.7);
     for (mode, forced) in [("paced", None), ("whole", Some(u32::MAX))] {
         let Some(ctx) = context() else {
             return;

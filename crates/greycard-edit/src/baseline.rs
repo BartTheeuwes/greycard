@@ -251,8 +251,8 @@ pub fn headroom(frame: &greycard_core::RawFrame) -> f32 {
 
 /// A merge's `headroom` as the render shows the merge brighter by it:
 /// in hundredths of a stop, as the finish's baseline keeps it. What
-/// the capture sharpen and the export's sharpen read a merge's levels
-/// at, so the two read one scale, the one the picture is shown at.
+/// the capture sharpen, the export's sharpen, and Dehaze read a merge's
+/// levels at, so they read one scale, the one the picture is shown at.
 pub fn shown(headroom: f32) -> f32 {
     f32::from((headroom * 100.0).round() as i16) / 100.0
 }

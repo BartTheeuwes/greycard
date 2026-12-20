@@ -436,7 +436,7 @@ fn the_viewport_halves_round_to_nearest() {
     ));
 
     // The dehaze.
-    let options = DehazeOptions { amount: 0.6 };
+    let options = DehazeOptions::new(0.6);
     let model = ctx
         .dehaze_reduced(&uploaded)
         .expect("sums")
@@ -521,7 +521,7 @@ fn the_viewport_ops_at_24_mp() {
     let model = ctx
         .dehaze_reduced(&uploaded)
         .expect("sums")
-        .model(&DehazeOptions { amount: 0.6 })
+        .model(&DehazeOptions::new(0.6))
         .expect("a model");
     let haze = median(&mut || {
         ctx.dehaze_to_viewport(&uploaded, &model, &out)

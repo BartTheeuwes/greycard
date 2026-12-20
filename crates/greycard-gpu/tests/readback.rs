@@ -76,7 +76,7 @@ fn a_picture_in_full_floats_is_three_planes() {
     let model = ctx
         .dehaze_reduced(&up)
         .unwrap()
-        .model(&DehazeOptions { amount: 0.6 })
+        .model(&DehazeOptions::new(0.6))
         .expect("a model");
     let (after_dehaze, _) = ctx.dehaze(&up, &model).unwrap();
     let Some(report) = ctx.device().generate_allocator_report() else {

@@ -203,7 +203,12 @@ pub const VERSION: u32 = 10;
 /// measured inside the picture area found, the holder, light past the
 /// film, and a clear border left out, 2026-12-19. An edit with the
 /// section off, a slide, or manual points renders as at 13.
-pub const PROCESS: u32 = 14;
+///
+/// 15: Dehaze scales its guided filter's epsilon by a merge's headroom
+/// squared and its airlight floor by headroom, so a merge with headroom
+/// is dehazed as its reference frame is, 2026-12-20. A file with no
+/// headroom, or an edit with Dehaze at zero, renders as at 14.
+pub const PROCESS: u32 = 15;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

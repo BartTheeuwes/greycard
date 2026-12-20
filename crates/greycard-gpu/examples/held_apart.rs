@@ -151,7 +151,7 @@ fn main() -> anyhow::Result<()> {
         };
         let detail = |p: &mut WorkingImage, slider: &str| match slider {
             "Dehaze +30" => {
-                dehaze(p, &DehazeOptions { amount: 0.3 });
+                dehaze(p, &DehazeOptions::new(0.3));
             }
             s => {
                 let half = LocalContrastOptions {

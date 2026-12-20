@@ -215,7 +215,7 @@ fn ops_alone() {
         });
     }
     if wants("dehaze") {
-        let options = dehaze::DehazeOptions { amount: 0.5 };
+        let options = dehaze::DehazeOptions::new(0.5);
         time("dehaze", runs, || {
             let mut im = image.clone();
             let t = Instant::now();
@@ -235,7 +235,7 @@ fn ops_alone() {
         });
     }
     if wants("dehaze_fit") {
-        let options = dehaze::DehazeOptions { amount: 0.5 };
+        let options = dehaze::DehazeOptions::new(0.5);
         let reduced = dehaze::Reduced::new(&image);
         time("dehaze_fit", runs, || {
             let t = Instant::now();
@@ -244,7 +244,7 @@ fn ops_alone() {
         });
     }
     if wants("dehaze_map") {
-        let options = dehaze::DehazeOptions { amount: 0.5 };
+        let options = dehaze::DehazeOptions::new(0.5);
         time("dehaze_map", runs, || {
             let mut im = image.clone();
             let t = Instant::now();

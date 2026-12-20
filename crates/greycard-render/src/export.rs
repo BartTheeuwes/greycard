@@ -3179,7 +3179,7 @@ mod tests {
         let mut after = before.clone();
         greycard_core::develop::dehaze::dehaze(
             &mut after,
-            &greycard_core::develop::dehaze::DehazeOptions { amount: 0.6 },
+            &greycard_core::develop::dehaze::DehazeOptions::new(0.6),
         );
         let (low, high) = (0.55, 0.75);
         let mut edit = greycard_edit::Edit::default();
