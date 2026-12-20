@@ -1,4 +1,4 @@
-# Cross-platform menu bar
+# §993. The menu bar
 
 Issue 647 requested a macOS menu bar with export and "Edit in" actions and
 macOS Help menu search. This adds a menu bar across all three platforms via

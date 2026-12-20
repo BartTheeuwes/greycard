@@ -65,6 +65,7 @@ design note behind it.
 - **Fill** chosen in the Navigator stays the default view across frames, and a click on the photo zooms to the Navigator's level (issue 777). Thanks to @alanqchen (PR 781)!
 - Radial and Linear shapes gain feather and rotation handles on the picture, every shape shows a pin, and Delete removes the selected shape. Thanks to @alanqchen (PR 733)!
 - **M** shows or hides the Masks tab, where it started a mask with a Linear before; Shift+M still starts one with a Radial.
+- A menu bar holds every command: native on macOS and Windows, and shown by **Alt** on Linux (issue 647). Thanks to @alanqchen (PR 729, [§993](https://github.com/jessolmstead/greycard/blob/master/docs/notes/993-the-menu-bar.md))!
 
 ### Develop
 
@@ -269,6 +270,7 @@ design note behind it.
 - Lining a merge's frames up is 8 to 15% quicker, with the same result. Thanks to @Ragua1 (PR 765, [§963](https://github.com/jessolmstead/greycard/blob/master/docs/notes/963-the-registration-warps-rows-out-of-the-closure.md))!
 - Dehaze on an HDR merge works at its reference frame's levels, so edges stay sharp and halos no wider than on a single frame. Thanks to @BartTheeuwes (PR 810, [§984](https://github.com/jessolmstead/greycard/blob/master/docs/notes/984-dehaze-on-a-merge-with-headroom.md))!
 - A merge refuses a link where its hidden work folder goes, instead of emptying the folder the link points to. Thanks to @GinIsTheAnswer (PR 794, [§987](https://github.com/jessolmstead/greycard/blob/master/docs/notes/987-a-merges-work-folder-is-never-a-link.md))!
+- A panorama's frames are vignetted in place, about half the time of that step and one picture less memory at its peak. Thanks to @Ragua1 (PR 823)!
 
 ## 0.14.1, 2026-12-12
 
