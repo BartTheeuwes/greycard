@@ -11,6 +11,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] Camera match: why a fit's lightness falls at mid-grey at all (a
+      Classic Neg set at DR100 refused at 0.0052 against the 0.005
+      limit) when the current fit should fall by none; waits on more
+      Classic Neg sets from testers (PR 715, 2026-12-18)
 - [ ] 'System' follows the monitor the window is on, for two monitors
       with different profiles (issue 53, 2026-10-29)
 - [ ] Ricoh GR, the rest (§891): the monotones, Bleach Bypass, HDR
