@@ -1007,6 +1007,21 @@ fn is_change(kind: &notify::EventKind) -> bool {
     }
 }
 
+/// A folder there before and still there, modified: on Windows, the
+/// sign that an entry in it was added, removed or written
+/// (ReadDirectoryChangesW reports the folder as well as the entry).
+/// The entry reports itself, so this is no change of its own. Taken
+/// for one, it was a pass over the folder's whole tree, and a batch
+/// folded the new folder's own pass into it: a shoot copied into a
+/// year folder of a large root waited out a walk of the year, or of
+/// the root (two minutes over 110,000 files on a USB disk). A rename
+/// is a change, and stays one.
+fn folders_own_modify(kind: &notify::EventKind, path: &Path) -> bool {
+    use notify::EventKind;
+    use notify::event::ModifyKind;
+    matches!(kind, EventKind::Modify(m) if !matches!(m, ModifyKind::Name(_))) && path.is_dir()
+}
+
 /// The watcher's thread: changes gathered into a batch until the
 /// disk has been quiet for `quiet`, or `longest` has passed since the
 /// first, then handed on. Only an event that is a change counts
@@ -1052,6 +1067,7 @@ fn debounce(
                     let changes = event
                         .paths
                         .iter()
+                        .filter(|p| !folders_own_modify(&event.kind, p))
                         .filter_map(|p| change_for(roots, p))
                         .filter(|c| !except.iter().any(|e| c.path().starts_with(e)));
                     for change in changes {
@@ -1407,9 +1423,8 @@ mod tests {
             panic!("never saw it: {all:?}");
         };
         // A change that reaches a folder: its own pass, or a tree pass
-        // over it or a folder above it. Windows says a folder changed
-        // when an entry is made in it, and FSEvents can name the root
-        // itself; each is a tree to the classifier, and the batch folds
+        // over it or a folder above it. FSEvents can name the root
+        // itself, which is a tree to the classifier, and the batch folds
         // the file's folder into it.
         let reaches = |all: &[Change], dir: &Path| {
             all.iter().any(|c| match c {
@@ -1441,6 +1456,95 @@ mod tests {
         );
         std::fs::create_dir_all(root.join("new")).unwrap();
         wait(&|c| tree_over(c, &root.join("new")));
+        drop(watcher);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A folder whose entries changed is not a change of its own: a
+    /// modify of a folder that is there is nothing, of a file is its
+    /// folder's pass, and a rename of a folder is still its tree's.
+    #[test]
+    fn a_folders_own_modify_is_not_a_change() {
+        use notify::EventKind;
+        use notify::event::{DataChange, MetadataKind, ModifyKind, RenameMode};
+        let dir = scratch("roots-own-modify");
+        std::fs::create_dir_all(dir.join("year")).unwrap();
+        std::fs::write(dir.join("a.CR3"), b"x").unwrap();
+        let year = dir.join("year");
+        for kind in [
+            EventKind::Modify(ModifyKind::Any),
+            EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+            EventKind::Modify(ModifyKind::Metadata(MetadataKind::WriteTime)),
+        ] {
+            assert!(folders_own_modify(&kind, &year), "{kind:?}");
+            assert!(!folders_own_modify(&kind, &dir.join("a.CR3")), "{kind:?}");
+        }
+        for kind in [
+            EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+            EventKind::Modify(ModifyKind::Name(RenameMode::Any)),
+            EventKind::Create(notify::event::CreateKind::Folder),
+            EventKind::Remove(notify::event::RemoveKind::Any),
+        ] {
+            assert!(!folders_own_modify(&kind, &year), "{kind:?}");
+        }
+        // A folder gone is not one that is there: its tree's pass.
+        assert!(!folders_own_modify(
+            &EventKind::Modify(ModifyKind::Any),
+            &dir.join("gone")
+        ));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A shoot copied into a year folder is a pass over the shoot, not
+    /// over the year it was copied into, nor over the root.
+    #[test]
+    fn a_shoot_copied_in_is_its_own_pass_not_its_parents() {
+        let dir = scratch("roots-watch-shoot");
+        let root = dir.join("root");
+        let year = root.join("2026");
+        std::fs::create_dir_all(year.join("2026-12-19")).unwrap();
+        std::fs::write(year.join("2026-12-19").join("a.CR3"), b"x").unwrap();
+        let (send, got) = mpsc::channel();
+        let (watcher, failed) = Watcher::start(
+            std::slice::from_ref(&root),
+            Duration::from_millis(150),
+            Duration::from_secs(2),
+            move |changes| {
+                let _ = send.send(changes);
+            },
+        );
+        assert!(failed.is_empty(), "{failed:?}");
+        let watcher = watcher.expect("a watcher");
+        let shoot = year.join("2026-12-20");
+        std::fs::create_dir_all(&shoot).unwrap();
+        std::fs::write(shoot.join("b.CR3"), b"x").unwrap();
+        std::fs::write(shoot.join("c.CR3"), b"x").unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut all = Vec::new();
+        while Instant::now() < until {
+            if let Ok(batch) = got.recv_timeout(Duration::from_millis(100)) {
+                all.extend(batch);
+                if all.iter().any(|c| shoot.starts_with(c.path())) {
+                    break;
+                }
+            }
+        }
+        // Let a late event from the parent land before looking.
+        while let Ok(batch) = got.recv_timeout(Duration::from_millis(600)) {
+            all.extend(batch);
+        }
+        assert!(
+            all.iter().any(|c| c.path() == shoot),
+            "the shoot is passed over: {all:?}"
+        );
+        // FSEvents may still name a folder above; inotify and
+        // ReadDirectoryChangesW name only what changed.
+        if !cfg!(target_os = "macos") {
+            assert!(
+                all.iter().all(|c| c.path().starts_with(&shoot)),
+                "nothing above the shoot is walked: {all:?}"
+            );
+        }
         drop(watcher);
         greycard_core::testing::remove_dir_retry(&dir);
     }
