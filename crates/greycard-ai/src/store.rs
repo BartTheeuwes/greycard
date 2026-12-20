@@ -246,12 +246,26 @@ impl Store {
 
     /// Mark the folder as the one chosen for the models, for
     /// [`Store::found`] to know it again: written when it is chosen and
-    /// when a move into it lands.
+    /// when a move into it lands. A mark that is not a plain file (a link
+    /// carried in with a folder shared, synced, or unpacked) is refused,
+    /// never followed: what it points at is left alone.
     pub fn mark(&self) -> std::io::Result<()> {
-        std::fs::write(
-            self.root.join(MARK),
-            "greycard keeps its models in this folder.\n",
-        )
+        let path = self.root.join(MARK);
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() => open.truncate(true),
+            Ok(_) => {
+                return Err(std::io::Error::other(format!(
+                    "{} is not a plain file",
+                    path.display()
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => open.create_new(true),
+            Err(e) => return Err(e),
+        };
+        open.open(&path)?
+            .write_all(b"greycard keeps its models in this folder.\n")
     }
 
     /// Every fetch lock of the store's registry files held, waiting on
@@ -1777,6 +1791,51 @@ mod tests {
         assert!(may_make(&dir.join("elsewhere")));
         crate::runtime::record::write(&gone, &[]);
         assert!(!dir.join("drive").exists(), "no record made it");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A mark that is a link (a folder shared, synced, or unpacked from
+    /// an archive) is refused, and the file it points at is left as it
+    /// was; a plain mark is written again.
+    #[cfg(unix)]
+    #[test]
+    fn a_mark_that_is_a_link_is_refused_and_its_target_left_alone() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../target/tmp/mark-link-{}", std::process::id()));
+        greycard_core::testing::remove_dir_retry(&dir);
+        let (models, plain) = (dir.join("models"), dir.join("plain"));
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::create_dir_all(&plain).unwrap();
+        let target = dir.join("target.txt");
+        std::fs::write(&target, "someone else's file\n").unwrap();
+        std::os::unix::fs::symlink(&target, models.join(MARK)).unwrap();
+
+        let err = Store::at(&models).mark().unwrap_err();
+        assert!(err.to_string().contains(MARK), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "someone else's file\n"
+        );
+        // A link to nothing is refused too, and nothing is made.
+        let (dangling, nothing) = (dir.join("dangling"), dir.join("nothing.txt"));
+        std::fs::create_dir_all(&dangling).unwrap();
+        std::os::unix::fs::symlink(&nothing, dangling.join(MARK)).unwrap();
+        assert!(Store::at(&dangling).mark().is_err());
+        assert!(!nothing.exists());
+
+        let store = Store::at(&plain);
+        store.mark().unwrap();
+        std::fs::write(plain.join(MARK), "a longer line, left from before\n").unwrap();
+        store.mark().unwrap();
+        assert!(
+            std::fs::symlink_metadata(plain.join(MARK))
+                .unwrap()
+                .is_file()
+        );
+        assert_eq!(
+            std::fs::read_to_string(plain.join(MARK)).unwrap(),
+            "greycard keeps its models in this folder.\n"
+        );
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
