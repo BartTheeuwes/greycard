@@ -982,11 +982,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the same detail (discussion 311, 2026-12-03); and the zoom and
       the place carried to the next frame, to find the sharpest of a
       series at 1:1, as Lightroom does (issue 540)
-- [ ] A setting changed by a held key and the wheel, a two-finger
-      scroll, or a drag, its value shown over the picture, as
-      Capture One's Speed Editing and RapidRaw's (issue 375,
-      discussion 303); R, W, M, and O are taken; its sliders the
-      user's own choice (issue 804)
 - [ ] The white balance's Auto button showing the preset last chosen
       from its menu: a tester took the menu for a drop-down and saw
       it "restore to Auto" (pixls)

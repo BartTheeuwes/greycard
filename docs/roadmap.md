@@ -935,6 +935,11 @@ What we mean to build, in no order within a theme.
 
 ### The interface
 
+- [ ] A setting changed by a held key and the wheel, a two-finger
+      scroll, a drag, or the arrows, a key a slider, each bound on the
+      Keys page, the whole hold one step in the history; its name not
+      settled (issues 375 and 804, discussion 303, PR 821; aimed at
+      0.16.0)
 - [ ] A crop that cannot stay about its own center under Angle or the
       tilts jumps to the frame's middle; step it toward the center
       instead (PR 336, discussion 149)
