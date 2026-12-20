@@ -1715,6 +1715,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Speed and memory
 
+- [ ] The shelf's pairs (§980): tests for `room_to_make` evicting two bases while pairs are held and for
+      `pushes_out_where` popping a paired frame not kept (both mutations pass today), and a frame whose
+      strength a sync changed served from its kept pair, not dropped
 - [ ] On Metal one viewport variant (look table, profile curve, and
       gamut together) draws through the full shader, at the speed
       before variants; unmeasured. The cause reads as Metal's fast
