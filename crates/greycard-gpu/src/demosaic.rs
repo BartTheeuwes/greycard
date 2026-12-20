@@ -257,7 +257,7 @@ impl Context {
 
     /// A frame's RGB to keep on the device, in buffers as
     /// [`Context::limit_demosaic_frame_buffers`] has them.
-    fn frame(&self, width: usize, height: usize) -> Frame {
+    pub(crate) fn frame(&self, width: usize, height: usize) -> Frame {
         let most = match self
             .demosaic_frame_rows
             .load(std::sync::atomic::Ordering::Relaxed)

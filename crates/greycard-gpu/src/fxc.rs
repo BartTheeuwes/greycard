@@ -543,6 +543,10 @@ fn frame(@builtin(global_invocation_id) id: vec3<u32>) {
             vec!["demosaic.wgsl", "rcd.wgsl", "vng4.wgsl", "dual.wgsl"],
             crate::demosaic::source(),
         ));
+        out.push((
+            vec!["xtrans_blend.wgsl", "dual.wgsl"],
+            crate::xtrans_blend::source(),
+        ));
         out.push((vec!["amaze.wgsl"], crate::amaze::source()));
         out.push((
             vec!["film.wgsl", "film_frame.wgsl"],

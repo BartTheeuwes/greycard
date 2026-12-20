@@ -2913,31 +2913,21 @@ fn demosaic_on_device(
         DemosaicMethod::Markesteijn3 => {
             ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::Three)
         }
-        // The device's Markesteijn, and the reference's blend into it:
-        // the mask and the bilinear half are a fraction of the time.
+        // The device's Markesteijn and its blend into it, Markesteijn's
+        // result kept on the device between them; the blend the
+        // reference's where the device declines it.
         DemosaicMethod::Markesteijn3Bilinear => {
-            let mut rgb = ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::Three)?;
-            core_develop::dual::blend_xtrans_bilinear(&mut rgb, samples, w, h, pattern, contrast())
-                .map_err(|e| greycard_gpu::Error::Unsupported(e.to_string()))?;
-            Ok(rgb)
+            ctx.demosaic_markesteijn_bilinear(samples, w, h, pattern, contrast())
         }
         DemosaicMethod::Mimizan => {
             ctx.demosaic_mimizan_until(samples, w, h, pattern, Some(prepared.gains), give_way)
         }
-        // The device's Mimizan and the reference's blend, as for
-        // Markesteijn's; a give-way is the device's error, before it.
+        // The device's Mimizan, read back, and the device's blend into
+        // it; a give-way is the device's error, before it.
         DemosaicMethod::MimizanBilinear => {
             let mut rgb =
                 ctx.demosaic_mimizan_until(samples, w, h, pattern, Some(prepared.gains), give_way)?;
-            core_develop::dual::blend_mimizan_bilinear(
-                &mut rgb,
-                samples,
-                w,
-                h,
-                pattern,
-                contrast(),
-            )
-            .map_err(|e| greycard_gpu::Error::Unsupported(e.to_string()))?;
+            blend_mimizan_on_device(ctx, &mut rgb, samples, w, h, pattern, contrast())?;
             Ok(rgb)
         }
         m => Err(greycard_gpu::Error::Unsupported(format!(
@@ -2945,6 +2935,32 @@ fn demosaic_on_device(
             m.name()
         ))),
     }
+}
+
+/// The X-Trans blend into the device's Mimizan, with Mimizan's floor:
+/// on the device, or the reference's wherever the device declines or
+/// fails it short of a lost device, since a failed blend leaves `rgb`
+/// as it came. So a blend that fails never costs Mimizan's run, nor
+/// counts against Mimizan's room on the card; a lost device is the
+/// walk's.
+fn blend_mimizan_on_device(
+    ctx: &greycard_gpu::Context,
+    rgb: &mut Vec<f32>,
+    samples: &[f32],
+    w: usize,
+    h: usize,
+    pattern: &greycard_core::raw::CfaPattern,
+    contrast: core_develop::dual::DualContrast,
+) -> greycard_gpu::Result<()> {
+    match ctx.blend_mimizan_bilinear(rgb, samples, w, h, pattern, contrast) {
+        Ok(()) => return Ok(()),
+        Err(e @ greycard_gpu::Error::Lost(_)) => return Err(e),
+        Err(greycard_gpu::Error::Unsupported(why)) => on_the_cpu("X-Trans blend", &why),
+        Err(e) => log::warn!("the X-Trans blend on the CPU after the device's failed: {e}"),
+    }
+    core_develop::dual::blend_mimizan_bilinear(rgb, samples, w, h, pattern, contrast)
+        .map(drop)
+        .map_err(|e| greycard_gpu::Error::Unsupported(e.to_string()))
 }
 
 /// The device lent to a CPU stage for a part of its work, and what
@@ -7311,9 +7327,10 @@ mod tests {
 
     /// A learned pair's plain demosaic on a lent device runs there, on
     /// Bayer and X-Trans alike: it is the device's demosaic to the bit,
-    /// and on X-Trans, whose device demosaic is the reference's to the
-    /// bit, the CPU's too. With a profiled denoise to run beside it, it
-    /// stays the CPU's.
+    /// and on X-Trans, whose device Markesteijn is the reference's to
+    /// the bit and whose blend into it is within its tolerance, the
+    /// CPU's within that tolerance. With a profiled denoise to run
+    /// beside it, it stays the CPU's.
     #[test]
     fn a_learned_pair_s_plain_demosaic_runs_on_the_device() {
         let Some(Some(ctx)) = device() else {
@@ -7341,12 +7358,22 @@ mod tests {
             assert!(lent.failed.is_none());
             assert!(same_bits(&plain, &device), "X-Trans: {xtrans}");
             if xtrans {
+                // Markesteijn is the reference's to the bit, and the
+                // blend into it within the blend's tolerance
+                // (greycard-gpu's `tests/xtrans_blend.rs`): a few
+                // values in a thousand past 1e-4, where a lightness
+                // took the next entry of the threshold's table, none
+                // past 0.05.
                 let cpu = plain_for_pair((None, &mut Vec::new()), &prepared, &settings, &|| false)
                     .unwrap()
                     .unwrap();
+                assert_eq!(cpu.len(), plain.len());
+                let apart: Vec<f32> = plain.iter().zip(&cpu).map(|(a, b)| (a - b).abs()).collect();
+                let over = apart.iter().filter(|&&d| d > 1e-4).count();
+                let worst = apart.iter().copied().fold(0.0, f32::max);
                 assert!(
-                    same_bits(&plain, &cpu),
-                    "the device's is not the reference's"
+                    worst <= 0.05 && over as f64 <= (cpu.len() as f64 * 1e-3).max(75.0),
+                    "the device's is not the reference's: {over} past 1e-4, the largest {worst}"
                 );
             }
             // A denoise beside it: the reference's, demosaic and

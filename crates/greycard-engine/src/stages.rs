@@ -833,8 +833,9 @@ impl Stage {
     /// but bilinear. The viewport, the prefetch, and the export run
     /// it there, so a base the one makes is the same demosaic the others
     /// would. Markesteijn blended with bilinear runs its Markesteijn
-    /// there and its blend on the CPU (`walk::demosaic_on_device`), and
-    /// Mimizan blended with bilinear likewise.
+    /// and its blend there, the blend on the CPU where the device
+    /// declines it (`walk::demosaic_on_device`), and Mimizan blended
+    /// with bilinear likewise.
     pub fn demosaics_on_device(&self) -> bool {
         matches!(
             self,

@@ -76,6 +76,7 @@ mod sharpen;
 mod shrink;
 mod transfer;
 mod xtrans;
+mod xtrans_blend;
 
 pub use denoise::DenoiseTerms;
 pub use film::FilmTables;
@@ -405,6 +406,9 @@ pub struct Context {
     /// Markesteijn's X-Trans demosaic's pipelines, built on their first
     /// use as the X-Trans CA's are.
     xtrans: OnceLock<std::result::Result<xtrans::Pipelines, String>>,
+    /// The X-Trans blend's pipelines, built on their first use as
+    /// Markesteijn's are.
+    xtrans_blend: OnceLock<std::result::Result<xtrans_blend::Pipelines, String>>,
     /// Mimizan's X-Trans demosaic's pipelines, built on their first use
     /// as Markesteijn's are.
     mimizan: OnceLock<std::result::Result<mimizan::Pipelines, String>>,
@@ -571,6 +575,7 @@ impl Context {
             demosaic: OnceLock::new(),
             amaze: OnceLock::new(),
             xtrans: OnceLock::new(),
+            xtrans_blend: OnceLock::new(),
             mimizan: OnceLock::new(),
             denoise: OnceLock::new(),
             film: OnceLock::new(),
@@ -661,6 +666,17 @@ impl Context {
             &self.device,
             "building Markesteijn's pipelines",
             || xtrans::Pipelines::new(&self.device),
+        )
+    }
+
+    /// The X-Trans blend's pipelines, as [`Context::demosaic_pipelines`]
+    /// are built.
+    fn xtrans_blend_pipelines(&self) -> Result<&xtrans_blend::Pipelines> {
+        build_once(
+            &self.xtrans_blend,
+            &self.device,
+            "building the X-Trans blend's pipelines",
+            || xtrans_blend::Pipelines::new(&self.device),
         )
     }
 

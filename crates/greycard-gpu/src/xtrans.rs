@@ -28,6 +28,10 @@
 //! to. The border, a frame too small for a tile, and the ceiling are
 //! the reference's own functions on the CPU.
 //!
+//! For the X-Trans blend the tile rows' bands can go into a frame kept
+//! on the device instead of coming back (`markesteijn_into_frame`,
+//! `xtrans_blend.rs`), the border then the caller's.
+//!
 //! The buffers are made for a call and reused across its batches:
 //! 2.1 MB a tile with three passes, about 165 MB for a row of 79 tiles
 //! at 40 MP, and two bands of about 10 MB to read back through.
@@ -223,12 +227,49 @@ impl Context {
             ..Default::default()
         };
         let mut out = self.scoped("demosaicing with Markesteijn", || {
-            self.markesteijn_unscoped(samples, &words, params, passes, tiles)
+            self.markesteijn_unscoped(samples, &words, params, passes, tiles, None)
         })?;
         fill_border(samples, width, height, pattern, passes, &mut out);
         Ok(out)
     }
 
+    /// Markesteijn's three passes into `frame` on the device, nothing
+    /// read back: the tiles' interior only, the border left to the
+    /// caller (it is [`fill_border`]'s on the CPU). Unscoped, for a
+    /// caller's scope round this and what reads the frame after.
+    /// [`Error::Unsupported`] where [`Context::demosaic_markesteijn`]
+    /// would run the reference or decline, before anything is asked
+    /// of the device.
+    pub(crate) fn markesteijn_into_frame(
+        &self,
+        samples: &[f32],
+        width: usize,
+        height: usize,
+        pattern: &CfaPattern,
+        frame: &crate::demosaic::Frame,
+    ) -> Result<()> {
+        let words = geometry_words(pattern)?;
+        if samples.len() != width * height || width < MIN_SIZE || height < MIN_SIZE {
+            return Err(Error::Unsupported(format!(
+                "a {width}x{height} mosaic of {} samples is the reference's",
+                samples.len()
+            )));
+        }
+        let (w, h) = self.fits(width, height)?;
+        let passes = Passes::Three;
+        let params = Params {
+            size: [w, h],
+            ceiling: ceiling(samples),
+            ndir: passes.directions() as u32,
+            ..Default::default()
+        };
+        self.markesteijn_unscoped(samples, &words, params, passes, None, Some(frame))
+            .map(drop)
+    }
+
+    /// The tiles' interior read back (the border left as zero), or,
+    /// with `sink`, copied into it on the device and nothing read back
+    /// (an empty result).
     fn markesteijn_unscoped(
         &self,
         samples: &[f32],
@@ -236,6 +277,7 @@ impl Context {
         params: Params,
         passes: Passes,
         tiles: Option<usize>,
+        sink: Option<&crate::demosaic::Frame>,
     ) -> Result<Vec<f32>> {
         let p = self.xtrans_pipelines()?;
         let [w, h] = params.size;
@@ -305,7 +347,9 @@ impl Context {
         );
         self.queue
             .write_buffer(&geo, 0, bytemuck::cast_slice(words));
-        let staging: Vec<wgpu::Buffer> = (0..2)
+        // Nothing to read back into where the result stays on the
+        // device.
+        let staging: Vec<wgpu::Buffer> = (0..if sink.is_some() { 0 } else { 2 })
             .map(|_| {
                 buffer(
                     "markesteijn read back",
@@ -414,6 +458,10 @@ impl Context {
                 run(&p.homogeneity, Shape::Sites, slots[0]);
                 run(&p.output, Shape::Sites, slots[0]);
             }
+            if let Some(frame) = sink {
+                frame.copy_in(&mut encoder, &band, 0, rows.start, rows.end);
+                return Ok((self.queue.submit(Some(encoder.finish())), None));
+            }
             let bytes = rows.len() as u64 * u64::from(w) * 12;
             encoder.copy_buffer_to_buffer(&band, 0, &staging[r % 2], 0, bytes);
             let submitted = self.queue.submit(Some(encoder.finish()));
@@ -423,10 +471,14 @@ impl Context {
                 .map_async(wgpu::MapMode::Read, move |m| {
                     let _ = tx.send(m);
                 });
-            Ok((submitted, rx))
+            Ok((submitted, Some(rx)))
         };
 
-        let mut out = vec![0f32; width * height * 3];
+        let mut out = if sink.is_some() {
+            Vec::new()
+        } else {
+            vec![0f32; width * height * 3]
+        };
         let mut pending = std::collections::VecDeque::with_capacity(2);
         for r in 0..2.min(tops.len()) {
             pending.push_back(submit(r)?);
@@ -434,6 +486,13 @@ impl Context {
         for r in 0..tops.len() {
             let (submitted, landed) = pending.pop_front().expect("a tile row in flight");
             self.wait_for(submitted)?;
+            let Some(landed) = landed else {
+                // Kept on the device: the next tile row goes in.
+                if r + 2 < tops.len() {
+                    pending.push_back(submit(r + 2)?);
+                }
+                continue;
+            };
             let rows = rows_of(r);
             let bytes = rows.len() as u64 * u64::from(w) * 12;
             let buffer = &staging[r % 2];

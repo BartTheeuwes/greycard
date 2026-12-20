@@ -153,17 +153,48 @@ is not measured here.
 
 ## On the device
 
-The device has no X-Trans blend. The walk runs the device's
-Markesteijn or Mimizan and the reference's blend into it on the CPU
-(`walk::demosaic_on_device`). Markesteijn on the device is the
-reference's to the bit, so the default's result is too
-(`a_learned_pair_s_plain_demosaic_runs_on_the_device` holds it for the
-default edit); Mimizan on the device is within 2e-4 of the reference,
-and so is the blend into it
+The walk runs the device's Markesteijn or Mimizan and the device's
+blend into it (`walk::demosaic_on_device`, greycard-gpu's
+`xtrans_blend`). The blend's mask is the Bayer dual's kernels
+(`dual.wgsl`) with the opening and the X-Trans bilinear of its own,
+in bands of whole rows with a halo of 32 that make the frame's result
+to the bit. Markesteijn's result stays on the device between the
+two (`Context::demosaic_markesteijn_bilinear`): its tiles go into a
+frame of whole rows there, its border, which is the CPU's, goes up
+beside it in strips (2.5 MB at 40 MP), and each band of the blend
+starts from its rows of the frame with the border laid over them.
+Only the mosaic goes up and the blend comes back. Under the
+automatic search, which reads the detail on the host, and for
+Mimizan, whose result comes back, the detail goes up again with the
+mosaic. The blend comes back into a picture of its own that takes the
+demosaic's place only once every band has landed, so wherever the
+device declines it (a frame under 16 a side, bands it cannot hold) or
+fails it short of a lost device (out of memory, a read back), the
+reference's blend takes the device's demosaic as it was: a failed
+blend never costs Mimizan's run, nor counts against Mimizan's room on
+the card. Where the frame kept for Markesteijn's blend fails the same
+way, Markesteijn runs again and comes back for the blend.
+
+Markesteijn on the device is the reference's to the bit; the blend
+into it is within the mask's roundings, as the Bayer dual's is (the
+cube root, the sigmoid's division and root, a lightness on a half unit
+of L* taking the table's next entry). On an RX 9070 XT the largest
+difference is 1.2e-7 on scenes made in greycard-gpu's
+`tests/xtrans_blend.rs`, which hold it to 1e-4 with a few steps in a
+thousand to 0.05; `a_learned_pair_s_plain_demosaic_runs_on_the_device`
+holds the default edit's to the same. Mimizan on the device is within
+2e-4 of the reference, and so is the blend into it
 (`the_walk_s_mimizan_on_the_device_is_the_reference_s`). Short of
-memory, a blended Mimizan is Mimizan's to retry. A mask and bilinear
-in WGSL would save most of the second the blend takes; they are left
-for when that is what a develop waits on.
+memory, a blended Mimizan is Mimizan's to retry.
+
+**Time.** At 40 MP (7728x5152) on an RX 9070 XT, Markesteijn and
+the blend on the device take 0.36 s with Markesteijn's result kept
+there, and 0.73 s read back and sent up again (`timing`, ignored, in
+that test). The blend alone, from the host, is 0.51 to 0.58 s against
+0.70 to 0.82 s for the reference on that machine's twelve threads:
+its kernels are a few milliseconds of it, and the rest is the 16
+bytes a pixel up and 12 back. The kept frame is 12 bytes a pixel on
+the device, 480 MB at 40 MP, beside the bands' 256 MB.
 
 ## The edit
 

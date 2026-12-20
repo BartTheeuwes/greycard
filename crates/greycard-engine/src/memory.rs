@@ -126,11 +126,16 @@ impl Held {
 /// 0.7 GB there and 1.6 GB at 45 MP
 /// (`the_gpu_x_trans_ca_is_within_its_figure`). The making counts the
 /// larger of that and its own, which it is under. The X-Trans blend
-/// into a demosaic (`xtrans_blend`) runs on the CPU at the making's
-/// end, on a device's demosaic read back as on the CPU's: the decode
-/// and the prepared mosaic (6.2), the picture (12), and the mask's
-/// lightness, mask, and the opening's or the blur's scratch (12), 30
-/// in memory at its peak, worked out, not measured. Charged only to
+/// into a demosaic (`xtrans_blend`) runs at the making's end, on the
+/// CPU where the demosaic was the CPU's or the device declines it: the
+/// decode and the prepared mosaic (6.2), the picture (12), and the
+/// mask's lightness, mask, and the opening's or the blur's scratch
+/// (12), 30 in memory at its peak, worked out, not measured. On the
+/// device it holds the same decode and picture and, in memory, the
+/// blend's own picture (12) in place of the mask's planes, so the CPU's
+/// is the figure; Markesteijn's frame kept on the device for it is 12
+/// more there, which on unified memory the making's 45 covers. Charged
+/// only to
 /// an X-Trans frame whose method blends (`Uses::xtrans_blend`), it is
 /// that making's figure on a discrete card, over the 18 measured
 /// before it, and under the others. The defringe holds
@@ -203,10 +208,10 @@ pub struct Cost {
     /// its run inside a base's making and let go before the
     /// demosaic's.
     pub ca_xtrans: u64,
-    /// The X-Trans blend into a demosaic, made on the CPU at the end of
-    /// a base's making whichever made the demosaic
-    /// (`dual::blend_xtrans_bilinear`, `walk::demosaic_on_device`): the
-    /// making's peak in memory, a pixel, where it is the larger.
+    /// The X-Trans blend into a demosaic at the end of a base's making,
+    /// the CPU's (`dual::blend_xtrans_bilinear`) where the device's
+    /// (`walk::demosaic_on_device`) does not run it: the making's peak
+    /// in memory, a pixel, where it is the larger.
     pub xtrans_blend: u64,
     /// The picture before the sharpen kept on the device after the
     /// local contrast, and after the dehaze.
