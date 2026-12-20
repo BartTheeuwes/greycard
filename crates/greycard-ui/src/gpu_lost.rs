@@ -630,7 +630,9 @@ mod tests {
         let (took, came) = wait_for_end(input, Duration::from_secs(60));
         closer.join().unwrap();
         assert!(came);
-        assert!(took >= Duration::from_millis(50), "{took:?}");
+        // The closer's sleep starts before the wait's clock does, so
+        // the wait can come in a little under the sleep.
+        assert!(took >= Duration::from_millis(25), "{took:?}");
         assert!(took < Duration::from_secs(30), "{took:?}");
         // A run that never ends: the wait gives up.
         let (input, old) = std::io::pipe().expect("a pipe");
