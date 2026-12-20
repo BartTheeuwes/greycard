@@ -123,7 +123,8 @@ pub const VERSION: u32 = 10;
 /// alone the engine's `edited_pictures::EDITED_RECIPE`, or for one to
 /// how a DNG alone is read `greycard_core::decode::DNG_DECODE`, or a
 /// Sony ARW alone `greycard_core::decode::SONY_DECODE`, or how the
-/// Negative section measures its points `key::NEGATIVE_MEASURE`, and
+/// Negative section measures its points `key::NEGATIVE_MEASURE`, or
+/// how it converts `key::NEGATIVE_CONVERT`, and
 /// `key::PROCESS_KEYED` with it, which a test holds to this).
 ///
 /// 2: the gamut op at the output in the clamp's place (the floor before
@@ -208,7 +209,19 @@ pub const VERSION: u32 = 10;
 /// squared and its airlight floor by headroom, so a merge with headroom
 /// is dehazed as its reference frame is, 2026-12-20. A file with no
 /// headroom, or an edit with Dehaze at zero, renders as at 14.
-pub const PROCESS: u32 = 15;
+///
+/// 16: the Negative section normalizes each channel's density between
+/// its own black and white points under one curve of green's contrast,
+/// where one gamma served all three, so a film whose channels differ in
+/// contrast converts grey; color film's measured red and blue points
+/// are moved from each channel's percentiles toward green's through the
+/// frame's neutral axis, as far as it is trusted, so colored content
+/// does not set them; and a lone sample far under its neighbors in
+/// its channel (a dim blue's noise taken to zero) is replaced with their
+/// median before the log, 2026-12-20. Every converting edit renders
+/// differently, manual points too; an edit with the section off or a
+/// slide renders as at 15.
+pub const PROCESS: u32 = 16;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

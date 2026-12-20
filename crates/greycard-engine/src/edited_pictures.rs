@@ -148,7 +148,8 @@ pub const REDUCED_RECIPE: u16 = 0x8018;
 /// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`,
 /// `greycard_edit::key::PROCESS_BY_SONY_DECODE`), or by the Negative's
 /// measure in the develop key
-/// (`greycard_edit::key::PROCESS_BY_NEGATIVE_MEASURE`), leaves both.
+/// (`greycard_edit::key::PROCESS_BY_NEGATIVE_MEASURE`) or conversion
+/// (`greycard_edit::key::PROCESS_BY_NEGATIVE_CONVERT`), leaves both.
 #[cfg(test)]
 const RECIPE_FOR_PROCESS: (u32, u16) = (15, 0x8017);
 
@@ -2168,6 +2169,7 @@ pub mod tests {
                 .iter()
                 .chain(greycard_edit::key::PROCESS_BY_SONY_DECODE)
                 .chain(greycard_edit::key::PROCESS_BY_NEGATIVE_MEASURE)
+                .chain(greycard_edit::key::PROCESS_BY_NEGATIVE_CONVERT)
                 .any(|&(q, _)| q == p)
         };
         assert!(

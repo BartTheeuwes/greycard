@@ -1002,3 +1002,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§988. The thumbnail cell](notes/988-the-thumbnail-cell.md) (2026-12-20)
 - [§989. A folder's own modify is not a change](notes/989-a-folders-own-modify-is-not-a-change.md) (2026-12-20)
 - [§990. The shelf's frees off the worker](notes/990-the-shelfs-frees-off-the-worker.md) (2026-12-20)
+- [§991. The negative's channels stretched apart](notes/991-the-negatives-channels-stretched-apart.md) (2026-12-20)

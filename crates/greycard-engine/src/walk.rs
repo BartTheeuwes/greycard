@@ -3622,8 +3622,26 @@ fn cpu_op(
 fn log_negative(stats: &NegativeStats, width: usize, height: usize) {
     let round = |v: [f32; 3]| v.map(|x| (x * 1000.0).round() / 1000.0);
     let measured = stats.measured.map_or(String::new(), |m| {
+        let r3 = |x: f32| (x * 1000.0).round() / 1000.0;
+        let points = match (m.axis, m.fallback) {
+            (Some(a), _) => format!(
+                "points {} of the way from the percentiles to the neutral axis{}, \
+                 red {} x green {:+}, blue {} x green {:+}, {} cells in {} bands",
+                r3(a.weight),
+                a.limit
+                    .map_or(String::new(), |t| format!(" (held by {})", t.reason())),
+                r3(a.red.slope),
+                r3(a.red.offset),
+                r3(a.blue.slope),
+                r3(a.blue.offset),
+                a.cells,
+                r3(a.bands)
+            ),
+            (None, Some(why)) => format!("points at each channel's percentiles: {}", why.reason()),
+            (None, None) => "points at the percentiles".to_owned(),
+        };
         format!(
-            "; read {} of {}x{} cells, left out {} outside the crop, {} holder, \
+            "; {points}; read {} of {}x{} cells, left out {} outside the crop, {} holder, \
              {} light past the film, {} outside the picture area {:?}",
             m.cells,
             m.grid.0,
@@ -3637,12 +3655,13 @@ fn log_negative(stats: &NegativeStats, width: usize, height: usize) {
     });
     tracing::info!(
         "negative at {width}x{height}: base {:?}, {} black {:?}, white {:?}, \
-         {} pixels at the floor{measured}",
+         {} pixels at the floor, {} samples taken for specks{measured}",
         round(stats.base),
         if stats.auto { "auto" } else { "manual" },
         round(stats.black),
         round(stats.white),
         stats.clipped,
+        stats.despeckled,
     );
 }
 
