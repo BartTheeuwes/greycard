@@ -528,11 +528,17 @@ fn keywords<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
 /// folder with both "Sunset" and "sunset" in it is a mistake nobody
 /// makes on purpose and nobody enjoys finding later. Typed words are
 /// put in their form where they are typed ([`keyword`]).
+///
+/// [`same`] is equality after lowercasing, so the words already kept
+/// are a set of their lowercase forms: a file's list, which is
+/// untrusted and read for every frame as a folder opens, reads in time
+/// in proportion to its length.
 fn normalize(words: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(words.len());
+    let mut seen = std::collections::HashSet::with_capacity(words.len());
     for word in words {
         let word = word.trim();
-        if word.is_empty() || out.iter().any(|k| same(k, word)) {
+        if word.is_empty() || !seen.insert(word.to_lowercase()) {
             continue;
         }
         out.push(word.to_string());
@@ -1498,6 +1504,119 @@ pub fn lightroom_paths(keywords: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`normalize`] as it was before the set: every word against
+    /// every kept one.
+    fn normalize_pairwise(words: Vec<String>) -> Vec<String> {
+        let mut out: Vec<String> = Vec::with_capacity(words.len());
+        for word in words {
+            let word = word.trim();
+            if word.is_empty() || out.iter().any(|k| same(k, word)) {
+                continue;
+            }
+            out.push(word.to_string());
+        }
+        out
+    }
+
+    /// A small deterministic generator, so the lists are the same on
+    /// every run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+    }
+
+    /// Pieces whose case forms collide in every way we know of: plain
+    /// ASCII, ß, the dotted and dotless i, the final sigma, bars,
+    /// slashes, escapes, padding, and nothing at all.
+    const PIECES: &[&str] = &[
+        "Sunset",
+        "sunset",
+        "SUNSET",
+        "Straße",
+        "STRASSE",
+        "strasse",
+        "straße",
+        "İstanbul",
+        "i̇stanbul",
+        "istanbul",
+        "ISTANBUL",
+        "ıI",
+        "ΟΔΟΣ",
+        "οδος",
+        "οδοσ",
+        "Οδός",
+        "a|b",
+        "A|B",
+        "a | b",
+        "AC\\/DC",
+        "ac\\/dc",
+        "x/y",
+        "X / y",
+        " ",
+        "",
+        "\t",
+        "  pad  ",
+        "Pad",
+        "Places",
+        "places",
+        "Skye",
+        "SKYE",
+    ];
+
+    fn generated(rng: &mut Rng, len: usize) -> Vec<String> {
+        (0..len)
+            .map(|_| {
+                let levels = 1 + rng.below(4);
+                let parts: Vec<&str> = (0..levels)
+                    .map(|_| PIECES[rng.below(PIECES.len())])
+                    .collect();
+                let sep = [" / ", "/", "|"][rng.below(3)];
+                parts.join(sep)
+            })
+            .collect()
+    }
+
+    /// The set keeps exactly what the pairwise scan kept: the same
+    /// words, in the same order, each in the spelling met first.
+    #[test]
+    fn normalize_keeps_what_the_pairwise_scan_kept() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for round in 0..4000 {
+            let len = rng.below(40);
+            let words = generated(&mut rng, len);
+            assert_eq!(
+                normalize(words.clone()),
+                normalize_pairwise(words.clone()),
+                "round {round}: {words:?}"
+            );
+        }
+    }
+
+    /// A list of two hundred thousand words, more than any real file
+    /// holds, normalizes: the pairwise scan took minutes at a tenth of
+    /// that.
+    #[test]
+    fn normalize_reads_a_huge_list() {
+        let words: Vec<String> = (0..200_000)
+            .map(|n| {
+                if n % 3 == 0 {
+                    format!("Word {n}")
+                } else {
+                    format!("word {}", n - n % 3)
+                }
+            })
+            .collect();
+        let out = normalize(words);
+        assert_eq!(out.len(), 200_000 / 3 + 1);
+        assert_eq!(out[1], "Word 3");
+    }
 
     /// The browser's badges are drawn from these numbers in
     /// `app.slint`, so they are part of the meta's contract and not

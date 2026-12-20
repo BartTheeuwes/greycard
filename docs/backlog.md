@@ -1657,7 +1657,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       camera JPEG until the next step; and stepping through
       thousands of them can push edited frames' kept pictures out of
       the cache
-- [ ] Keywords read from a sidecar (the 2026-12-20 fuzz failure): `Meta::set_keywords` compares every pair of words (5.6 s for 20,000 words in a 0.5 MB sidecar); `implied` compares each flat word holding a `|` against every path; `theirs` on save grows with entries times keywords; a Lightroom-style packet with a `|` inside a part and parts left out of dc:subject still reads back differently after a write, so the weekly fuzz may report it again; a test for the leaf check in `Said::held` on an Adobe packet.
+- [ ] Keywords read from a sidecar (the 2026-12-20 fuzz failure): `flat_words` and `lightroom_paths` still compare every pair of words on a save; a Lightroom-style packet with a `|` inside a part and parts left out of dc:subject still reads back differently after a write, so the weekly fuzz may report it again; a test for the leaf check in `Said::held` on an Adobe packet.
 
 ### Merge: HDR, panorama, and focus stacks
 

@@ -939,23 +939,118 @@ fn keywords_read(said: &Said) -> Vec<String> {
         .map(|p| parts(p).iter().map(|part| word_key(part)).collect())
         .collect();
     let part_keys: std::collections::HashSet<&String> = path_keys.iter().flatten().collect();
-    let implied = |word: &[String]| {
-        let word: Vec<String> = match word {
-            [one] if part_keys.contains(&word_key(one)) => return true,
-            [one] if one.contains('|') => one.split('|').map(word_key).collect(),
-            _ => return false,
-        };
-        path_keys.iter().any(|path| {
-            word.len() <= path.len()
-                && (0..=path.len() - word.len()).any(|at| path[at..].starts_with(&word))
+    // A word with a `|` that is not a whole part is a run of parts
+    // only if one path holds its pieces in a row: those words are
+    // asked together ([`runs_held`]), and only when there is one.
+    // Each word is implied, not, or the run it asks about.
+    let words: Vec<(String, std::result::Result<bool, Vec<String>>)> = words
+        .into_iter()
+        .map(|word| {
+            let asks = match parts(&word).as_slice() {
+                [one] if part_keys.contains(&word_key(one)) => Ok(true),
+                [one] if one.contains('|') => Err(one.split('|').map(word_key).collect()),
+                _ => Ok(false),
+            };
+            (word, asks)
         })
-    };
-    for word in words {
-        if !implied(&parts(&word)) && !seen.contains(&word.to_lowercase()) {
+        .collect();
+    let runs: Vec<&[String]> = words
+        .iter()
+        .filter_map(|(_, asks)| asks.as_ref().err().map(Vec::as_slice))
+        .collect();
+    let mut held = if runs.is_empty() {
+        Vec::new()
+    } else {
+        runs_held(&path_keys, &runs)
+    }
+    .into_iter();
+    for (word, asks) in words {
+        let implied = asks.unwrap_or_else(|_| held.next().unwrap_or(false));
+        if !implied && !seen.contains(&word.to_lowercase()) {
             out.push(word);
         }
     }
     out
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times [`runs_held`] built its automaton on this thread.
+    static RUNS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// For each word, a list of keys ([`word_key`]), whether some path
+/// holds its keys in a row. An Aho–Corasick automaton over the words,
+/// which the paths are run through once, so the time is in proportion
+/// to the words' and the paths' total length and the memory to the
+/// words' alone: a packet's paths and flat words are untrusted, and
+/// comparing each word with every path took seconds for half a
+/// megabyte. The moves are one map for the whole automaton, and each
+/// state is a few numbers.
+fn runs_held(paths: &[Vec<String>], words: &[&[String]]) -> Vec<bool> {
+    use std::collections::HashMap;
+    #[cfg(test)]
+    RUNS_BUILT.with(|n| n.set(n.get() + 1));
+    // The trie of the words: each state's parent, the key that leads
+    // to it, and its depth; the root is state 0.
+    let mut ids: HashMap<&str, u32> = HashMap::new();
+    let mut moves: HashMap<(u32, u32), u32> = HashMap::new();
+    let (mut parent, mut key, mut depth) = (vec![0u32], vec![0u32], vec![0u32]);
+    let mut ends = Vec::with_capacity(words.len());
+    for word in words {
+        let mut at = 0u32;
+        for k in *word {
+            let next = ids.len() as u32;
+            let id = *ids.entry(k.as_str()).or_insert(next);
+            at = *moves.entry((at, id)).or_insert_with(|| {
+                parent.push(at);
+                key.push(id);
+                depth.push(depth[at as usize] + 1);
+                parent.len() as u32 - 1
+            });
+        }
+        ends.push(at);
+    }
+    // The states shallowest first, and each one's failure link: the
+    // longest proper suffix of its keys that is a state too.
+    let mut order: Vec<u32> = (1..parent.len() as u32).collect();
+    order.sort_by_key(|&s| depth[s as usize]);
+    let mut fail = vec![0u32; parent.len()];
+    let step = |fail: &[u32], mut at: u32, id: u32| loop {
+        if let Some(&to) = moves.get(&(at, id)) {
+            break to;
+        }
+        if at == 0 {
+            break 0;
+        }
+        at = fail[at as usize];
+    };
+    for &s in &order {
+        let p = parent[s as usize];
+        if p != 0 {
+            fail[s as usize] = step(&fail, fail[p as usize], key[s as usize]);
+        }
+    }
+    // Each path run through it; a state reached means every state on
+    // its failure chain was matched there too, which is carried down
+    // the chain deepest first.
+    let mut hit = vec![false; parent.len()];
+    for path in paths {
+        let mut at = 0u32;
+        for k in path {
+            at = match ids.get(k.as_str()) {
+                Some(&id) => step(&fail, at, id),
+                None => 0,
+            };
+            hit[at as usize] = true;
+        }
+    }
+    for &s in order.iter().rev() {
+        if hit[s as usize] {
+            hit[fail[s as usize] as usize] = true;
+        }
+    }
+    ends.iter().map(|&e| e != 0 && hit[e as usize]).collect()
 }
 
 impl Packet {
@@ -2030,11 +2125,17 @@ fn bound(
 fn keyword_items(prop: Prop, meta: &Meta, before: Option<&Said>) -> Vec<String> {
     match prop {
         Prop::Subject => {
-            let held = before.map(Said::held).unwrap_or_default();
+            // `same` is equality after lowercasing.
+            let held: std::collections::HashSet<String> = before
+                .map(Said::held)
+                .unwrap_or_default()
+                .iter()
+                .map(|h| h.to_lowercase())
+                .collect();
             let shown: Vec<String> = meta
                 .keywords
                 .iter()
-                .filter(|k| !held.iter().any(|h| same(h, k)))
+                .filter(|k| !held.contains(&k.to_lowercase()))
                 .cloned()
                 .collect();
             flat_words(&shown)
@@ -2077,9 +2178,15 @@ fn theirs(prop: Prop, meta: &Meta, before: Option<&Said>) -> Vec<String> {
     let Some(list) = list else {
         return Vec::new();
     };
-    let read = keywords_read(before);
+    // Each a set of lowercase forms, since `same` is equality after
+    // lowercasing: a file's many entries are each asked in one step.
+    let lower = |words: &[String]| -> std::collections::HashSet<String> {
+        words.iter().map(|w| w.to_lowercase()).collect()
+    };
+    let read = lower(&keywords_read(before));
+    let held = lower(&meta.keywords);
     let index = before.index();
-    let written = keyword_items(Prop::Subject, meta, Some(before));
+    let written = lower(&keyword_items(Prop::Subject, meta, Some(before)));
     let left = |entry: &str| {
         let keyword = if sep == '|' {
             join_parts(lightroom_parts(entry, &index))
@@ -2087,10 +2194,11 @@ fn theirs(prop: Prop, meta: &Meta, before: Option<&Said>) -> Vec<String> {
             join_parts(entry.split('/'))
         };
         let leaf = parts(&keyword).pop().unwrap_or_default();
+        let key = keyword.to_lowercase();
         !keyword.is_empty()
-            && !read.iter().any(|k| same(k, &keyword))
-            && !meta.keywords.iter().any(|k| same(k, &keyword))
-            && !written.iter().any(|w| same(w, &leaf))
+            && !read.contains(&key)
+            && !held.contains(&key)
+            && !written.contains(&leaf.to_lowercase())
     };
     list.iter()
         .filter(|e| internal(e, sep) || left(e))
@@ -2111,6 +2219,7 @@ fn unchanged(prop: Prop, node: &roxmltree::Node<'_, '_>, meta: &Meta, before: &S
             let want = keyword_items(prop, meta, Some(before));
             let kept = theirs(prop, meta, Some(before));
             let have: Vec<String> = items(node).iter().map(|i| i.trim().to_string()).collect();
+            let kept: std::collections::HashSet<&String> = kept.iter().collect();
             let ours = have.iter().filter(|i| !kept.contains(i));
             !have.is_empty() && ours.eq(want.iter())
         }
@@ -5380,6 +5489,369 @@ mod tests {
     }
 
     // -- keyword paths ------------------------------------------------
+
+    /// [`keywords_read`] as it was before the automaton: each flat word
+    /// with a `|` against every run of every path.
+    fn keywords_read_pairwise(said: &Said) -> Vec<String> {
+        let flat: &[String] = said.flat.as_deref().unwrap_or_default();
+        if said.flat.is_some() && flat.is_empty() {
+            return Vec::new();
+        }
+        let legacy = said.greycard && said.lightroom.is_none() && said.digikam.is_none();
+        let words: Vec<String> = flat
+            .iter()
+            .map(|w| {
+                if legacy && legacy_path(w) {
+                    keyword(w)
+                } else {
+                    literal(w)
+                }
+            })
+            .filter(|w| !w.is_empty())
+            .collect();
+        let flat_keys = said.flat_keys();
+        let mut out: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for path in said.paths() {
+            let leaf = parts(&path).pop().unwrap_or_default();
+            let stands = said.flat.is_none() || said.adobe || flat_keys.contains(&word_key(&leaf));
+            if stands && seen.insert(path.to_lowercase()) {
+                out.push(path);
+            }
+        }
+        let path_keys: Vec<Vec<String>> = out
+            .iter()
+            .map(|p| parts(p).iter().map(|part| word_key(part)).collect())
+            .collect();
+        let part_keys: std::collections::HashSet<&String> = path_keys.iter().flatten().collect();
+        let implied = |word: &[String]| {
+            let word: Vec<String> = match word {
+                [one] if part_keys.contains(&word_key(one)) => return true,
+                [one] if one.contains('|') => one.split('|').map(word_key).collect(),
+                _ => return false,
+            };
+            path_keys.iter().any(|path| {
+                word.len() <= path.len()
+                    && (0..=path.len() - word.len()).any(|at| path[at..].starts_with(&word))
+            })
+        };
+        for word in words {
+            if !implied(&parts(&word)) && !seen.contains(&word.to_lowercase()) {
+                out.push(word);
+            }
+        }
+        out
+    }
+
+    /// [`keyword_items`]' `dc:subject` as it was: each keyword against
+    /// every held path.
+    fn subject_pairwise(meta: &Meta, before: &Said) -> Vec<String> {
+        let held = before.held();
+        let shown: Vec<String> = meta
+            .keywords
+            .iter()
+            .filter(|k| !held.iter().any(|h| same(h, k)))
+            .cloned()
+            .collect();
+        flat_words(&shown)
+    }
+
+    /// [`theirs`] as it was: each entry against every keyword.
+    fn theirs_pairwise(prop: Prop, meta: &Meta, before: &Said) -> Vec<String> {
+        let (list, sep) = match prop {
+            Prop::Hierarchical => (before.lightroom.as_ref(), '|'),
+            Prop::TagsList => (before.digikam.as_ref(), '/'),
+            _ => return Vec::new(),
+        };
+        let Some(list) = list else {
+            return Vec::new();
+        };
+        let read = keywords_read_pairwise(before);
+        let index = before.index();
+        let written = subject_pairwise(meta, before);
+        let left = |entry: &str| {
+            let keyword = if sep == '|' {
+                join_parts(lightroom_parts(entry, &index))
+            } else {
+                join_parts(entry.split('/'))
+            };
+            let leaf = parts(&keyword).pop().unwrap_or_default();
+            !keyword.is_empty()
+                && !read.iter().any(|k| same(k, &keyword))
+                && !meta.keywords.iter().any(|k| same(k, &keyword))
+                && !written.iter().any(|w| same(w, &leaf))
+        };
+        list.iter()
+            .filter(|e| internal(e, sep) || left(e))
+            .map(|e| e.trim().to_string())
+            .collect()
+    }
+
+    /// A small deterministic generator, so the packets are the same on
+    /// every run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+
+        fn joined(&mut self, most: usize, seps: &[&str]) -> String {
+            // Pieces whose case forms collide every way we know of, a
+            // few that are another tool's own, padding, and nothing.
+            const PIECES: &[&str] = &[
+                "Sky",
+                "sky",
+                "SKY",
+                "Straße",
+                "STRASSE",
+                "straße",
+                "İzmir",
+                "i̇zmir",
+                "izmir",
+                "ΟΔΟΣ",
+                "οδος",
+                "οδοσ",
+                "AC\\/DC",
+                "ac\\/dc",
+                "a/b",
+                " pad ",
+                "Pad",
+                "",
+                " ",
+                "Places",
+                "places",
+                "Gull",
+                "darktable",
+                "_Digikam_Internal_Tags_",
+            ];
+            let n = 1 + self.below(most);
+            let sep = seps[self.below(seps.len())];
+            (0..n)
+                .map(|_| PIECES[self.below(PIECES.len())])
+                .collect::<Vec<_>>()
+                .join(sep)
+        }
+
+        fn list(&mut self, most: usize, levels: usize, seps: &[&str]) -> Option<Vec<String>> {
+            if self.below(6) == 0 {
+                return None;
+            }
+            let n = self.below(most);
+            Some((0..n).map(|_| self.joined(levels, seps)).collect())
+        }
+    }
+
+    /// The sets and the automaton read and keep exactly what the
+    /// pairwise scans did, over packets whose words collide in case,
+    /// in bars, and in slashes.
+    #[test]
+    fn keywords_read_and_kept_as_the_pairwise_scans_had_them() {
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let (mut implied, mut kept) = (0, 0);
+        for round in 0..3000 {
+            let mut said = Said {
+                flat: rng.list(12, 3, &["|", " | ", "/"]),
+                lightroom: rng.list(8, 5, &["|", " | "]),
+                digikam: rng.list(4, 4, &["/"]),
+                greycard: rng.below(2) == 0,
+                adobe: rng.below(2) == 0,
+            };
+            // Runs of the paths' own pieces among the flat words, in
+            // another case, so the bars' rule is met as often as not.
+            let entries = said.lightroom.clone().unwrap_or_default();
+            if let (Some(flat), false) = (said.flat.as_mut(), entries.is_empty()) {
+                for _ in 0..rng.below(6) {
+                    let pieces: Vec<&str> = entries[rng.below(entries.len())].split('|').collect();
+                    let at = rng.below(pieces.len());
+                    let to = at + 1 + rng.below(pieces.len() - at);
+                    let run = pieces[at..to].join(["|", " | "][rng.below(2)]);
+                    flat.push(if rng.below(2) == 0 {
+                        run.to_uppercase()
+                    } else {
+                        run
+                    });
+                }
+            }
+            let read = keywords_read(&said);
+            assert_eq!(
+                read,
+                keywords_read_pairwise(&said),
+                "round {round}: {said:?}"
+            );
+            let flat = said
+                .flat
+                .iter()
+                .flatten()
+                .filter(|w| !w.trim().is_empty())
+                .count();
+            implied += flat.saturating_sub(read.len());
+            let mut meta = Meta::default();
+            let mut words = rng.list(6, 3, &["/", " / "]).unwrap_or_default();
+            words.extend(read.iter().filter(|_| rng.below(2) == 0).cloned());
+            meta.set_keywords(words);
+            assert_eq!(
+                keyword_items(Prop::Subject, &meta, Some(&said)),
+                subject_pairwise(&meta, &said),
+                "round {round}: {said:?} {meta:?}"
+            );
+            for prop in [Prop::Hierarchical, Prop::TagsList] {
+                let ours = theirs(prop, &meta, Some(&said));
+                kept += ours.len();
+                assert_eq!(
+                    ours,
+                    theirs_pairwise(prop, &meta, &said),
+                    "round {round} {prop:?}: {said:?} {meta:?}"
+                );
+            }
+        }
+        // The packets reach both branches often.
+        assert!(
+            implied > 1000 && kept > 1000,
+            "{implied} implied, {kept} kept"
+        );
+    }
+
+    /// Whether a word is a run of a path's parts, asked of the
+    /// automaton and of every run: alphabets of one to four keys, the
+    /// empty key among them, paths up to 120 parts, repeated paths,
+    /// paths that are a prefix or a suffix of an earlier one, real runs
+    /// changed in a key or carried on past a path's end, and words
+    /// longer than any path.
+    #[test]
+    fn runs_held_exactly_the_runs_of_the_paths() {
+        let mut rng = Rng(0x0123_4567_89AB_CDEF);
+        let (mut asked, mut yes) = (0, 0);
+        for round in 0..3000 {
+            let keys = 1 + rng.below(4);
+            let alphabet: Vec<String> = ["a", "", "b", "c"][..keys]
+                .iter()
+                .map(|k| k.to_string())
+                .collect();
+            let mut paths: Vec<Vec<String>> = Vec::new();
+            for _ in 0..rng.below(12) {
+                let path = match rng.below(5) {
+                    0 if !paths.is_empty() => {
+                        let earlier = paths[rng.below(paths.len())].clone();
+                        let cut = rng.below(earlier.len() + 1);
+                        if rng.below(2) == 0 {
+                            earlier[..cut].to_vec()
+                        } else {
+                            earlier[cut..].to_vec()
+                        }
+                    }
+                    1 if !paths.is_empty() => paths[rng.below(paths.len())].clone(),
+                    _ => {
+                        let len = rng.below(if round % 10 == 0 { 120 } else { 25 });
+                        (0..len)
+                            .map(|_| alphabet[rng.below(keys)].clone())
+                            .collect()
+                    }
+                };
+                paths.push(path);
+            }
+            let words: Vec<Vec<String>> = (0..40)
+                .map(|_| {
+                    let pick = rng.below(paths.len().max(1));
+                    let real = paths
+                        .get(pick)
+                        .filter(|p| !p.is_empty())
+                        .filter(|_| rng.below(2) == 0);
+                    if let Some(path) = real {
+                        let at = rng.below(path.len());
+                        let to = (at + 1 + rng.below(path.len() - at)).min(path.len());
+                        let mut word = path[at..to].to_vec();
+                        if rng.below(3) == 0 {
+                            let i = rng.below(word.len());
+                            word[i] = alphabet[rng.below(keys)].clone();
+                        }
+                        if rng.below(5) == 0 {
+                            word.push("zz".into());
+                        }
+                        word
+                    } else {
+                        let most = if rng.below(4) == 0 { 140 } else { 8 };
+                        let len = 1 + rng.below(most);
+                        (0..len)
+                            .map(|_| alphabet[rng.below(keys)].clone())
+                            .collect()
+                    }
+                })
+                .collect();
+            let asks: Vec<&[String]> = words.iter().map(Vec::as_slice).collect();
+            let held = runs_held(&paths, &asks);
+            for (word, held) in words.iter().zip(held) {
+                let every = paths.iter().any(|path| {
+                    word.len() <= path.len()
+                        && (0..=path.len() - word.len()).any(|at| path[at..].starts_with(word))
+                });
+                asked += 1;
+                yes += usize::from(every);
+                assert_eq!(held, every, "{paths:?} {word:?}");
+            }
+        }
+        // Both answers are met often.
+        assert!(yes > asked / 5 && yes < asked * 4 / 5, "{yes} of {asked}");
+    }
+
+    /// The automaton is built only for a packet with a flat word that
+    /// holds a `|` and is not a whole part of a path.
+    #[test]
+    fn runs_are_built_only_for_a_barred_word() {
+        let built = || RUNS_BUILT.with(|n| n.get());
+        let said = |flat: &[&str]| Said {
+            flat: Some(keywords(flat)),
+            lightroom: Some(keywords(&["Places|Skye|Sea", "Music|Rock|Pop"])),
+            adobe: true,
+            ..Said::default()
+        };
+        let before = built();
+        keywords_read(&said(&["Places", "Skye", "Sea", "Gull", "AC/DC"]));
+        keywords_read(&Said {
+            flat: None,
+            ..said(&[])
+        });
+        assert_eq!(built(), before);
+        // A word with a bar asks, and is read as a run.
+        assert_eq!(
+            keywords_read(&said(&["Sea", "rock|POP", "Skye|Gull"])),
+            ["Places/Skye/Sea", "Music/Rock/Pop", "Skye|Gull"]
+        );
+        assert_eq!(built(), before + 1);
+    }
+
+    /// The packet that took seconds: three thousand flat words with
+    /// bars beside three hundred paths of three hundred parts, every
+    /// word a long run of a path's, half of them but for a last part
+    /// no path holds.
+    #[test]
+    fn a_packet_of_long_paths_and_barred_words_reads() {
+        let paths: Vec<String> = (0..300)
+            .map(|p| format!("{}|e{p}", vec!["k"; 299].join("|")))
+            .collect();
+        let flat: Vec<String> = (0..3000)
+            .map(|w| {
+                let run = vec!["K"; 2 + w % 20].join("|");
+                if w % 2 == 0 {
+                    format!("{run}|z{w}")
+                } else {
+                    run
+                }
+            })
+            .collect();
+        let said = Said {
+            flat: Some(flat),
+            lightroom: Some(paths),
+            adobe: true,
+            ..Said::default()
+        };
+        let read = keywords_read(&said);
+        // Every path, and the flat words no path holds.
+        assert_eq!(read.len(), 300 + 1500);
+    }
 
     fn keywords(list: &[&str]) -> Vec<String> {
         list.iter().map(|w| w.to_string()).collect()
