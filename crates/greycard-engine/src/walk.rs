@@ -833,6 +833,12 @@ struct Point {
     ran: Ran,
 }
 
+/// The learned denoiser's pair [`Kept::drop_pair`] let go: its pictures
+/// are freed when this is dropped, on whichever thread that is.
+#[must_use = "dropping it frees the pair's pictures here"]
+// Held only to be dropped where the pair is to be freed.
+pub struct DroppedPair(#[allow(dead_code)] Vec<Point>);
+
 /// What walks keep for the walks after them. A clone shares every
 /// picture it holds, and is a walk's own to resume from and keep in
 /// without touching the original's.
@@ -1310,10 +1316,16 @@ impl Kept {
     }
 
     /// Let go of the learned denoiser's pair: a move of the strength
-    /// after makes it again, from the denoiser's answer.
-    pub fn drop_pair(&mut self) {
-        self.points.retain(|p| p.keep != Keep::Pair);
+    /// after makes it again, from the denoiser's answer. The pair's
+    /// pictures are freed where the [`DroppedPair`] handed back is
+    /// dropped.
+    pub fn drop_pair(&mut self) -> DroppedPair {
+        let (pair, rest) = std::mem::take(&mut self.points)
+            .into_iter()
+            .partition(|p| p.keep == Keep::Pair);
+        self.points = rest;
         self.drop_orphaned_upload();
+        DroppedPair(pair)
     }
 
     /// The bytes [`Kept::drop_pair`] would let go: the pair's pictures
@@ -1324,7 +1336,8 @@ impl Kept {
             return 0;
         }
         let mut bare = self.clone();
-        bare.drop_pair();
+        // A clone's pair shares the pictures, so nothing is freed here.
+        drop(bare.drop_pair());
         self.bytes() - bare.bytes()
     }
 

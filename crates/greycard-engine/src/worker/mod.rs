@@ -35,6 +35,7 @@ mod held_tests;
 #[cfg(test)]
 mod highlight_rounds;
 mod keep;
+mod let_go;
 mod masks;
 // One measurement, read from /proc: Linux only, its helpers with it.
 #[cfg(all(test, target_os = "linux"))]

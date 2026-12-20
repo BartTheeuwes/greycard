@@ -51,9 +51,11 @@ use std::path::{Path, PathBuf};
 
 use greycard_core::raw::Orientation;
 
+use super::let_go::LetGo;
 use super::*;
 pub(super) use crate::memory::{COST, Gpu, Held, Machine, Uses};
 use crate::stages::Facts;
+use crate::walk::DroppedPair;
 
 /// The most the shelf holds, however much memory the machine has: at
 /// 45 MP seven bases, fewer with a retouch.
@@ -331,16 +333,36 @@ impl Shelved {
         self.bytes - self.pair
     }
 
-    /// Let go of the learned pair; the bytes that went.
+    /// Let go of the learned pair, freed here; the bytes that went.
     fn drop_pair(&mut self) -> u64 {
         let freed = self.pair;
-        if freed > 0 {
-            self.held.kept.drop_pair();
-            self.bytes -= freed;
-            self.pair = 0;
-        }
+        drop(self.take_pair());
         freed
     }
+
+    /// The learned pair taken off the frame, to be freed where the
+    /// caller lets it go; none when there is no pair.
+    fn take_pair(&mut self) -> Option<DroppedPair> {
+        if self.pair == 0 {
+            return None;
+        }
+        self.bytes -= self.pair;
+        self.pair = 0;
+        Some(self.held.kept.drop_pair())
+    }
+}
+
+/// What the shelf lets go of on a step, freed off the worker
+/// ([`LetGo`]).
+// Each holds what it names only to be dropped off the worker.
+#[allow(dead_code)]
+pub(super) enum Gone {
+    /// A frame left behind, its decode with it.
+    Frame(Box<Shelved>),
+    /// A frame's learned pair.
+    Pair(DroppedPair),
+    /// What a frame left behind kept, not put on the shelf.
+    Held(Box<FrameKept>),
 }
 
 /// What a file holds now, as the window has it after its edit changed
@@ -404,6 +426,9 @@ pub(super) struct Shelf {
     /// ([`Shelf::set_beside`]). A prefetch makes no base into it.
     beside: u64,
     held: VecDeque<Shelved>,
+    /// Where what a step lets go of is freed: off the worker, on a
+    /// thread of its own, for the shelf the worker makes.
+    let_go: LetGo<Gone>,
 }
 
 impl Shelf {
@@ -415,6 +440,7 @@ impl Shelf {
             open: 0,
             beside: 0,
             held: VecDeque::new(),
+            let_go: LetGo::here(),
         }
     }
 
@@ -431,10 +457,11 @@ impl Shelf {
     /// open, unless `GREYCARD_SHELF_MB` set the budget.
     pub(super) fn user() -> Self {
         let (cap, ram) = Budget::user();
-        let shelf = match ram {
+        let mut shelf = match ram {
             Some(ram) => Self::on(cap, Machine::of(ram)),
             None => Self::new(cap),
         };
+        shelf.let_go = LetGo::spawn();
         tracing::info!("the shelf of frames left: {}", shelf.said());
         shelf
     }
@@ -462,7 +489,10 @@ impl Shelf {
             return 0;
         }
         self.budget = budget;
-        let gone = self.fit();
+        // Freed here: the budget shrank because the open frame needs
+        // the machine's room now.
+        let (gone, out) = self.fit_out();
+        drop(out);
         tracing::info!(
             "the shelf of frames left: {} beside a {:.1} MP frame {}{}",
             self.said(),
@@ -643,6 +673,7 @@ impl Shelf {
         decoded: Option<Decoded>,
     ) -> bool {
         if !Self::takes(&held, stands_in) {
+            self.let_go.give(Gone::Held(Box::new(held)));
             return false;
         }
         held.kept.shelve();
@@ -650,14 +681,20 @@ impl Shelf {
         held.from_shelf = false;
         let decoded = decoded.filter(|d| matches!(d.input, Input::Raw(_)) && file.frame.is_some());
         let mut put = Shelved::new(file, held, decoded);
-        if self.budget == Budget::One || !self.budget.holds(1, put.bytes) {
-            put.drop_pair();
+        if (self.budget == Budget::One || !self.budget.holds(1, put.bytes))
+            && let Some(pair) = put.take_pair()
+        {
+            self.let_go.give(Gone::Pair(pair));
         }
         if !self.budget.holds(1, put.bytes) {
+            self.let_go.give(Gone::Frame(Box::new(put)));
             return false;
         }
-        self.held
-            .retain(|s| !Self::replaced(s, &put.file, &put.held));
+        let (replaced, kept) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|s| Self::replaced(s, &put.file, &put.held));
+        self.held = kept;
+        self.give_frames(replaced);
         self.held.push_front(put);
         true
     }
@@ -690,8 +727,11 @@ impl Shelf {
         (has_gpu, stands_in): (bool, bool),
         lenses: Option<&greycard_lens::Database>,
     ) -> Option<FrameKept> {
-        self.held
-            .retain(|s| s.file.path != file.path || s.file == *file);
+        let (stale, kept) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|s| s.file.path == file.path && s.file != *file);
+        self.held = kept;
+        self.give_frames(stale);
         let at = self.held.iter().position(|s| {
             s.file == *file && s.held.serves(edit, turn, lenses, has_gpu, stands_in)
         })?;
@@ -866,19 +906,39 @@ impl Shelf {
     /// within its budget; how many frames went. A frame goes only when
     /// the bases alone are over the budget, so the shelf holds as many
     /// frames as it would with no pair on it.
+    /// What goes is freed off the worker ([`LetGo`]).
     pub(super) fn fit(&mut self) -> usize {
+        let (gone, out) = self.fit_out();
+        for g in out {
+            self.let_go.give(g);
+        }
+        gone
+    }
+
+    /// [`Shelf::fit`], handing back what went rather than letting it go.
+    fn fit_out(&mut self) -> (usize, Vec<Gone>) {
+        let mut out = Vec::new();
         for at in (0..self.held.len()).rev() {
             if self.budget.holds(self.held.len(), self.bytes()) {
                 break;
             }
-            self.held[at].drop_pair();
+            out.extend(self.held[at].take_pair().map(Gone::Pair));
         }
         let mut gone = 0;
-        while !self.held.is_empty() && !self.budget.holds(self.held.len(), self.bytes()) {
-            self.held.pop_back();
+        while !self.budget.holds(self.held.len(), self.bytes())
+            && let Some(s) = self.held.pop_back()
+        {
+            out.push(Gone::Frame(Box::new(s)));
             gone += 1;
         }
-        gone
+        (gone, out)
+    }
+
+    /// The frames in `gone` freed off the worker ([`LetGo`]).
+    fn give_frames(&self, gone: VecDeque<Shelved>) {
+        for s in gone {
+            self.let_go.give(Gone::Frame(Box::new(s)));
+        }
     }
 
     /// Everything on the shelf let go: what it was made under has
@@ -1789,6 +1849,43 @@ mod tests {
         assert_eq!(shelf.bytes(), counted(&shelf));
     }
 
+    /// What a step lets go of, a pair or a frame, is handed to the let-go
+    /// thread rather than freed on the worker: a pair a put cannot keep,
+    /// a frame over the whole budget, and a frame the fit pushes out.
+    #[test]
+    fn a_step_hands_what_it_lets_go_to_the_let_go_thread() {
+        let sample = paired(0.5);
+        let bare = sample.bytes() - sample.kept.pair_bytes();
+        let kinds = |given: &std::sync::Mutex<Vec<Gone>>| {
+            given
+                .lock()
+                .expect("given")
+                .iter()
+                .map(|g| match g {
+                    Gone::Frame(_) => "frame",
+                    Gone::Pair(_) => "pair",
+                    Gone::Held(_) => "held",
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut shelf = Shelf::new(Budget::Bytes(bare));
+        let (let_go, given) = LetGo::keeping();
+        shelf.let_go = let_go;
+        assert!(shelf.put(file("a"), paired(0.5), false));
+        assert_eq!(shelf.fit(), 0);
+        assert_eq!(kinds(&given), ["pair"], "a's pair, which does not fit");
+        assert!(shelf.put(file("b"), paired(0.5), false));
+        assert_eq!(shelf.fit(), 1);
+        assert_eq!(kinds(&given), ["pair", "pair", "frame"], "then b's, and a");
+        assert_eq!((shelf.len(), shelf.bytes()), (1, bare));
+
+        let mut shelf = Shelf::new(Budget::Bytes(bare - 1));
+        let (let_go, given) = LetGo::keeping();
+        shelf.let_go = let_go;
+        assert!(!shelf.put(file("a"), paired(0.5), false));
+        assert_eq!(kinds(&given), ["pair", "frame"], "a frame over the budget");
+    }
+
     /// For a removal short of room, and for a base to be made, the
     /// pairs go first, the oldest frame's first, and no base while a
     /// pair covers it; the open frame's pair stays.
@@ -1874,7 +1971,7 @@ mod tests {
                 with.put(file(name), paired(0.5), false);
                 with.fit();
                 let mut b = paired(0.5);
-                b.kept.drop_pair();
+                drop(b.kept.drop_pair());
                 without.put(file(name), b, false);
                 without.fit();
                 let files = |s: &Shelf| {
