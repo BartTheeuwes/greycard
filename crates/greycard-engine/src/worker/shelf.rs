@@ -15,11 +15,13 @@
 //! and by what it was made under: the steps of the frame's list to it,
 //! which say the edit's base and the frame's quarter turns. The frame
 //! keeps the retouch's patched picture when it has one, so the fills
-//! are not made again ([`crate::walk::Kept::shelve`]). It lets go of
-//! the learned denoiser's pair the base was blended from, two pictures
-//! the size of the base: a move of the strength after the return makes
-//! the pair again, from the denoiser's answer in its disk cache while
-//! that is there, and by a run of the network when it is not. It
+//! are not made again ([`crate::walk::Kept::shelve`]). The learned
+//! denoiser's pair the base was blended from, two pictures the size of
+//! the base, goes with it while the shelf has room, and is the first
+//! thing let go when it has not, the oldest frame's first, before any
+//! base: a move of the strength after a return without it makes the
+//! pair again, from the denoiser's answer in its disk cache while that
+//! is there, and by a run of the network when it is not. It
 //! lets go of everything on the GPU (the picture before the sharpen,
 //! the patched picture's upload, and the dehaze's reduced copy), which
 //! the device would have to hold for frames not on screen, and of the
@@ -303,7 +305,42 @@ pub(super) struct Shelved {
     held: FrameKept,
     /// The decode the base was made from, when it was kept with it.
     decoded: Option<Decoded>,
+    /// Everything counted, the pair among it.
     bytes: u64,
+    /// The bytes the learned pair holds past the rest: none once let
+    /// go, or when there is no pair.
+    pair: u64,
+}
+
+impl Shelved {
+    fn new(file: FileKey, held: FrameKept, decoded: Option<Decoded>) -> Self {
+        let bytes = held.bytes() + decoded.as_ref().map_or(0, Decoded::bytes);
+        let pair = held.kept.pair_bytes();
+        Self {
+            file,
+            held,
+            decoded,
+            bytes,
+            pair,
+        }
+    }
+
+    /// The bytes without the pair: what the frame holds once its pair
+    /// is let go.
+    fn bare(&self) -> u64 {
+        self.bytes - self.pair
+    }
+
+    /// Let go of the learned pair; the bytes that went.
+    fn drop_pair(&mut self) -> u64 {
+        let freed = self.pair;
+        if freed > 0 {
+            self.held.kept.drop_pair();
+            self.bytes -= freed;
+            self.pair = 0;
+        }
+        freed
+    }
 }
 
 /// What a file holds now, as the window has it after its edit changed
@@ -465,6 +502,15 @@ impl Shelf {
             need,
             room: room(on),
         };
+        // The pairs first, the oldest frame's first, then the bases.
+        let mut pairs = 0;
+        for s in self.held.iter().rev() {
+            if need <= room(on) {
+                break;
+            }
+            on -= s.pair;
+            pairs += 1;
+        }
         let mut going = 0;
         for s in self.held.iter().rev() {
             if need <= room(on) {
@@ -473,26 +519,39 @@ impl Shelf {
             if s.file.path != file.path && keep.contains(&s.file.path) {
                 return Err(short);
             }
-            on -= s.bytes;
+            on -= s.bare();
             going += 1;
         }
         if need > room(on) {
             return Err(short);
         }
+        for s in self.held.iter_mut().rev().take(pairs) {
+            s.drop_pair();
+        }
         self.held.truncate(self.held.len() - going);
         Ok(going)
     }
 
-    /// The least recently left bases let go until `bytes` have gone or
-    /// none is left to go, never a base of the file at `keep` (the open
-    /// frame's): how many went and their bytes. The budget stays, so a
-    /// prefetch at rest may make them again.
+    /// The learned pairs and then the least recently left bases let go
+    /// until `bytes` have gone or none is left to go, the oldest frame's
+    /// pair first, never a pair or a base of the file at `keep` (the
+    /// open frame's): how many bases went and the bytes of all that
+    /// went. The budget stays, so a prefetch at rest may make them
+    /// again.
     pub(super) fn let_go_oldest(
         &mut self,
         bytes: u64,
         keep: Option<&std::path::Path>,
     ) -> (usize, u64) {
         let (mut went, mut freed) = (0, 0);
+        for s in self.held.iter_mut().rev() {
+            if freed >= bytes {
+                break;
+            }
+            if keep.is_none_or(|k| s.file.path != k) {
+                freed += s.drop_pair();
+            }
+        }
         while freed < bytes {
             let Some(at) = self
                 .held
@@ -512,6 +571,11 @@ impl Shelf {
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.held.len()
+    }
+
+    /// The learned pairs on the shelf.
+    pub(super) fn pairs(&self) -> usize {
+        self.held.iter().filter(|s| s.pair > 0).count()
     }
 
     /// The bytes of pictures the shelf holds.
@@ -567,7 +631,10 @@ impl Shelf {
 
     /// [`Shelf::put`], with the decode the base was made from kept
     /// beside it and counted against the budget. A decode is kept only
-    /// for a raw whose key holds what its decode said.
+    /// for a raw whose key holds what its decode said. The learned pair
+    /// goes on with the base when the frame with it fits the budget on
+    /// its own; [`Shelf::fit`] lets it go before any base. Where the
+    /// machine's memory is not known ([`Budget::One`]) no pair is kept.
     pub(super) fn put_decoded(
         &mut self,
         file: FileKey,
@@ -582,17 +649,16 @@ impl Shelf {
         held.planes = None;
         held.from_shelf = false;
         let decoded = decoded.filter(|d| matches!(d.input, Input::Raw(_)) && file.frame.is_some());
-        let bytes = held.bytes() + decoded.as_ref().map_or(0, Decoded::bytes);
-        if !self.budget.holds(1, bytes) {
+        let mut put = Shelved::new(file, held, decoded);
+        if self.budget == Budget::One || !self.budget.holds(1, put.bytes) {
+            put.drop_pair();
+        }
+        if !self.budget.holds(1, put.bytes) {
             return false;
         }
-        self.held.retain(|s| !Self::replaced(s, &file, &held));
-        self.held.push_front(Shelved {
-            file,
-            held,
-            decoded,
-            bytes,
-        });
+        self.held
+            .retain(|s| !Self::replaced(s, &put.file, &put.held));
+        self.held.push_front(put);
         true
     }
 
@@ -759,7 +825,8 @@ impl Shelf {
     /// The file of a base in `keep`, other than one of `own`, that a put
     /// of `bytes` replacing the bases `replaced` says, then a fit, would
     /// let go; a base over the whole budget is not put, and pushes
-    /// nothing out.
+    /// nothing out. A fit lets every pair go before a base, so a base
+    /// goes only when the bases alone are over the budget.
     fn pushes_out_where(
         &self,
         replaced: impl Fn(&Shelved) -> bool,
@@ -771,13 +838,13 @@ impl Shelf {
             return None;
         }
         let mut staying: Vec<&Shelved> = self.held.iter().filter(|s| !replaced(s)).collect();
-        let mut total = bytes + staying.iter().map(|s| s.bytes).sum::<u64>();
+        let mut total = bytes + staying.iter().map(|s| s.bare()).sum::<u64>();
         while !self.budget.holds(staying.len() + 1, total) {
             let out = staying.pop()?;
             if out.file.path != own && keep.contains(&out.file.path) {
                 return Some(out.file.path.clone());
             }
-            total -= out.bytes;
+            total -= out.bare();
         }
         None
     }
@@ -794,9 +861,18 @@ impl Shelf {
         self.held = wanted;
     }
 
-    /// Let the least recently left go until the shelf is within its
-    /// budget; how many went.
+    /// Let the learned pairs go, the least recently left frame's first,
+    /// and then the least recently left frames, until the shelf is
+    /// within its budget; how many frames went. A frame goes only when
+    /// the bases alone are over the budget, so the shelf holds as many
+    /// frames as it would with no pair on it.
     pub(super) fn fit(&mut self) -> usize {
+        for at in (0..self.held.len()).rev() {
+            if self.budget.holds(self.held.len(), self.bytes()) {
+                break;
+            }
+            self.held[at].drop_pair();
+        }
         let mut gone = 0;
         while !self.held.is_empty() && !self.budget.holds(self.held.len(), self.bytes()) {
             self.held.pop_back();
@@ -814,15 +890,19 @@ impl Shelf {
     /// The budget's line for the log.
     pub(super) fn said(&self) -> String {
         let mb = |b: u64| b.div_ceil(1 << 20);
+        let pairs = match self.pairs() {
+            0 => String::new(),
+            n => format!(", {n} learned pair(s)"),
+        };
         match self.budget {
             Budget::Bytes(most) => format!(
-                "{} base(s), {} MB of {} MB",
+                "{} base(s){pairs}, {} MB of {} MB",
                 self.held.len(),
                 mb(self.bytes()),
                 mb(most)
             ),
             Budget::One => format!(
-                "{} base(s), {} MB, one at most",
+                "{} base(s){pairs}, {} MB, one at most",
                 self.held.len(),
                 mb(self.bytes())
             ),
@@ -1546,58 +1626,271 @@ mod tests {
         );
     }
 
-    /// A base blended from the learned pair goes on the shelf without
-    /// the pair, and is counted as the one picture it is. A move of the
-    /// strength after the return starts from the decode, makes the pair
-    /// again, and makes the base a develop at that strength makes.
-    #[test]
-    fn a_learned_base_is_shelved_without_its_pair() {
-        let input = crate::walk::Input::Raw(raw(32, 24));
-        let walked =
-            |edit: &Edit| cpu_points(FrameKept::walked_with(&input, edit, 0, &mut Network));
-        let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
-        let b = walked(&learned(0.5));
-        let one = b.image.data.len() as u64 * 4;
-        let guide = b.bytes() - b.kept.bytes();
-        assert_eq!(b.kept.bytes(), 3 * one, "the pair and the base");
-        shelf.put(file("a"), b, false);
-        assert_eq!(shelf.bytes(), one + guide, "the base alone");
-        let mut b = shelf
-            .take(&file("a"), &learned(0.5), 0, (true, false), None)
-            .unwrap();
-        assert!(b.kept.holds(Keep::Base));
-        assert!(!b.kept.holds(Keep::Pair), "the pair stayed behind");
-
-        let moved = learned(0.3);
+    /// The walk of a move of the learned strength to `strength` on a
+    /// frame taken back from the shelf: where it started from, and
+    /// whether its base is the one a develop at that strength makes.
+    fn move_strength(b: &mut FrameKept, input: &crate::walk::Input, strength: f32) -> Option<Keep> {
+        let moved = learned(strength);
         let (steps, plan) = window_steps(&moved, &b.facts_at(0), None, false);
         let again = crate::walk::walk(
             &steps,
             &plan,
-            &input,
+            input,
             &mut b.kept,
             &mut Network,
             &mut None,
             &crate::walk::NoHold,
         )
         .expect("the walk");
-        assert_eq!(again.from, None, "from the decode");
-        assert!(b.kept.holds(Keep::Pair), "made again, for the next move");
-        let fresh = walked(&moved);
+        assert!(b.kept.holds(Keep::Pair), "kept, for the next move");
+        let fresh = cpu_points(FrameKept::walked_with(input, &moved, 0, &mut Network));
         assert_eq!(
             b.kept.picture(Keep::Base).unwrap().data,
             fresh.image.data,
             "the base of the strength moved to"
         );
+        again.from
+    }
+
+    /// A base blended from the learned pair goes on the shelf with the
+    /// pair while the frame with it fits the budget, counted as the
+    /// three pictures it is, and comes back with it: the first move of
+    /// the strength after the return is a blend of the pair. Where the
+    /// pair does not fit beside the base, the base goes on alone,
+    /// counted as the one picture it is, and that move starts from the
+    /// decode and makes the pair again. Both make the base a develop at
+    /// that strength makes.
+    #[test]
+    fn a_learned_base_is_shelved_with_its_pair_while_it_fits() {
+        let input = crate::walk::Input::Raw(raw(32, 24));
+        let walked =
+            |edit: &Edit| cpu_points(FrameKept::walked_with(&input, edit, 0, &mut Network));
+        let b = walked(&learned(0.5));
+        let one = b.image.data.len() as u64 * 4;
+        let guide = b.bytes() - b.kept.bytes();
+        assert_eq!(b.kept.bytes(), 3 * one, "the pair and the base");
+        assert_eq!(b.kept.pair_bytes(), 2 * one);
+
+        let mut shelf = Shelf::new(Budget::Bytes(3 * one + guide));
+        shelf.put(file("a"), b, false);
+        assert_eq!(shelf.fit(), 0);
+        assert_eq!(shelf.bytes(), 3 * one + guide, "the base and its pair");
+        assert_eq!(shelf.pairs(), 1);
+        let mut b = shelf
+            .take(&file("a"), &learned(0.5), 0, (true, false), None)
+            .unwrap();
+        assert!(b.kept.holds(Keep::Pair), "the pair came back");
+        assert_eq!(
+            move_strength(&mut b, &input, 0.3),
+            Some(Keep::Pair),
+            "a blend of the pair"
+        );
+
+        // A byte short of the pair: the base alone.
+        let mut shelf = Shelf::new(Budget::Bytes(3 * one + guide - 1));
+        shelf.put(file("a"), walked(&learned(0.5)), false);
+        assert_eq!(shelf.fit(), 0);
+        assert_eq!(shelf.bytes(), one + guide, "the base alone");
+        assert_eq!(shelf.pairs(), 0);
+        let mut b = shelf
+            .take(&file("a"), &learned(0.5), 0, (true, false), None)
+            .unwrap();
+        assert!(b.kept.holds(Keep::Base));
+        assert!(!b.kept.holds(Keep::Pair), "the pair stayed behind");
+        assert_eq!(move_strength(&mut b, &input, 0.3), None, "from the decode");
 
         // At the end of the strength the base is the network's picture:
-        // still one picture on the shelf.
+        // the pair adds one picture to it, and alone it is one.
         let b = paired(1.0);
         assert_eq!(b.kept.bytes(), 2 * one, "the pair, the base one of it");
-        shelf.put(file("b"), b, false);
+        assert_eq!(b.kept.pair_bytes(), one);
+        let mut roomy = Shelf::new(Budget::Bytes(1 << 30));
+        roomy.put(file("b"), b, false);
+        let b = roomy
+            .take(&file("b"), &learned(1.0), 0, (true, false), None)
+            .unwrap();
+        assert_eq!(b.kept.bytes(), 2 * one);
+        shelf.put(file("b"), paired(1.0), false);
+        shelf.held[0].drop_pair();
         let b = shelf
             .take(&file("b"), &learned(1.0), 0, (true, false), None)
             .unwrap();
         assert_eq!(b.kept.bytes(), one);
+
+        // Where the machine's memory is not known, one base and no pair.
+        let mut one_base = Shelf::new(Budget::One);
+        one_base.put(file("c"), paired(0.5), false);
+        assert_eq!(one_base.pairs(), 0);
+    }
+
+    /// Whether the frame of `name` holds its learned pair on `shelf`.
+    fn has_pair(shelf: &Shelf, name: &str) -> bool {
+        shelf
+            .held
+            .iter()
+            .find(|s| s.file.path == Path::new(name))
+            .expect("on the shelf")
+            .held
+            .kept
+            .holds(Keep::Pair)
+    }
+
+    /// What every frame on `shelf` holds, counted again from what it
+    /// keeps: the shelf's own count must be this.
+    fn counted(shelf: &Shelf) -> u64 {
+        shelf
+            .held
+            .iter()
+            .map(|s| s.held.bytes() + s.decoded.as_ref().map_or(0, Decoded::bytes))
+            .sum()
+    }
+
+    /// When the shelf needs room, the pairs go before any frame, the
+    /// least recently left frame's first, so the newest keeps its own;
+    /// only once none is left do frames go. The bytes are what is kept.
+    #[test]
+    fn pairs_go_before_frames_the_oldest_first() {
+        let sample = paired(0.5);
+        let pair = sample.kept.pair_bytes();
+        let bare = sample.bytes() - pair;
+        assert!(bare <= pair, "{bare} against {pair}");
+        let mut shelf = Shelf::new(Budget::Bytes(2 * (bare + pair)));
+        for name in ["a", "b"] {
+            shelf.put(file(name), paired(0.5), false);
+            assert_eq!(shelf.fit(), 0);
+        }
+        assert_eq!(shelf.pairs(), 2);
+        assert_eq!(shelf.bytes(), 2 * (bare + pair));
+        // A third: the two older pairs go, the newest keeps its own.
+        shelf.put(file("c"), paired(0.5), false);
+        assert_eq!(shelf.fit(), 0, "no frame goes");
+        assert_eq!(shelf.len(), 3);
+        assert!(!has_pair(&shelf, "a") && !has_pair(&shelf, "b"));
+        assert!(has_pair(&shelf, "c"));
+        assert_eq!(shelf.bytes(), 3 * bare + pair);
+        assert_eq!(shelf.bytes(), counted(&shelf));
+        assert!(shelf.said().contains("3 base(s), 1 learned pair(s)"));
+        // A fourth: every pair goes, and still no frame.
+        shelf.put(file("d"), paired(0.5), false);
+        assert_eq!(shelf.fit(), 0);
+        assert_eq!((shelf.len(), shelf.pairs()), (4, 0));
+        assert_eq!(shelf.bytes(), 4 * bare);
+        assert_eq!(shelf.bytes(), counted(&shelf));
+
+        // Only the oldest's pair, when that is room enough.
+        let mut shelf = Shelf::new(Budget::Bytes(3 * (bare + pair) - 1));
+        for name in ["a", "b", "c"] {
+            shelf.put(file(name), paired(0.5), false);
+        }
+        assert_eq!(shelf.fit(), 0);
+        assert!(!has_pair(&shelf, "a"));
+        assert!(has_pair(&shelf, "b") && has_pair(&shelf, "c"));
+        assert_eq!(shelf.bytes(), 3 * bare + 2 * pair);
+        assert_eq!(shelf.bytes(), counted(&shelf));
+    }
+
+    /// For a removal short of room, and for a base to be made, the
+    /// pairs go first, the oldest frame's first, and no base while a
+    /// pair covers it; the open frame's pair stays.
+    #[test]
+    fn a_shortfall_takes_the_pairs_first() {
+        let sample = paired(0.5);
+        let pair = sample.kept.pair_bytes();
+        let bare = sample.bytes() - pair;
+        let full = || {
+            let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+            for name in ["a", "b", "c"] {
+                shelf.put(file(name), paired(0.5), false);
+            }
+            shelf
+        };
+        let mut shelf = full();
+        assert_eq!(shelf.let_go_oldest(1, None), (0, pair));
+        assert!(!has_pair(&shelf, "a") && has_pair(&shelf, "b"));
+        assert_eq!(
+            shelf.let_go_oldest(2 * pair + 1, None),
+            (1, 2 * pair + bare)
+        );
+        assert_eq!((shelf.len(), shelf.pairs()), (2, 0));
+        assert_eq!(shelf.bytes(), counted(&shelf));
+        // The open frame's pair stays.
+        let mut shelf = full();
+        let open = file("c").path;
+        assert_eq!(
+            shelf.let_go_oldest(2 * pair + 1, Some(&open)),
+            (1, 2 * pair + bare)
+        );
+        assert!(has_pair(&shelf, "c"));
+
+        let open = 100_000;
+        let (held, _) = COST.charged(open, Gpu::Unified, Uses::NONE);
+        let mut shelf = Shelf::on(
+            Budget::Bytes(G),
+            Machine {
+                allowance: held + 3 * (bare + pair),
+            },
+        );
+        shelf.size_for(open, Gpu::Unified, Uses::NONE);
+        shelf.budget = Budget::Bytes(G);
+        for name in ["a", "b", "c"] {
+            shelf.put(file(name), paired(0.5), false);
+        }
+        // Room for a base of `pair` bytes made at no cost: a's pair goes.
+        assert_eq!(shelf.room_to_make(&file("n"), (pair, 0), &[]), Ok(0));
+        assert_eq!((shelf.len(), shelf.pairs()), (3, 2));
+        assert!(!has_pair(&shelf, "a"));
+        // More than the pairs: both go, and then a base.
+        assert_eq!(
+            shelf.room_to_make(&file("n"), (3 * pair + 1, 0), &[]),
+            Ok(1)
+        );
+        assert_eq!((shelf.len(), shelf.pairs()), (2, 0));
+        assert_eq!(shelf.bytes(), counted(&shelf));
+        // A base a fit keeps once the pairs go is not said to be pushed out.
+        let mut shelf = full();
+        shelf.budget = Budget::Bytes(4 * bare);
+        let keep = vec![PathBuf::from("a")];
+        assert_eq!(shelf.pushes_out_before(&file("n"), bare, &keep), None);
+        assert_eq!(
+            shelf.pushes_out_before(&file("n"), bare + 1, &keep),
+            Some(PathBuf::from("a"))
+        );
+    }
+
+    /// Under any budget, after each put and fit, the shelf holds the
+    /// very frames it would hold with no pair at all, the newest with
+    /// its pair wherever that and every base fit.
+    #[test]
+    fn pairs_never_cost_a_frame() {
+        let sample = paired(0.5);
+        let pair = sample.kept.pair_bytes();
+        let bare = sample.bytes() - pair;
+        let names = ["a", "b", "c", "d", "e", "f", "g"];
+        let mut kept_one = false;
+        for budget in (bare..=6 * (bare + pair)).step_by((bare / 3).max(1) as usize) {
+            let mut with = Shelf::new(Budget::Bytes(budget));
+            let mut without = Shelf::new(Budget::Bytes(budget));
+            for name in names {
+                with.put(file(name), paired(0.5), false);
+                with.fit();
+                let mut b = paired(0.5);
+                b.kept.drop_pair();
+                without.put(file(name), b, false);
+                without.fit();
+                let files = |s: &Shelf| {
+                    s.held
+                        .iter()
+                        .map(|s| s.file.path.clone())
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(files(&with), files(&without), "under {budget}");
+                assert_eq!(with.bytes(), counted(&with));
+                let fits = without.bytes() + pair <= budget;
+                assert_eq!(has_pair(&with, name), fits, "{name} under {budget}");
+                kept_one |= fits;
+            }
+        }
+        assert!(kept_one);
     }
 
     /// A base standing in for a missing denoiser is shelved,

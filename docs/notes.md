@@ -991,3 +991,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§977. The pinned Actions moved off Node.js 20](notes/977-actions-off-node-20.md) (2026-12-19)
 - [§978. The shelf without the learned pair](notes/978-the-shelf-without-the-learned-pair.md) (2026-12-19)
 - [§979. The X-Trans demosaic blended with bilinear where the picture is flat](notes/979-the-x-trans-demosaic-blended-where-flat.md) (2026-12-19)
+- [§980. The pair kept while the shelf has room](notes/980-the-pair-kept-while-the-shelf-has-room.md) (2026-12-19)
