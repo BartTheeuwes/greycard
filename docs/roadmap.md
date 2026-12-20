@@ -682,9 +682,6 @@ What we mean to build, in no order within a theme.
       file's levels and starts early (weight 0.62 against 1.0 five
       stops under grey at 1.55 stops); decide where the highlight
       fade sits with it (§741)
-- [ ] Dehaze on a merge with headroom: the guide's epsilon is off by
-      the headroom squared (69 times on a 3 stop HDR merge), so the
-      transmission is softer and halos wider (§741)
 - [ ] A luminance range mask on a merge with headroom: lightness
       reads under the reference frame's, 0.49 of it at 3 stops (§741)
 - [ ] A bracket finder: a burst whose EXIF exposures step marked as a

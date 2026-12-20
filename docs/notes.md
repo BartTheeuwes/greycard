@@ -995,3 +995,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§981. The Sony decode in the cache keys](notes/981-the-sony-decode-in-the-cache-keys.md) (2026-12-19)
 - [§982. The Negative section in the Film tab](notes/982-the-negative-section-in-the-film-tab.md) (2026-12-20)
 - [§983. The negative's points measured past noise and the holder](notes/983-the-negatives-points-measured-past-noise-and-the-holder.md) (2026-12-20)
+- [§984. Dehaze on a merge, at its reference frame's levels](notes/984-dehaze-on-a-merge-with-headroom.md) (2026-12-20)

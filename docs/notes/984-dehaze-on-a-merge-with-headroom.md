@@ -1,4 +1,4 @@
-# Dehaze on a merge, at its reference frame's levels
+# §984. Dehaze on a merge, at its reference frame's levels
 
 A merge stores its samples divided by its headroom (`2^headroom`), so the file's
 white stands above the reference frame's by that many stops and the finish
