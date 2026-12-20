@@ -852,6 +852,9 @@ def main():
     ap = argparse.ArgumentParser(description="Check the translators' catalogs against the source.")
     ap.add_argument("--list", action="store_true", help="list every reported string, not only the counts")
     ap.add_argument("--self-test", action="store_true", help="test the readers on small cases, then stop")
+    ap.add_argument("--template-behind", action="store_true",
+                    help="a string the template lacks, or one it keeps that the source dropped, is a note "
+                         "and not an error: for a pull request, whose template is refreshed at the merge")
     args = ap.parse_args()
     out = sys.stdout
     if args.self_test:
@@ -890,6 +893,18 @@ def main():
         return s if ctx is None else f"{ctx!r} => {s}"
 
     print(f"{POT}: {len(pot_keys)} entries; the source marks {len(marked)} strings", file=out)
+    if args.template_behind:
+        # A pull request leaves the template alone (CONTRIBUTING.md); the
+        # merge refreshes it, and the push's run fails if it did not.
+        for m in missing:
+            print(f"  behind: {m.where}: {says(m.ctx, m.msgid, m.plural)} is new to {POT}", file=out)
+        for e in stale:
+            print(f"  behind: {POT}:{e.line}: {says(e.ctx, e.msgid, e.plural)} is no longer in the source",
+                  file=out)
+        if missing or stale:
+            print(f"  {len(missing)} new and {len(stale)} dropped strings wait on the template's refresh "
+                  f"at the merge (scripts/translations.sh)", file=out)
+        missing, stale = [], []
     for m in missing:
         print(f"  error: {m.where}: {says(m.ctx, m.msgid, m.plural)} has no entry in {POT}; "
               f"add one by hand after its file's neighbors, or run scripts/translations.sh", file=out)

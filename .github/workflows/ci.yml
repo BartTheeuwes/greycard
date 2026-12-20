@@ -390,8 +390,11 @@ jobs:
       - name: The check's own cases
         run: python3 scripts/translations-check.py --self-test
 
+      # A pull request leaves the template alone (CONTRIBUTING.md), so a
+      # string it adds or drops is a note there; the merge refreshes the
+      # template, and the push's run fails if it did not.
       - name: The catalogs against the source
-        run: python3 scripts/translations-check.py
+        run: python3 scripts/translations-check.py ${{ github.event_name == 'pull_request' && '--template-behind' || '' }}
 
       - name: The comment guard's rules
         run: python3 scripts/comment-guard.py --self-test
