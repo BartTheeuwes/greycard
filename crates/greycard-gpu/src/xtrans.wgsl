@@ -466,9 +466,14 @@ fn homogeneity(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var d = 0u; d < params.ndir; d++) {
         var count = 0u;
         if inside {
-            for (var r = y - 1u; r <= y + 1u; r++) {
-                for (var c = x - 1u; c <= x + 1u; c++) {
-                    count += select(0u, 1u, drv_at(t, d, r, c) <= tr);
+            // Counted from constants: FXC takes an unsigned loop from
+            // `y - 1u` to `y + 1u` for one of no iterations (X3557) and
+            // drops it (issue 600).
+            for (var r = 0u; r < 3u; r++) {
+                let row = y + r - 1u;
+                for (var c = 0u; c < 3u; c++) {
+                    let col = x + c - 1u;
+                    count += select(0u, 1u, drv_at(t, d, row, col) <= tr);
                 }
             }
         }
@@ -529,9 +534,11 @@ fn output(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var d = 0u; d < ndir; d++) {
         var sum = 0u;
         let plane = (t.z * ndir + d) * u32(PLANE);
-        for (var r = y - 2u; r <= y + 2u; r++) {
-            for (var c = x - 2u; c <= x + 2u; c++) {
-                sum += homo[plane + r * TS + c];
+        // Counted from constants, as in `homogeneity` (issue 600).
+        for (var r = 0u; r < 5u; r++) {
+            let row = plane + (y + r - 2u) * TS;
+            for (var c = 0u; c < 5u; c++) {
+                sum += homo[row + x + c - 2u];
             }
         }
         hm[d] = sum;
