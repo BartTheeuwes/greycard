@@ -15,9 +15,11 @@
 //! and by what it was made under: the steps of the frame's list to it,
 //! which say the edit's base and the frame's quarter turns. The frame
 //! keeps the retouch's patched picture when it has one, so the fills
-//! are not made again, and the learned denoiser's pair when the base
-//! was blended from it, so a move of the strength after the return is
-//! a blend again and not a run of the network ([`crate::walk::Kept::shelve`]). It
+//! are not made again ([`crate::walk::Kept::shelve`]). It lets go of
+//! the learned denoiser's pair the base was blended from, two pictures
+//! the size of the base: a move of the strength after the return makes
+//! the pair again, from the denoiser's answer in its disk cache while
+//! that is there, and by a run of the network when it is not. It
 //! lets go of everything on the GPU (the picture before the sharpen,
 //! the patched picture's upload, and the dehaze's reduced copy), which
 //! the device would have to hold for frames not on screen, and of the
@@ -52,7 +54,7 @@ pub(super) use crate::memory::{COST, Gpu, Held, Machine, Uses};
 use crate::stages::Facts;
 
 /// The most the shelf holds, however much memory the machine has: at
-/// 45 MP seven bases, fewer with a retouch or a learned pair.
+/// 45 MP seven bases, fewer with a retouch.
 const MOST: u64 = 4 << 30;
 
 /// The memory left out of the shelf's share for the editor itself, its
@@ -1544,9 +1546,61 @@ mod tests {
         );
     }
 
-    /// The learned pair goes on the shelf with a base blended from it,
-    /// counted once where the base is one of the pair, and comes back
-    /// with it. A base standing in for a missing denoiser is shelved,
+    /// A base blended from the learned pair goes on the shelf without
+    /// the pair, and is counted as the one picture it is. A move of the
+    /// strength after the return starts from the decode, makes the pair
+    /// again, and makes the base a develop at that strength makes.
+    #[test]
+    fn a_learned_base_is_shelved_without_its_pair() {
+        let input = crate::walk::Input::Raw(raw(32, 24));
+        let walked =
+            |edit: &Edit| cpu_points(FrameKept::walked_with(&input, edit, 0, &mut Network));
+        let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+        let b = walked(&learned(0.5));
+        let one = b.image.data.len() as u64 * 4;
+        let guide = b.bytes() - b.kept.bytes();
+        assert_eq!(b.kept.bytes(), 3 * one, "the pair and the base");
+        shelf.put(file("a"), b, false);
+        assert_eq!(shelf.bytes(), one + guide, "the base alone");
+        let mut b = shelf
+            .take(&file("a"), &learned(0.5), 0, (true, false), None)
+            .unwrap();
+        assert!(b.kept.holds(Keep::Base));
+        assert!(!b.kept.holds(Keep::Pair), "the pair stayed behind");
+
+        let moved = learned(0.3);
+        let (steps, plan) = window_steps(&moved, &b.facts_at(0), None, false);
+        let again = crate::walk::walk(
+            &steps,
+            &plan,
+            &input,
+            &mut b.kept,
+            &mut Network,
+            &mut None,
+            &crate::walk::NoHold,
+        )
+        .expect("the walk");
+        assert_eq!(again.from, None, "from the decode");
+        assert!(b.kept.holds(Keep::Pair), "made again, for the next move");
+        let fresh = walked(&moved);
+        assert_eq!(
+            b.kept.picture(Keep::Base).unwrap().data,
+            fresh.image.data,
+            "the base of the strength moved to"
+        );
+
+        // At the end of the strength the base is the network's picture:
+        // still one picture on the shelf.
+        let b = paired(1.0);
+        assert_eq!(b.kept.bytes(), 2 * one, "the pair, the base one of it");
+        shelf.put(file("b"), b, false);
+        let b = shelf
+            .take(&file("b"), &learned(1.0), 0, (true, false), None)
+            .unwrap();
+        assert_eq!(b.kept.bytes(), one);
+    }
+
+    /// A base standing in for a missing denoiser is shelved,
     /// and taken back only while the denoiser is still not to be had: a
     /// walk with the model would run it. Shelved beside it, the learned
     /// base of the same file under the same edit replaces it, and the
@@ -1554,20 +1608,8 @@ mod tests {
     /// model there (the card short, a run failed), and a picture's, are
     /// not shelved.
     #[test]
-    fn the_learned_pair_is_shelved_with_its_base_and_a_stand_in_while_it_stands_in() {
+    fn a_stand_in_is_shelved_while_it_stands_in() {
         let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
-        // At the end of the strength the base is the network's picture.
-        let b = paired(1.0);
-        let one = b.image.data.len() as u64 * 4;
-        let guide = b.bytes() - b.kept.bytes();
-        assert_eq!(b.kept.bytes(), 2 * one, "the pair, the base one of it");
-        shelf.put(file("a"), b, false);
-        assert_eq!(shelf.bytes(), 2 * one + guide);
-        let b = shelf
-            .take(&file("a"), &learned(1.0), 0, (true, false), None)
-            .unwrap();
-        assert!(b.kept.holds(Keep::Pair), "the pair came back");
-
         let stand_in = base(&learned(0.5), 0, 32, 24);
         assert!(stand_in.meta.stood_in.is_some());
         let image = stand_in.image.clone();

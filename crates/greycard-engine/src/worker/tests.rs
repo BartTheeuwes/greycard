@@ -4065,9 +4065,8 @@ fn a_request_stops_a_prefetch_between_its_stages() {
 
 /// A frame whose edit asks for the learned denoiser is skipped before
 /// anything is read: its model would run for seconds with no stage to
-/// stop between, and its pair would hold a gigabyte on the shelf. So
-/// is the frame whose base is the one in hand, another version of the
-/// open file under the same base.
+/// stop between. So is the frame whose base is the one in hand,
+/// another version of the open file under the same base.
 #[test]
 fn a_learned_frame_and_the_open_one_are_not_prefetched() {
     use super::prefetch::{Ahead, Fetched, prefetch, said, watch};

@@ -1280,15 +1280,17 @@ impl Kept {
         }
     }
 
-    /// What a frame left behind keeps: the learned pair, the base, and
-    /// the patched picture, in memory. Everything on the device goes,
-    /// which it would hold for a frame not on screen, and the masks'
-    /// bands, which are made again beside the develop and cost as much
-    /// as the base.
+    /// What a frame left behind keeps: the base and the patched
+    /// picture, in memory. Everything on the device goes, which it
+    /// would hold for a frame not on screen, and the masks' bands,
+    /// which are made again beside the develop and cost as much as the
+    /// base. The learned denoiser's pair goes too: it is two pictures
+    /// the size of the base, and a move of the strength after the
+    /// return makes it again.
     pub fn shelve(&mut self) {
         self.forget_device();
         self.points
-            .retain(|p| matches!(p.keep, Keep::Pair | Keep::Base | Keep::Patched));
+            .retain(|p| matches!(p.keep, Keep::Base | Keep::Patched));
         self.planes = None;
         self.sharpen = None;
         self.mask_picture = None;

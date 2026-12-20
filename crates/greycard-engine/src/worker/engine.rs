@@ -3317,8 +3317,8 @@ pub(super) fn swap_base(
 
 /// The open frame's base set aside for the frame `coming` to be
 /// opened under `edit` at `turn`: what the frame in hand kept put on
-/// the shelf as the frame `leaving`'s, its learned pair with it, and
-/// the coming frame's taken back from the shelf when it is there for
+/// the shelf as the frame `leaving`'s, and the coming frame's taken
+/// back from the shelf when it is there for
 /// the same file with a base the walk of `edit` at `turn` starts from,
 /// the engine's own path standing in for the learned denoiser where
 /// `stands_in` says it would for an edit ([`stands_in`]): for the

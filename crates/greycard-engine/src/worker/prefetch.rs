@@ -943,8 +943,8 @@ pub(super) enum Fetched {
 /// Make neighbor `n`'s base and put it on `shelf`, as an open of it
 /// would make it under the edit it carries, unless it is not worth a
 /// place: an edit asking for the learned denoiser (whose model runs for
-/// seconds and cannot stop part way, and whose pair would be a
-/// gigabyte on the shelf), a picture's file (whose base is its decode),
+/// seconds and cannot stop part way), a picture's file (whose base is
+/// its decode),
 /// a frame whose base is the one in hand (`in_hand`, the open file and
 /// what its walks kept), or one already on the shelf. The base is a
 /// walk of the frame's list to it ([`Purpose::Prefetch`]); `ahead` is
