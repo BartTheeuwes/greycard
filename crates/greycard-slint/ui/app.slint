@@ -171,6 +171,13 @@ export component App inherits Window {
     callback zoom-fill();
     in property <string> zoom-mode: "fit";
     in property <float> zoom-level: 1;
+    /// Default view preference in the Navigator: "fit" or "fill".
+    in-out property <string> fit-pref: "fit";
+    /// The Navigator's third button's zoom, following a zoom by hand.
+    in-out property <float> user-zoom: 1.0;
+    /// Where a click on the picture or the Navigator's frame zooms to:
+    /// 1:1 until a level is picked from the Navigator's list. Kept.
+    in-out property <float> click-zoom: 1.0;
     callback zoom-at(float, float, float);
     /// Full screen, or back to the window as it was (`window_fit`).
     callback full-screen-toggled();
@@ -7153,6 +7160,9 @@ export component App inherits Window {
                 levels-shown <=> root.zoom-menu-shown;
                 zoom-mode: root.zoom-mode;
                 zoom-level: root.zoom-level;
+                fit-pref <=> root.fit-pref;
+                user-level <=> root.user-zoom;
+                click-level <=> root.click-zoom;
                 zoom-at(x, y, z) => { root.zoom-at(x, y, z); }
             }
         }

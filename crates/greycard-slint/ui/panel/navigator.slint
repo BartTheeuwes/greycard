@@ -86,7 +86,9 @@ export component NavigatorSection inherits Section {
     in property <string> zoom-mode: "fit";
     in property <float> zoom-level: 1;
     in-out property <string> fit-pref: "fit";
-    in-out property <float> user-level: 1.0 / 3;
+    in-out property <float> user-level: 1;
+    // Where a click goes: changed by the list alone, never by a hand.
+    in-out property <float> click-level: 1;
     changed zoom-level => {
         if (root.zoom-mode == "custom") { root.user-level = root.zoom-level; }
     }
@@ -146,14 +148,14 @@ export component NavigatorSection inherits Section {
                     text: z.title;
                     checkable: true;
                     checked: root.zoom-mode == "custom" && abs(root.user-level - z.level) < 0.001;
-                    activated => { root.user-level = z.level; root.level-asked(z.level); root.menu-done(); }
+                    activated => { root.user-level = z.level; root.click-level = z.level; root.level-asked(z.level); root.menu-done(); }
                 }
                 PopLine { }
                 PopItem {
                     text: "100%";
                     checkable: true;
                     checked: root.zoom-mode == "100";
-                    activated => { root.level-asked(1); root.menu-done(); }
+                    activated => { root.user-level = 1; root.click-level = 1; root.level-asked(1); root.menu-done(); }
                 }
                 PopLine { }
                 for z in [{ level: 2, title: "200%" }, { level: 3, title: "300%" },
@@ -162,7 +164,7 @@ export component NavigatorSection inherits Section {
                     text: z.title;
                     checkable: true;
                     checked: root.zoom-mode == "custom" && abs(root.user-level - z.level) < 0.001;
-                    activated => { root.user-level = z.level; root.level-asked(z.level); root.menu-done(); }
+                    activated => { root.user-level = z.level; root.click-level = z.level; root.level-asked(z.level); root.menu-done(); }
                 }
             }
         }
@@ -237,7 +239,7 @@ export component NavigatorSection inherits Section {
                         self.now-zoomed = root.zoom-mode != "fit" && root.zoom-mode != "fill";
                         root.focus-keys();
                         if (root.zoom-mode == "fit" || root.zoom-mode == "fill") {
-                            root.zoom-at(held.frame-x(self.mouse-x / self.width), held.frame-y(self.mouse-y / self.height), root.user-level);
+                            root.zoom-at(held.frame-x(self.mouse-x / self.width), held.frame-y(self.mouse-y / self.height), root.click-level);
                         } else {
                             root.navigate(held.frame-x(self.mouse-x / self.width), held.frame-y(self.mouse-y / self.height));
                         }

@@ -35,9 +35,11 @@ pan and zoom straight away.
 
 ### Moving around the picture
 
-- A **click** on the picture zooms to 1:1 there, and another goes
-  back to fit. **Space** does the same, and **Z** zooms to 3:1.
-  From the fit view on a CR3, CR2, NEF, ARW, RAF, RW2, ORF, or ORI
+- A **click** on the picture zooms to 100% there, or to the zoom you
+  last picked from the list under the Navigator's last button, and
+  another click goes back to fit or fill, whichever you chose last.
+  Zooming by hand does not change where a click goes. **Space** zooms to
+  1:1 and back, and **Z** to 3:1. From fit or fill on a CR3, CR2, NEF, ARW, RAF, RW2, ORF, or ORI
   raw, both keys zoom where the camera focused, when the file says
   where.
 - A **middle click** on the picture zooms to 200% there, and another
@@ -46,7 +48,8 @@ pan and zoom straight away.
   picture (or **FILL**, chosen from its chevron, fills the view with
   it), **100%** shows it at full size, and the last is your own zoom,
   chosen from its chevron (6% to 1600%) or set by zooming by hand. The
-  one the view is at is lit. **F11** goes full screen and back. Past
+  one the view is at is lit. Your choice of fit or fill and the zoom
+  you last picked from the list are remembered. Compare and the crop tool always fit. **F11** goes full screen and back. Past
   100% the picture is magnified smoothly. To see each pixel as a crisp
   block, as an export writes it, turn on **Settings > Interface > Show
   actual pixels at 200% and above**: the blocks show at whole zooms (200%, 300%,
@@ -60,7 +63,8 @@ pan and zoom straight away.
   and a small one no larger than the fit. The developed picture then
   arrives at the zoom you chose, with the spot you zoomed on where you
   zoomed.
-- A frame you move to opens fitted. To keep the zoom from frame to
+- A frame you move to opens at fit or fill, whichever you chose last.
+  To keep the zoom from frame to
   frame, as when checking a burst for focus, turn on **Settings >
   Interface > Keep the zoom between frames**: each frame opens at the
   zoom of the one you left, on the same spot, or where you left it if

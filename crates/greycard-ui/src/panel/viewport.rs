@@ -1947,6 +1947,25 @@ fn pick_through(
     )
 }
 
+/// The Navigator's Fit or Fill and the level a click zooms to, as the
+/// settings file has them; the third button starts at the click's. A
+/// file without one (one from before it) keeps the window's 1:1, so a
+/// click on the picture zooms to 1:1 as it did.
+pub(crate) fn show_zoom_prefs(app: &App, remembered: &crate::settings::Settings) {
+    app.set_fit_pref(if remembered.zoom_fill { "fill" } else { "fit" }.into());
+    if let Some(z) = remembered.user_zoom.filter(|z| z.is_finite() && *z > 0.0) {
+        let z = z.clamp(0.02, 16.0);
+        app.set_click_zoom(z);
+        app.set_user_zoom(z);
+    }
+}
+
+/// Whether the default view (`zoom == 0`) currently fills the viewport.
+/// Compare view and crop mode always stay on Fit.
+pub(crate) fn fills(st: &State) -> bool {
+    st.develop.fill && compared(st) <= 1 && !st.develop.crop_mode
+}
+
 /// Reports the glide destination during an active glide so intermediate frames
 /// do not overwrite the saved custom zoom.
 pub(crate) fn zoom_mode(st: &State, vw: u32, vh: u32) -> (&'static str, f32) {
@@ -1955,12 +1974,9 @@ pub(crate) fn zoom_mode(st: &State, vw: u32, vh: u32) -> (&'static str, f32) {
         None => (st.develop.zoom, effective_zoom(st, vw, vh)),
     };
     if asked <= 0.0 {
-        return ("fit", zoom);
+        return (if fills(st) { "fill" } else { "fit" }, zoom);
     }
-    let fill = zoom::fill(zoom_cell(st, vw, vh), st.develop.image_size).clamp(0.02, 16.0);
-    let mode = if (asked - fill).abs() < 1e-4 {
-        "fill"
-    } else if (asked - 1.0).abs() < 1e-4 {
+    let mode = if (asked - 1.0).abs() < 1e-4 {
         "100"
     } else {
         "custom"
@@ -1976,12 +1992,17 @@ pub(crate) fn show_zoom_mode(st: &State, app: &App, vw: u32, vh: u32) {
     if (app.get_zoom_level() - level).abs() > 1e-5 {
         app.set_zoom_level(level);
     }
+    if mode == "custom" && (app.get_user_zoom() - level).abs() > 1e-5 {
+        app.set_user_zoom(level);
+    }
 }
 
-/// The zoom in words for the panel: fitted, or a percentage of 1:1.
-pub(crate) fn zoom_label(zoom: f32) -> slint::SharedString {
+/// The zoom in words for the panel: fitted, filled, or a percentage of 1:1.
+pub(crate) fn zoom_label(zoom: f32, fill: bool) -> slint::SharedString {
     if zoom > 0.0 {
         format!("{}%", (zoom * 100.0).round() as i32).into()
+    } else if fill {
+        tr!("zoom" => "Fill").into()
     } else {
         tr!("zoom" => "Fit").into()
     }
@@ -2083,6 +2104,13 @@ pub(crate) fn glide_step_at(st: &mut State, app: &App, now: std::time::Instant) 
 /// The zoom chosen, as `effective_zoom` but never held: what the
 /// develop lands at, and what a zoom about the cursor steps from.
 pub(crate) fn chosen_zoom(st: &State, vw: u32, vh: u32) -> f32 {
+    if st.develop.zoom <= 0.0 && fills(st) {
+        let (iw, ih) = st.develop.image_size;
+        if iw == 0 || ih == 0 {
+            return 1.0;
+        }
+        return zoom::fill(zoom_cell(st, vw, vh), (iw, ih)).clamp(0.02, 16.0);
+    }
     zoom::effective(
         st.develop.zoom,
         zoom_cell(st, vw, vh),
@@ -3135,8 +3163,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             }
             let fitted = st.develop.zoom == 0.0;
+            let target = app.get_click_zoom().clamp(0.02, 16.0);
             drop(st);
-            zoom_to2(if fitted { 1.0 } else { 0.0 }, x, y);
+            zoom_to2(if fitted { target } else { 0.0 }, x, y);
         });
         // A middle click: 200% at the point, and at 200% back to the
         // zoom and the place it came from, or to fit when that was
@@ -3423,7 +3452,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             let mut st = state.borrow_mut();
             let from = view_now(&st, &app);
+            if st.develop.fill {
+                st.develop.fill = false;
+                crate::panel::prefs::keep(&st, |s| s.zoom_fill = false);
+            }
+            if app.get_fit_pref() != "fit" {
+                app.set_fit_pref("fit".into());
+            }
             st.develop.zoom = 0.0;
+            st.develop.zoom_back = None;
             let (iw, ih) = st.develop.image_size;
             st.develop.center = (iw as f32 / 2.0, ih as f32 / 2.0);
             view_taken(&mut st, &app, Moved::Fit);
@@ -3460,21 +3497,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
-            let (iw, ih) = st.develop.image_size;
-            if iw == 0 || ih == 0 {
-                return;
-            }
-            let (vw, vh) = (
-                app.get_view_width().max(1) as u32,
-                app.get_view_height().max(1) as u32,
-            );
             let from = view_now(&st, &app);
-            let level = zoom::fill(zoom_cell(&st, vw, vh), st.develop.image_size);
-            st.develop.center = (iw as f32 / 2.0, ih as f32 / 2.0);
-            st.develop.zoom = level.clamp(0.02, 16.0);
-            st.develop.zoom_free = false;
+            if !st.develop.fill {
+                st.develop.fill = true;
+                crate::panel::prefs::keep(&st, |s| s.zoom_fill = true);
+            }
+            if app.get_fit_pref() != "fill" {
+                app.set_fit_pref("fill".into());
+            }
+            st.develop.zoom = 0.0;
             st.develop.zoom_back = None;
-            view_taken(&mut st, &app, Moved::To);
+            let (iw, ih) = st.develop.image_size;
+            st.develop.center = (iw as f32 / 2.0, ih as f32 / 2.0);
+            view_taken(&mut st, &app, Moved::Fit);
             glide_from(&mut st, &app, from);
             crop_follows_view(&st, &app);
             app.window().request_redraw();

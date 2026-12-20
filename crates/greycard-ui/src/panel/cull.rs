@@ -2226,12 +2226,19 @@ fn tile_view(
     let fit = (room.0 as f32 / full.0)
         .min(room.1 as f32 / full.1)
         .min(1.0);
+    let default = if how.fill {
+        (room.0 as f32 / full.0.max(1.0))
+            .max(room.1 as f32 / full.1.max(1.0))
+            .clamp(0.02, 16.0)
+    } else {
+        fit
+    };
     // Held to the stand-in's 1:1 or the fit, whichever is larger, as
     // `viewport::drawn_zoom` holds the pointer's.
     let zoom = if zoom > 0.0 {
         how.most.map_or(zoom, |most| zoom.min(most.max(fit)))
     } else {
-        fit
+        default
     };
     let view = View {
         zoom: zoom / scale,
@@ -2388,6 +2395,7 @@ struct TileDraw {
     canvas: [f32; 3],
     blocks: bool,
     most: Option<f32>,
+    fill: bool,
 }
 
 /// The views of the loupe's tiles, one a row of `rows` in `rects`, for
@@ -2471,6 +2479,7 @@ fn tile_views(
                     canvas,
                     blocks,
                     most: most.filter(|_| file == c),
+                    fill: st.develop.fill && rows.len() <= 1,
                 },
             );
             // The size as shown, so the line follows the frame's turn
@@ -3152,7 +3161,10 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
     } else {
         sync_rows(&st.culling.compare_tiles, overlay);
     }
-    let label = zoom_label(st.develop.zoom_glide.map_or(st.develop.zoom, |g| g.asked));
+    let label = zoom_label(
+        st.develop.zoom_glide.map_or(st.develop.zoom, |g| g.asked),
+        st.develop.fill && cull.compare <= 1 && !st.develop.crop_mode,
+    );
     if app.get_zoom_text() != label {
         app.set_zoom_text(label);
     }

@@ -2392,6 +2392,7 @@ fn a_wheel_or_click_zoom_over_the_stand_in_stays_through_a_crop() {
 
     // A click to 1:1, with the edit's crop the right half.
     stand_in_for(&app, &state, 2, (6000, 4000), None);
+    app.set_click_zoom(1.0);
     app.set_geo_has_crop(true);
     app.set_geo_crop_x(0.5);
     app.set_geo_crop_y(0.0);
@@ -8258,6 +8259,43 @@ fn the_loupes_1_to_1_is_the_pictures_whatever_copy_stands() {
     }
 }
 
+/// A loupe tile at the default view fits its frame, or with Fill
+/// fills the tile: a 3:2 frame in a square room, and a portrait.
+#[test]
+fn a_loupe_tile_fills_when_fill_is_chosen() {
+    for (drawn, room) in [
+        ((6000u32, 4000u32), (1000u32, 1000u32)),
+        ((4000, 6000), (1500, 1000)),
+    ] {
+        let at = |fill: bool| {
+            let (view, full) = tile_view(
+                drawn,
+                drawn,
+                &Geometry::default(),
+                room,
+                0.0,
+                (drawn.0 as f32 / 2.0, drawn.1 as f32 / 2.0),
+                TileDraw {
+                    fill,
+                    ..TileDraw::default()
+                },
+            );
+            (full.0 * view.zoom, full.1 * view.zoom)
+        };
+        let (fw, fh) = at(false);
+        assert!(
+            fw <= room.0 as f32 + 0.5 && fh <= room.1 as f32 + 0.5,
+            "{drawn:?} fits"
+        );
+        let (lw, lh) = at(true);
+        assert!(
+            lw >= room.0 as f32 - 0.5 && lh >= room.1 as f32 - 0.5,
+            "{drawn:?} fills"
+        );
+        assert!(lw > fw + 1.0 || lh > fh + 1.0, "{drawn:?}");
+    }
+}
+
 /// The camera pictures' size in the turn tests below.
 const TURNED_SOURCE: (u32, u32) = (6000, 4000);
 
@@ -8568,6 +8606,7 @@ fn zooming_in_on_a_stand_in_never_draws_it_smaller_than_the_fit() {
             let own = jpeg.0 as f32;
             let most = own.max(fit);
             let (mx, my) = (view.0 as f32 / scale / 2.0, view.1 as f32 / scale / 2.0);
+            app.set_click_zoom(1.0);
             app.invoke_toggle_zoom(mx, my);
             assert_eq!(state.borrow().develop.zoom, 1.0, "{what}: 1:1 chosen");
             let one = width();

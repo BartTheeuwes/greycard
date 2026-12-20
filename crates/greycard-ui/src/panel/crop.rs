@@ -1092,6 +1092,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
 /// or draw in flight, and clear a deferred starting aspect. Returns
 /// whether a drag or draw was in flight.
 fn reset_crop_mode_state(st: &mut State, app: &App) -> bool {
+    st.develop.crop_mode = app.get_crop_mode();
     st.develop.zoom = 0.0;
     st.develop.image_size = (0, 0); // re-centered on the next frame
     let turning = turn_dropped(st, app);

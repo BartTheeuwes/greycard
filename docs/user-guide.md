@@ -273,8 +273,8 @@ again. In the Loupe, the mouse's buttons step the frames instead.
 | Tab | Hide the panels and the filmstrip, and bring them back (in the grid, the sidebars; in the lightbox, the left pane) |
 | F6, F7, F8 | Toggle the filmstrip, the left pane, or the right sidebar alone |
 | F11 | Full screen, and back (on a Mac, the window's green button) |
-| Space | Fit or 1:1, where the camera focused when the raw says |
-| Z | Fit or 3:1, the same way |
+| Space | Fit (or fill) or 1:1, where the camera focused when the raw says |
+| Z | Fit (or fill) or 3:1, the same way |
 | F | A mat of the canvas around the picture at Fit, or none |
 | Shift+L | The next canvas: black, the three greys, or white |
 | Ctrl+B | A white canvas, and back to the one before |

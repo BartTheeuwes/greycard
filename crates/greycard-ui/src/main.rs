@@ -1069,6 +1069,8 @@ impl State {
                 image_size: (1, 1),
                 opened_sizes: Vec::new(),
                 zoom: 0.0,
+                fill: false,
+                crop_mode: false,
                 mat: false,
                 center: (0.0, 0.0),
                 seen_told: None,

@@ -252,7 +252,7 @@ greycard has indexed the folder.
   frame excepted.
 - On the camera's JPEG the zoom stays as you move between frames, and
   a frame of another size opens centered; **Developed** opens each
-  frame fitted. With **Settings > Interface > Keep the zoom between
+  frame at fit or fill, whichever you chose last. With **Settings > Interface > Keep the zoom between
   frames** on, both keep the zoom, on the same spot of a frame of any
   size, or where you left it on a frame you zoomed or panned on
   earlier.
