@@ -253,7 +253,13 @@ pub const VERSION: u32 = 10;
 /// globally and in every mask, and has no refined mask under a Light
 /// section off with an Exposure set, and no Heal, and whose file has no
 /// grey profile, renders as at 17.
-pub const PROCESS: u32 = 18;
+///
+/// 19: range masks sample a merge's lightness and chroma at its
+/// reference frame's exposure (adding the merge's headroom), so
+/// Luminance and Color range masks match the reference frame instead of
+/// reading darker by the headroom, 2026-12-29. A file with no headroom,
+/// or an edit with no range mask, renders as at 18.
+pub const PROCESS: u32 = 19;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

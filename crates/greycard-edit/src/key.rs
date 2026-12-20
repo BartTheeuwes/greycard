@@ -119,8 +119,9 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// it, by the engine's recipes (0x8023 and 0x8024; 0x801b to 0x8022 as
 /// each came), as at 7: the CA is before the masks' tap, and the finish
 /// is past it; and a picture file's grey profile, by
-/// `picture-decode-1`.
-pub const PROCESS_KEYED: u32 = 18;
+/// `picture-decode-1`. 19: range masks at a merge's exposed scale, by
+/// the engine's recipes (0x8025 and 0x8026): the finish alone.
+pub const PROCESS_KEYED: u32 = 19;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the

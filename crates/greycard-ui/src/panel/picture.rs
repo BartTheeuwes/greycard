@@ -58,7 +58,7 @@ pub(crate) fn masks_shown(
         &mut st.develop.refined,
         guide.picture.as_ref().filter(|_| own),
         aspect,
-        light.exposure,
+        light.exposure + st.develop.drawn_kind.headroom(),
         st.develop.drawn_kind.lifted(edit).baseline(&light) + light.exposure,
     );
     if crate::panel::mask::picture_wanted(st, edit) {
