@@ -983,7 +983,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A setting changed by a held key and the wheel, a two-finger
       scroll, or a drag, its value shown over the picture, as
       Capture One's Speed Editing and RapidRaw's (issue 375,
-      discussion 303); R, W, M, and O are taken
+      discussion 303); R, W, M, and O are taken; its sliders the
+      user's own choice (issue 804)
 - [ ] The white balance's Auto button showing the preset last chosen
       from its menu: a tester took the menu for a drop-down and saw
       it "restore to Auto" (pixls)
@@ -1144,6 +1145,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A key held while dragging a crop's corner switches between the
       shape Aspect holds and a free one, for that drag, as Capture One
       does (issue 770)
+- [ ] Text crisp at a Scale other than 100% on a 1x display, as a
+      Mac on a 1440p monitor runs (issue 809)
 
 ## Leftovers
 
