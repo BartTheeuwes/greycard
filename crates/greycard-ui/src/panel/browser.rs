@@ -8,6 +8,7 @@ use greycard_edit::Sidecar;
 use greycard_edit::meta::{self, Meta};
 #[cfg(test)]
 use greycard_edit_io::on_disk::load_sidecar_said;
+use greycard_library::EditMarks;
 use slint::{ComponentHandle, Model, ModelRc};
 
 pub(crate) use greycard_edit_io::on_disk::file_name;
@@ -488,11 +489,41 @@ pub(crate) fn companion_words(st: &State, path: &Path) -> String {
     }
 }
 
+/// Split a file path into its display stem (without extension) and uppercase
+/// extension kind (e.g. `"X.y.NEF"` -> `("X.y", "NEF")`).
+pub(crate) fn stem_and_kind(path: &Path) -> (String, String) {
+    let kind = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_uppercase())
+        .unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .filter(|_| !kind.is_empty())
+        .map_or_else(|| file_name(path), |s| s.to_string_lossy().into_owned());
+    (stem, kind)
+}
+
+/// Format the file kind string for `path` and its paired companions (e.g. `"NEF + JPG"`).
+pub(crate) fn kinds_with(path: &Path, companions: &[PathBuf]) -> String {
+    let mut kinds = vec![stem_and_kind(path).1];
+    for c in companions {
+        let kind = stem_and_kind(c).1;
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds.retain(|k| !k.is_empty());
+    kinds.join(" + ")
+}
+
 /// A browser row for a file: its name, the badges its meta asks for,
 /// and no picture until the worker has made one.
 pub(crate) fn thumb_for(path: &Path, meta: &Meta, marks: (bool, bool)) -> Thumb {
+    let (stem, kind) = stem_and_kind(path);
     Thumb {
         name: file_name(path).into(),
+        stem: stem.into(),
+        kind: kind.into(),
         image: slint::Image::default(),
         big: slint::Image::default(),
         queue_done: false,
@@ -506,6 +537,8 @@ pub(crate) fn thumb_for(path: &Path, meta: &Meta, marks: (bool, bool)) -> Thumb 
         offline: false,
         edited: marks.0,
         exported: marks.1,
+        cropped: false,
+        denoised: false,
         collected: false,
         paired: false,
         behind: false,
@@ -538,6 +571,42 @@ pub(crate) fn frame_marks(st: &State, c: usize) -> (bool, bool) {
         }),
         _ => (false, false),
     }
+}
+
+/// Return crop and learned-denoise flags for cell `c`, using the loaded sidecar
+/// when available and falling back to the index row.
+pub(crate) fn frame_edit_marks(st: &State, c: usize) -> EditMarks {
+    let Some(cell) = st.cell(c) else {
+        return EditMarks::default();
+    };
+    let version = cell.version.as_deref();
+    match (st.from_row.get(cell.file), st.sidecars.get(cell.file)) {
+        (Some(r), _) if !r.read => r.edit_marks(version),
+        (_, Some(s)) => s
+            .line(version)
+            .map_or_else(EditMarks::default, |line| EditMarks::of(line.current())),
+        _ => EditMarks::default(),
+    }
+}
+
+/// Build the hover tooltip text for filmstrip row `row`: filename plus
+/// capture time if already cached or indexed (never reads the file from disk).
+pub(crate) fn cell_info(st: &mut State, row: usize) -> String {
+    let Some(&c) = st.views.shown.get(row) else {
+        return String::new();
+    };
+    let Some(file) = st.file_at(c) else {
+        return String::new();
+    };
+    let Some(path) = st.files.get(file).cloned() else {
+        return String::new();
+    };
+    let mut lines = vec![file_name(&path)];
+    let when = crate::panel::time_shift::time_words(st, file);
+    if !when.is_empty() {
+        lines.push(when);
+    }
+    lines.join("\n")
 }
 
 /// The selection as it is acted on: the current frame and the rest
@@ -590,17 +659,26 @@ pub(crate) fn show_badges(st: &State, app: &App, c: usize) {
         return;
     };
     let marks = frame_marks(st, c);
+    let edit_marks = frame_edit_marks(st, c);
     let model = app.get_thumbs();
     if let Some(mut t) = model.row_data(row) {
-        let was = (t.rating, t.flag, t.label, t.edited, t.exported);
+        let was = (
+            t.rating, t.flag, t.label, t.edited, t.exported, t.cropped, t.denoised,
+        );
         t.rating = meta.rating.min(meta::STARS) as i32;
         t.flag = meta.flag.code();
         t.label = meta.label.code();
         t.edited = marks.0;
         t.exported = marks.1;
+        t.cropped = edit_marks.cropped;
+        t.denoised = edit_marks.denoised;
         // Only a row that changed is written, so a cell not touched
         // is not drawn again.
-        if was != (t.rating, t.flag, t.label, t.edited, t.exported) {
+        if was
+            != (
+                t.rating, t.flag, t.label, t.edited, t.exported, t.cropped, t.denoised,
+            )
+        {
             model.set_row_data(row, t);
         }
     }
@@ -1697,17 +1775,14 @@ pub(crate) fn grid_layout(app: &App) {
                 ..GridPlace::default()
             };
         };
-        let aspect = if shape == cells::SQUARE {
-            1.0
-        } else {
-            cells::aspect(&app, i.max(0) as usize)
-        };
+        // The row's room, not the picture's own: every cell of a row
+        // is as tall as the row, its picture centered in it.
         GridPlace {
             col: p.col,
             line: p.line,
             heads: p.heads,
             y: p.y,
-            pic: grid::picture_room(cell, aspect),
+            pic: p.room,
         }
     });
     let weak = app.as_weak();
@@ -1784,6 +1859,19 @@ pub(crate) fn strip_layout(app: &App) {
         weak.upgrade()
             .map_or(2.0 * strip::PAD, |app| cells::strip_layout(&app).length())
     });
+    // Invoked during binding evaluation, so use `try_borrow_mut` to avoid re-entrancy panics.
+    app.on_strip_cell_info(move |row| {
+        let Ok(row) = usize::try_from(row) else {
+            return slint::SharedString::new();
+        };
+        let Some(state) = crate::STATE.with(|s| s.borrow().clone()) else {
+            return slint::SharedString::new();
+        };
+        let Ok(mut st) = state.try_borrow_mut() else {
+            return slint::SharedString::new();
+        };
+        cell_info(&mut st, row).into()
+    });
     let weak = app.as_weak();
     app.on_strip_shown(move |offset, view, _| {
         let shown = weak
@@ -1820,14 +1908,11 @@ fn hold_strip(app: &App, before: &strip::Layout) {
     ));
 }
 
-/// The `shape` the window passes the layout's questions now: the
-/// layout's number, or square in the lightbox.
-pub(crate) fn grid_shape(app: &App) -> i32 {
-    if app.get_lightbox() {
-        cells::SQUARE
-    } else {
-        app.get_grid_shape()
-    }
+/// The `shape` the window passes the grid layout's questions: square,
+/// every row one known height whatever the pictures' shapes, so the
+/// rows never move as pictures come in (`grid-shape-at`).
+pub(crate) fn grid_shape(_app: &App) -> i32 {
+    cells::SQUARE
 }
 
 /// Frame `c`'s picture's shape as its cell shows it, height over
@@ -2086,6 +2171,7 @@ pub(crate) fn rebuild_browser(st: &mut State, app: &App) -> Option<usize> {
             let offline = dimmed && crate::rows::is_offline(st, c);
             let stack = stacked.get(&st.cells[c]);
             let (behind, unmade, shows) = picture_marks(st, c);
+            let edit_marks = frame_edit_marks(st, c);
             Thumb {
                 behind,
                 unmade,
@@ -2100,7 +2186,19 @@ pub(crate) fn rebuild_browser(st: &mut State, app: &App) -> Option<usize> {
                 collected: crate::panel::collections::collected(st, c),
                 paired: st.cells[c].version.is_none()
                     && st.views.companions.contains_key(&st.files[file]),
+                kind: st
+                    .views
+                    .companions
+                    .get(&st.files[file])
+                    .filter(|_| st.cells[c].version.is_none())
+                    .map_or_else(
+                        || stem_and_kind(&st.files[file]).1,
+                        |with| kinds_with(&st.files[file], with),
+                    )
+                    .into(),
                 version: st.version_name(c).unwrap_or_default().into(),
+                cropped: edit_marks.cropped,
+                denoised: edit_marks.denoised,
                 ..thumb_for(&st.files[file], &st.sidecars[file].meta, frame_marks(st, c))
             }
         })
@@ -3633,6 +3731,19 @@ pub(crate) fn meta_on_keys(
     paths: Vec<crate::versions::Key>,
     change: meta::Change,
 ) -> bool {
+    meta_on_frames(state, app, worker, paths, change, true)
+}
+
+/// Like [`meta_on_keys`], with explicit control over auto-advance.
+/// Cell star/flag clicks pass `may_move_on = false` so clicking a cell never advances the selection.
+pub(crate) fn meta_on_frames(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Rc<Worker>,
+    paths: Vec<crate::versions::Key>,
+    change: meta::Change,
+    may_move_on: bool,
+) -> bool {
     if paths.is_empty() {
         return false;
     }
@@ -3654,7 +3765,8 @@ pub(crate) fn meta_on_keys(
     let move_on = {
         let st = state.borrow();
         let library = app.get_grid_open() && !app.get_lightbox();
-        (crate::panel::cull::cull_mode(&st) || library)
+        may_move_on
+            && (crate::panel::cull::cull_mode(&st) || library)
             && st.culling.cull_move_on
             && paths.len() == 1
             && change.is_key()
@@ -4085,6 +4197,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     strip_layout(app);
     app.on_grid_tiles_top(grid::tiles_top);
     app.on_grid_common_pitch(grid::common_pitch);
+    app.on_elide_name(|name, avail_px, full_px| {
+        middle_elide_name(name.as_str(), avail_px, full_px).into()
+    });
     app.on_bar_length(grid::bar_length);
     app.on_bar_offset(grid::bar_offset);
     app.on_bar_drag(grid::bar_drag);
@@ -4301,6 +4416,58 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             });
         });
     }
+}
+
+/// Middle-elide `name` to fit `avail_px` given its unclipped width `full_px`,
+/// preserving the prefix, trailing counter characters, and any file extension.
+pub(crate) fn middle_elide_name(name: &str, avail_px: f32, full_px: f32) -> String {
+    if !(avail_px > 0.0 && full_px > 0.0 && full_px > avail_px) {
+        return name.to_string();
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let total = chars.len();
+    if total <= 5 {
+        return name.to_string();
+    }
+    let budget = ((avail_px / full_px) * (total as f32) * 0.94).floor() as usize;
+    if budget >= total {
+        return name.to_string();
+    }
+
+    let ext_split = chars
+        .iter()
+        .rposition(|&c| c == '.')
+        .filter(|&dot| dot > 0 && total - dot <= 8);
+    let (stem, ext) = match ext_split {
+        Some(dot) => (&chars[..dot], &chars[dot..]),
+        None => (&chars[..], &[][..]),
+    };
+
+    let min_keep = 1 + ext.len();
+    if budget <= min_keep + 1 {
+        let head = stem.len().min(2);
+        let mut out = String::with_capacity(head + 1 + ext.len());
+        out.extend(&stem[..head]);
+        out.push('…');
+        out.extend(ext);
+        return out;
+    }
+
+    let stem_budget = budget - min_keep;
+    if stem_budget >= stem.len() {
+        return name.to_string();
+    }
+
+    let head = stem_budget.div_ceil(2).max(2).min(stem_budget);
+    let tail = stem_budget - head;
+    let mut out = String::with_capacity(budget + 1);
+    out.extend(&stem[..head]);
+    out.push('…');
+    if tail > 0 {
+        out.extend(&stem[stem.len() - tail..]);
+    }
+    out.extend(ext);
+    out
 }
 
 /// The window's keys, on the headless backend: what the grid does

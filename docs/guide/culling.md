@@ -115,13 +115,13 @@ export's **Metadata** is **None**.
 
 ### How they show
 
-Small badges over each thumbnail show the flag, the stars and the
-label. A labeled frame's tile in the grid is also tinted toward its
-label's color, so a run of red frames stands out. In the filmstrip,
-which sits beside the picture you are judging, the label shows as a
-thin colored line under the thumbnail instead of a tint. In the
-develop view the badge also shows over the picture for a moment after
-a key, and stays while the strip is hidden.
+Each thumbnail shows its stars and its flag on the line under its
+picture, in the grid and the filmstrip, and you can click them there
+(see [What a thumbnail shows](library.md#what-a-thumbnail-shows)). A
+labeled frame's whole cell is tinted toward its label's color in
+both, so a run of red frames stands out. In the develop view a badge
+with the flag, the stars, and the label also shows over the picture
+for a moment after a key, and stays while the strip is hidden.
 
 A star rating given in the camera shows on the frame and goes into its
 first sidecar. A rating in an XMP beside the raw stands over the
@@ -431,11 +431,13 @@ top, until you open it.
   you are on goes on top. The frames must be in one folder, and a
   collection's view makes none.
 - **The badge:** a closed stack's top carries a layers mark and how
-  many frames it holds, at its picture's bottom right. Click it, or
-  press **S** in the grid, to open the stack: its frames follow the top,
-  marked "2/5" and so on, on a band of their own in the grid. Click or
-  **S** again to close it. In culling and the loupe **S** is the soft
-  proof, so open a stack there by its badge on the filmstrip.
+  many frames it holds, at the right of the line under its picture.
+  Click it, or press **S** in the grid, to open the stack: its frames
+  follow the top, marked "2/5" and so on, on a band of their own in
+  the grid and the filmstrip. The top frame keeps the button, which
+  reads "1/5". Click it or press **S** again to close the stack. In
+  culling and the loupe **S** is the soft proof, so open a stack
+  there by its badge on the filmstrip.
 - **Stack bursts** on the frame menu finds the bursts in the folders
   you are looking at, frames taken up to two seconds apart that look
   alike, and stacks each one, closed, with its sharpest frame on top,

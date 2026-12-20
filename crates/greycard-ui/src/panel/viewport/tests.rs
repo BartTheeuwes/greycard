@@ -1154,13 +1154,15 @@ fn the_worker_is_told_what_the_view_shows() {
             let close = tell().expect("told close up");
             assert_eq!(close.zoom, zoom);
             let (hw, hh) = (vw / zoom / 2.0, vh / zoom / 2.0);
+            // About the center as drawn, on the view's pixel grid.
+            let (cx, cy) = drawn_center(&state.borrow(), vw as u32, vh as u32);
             near(
                 close.rect,
                 [
-                    ((1000.0 - hw) / 6000.0).max(0.0),
-                    ((1500.0 - hh) / 4000.0).max(0.0),
-                    (1000.0 + hw) / 6000.0,
-                    (1500.0 + hh) / 4000.0,
+                    ((cx - hw) / 6000.0).max(0.0),
+                    ((cy - hh) / 4000.0).max(0.0),
+                    (cx + hw) / 6000.0,
+                    (cy + hh) / 4000.0,
                 ],
                 "close up",
             );
@@ -2480,11 +2482,17 @@ fn the_view_maps_onto_the_frame_the_scopes_cover() {
             st.develop.zoom = 1.0;
             st.develop.center = (1000.0, 500.0);
         }
+        // The center as drawn, on the view's pixel grid: half a frame
+        // pixel off (1000, 500) where the view's height is odd.
+        let (cx, cy) = {
+            let (mx, my) = drawn_middle();
+            (mx * 6000.0, my * 4000.0)
+        };
         let (x, y) = (mx + 30.0, my - 20.0);
         let (dx, dy) = (30.0 * scale, -20.0 * scale);
         near(
             at(x, y),
-            ((1000.0 + dx) / 6000.0, (500.0 + dy) / 4000.0),
+            ((cx + dx) / 6000.0, (cy + dy) / 4000.0),
             "1:1 off the middle",
         );
 
@@ -2497,13 +2505,13 @@ fn the_view_maps_onto_the_frame_the_scopes_cover() {
         app.set_geo_crop_h(0.5);
         near(
             at(x, y),
-            ((1000.0 + dx) / 3000.0, (500.0 + dy) / 2000.0),
+            ((cx + dx) / 3000.0, (cy + dy) / 2000.0),
             "the crop",
         );
         app.set_crop_mode(true);
         near(
             at(x, y),
-            ((1000.0 + dx) / 6000.0, (500.0 + dy) / 4000.0),
+            ((cx + dx) / 6000.0, (cy + dy) / 4000.0),
             "crop mode's bounds",
         );
         app.set_crop_mode(false);

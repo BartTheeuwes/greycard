@@ -344,13 +344,14 @@ export global Theme {
     // The shadow under a floating menu.
     out property <color> shadow-md: #00000060;
 
-    // How far a labeled grid cell's plate tints toward its color
-    // label: a quarter of the way, so five labels are tellable apart
-    // without the grid becoming a quilt. The selection's and the
-    // hover's ground go over the tint, not through a stronger mix of
-    // it, so a chosen or hovered labeled tile still carries the same
-    // cue an unlabeled one does.
-    out property <float> plate-tint-mix: 0.25;
+    // How far a labeled cell's plate, the grid's and the strip's, tints
+    // toward its color label: 15% of the way, so five labels are
+    // tellable apart without the grid becoming a quilt or the frame
+    // round a picture shifting how its colors read. The hover's ground
+    // goes over the tint, not through a stronger mix of it, so a
+    // hovered labeled cell still carries the same cue an unlabeled one
+    // does.
+    out property <float> plate-tint-mix: 0.15;
 
     /// The color label's color (1 to 5), or transparent for none.
     public pure function label-color(label: int) -> color {

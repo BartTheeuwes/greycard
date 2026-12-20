@@ -404,8 +404,7 @@ queued twice shows twice.
   the chosen frames out of the queue after asking. Their files are
   not touched. A set left with no frames goes. The frames of the set
   being exported stay.
-- While the queue runs, a frame already written shows the exported
-  mark, and the one being written shows a running bar.
+- While the queue runs, the frame being written shows a running bar.
 - Double-click a tile, or press **E**, to open the frame as it will
   export: under the edit it was queued with, not its edit now. The
   filmstrip shows the queued frames in the grid's order, without the
@@ -480,10 +479,7 @@ the file was made from. Hover over it for the full path; click it to
 go back to the look you sent out.
 
 The line goes when its state leaves the history (undone and replaced,
-or pushed past the history's limit). The frame's thumbnail keeps its
-exported mark either way (see
-[the library](library.md#edited-and-exported-marks)). To keep a look
-for good, add it
+or pushed past the history's limit). To keep a look for good, add it
 under **SNAPSHOTS**.
 
 ## From the command line

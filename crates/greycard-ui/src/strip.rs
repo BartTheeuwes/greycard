@@ -33,13 +33,11 @@ pub const LEAST_PHOTO: f32 = 60.0;
 /// take the strip.
 pub const NARROWEST: f32 = 0.5;
 pub const WIDEST: f32 = 3.0;
-/// The narrowest a cell is, so a camera's twelve-character name shows
-/// whole under a portrait: "4Z4A2978.CR3" and "DSCF0438.RAF" are 74 px
-/// wide in the theme's 11 px Noto Sans, "_DSC0001.ARW" 78; 80 leaves
-/// room for a wider system face, and the floor leaves the theme's
-/// `space-2` of slack either side of that (the name has no padding of
-/// its own). A picture narrower sits centered in its cell.
-pub const FLOOR: f32 = 96.0;
+/// Minimum cell width in the filmstrip so the bottom line fits both 11 px
+/// flags, an open stack control ("1/12"), and five stars (shrinking from
+/// 11 px as needed) with 3 px horizontal padding. Narrower pictures sit
+/// centered inside the cell.
+pub const FLOOR: f32 = 124.0;
 
 /// A picture's width for `aspect`, height over width as the grid's
 /// shapes are (zero or less for not known, which is laid out as most
@@ -233,7 +231,7 @@ mod tests {
         assert_eq!(cell_width(10.0, PHOTO), FLOOR);
         // A taller row, a wider picture at its height.
         assert_eq!(photo_width(LANDSCAPE, 180.0), 270.0);
-        assert_eq!(cell_width(PORTRAIT, 180.0), 120.0 + 4.0);
+        assert_eq!(cell_width(PORTRAIT, 200.0), 133.0 + 4.0);
     }
 
     /// The pool's long edge follows the row's height up past the
@@ -250,13 +248,13 @@ mod tests {
     fn a_picture_narrower_than_the_floor_sits_centered_in_its_cell() {
         let shapes = [PORTRAIT, LANDSCAPE, 1.0, 10.0];
         let l = Layout::new(shapes.len(), PHOTO, |i| shapes[i]);
-        // 61 and the ring in 96: 15.5 a side, 15 in whole pixels.
-        assert_eq!(l.photo(0), Some((15.0, 61.0)));
+        // 61 and the ring in 124: 29.5 a side, 29 in whole pixels.
+        assert_eq!(l.photo(0), Some((29.0, 61.0)));
         // A landscape fills its cell.
         assert_eq!(l.photo(1), Some((0.0, 137.0)));
-        // A square's ring is 95 of the 96.
-        assert_eq!(l.photo(2), Some((0.0, 91.0)));
-        assert_eq!(l.photo(3), Some((23.0, 46.0)));
+        // A square's ring, 95, in the 124: 14.5 a side.
+        assert_eq!(l.photo(2), Some((14.0, 91.0)));
+        assert_eq!(l.photo(3), Some((37.0, 46.0)));
         assert_eq!(l.photo(4), None);
         assert_eq!(l.photo(-1), None);
     }
@@ -266,12 +264,12 @@ mod tests {
         let shapes = [LANDSCAPE, PORTRAIT, 1.0, 0.0];
         let l = Layout::new(shapes.len(), PHOTO, |i| shapes[i]);
         assert_eq!(l.place(0), Some((12.0, 141.0)));
-        assert_eq!(l.place(1), Some((12.0 + 141.0 + 8.0, 96.0)));
-        assert_eq!(l.place(2), Some((161.0 + 96.0 + 8.0, 96.0)));
-        assert_eq!(l.place(3), Some((265.0 + 96.0 + 8.0, 141.0)));
+        assert_eq!(l.place(1), Some((12.0 + 141.0 + 8.0, 124.0)));
+        assert_eq!(l.place(2), Some((161.0 + 124.0 + 8.0, 124.0)));
+        assert_eq!(l.place(3), Some((293.0 + 124.0 + 8.0, 141.0)));
         assert_eq!(l.place(4), None);
         assert_eq!(l.place(-1), None);
-        assert_eq!(l.length(), 369.0 + 141.0 + 12.0);
+        assert_eq!(l.length(), 425.0 + 141.0 + 12.0);
         // Empty: the pads alone.
         let empty = Layout::new(0, PHOTO, |_| 0.0);
         assert_eq!(empty.length(), 24.0);
@@ -281,13 +279,13 @@ mod tests {
 
     #[test]
     fn a_scroll_shows_the_cells_it_touches() {
-        // Portraits, the floor's 96 wide at a pitch of 104 from 12.
+        // Portraits, the floor's 124 wide at a pitch of 132 from 12.
         let l = Layout::new(100, PHOTO, |_| PORTRAIT);
-        assert_eq!(l.shown(0.0, 1500.0), Some((0, 14)));
+        assert_eq!(l.shown(0.0, 1500.0), Some((0, 11)));
         // The left edge in the gap after row 1: row 2 is the first.
-        assert_eq!(l.shown(12.0 + 104.0 + 97.0, 300.0).unwrap().0, 2);
+        assert_eq!(l.shown(12.0 + 132.0 + 125.0, 300.0).unwrap().0, 2);
         // On row 1's last pixel: still row 1.
-        assert_eq!(l.shown(12.0 + 104.0 + 95.5, 300.0).unwrap().0, 1);
+        assert_eq!(l.shown(12.0 + 132.0 + 123.5, 300.0).unwrap().0, 1);
         // A right edge on a cell's left edge does not show that cell.
         let left_of_3 = l.place(3).unwrap().0;
         assert_eq!(l.shown(0.0, left_of_3).unwrap().1, 2);
@@ -306,7 +304,7 @@ mod tests {
             }
         };
         let l = Layout::new(40, PHOTO, shapes);
-        let view = 1000.0;
+        let view = 1050.0;
         // Row 7 runs past the right edge of the view at the start.
         let (left, width) = l.place(7).unwrap();
         assert!(left < view && left + width > view);

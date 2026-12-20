@@ -7,12 +7,23 @@ export global Tips {
     out property <length> x;
     out property <length> y;
     out property <int> serial;
+    /// Anchor the tip's bottom edge at `y` (for tips placed above their target).
+    out property <bool> up;
     /// How long the pointer rests before a tip comes up.
     out property <duration> rest: 600ms;
     public function show(words: string, at-x: length, at-y: length) {
         self.text = words;
         self.x = at-x;
         self.y = at-y;
+        self.up = false;
+        self.serial += 1;
+    }
+    /// Same as `show`, anchoring the tip's bottom edge at `at-y`.
+    public function show-above(words: string, at-x: length, at-y: length) {
+        self.text = words;
+        self.x = at-x;
+        self.y = at-y;
+        self.up = true;
         self.serial += 1;
     }
     public function hide() {

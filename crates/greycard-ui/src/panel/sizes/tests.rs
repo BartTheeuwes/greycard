@@ -456,9 +456,8 @@ fn a_taller_strip_asks_for_larger_pictures() {
         .map(|e| e.size().height)
         .collect();
     assert!(!rings.is_empty());
-    let band = app.global::<crate::Theme>().get_space_1();
     for h in rings {
-        assert_eq!(h, 160.0 + band + 2.0 * crate::strip::RING);
+        assert_eq!(h, 160.0 + 2.0 * crate::strip::RING);
     }
     double_click(&app, "strip-edge");
     assert_eq!(state.borrow().views.thumb_want, crate::worker::THUMB_WIDTH);

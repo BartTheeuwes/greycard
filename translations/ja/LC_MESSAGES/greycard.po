@@ -4154,8 +4154,15 @@ msgstr "編集済み"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Exported"
-msgstr "書き出し済み"
+#, fuzzy
+msgid "Cropped"
+msgstr "切り抜き"
+
+#. Spoken by a screen reader: a thumbnail's badge, the learned denoiser on
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Denoised"
+msgstr "ノイズ除去"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
@@ -11894,3 +11901,6 @@ msgstr "ブラウザーでリリースページを開きました：{url}"
 
 #~ msgid "No folders yet"
 #~ msgstr "フォルダーはまだありません"
+
+#~ msgid "Exported"
+#~ msgstr "書き出し済み"

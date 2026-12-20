@@ -4157,8 +4157,15 @@ msgstr "Bearbeitet"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Exported"
-msgstr "Exportiert"
+#, fuzzy
+msgid "Cropped"
+msgstr "Zuschneiden"
+
+#. Spoken by a screen reader: a thumbnail's badge, the learned denoiser on
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Denoised"
+msgstr "Entrauschen"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
@@ -12158,3 +12165,6 @@ msgstr "die Release-Seite ist im Browser geöffnet: {url}"
 
 #~ msgid "No folders yet"
 #~ msgstr "Noch keine Ordner"
+
+#~ msgid "Exported"
+#~ msgstr "Exportiert"

@@ -3,6 +3,7 @@
 //! grid header's line naming the chosen frame, the open frame's name
 //! over the Develop panel, and the folder tree. A name that fits says
 //! nothing, and a press takes the name down until the pointer leaves.
+//! A strip cell says its file's name whether it is cut or not.
 
 use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -142,6 +143,9 @@ fn rows(names: &[&str]) -> Vec<Thumb> {
         .iter()
         .map(|n| Thumb {
             name: (*n).into(),
+            stem: crate::panel::browser::stem_and_kind(std::path::Path::new(n))
+                .0
+                .into(),
             ..Default::default()
         })
         .collect()
@@ -156,12 +160,15 @@ fn the_strips_names_cut_short_come_up_whole() {
     let short = *texts(&app, SHORT)
         .last()
         .expect("the short name in the strip");
-    says_the_whole(&app, long, Some(short), LONG, PointerEventButton::Left);
-    // The picture above the name says its own tip, which for a frame
-    // the index has not reached is its name, whole (`picture_tip`).
+    says_the_whole(&app, long, None, LONG, PointerEventButton::Left);
+    // The cell says its file's name wherever the pointer rests on it,
+    // so a name that fits is said too.
+    rest(&app, short);
+    assert_eq!(app.get_tip_text(), SHORT, "a name that fits is said");
+    away(&app);
     let picture = crate::testing::strip_cell(&app, 0);
     rest(&app, picture);
-    assert_eq!(app.get_tip_text(), LONG, "the picture's own tip");
+    assert_eq!(app.get_tip_text(), LONG, "over the picture as well");
     away(&app);
     // A press held on the picture and slid onto the name is no rest
     // on the name.
@@ -240,20 +247,18 @@ fn the_grids_names_and_folders_cut_short_come_up_whole() {
         .iter()
         .find(|p| p.1 > 100.0)
         .expect("the long name in the grid");
-    // The picture above the name says its own tip, the name whole.
-    rest(&app, (long.0, long.1 - 40.0));
+    // The picture under the name says its own tip, the name whole.
+    rest(&app, (long.0, long.1 + 40.0));
     assert_eq!(app.get_tip_text(), LONG, "the picture's own tip");
-    // A re-flow, a picture's shape come in, moves the cells under a
-    // still pointer: the name goes with it.
+    // A shape come in moves no cell, the grid's rows being square:
+    // the name stays up.
     rest(&app, long);
     assert_eq!(app.get_tip_text(), LONG);
     assert!(crate::cells::note_aspect(&app, 1, 0.5));
     assert!(crate::cells::take_aspects(&app));
     slint::platform::update_timers_and_animations();
-    assert_eq!(app.get_tip_text(), "", "a re-flow took the name down");
-    mock_elapsed_time(Duration::from_secs(2));
-    slint::platform::update_timers_and_animations();
-    assert_eq!(app.get_tip_text(), "", "and put up none while still");
+    assert_eq!(app.get_tip_text(), LONG, "no re-flow, the name still up");
+    away(&app);
     let long = *texts(&app, LONG)
         .iter()
         .find(|p| p.1 > 100.0)

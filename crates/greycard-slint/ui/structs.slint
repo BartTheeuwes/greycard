@@ -164,6 +164,13 @@ export struct ScopeMark {
 
 export struct Thumb {
     name: string,
+    /// The name as its caption shows it: without its extension, which
+    /// `kind` says. "X.y.NEF" is "X.y".
+    stem: string,
+    /// The file's kind, from its extension, in capitals ("NEF"), with
+    /// those of the camera's JPEG beside a raw ("NEF + JPG"). Empty for
+    /// a name with no extension.
+    kind: string,
     image: image,
     /// The lightbox's picture of the frame, the size of its tile: the
     /// picture of its edit, or the camera's for a frame with none.
@@ -195,10 +202,15 @@ export struct Thumb {
     /// owns what they mean; see `greycard_library::develop_marks`.
     edited: bool,
     exported: bool,
-    /// The picture is in a collection: a third mark beside those two.
+    /// The edit crops the picture or turns it off level: a crop mark
+    /// beside the edit's.
+    cropped: bool,
+    /// The edit runs the learned denoiser: sparkles beside them.
+    denoised: bool,
+    /// The picture is in a collection: a mark beside those.
     collected: bool,
     /// The camera's JPEG of the frame is beside its raw, and goes where
-    /// it goes: a fourth mark. Only on the file's own cell.
+    /// it goes, as `kind` says. Only on the file's own cell.
     paired: bool,
     /// The picture is behind the frame's edit: from a change to the
     /// edit until the picture made from it shows (`behind`), or its
@@ -223,8 +235,8 @@ export struct Thumb {
     stack-place: int,
     stack-open: bool,
     /// In the export queue's view while it runs: the frame's export is
-    /// written (the exported mark), or it is the one being written (the
-    /// status plate's running bar, on the tile).
+    /// written, which the cell does not draw, or it is the one being
+    /// written (the status plate's running bar, on the tile).
     queue-done: bool,
     queue-busy: bool,
 }

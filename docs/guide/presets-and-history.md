@@ -338,8 +338,6 @@ an export mark: the file name, the export preset if you used one, and
 the time ("IMG_0001.jpg · Web 14:32"). Hover over it for the full path
 and date. Click it to go back to the edit that was sent out. An
 export row goes away with its state if that state leaves the history.
-The exported mark on the frame's thumbnail stays (see
-[the library](library.md#edited-and-exported-marks)).
 
 ## Versions of a frame
 

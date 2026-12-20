@@ -7015,14 +7015,14 @@ fn the_loupe_comes_back_from_library_in_the_mode_it_was_left_in() {
         match back {
             "double-click" => {
                 // The cell's name (the test window's names, not the
-                // files'), as wide as the grid's cell: not the
-                // header's word for the frame, nor the strip's.
+                // files'), the topmost: the grid's, over its picture,
+                // not the strip's under the sheet.
                 let (at, size) = crate::testing::cell_names(&app, "f02.CR3")
                     .iter()
                     .map(|e| (e.absolute_position(), e.size()))
-                    .find(|(_, size)| size.width == app.get_grid_cell())
+                    .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
                     .expect("the grid's cell");
-                let (x, y) = (at.x + size.width / 2.0, at.y - 40.0);
+                let (x, y) = (at.x + size.width / 2.0, at.y + size.height + 40.0);
                 let position = slint::LogicalPosition::new(x, y);
                 let button = slint::platform::PointerEventButton::Left;
                 app.window()

@@ -4227,8 +4227,15 @@ msgstr "Edytowane"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Exported"
-msgstr "Wyeksportowane"
+#, fuzzy
+msgid "Cropped"
+msgstr "Kadrowanie"
+
+#. Spoken by a screen reader: a thumbnail's badge, the learned denoiser on
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Denoised"
+msgstr "Odszumianie"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
@@ -12585,3 +12592,6 @@ msgstr "strona wydania jest otwarta w przeglądarce: {url}"
 
 #~ msgid "No folders yet"
 #~ msgstr "Brak folderów"
+
+#~ msgid "Exported"
+#~ msgstr "Wyeksportowane"

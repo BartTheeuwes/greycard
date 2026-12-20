@@ -4,7 +4,7 @@
 
 import { Theme } from "../theme.slint";
 import { StripPlace, Thumb, ThumbCell } from "../structs.slint";
-import { FrameDrag, NameTip, ScrollBand, ThumbBadges, ThumbMarks, ThumbStack, ThumbTag } from "../controls.slint";
+import { CellFit, CellFlag, CellStars, FrameDrag, KindPill, MarkFit, NameTip, ScrollBand, ThumbMarks, ThumbStack, ThumbTag } from "../controls.slint";
 
 export component Filmstrip inherits Rectangle {
     /// Filename of the hovered thumbnail, or empty when none is hovered.
@@ -34,9 +34,13 @@ export component Filmstrip inherits Rectangle {
     /// A click on a stack's badge: the stack of that row opened or
     /// closed.
     callback stack-clicked(int);
-    /// The words of a frame's picture tip, by its row: its name and
-    /// what the index knows of its taking, asked as the tip goes up.
-    callback picture-tip(int) -> string;
+    /// A rating or a flag set on a cell's own line, by its row: "rating"
+    /// with 0 to 5 stars, "flag" with 0, 1 (pick) or 2 (reject).
+    callback cell-meta(int, string, int);
+    /// What a rest of the pointer on row `row`'s cell says: the file's
+    /// name and when it was taken. The bool is only the hover's, so
+    /// each rest asks again.
+    pure callback cell-info(int, bool) -> string;
     /// Whether the frame menu is up: a press that closes it reaches
     /// the cell under it too, and is not a click there.
     pure callback menu-shown() -> bool;
@@ -70,7 +74,8 @@ export component Filmstrip inherits Rectangle {
     in property <length> strip-photo;
     in property <length> strip-ring;
     in property <length> strip-pad;
-    /// A cell's height: the picture in its ring and the name's line.
+    /// A cell's height: the picture in its ring and the lines above and
+    /// below it.
     in property <length> cell-h;
     /// The padding under the cells, where the scroll bar runs: the
     /// pad, or more for a thumb too wide for it.
@@ -141,10 +146,31 @@ export component Filmstrip inherits Rectangle {
             changed content-x => { root.strip-report(); }
             // The first layout, and a new width.
             changed width => { root.strip-relay(); }
+            // An open stack's band, as the grid draws one: a ground
+            // under each member's cell, reaching half the gap to its
+            // neighbors so the run reads as one, its ends rounded.
+            // Under the cells, a walk of its own.
+            for c in root.cells: Rectangle {
+                property <StripPlace> p: root.strip-place(c.row, root.shape);
+                property <bool> first: c.thumb.stack-place == 1;
+                property <bool> last: c.thumb.stack-place == c.thumb.stack;
+                property <length> reach: 4px;
+                visible: c.thumb.stack > 1 && c.thumb.stack-open;
+                x: self.p.x - self.reach;
+                y: root.strip-pad - self.reach;
+                width: self.p.width + 2 * self.reach;
+                height: root.cell-h + 2 * self.reach;
+                background: Theme.border;
+                border-top-left-radius: self.first ? Theme.radius-md : 0;
+                border-bottom-left-radius: self.first ? Theme.radius-md : 0;
+                border-top-right-radius: self.last ? Theme.radius-md : 0;
+                border-bottom-right-radius: self.last ? Theme.radius-md : 0;
+            }
             // Each cell where its row puts it, its picture's shape at
-            // the row's height or the floor its name needs: the picture
-            // in the ring, centered when the cell is wider, the name
-            // under the ring across the cell, a gap between cells.
+            // the row's height or the floor its lines need: the name's
+            // line across the cell, the picture in the ring, centered
+            // when the cell is wider, and the stars' line across the
+            // cell under it, a gap between cells.
             for c in root.cells: cell := Rectangle {
                 property <int> i: c.row;
                 property <Thumb> t: c.thumb;
@@ -153,15 +179,10 @@ export component Filmstrip inherits Rectangle {
                 y: root.strip-pad;
                 width: self.p.width;
                 height: root.cell-h;
-                // The current frame, and the set it is one of:
-                // every frame in the set wears the selection's
-                // ground and a full ring, the set's the accent at
-                // 60%, the current one's the accent itself (Light's
-                // darker blue on Light) and a pixel wider, over the
-                // picture's edge. The ground alone is the
-                // ring's 2 px under a picture that fills the cell,
-                // too little to find a set by, as the grid's plate
-                // round its smaller pictures is not.
+                // The current frame, and the set it is one of: every
+                // frame in the set wears a full ring round its picture,
+                // the set's the accent at 60%, the current one's the
+                // accent itself (Light's darker blue on Light).
                 property <bool> on: i == root.selected;
                 property <bool> in-set: on || t.chosen;
                 property <length> ring: root.strip-ring;
@@ -180,23 +201,36 @@ export component Filmstrip inherits Rectangle {
                 }
                 property <length> photo-h: root.strip-photo;
                 property <length> photo-w: self.p.photo;
-                // The ring and the hover's ground hug the picture and
-                // the color band under it, not the cell, and end above
-                // the name, which is never inside the ring.
+                // The lines above and below the picture, each 2 px clear
+                // of its ring. The words and glyphs on them are the
+                // grid's sizes.
+                property <length> rail-h: 16px;
+                property <length> rail-gap: 2px;
+                property <length> frame-y: self.rail-h + self.rail-gap;
+                property <length> bot-y: self.frame-y + self.photo-h + 2 * self.ring + self.rail-gap;
+                // The lines run the cell's width, in from its edges,
+                // whatever the picture's.
+                property <length> line-x: 3px;
+                property <length> line-w: max(0px, self.width - 2 * self.line-x);
+                // Where the picture is, for the marks on its corners.
+                property <length> pic-x: self.p.inset + self.ring;
+                property <length> pic-y: self.frame-y + self.ring;
+                // A labeled frame's whole cell tinted toward its label,
+                // as the grid's plate is.
+                background: t.label == 0 ? transparent : Theme.plate-tint(Theme.surface, t.label);
+                border-radius: Theme.radius-sm;
+                // The ring and the hover's ground hug the picture.
                 frame := Rectangle {
                     x: cell.p.inset;
-                    y: 0;
+                    y: cell.frame-y;
                     width: photo-w + 2 * ring;
-                    height: ring + photo-h + Theme.space-1 + ring;
+                    height: photo-h + 2 * ring;
                     border-radius: Theme.radius-sm;
-                    background: in-set ? Theme.selection : (tt.has-hover ? Theme.hover : transparent);
+                    background: tt.has-hover && !in-set ? Theme.hover : transparent;
                     border-width: in-set ? 2px : 0;
                     border-color: on ? Theme.accent-text : Theme.selection-ring;
                     animate background { duration: Theme.quick; }
-                    // The picture, inset by the ring alone; below it
-                    // the gap where a color label's band goes, whether
-                    // or not this frame carries one, so a label never
-                    // moves the name.
+                    // The picture, inset by the ring alone.
                     Image {
                         x: ring;
                         y: ring;
@@ -204,8 +238,9 @@ export component Filmstrip inherits Rectangle {
                         height: photo-h;
                         source: t.image;
                         // A frame whose root is offline: there, but not
-                        // to be had until the drive is back.
-                        opacity: t.offline ? 0.4 : 1;
+                        // to be had until the drive is back. A rejected
+                        // frame recedes too, less far.
+                        opacity: t.offline ? 0.4 : (t.flag == 2 ? CellFit.rejected-opacity : 1);
                         image-fit: contain;
                     }
                     // Where the picture would be, as the grid marks it.
@@ -225,139 +260,97 @@ export component Filmstrip inherits Rectangle {
                             vertical-alignment: center;
                         }
                     }
-                    // The current frame's ring, a pixel wider than the
-                    // set's: drawn over the picture's edge, so nothing
-                    // moves.
-                    if on: Rectangle {
-                        border-radius: Theme.radius-sm;
-                        border-width: ring + 1px;
-                        border-color: Theme.accent-text;
-                    }
-                    // Over the picture's bottom corner, not in
-                    // the row with the name: the badges must
-                    // not push the name out of the middle, and
-                    // the cell's height is the strip's.
-                    cell-badges := ThumbBadges {
-                        x: ring + Theme.space-1;
-                        y: ring + photo-h - self.height - Theme.space-1;
-                        rating: t.rating;
-                        flag: t.flag;
-                        label: t.label;
-                        stars: root.meta-stars;
-                    }
-                    // The picture's top right corner: the badges are
-                    // at the bottom left, so the two never meet.
-                    marks := ThumbMarks {
-                        x: parent.width - ring - Theme.space-1 - self.width;
-                        y: ring + Theme.space-1;
-                        edited: t.edited;
-                        exported: t.exported;
-                        collected: t.collected;
-                        paired: t.paired;
-                        behind: t.behind;
-                        unmade: t.unmade;
-                        shows: t.shows;
-                    }
-                    // Under the pointer, what the marks say of the
-                    // picture: the cell's press reads the pointer, so
-                    // the plate takes none.
-                    if marks.visible: NameTip {
-                        x: marks.x;
-                        y: marks.y;
-                        width: marks.width;
-                        height: marks.height;
-                        name: marks.tip;
-                        cut: true;
-                        row-hover: tt.has-hover;
-                        shape: root.shape;
-                        hover: tt.has-hover
-                            && tt.mouse-x >= frame.x + self.x && tt.mouse-x < frame.x + self.x + self.width
-                            && tt.mouse-y >= self.y && tt.mouse-y < self.y + self.height;
-                        pointer-x: tt.mouse-x;
-                        pointer-y: tt.mouse-y;
-                        downs: tt.downs;
-                        scroll: strip.content-x;
-                        quiet: root.menu-shown();
-                    }
-                    // Over the picture, what the index knows of the
-                    // frame, as the grid has it; kept off the marks,
-                    // which say their own.
-                    NameTip {
-                        x: ring;
-                        y: ring;
-                        width: photo-w;
-                        height: photo-h;
-                        name: t.version + "/" + t.name;
-                        ask: true;
-                        asked => { return root.picture-tip(i); }
-                        cut: true;
-                        row-hover: tt.has-hover;
-                        shape: root.shape;
-                        hover: tt.has-hover
-                            && tt.mouse-x >= frame.x + self.x && tt.mouse-x < frame.x + self.x + self.width
-                            && tt.mouse-y >= self.y && tt.mouse-y < self.y + self.height
-                            && !(marks.visible
-                                && tt.mouse-x >= frame.x + marks.x && tt.mouse-x < frame.x + marks.x + marks.width
-                                && tt.mouse-y >= marks.y && tt.mouse-y < marks.y + marks.height);
-                        pointer-x: tt.mouse-x;
-                        pointer-y: tt.mouse-y;
-                        downs: tt.downs;
-                        scroll: strip.content-x;
-                        quiet: root.menu-shown();
-                    }
-                    // A version's name on the top left, short of the
-                    // marks.
-                    ThumbTag {
-                        x: ring + Theme.space-1;
-                        y: ring + Theme.space-1;
-                        name: t.version;
-                        most: parent.width - 2 * (ring + Theme.space-1)
-                            - (marks.visible ? marks.width + Theme.space-1 : 0);
-                    }
-                    // The strip sits beside the developed picture,
-                    // where a tinted plate would pull the eye's color
-                    // judgment, so a color label shows as a band
-                    // instead: below the picture and inside the
-                    // border, clear of both it and the name below,
-                    // and clear of the badges over the picture above.
-                    if t.label > 0: Rectangle {
-                        x: ring;
-                        y: ring + photo-h + 1px;
-                        width: photo-w;
-                        height: 3px;
-                        background: Theme.label-color(t.label);
-                    }
+                }
+                // The top line: the file's name without its extension,
+                // cut short to the cell, and its kind at its right,
+                // "NEF", or "NEF + JPG" for a raw with the camera's JPEG
+                // beside it.
+                cell-kind := KindPill {
+                    visible: t.kind != "";
+                    kind: t.kind;
+                    paired: t.paired;
+                    lit: on;
+                    glyph: CellFit.badge-glyph;
+                    x: cell.line-x + cell.line-w - self.width;
+                    y: (cell.rail-h - self.height) / 2;
                 }
                 name-text := Text {
                     // Said by the cell, which it names.
                     accessible-role: none;
-                    x: 0;
-                    y: frame.height + 2px;
-                    width: parent.width;
-                    // To the cell's foot, the descenders' room.
-                    height: parent.height - self.y;
-                    text: t.name;
-                    color: in-set ? Theme.text : Theme.text-secondary;
+                    x: cell.line-x;
+                    y: 0;
+                    width: max(0px, cell.line-w - (t.kind != "" ? cell-kind.width + 4px : 0px));
+                    height: cell.rail-h;
+                    text: t.stem;
+                    color: in-set || t.label > 0 ? Theme.text : Theme.text-secondary;
                     font-size: Theme.font-xs;
-                    horizontal-alignment: center;
-                    vertical-alignment: top;
+                    vertical-alignment: center;
                     overflow: elide;
-                    // Cut short, the whole name at the pointer.
-                    NameTip {
-                        width: 100%;
-                        height: 100%;
-                        name: t.name;
-                        cut: name-text.preferred-width > name-text.width;
-                        row-hover: tt.has-hover;
-                        shape: root.shape;
-                        // Over the name, not the picture.
-                        hover: tt.has-hover && tt.mouse-y >= name-text.y;
-                        pointer-x: tt.mouse-x;
-                        pointer-y: tt.mouse-y;
-                        downs: tt.downs;
-                        scroll: strip.content-x;
-                        quiet: root.menu-shown();
-                    }
+                }
+                // On the picture's corners, to read and not to click: a
+                // version's name at its top left, the status marks at its
+                // top right.
+                marks := ThumbMarks {
+                    x: cell.pic-x + photo-w - self.width - 2px;
+                    y: cell.pic-y + 2px;
+                    edited: t.edited;
+                    cropped: t.cropped;
+                    denoised: t.denoised;
+                    collected: t.collected;
+                    behind: t.behind;
+                    unmade: t.unmade;
+                    shows: t.shows;
+                    glyph: MarkFit.glyph(photo-h);
+                }
+                if t.version != "": ThumbTag {
+                    x: cell.pic-x + 2px;
+                    y: cell.pic-y + 2px;
+                    name: t.version;
+                    glyph: MarkFit.words(photo-h);
+                    most: max(0px, photo-w - 4px - (marks.visible ? marks.width + 3px : 0px));
+                }
+                // The pointer over the marks, which say their own words.
+                property <bool> over-marks: marks.visible
+                    && tt.mouse-x >= marks.x && tt.mouse-x < marks.x + marks.width
+                    && tt.mouse-y >= marks.y && tt.mouse-y < marks.y + marks.height;
+                // Under the pointer, what the marks say of the picture:
+                // the cell's press reads the pointer, so the marks take
+                // none.
+                if marks.visible: NameTip {
+                    x: marks.x;
+                    y: marks.y;
+                    width: marks.width;
+                    height: marks.height;
+                    name: marks.tip;
+                    cut: true;
+                    row-hover: tt.has-hover;
+                    shape: root.shape;
+                    hover: tt.has-hover && cell.over-marks;
+                    pointer-x: tt.mouse-x;
+                    pointer-y: tt.mouse-y;
+                    downs: tt.downs;
+                    scroll: strip.content-x;
+                    quiet: root.menu-shown();
+                }
+                // A rest on the cell says its file's name and when it
+                // was taken, above the cell. Kept off the marks, which
+                // say their own. Asked only of the cell under the
+                // pointer: the tip watches its name, so a name bound
+                // outright would be asked of every cell made.
+                NameTip {
+                    y: -52px;
+                    width: parent.width;
+                    height: 0px;
+                    name: tt.has-hover ? root.cell-info(i, true) : "";
+                    cut: true;
+                    row-hover: tt.has-hover;
+                    shape: root.shape;
+                    hover: tt.has-hover && !cell.over-marks;
+                    pointer-x: tt.mouse-x;
+                    pointer-y: tt.mouse-y;
+                    downs: tt.downs;
+                    scroll: strip.content-x;
+                    quiet: root.menu-shown();
                 }
                 // `clicked` carries no modifiers, so the press
                 // says which were held and the click reads them.
@@ -483,17 +476,60 @@ export component Filmstrip inherits Rectangle {
                         root.frame-clicked(i, self.ctrl, self.shift);
                     }
                 }
-                // The stack's badge on the picture's bottom right, over
-                // the cell's press so a click on it is the badge's.
-                ThumbStack {
-                    x: frame.x + frame.width - ring - Theme.space-1 - self.width;
-                    y: ring + photo-h - self.height - Theme.space-1;
+                // The bottom line, after the cell's press so a click on
+                // it is its own: the stars at the left, and the flag and
+                // the stack's control at the right, set by a click under
+                // the pointer as the frame menu sets them.
+                property <bool> live: tt.has-hover || cell-stars.hovered || cell-flag.hovered;
+                // Where the two flags the pointer shows start, and whether
+                // five stars fit before them at the smallest they are
+                // drawn. On a narrow cell beside a stack's control they
+                // may not, and then the flags give way under the pointer
+                // (the frame menu and the keys still set them).
+                property <length> flags-at: cell-stack.x - (t.stack > 1 ? CellFit.stack-gap : 0px)
+                    - CellFit.flags-width(CellFit.max-glyph);
+                property <length> stars-room: self.flags-at - CellFit.stars-gap - self.line-x;
+                property <bool> flags-fit: CellFit.stars-fit(self.stars-room, root.meta-stars);
+                cell-stars := CellStars {
+                    x: cell.line-x;
+                    y: cell.bot-y + (cell.rail-h - self.height) / 2;
+                    rating: t.rating;
+                    stars: root.meta-stars;
+                    live: cell.live;
+                    menu-up: root.menu-shown();
+                    // Shrink on narrow stacked cells before colliding with hovered flags.
+                    glyph: min(CellFit.max-glyph, CellFit.stars-glyph(cell.stars-room, root.meta-stars));
+                    rated(n) => {
+                        root.focus-keys();
+                        root.cell-meta(i, "rating", n);
+                    }
+                }
+                // Open stacks place the collapse button on the top member only.
+                cell-stack := ThumbStack {
+                    flat: true;
+                    top-only: true;
+                    glyph: CellFit.badge-glyph;
+                    x: cell.line-x + cell.line-w - self.width;
+                    y: cell.bot-y + (cell.rail-h - self.height) / 2;
                     count: t.stack;
                     place: t.stack-place;
                     open: t.stack-open;
                     clicked => {
                         root.focus-keys();
                         root.stack-clicked(i);
+                    }
+                }
+                cell-flag := CellFlag {
+                    x: cell-stack.x - self.width - (t.stack > 1 ? CellFit.stack-gap : 0px);
+                    y: cell.bot-y + (cell.rail-h - self.height) / 2;
+                    visible: cell.flags-fit || !cell.live;
+                    flag: t.flag;
+                    live: cell.live && cell.flags-fit;
+                    menu-up: root.menu-shown();
+                    glyph: CellFit.max-glyph;
+                    flagged(f) => {
+                        root.focus-keys();
+                        root.cell-meta(i, "flag", f);
                     }
                 }
             }

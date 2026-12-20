@@ -4138,8 +4138,15 @@ msgstr "已編輯"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Exported"
-msgstr "已匯出"
+#, fuzzy
+msgid "Cropped"
+msgstr "裁切"
+
+#. Spoken by a screen reader: a thumbnail's badge, the learned denoiser on
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Denoised"
+msgstr "降噪"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
@@ -11715,3 +11722,6 @@ msgstr "已在瀏覽器中開啟發佈頁面：{url}"
 
 #~ msgid "No folders yet"
 #~ msgstr "尚無資料夾"
+
+#~ msgid "Exported"
+#~ msgstr "已匯出"

@@ -86,8 +86,11 @@ In the grid:
   On a narrow window the largest size is held to two frames across.
   greycard remembers the size. To type one, or to stop the wheel
   resizing, see [Settings](settings.md#cell-size).
-- A color label tints the whole cell in the grid. In the filmstrip it
-  shows as a thin colored line under the thumbnail.
+- A color label tints the whole cell, in the grid and in the
+  filmstrip.
+- Every row of the grid is the same height. A picture sits in the
+  middle of its square, so the rows stay where they are while the
+  pictures come in.
 - A frame greycard can't read says **Unreadable**.
 - A version of a frame has a cell of its own right after the frame's,
   with its name on a tag at the top left. See
@@ -126,37 +129,68 @@ while you edit the frame on screen, so your own develop comes first.
 While pictures are being made, the status line says how many are
 left.
 
-### Edited and exported marks
+### What a thumbnail shows
 
-Small marks sit in the top right corner of a thumbnail, in the grid
-and the filmstrip:
+A thumbnail is the same in the grid and the filmstrip, three lines
+deep:
 
-- a **pencil** on a frame whose edit is not the default;
-- a **picture with a down arrow** on a frame that has been exported;
+- **Above the picture,** the file's name without its extension, cut
+  short to the cell, and at its right the file's kind from its
+  extension, **NEF**, or **NEF + JPG** on a raw with the camera's JPEG
+  beside it (below). In the grid, rest the pointer on a name that is
+  cut short to see it whole, or on the picture to see the file's name,
+  when it was taken, the camera and lens, and the exposure. In the
+  filmstrip, rest it on a thumbnail to see the file's name and when it
+  was taken. Either tip shows above the thumbnail, clear of its stars
+  and flags.
+- **On the picture,** the status icons at its top right corner (below) and a
+  version's name at its top left.
+- **Below the picture,** the stars at the left, and at the right the
+  flag and, on a stack, its button (see
+  [Stacks](culling.md#stacks)).
+
+Rest the pointer on a thumbnail and all five stars and both flags
+show, faint where they are not set. Click a star to rate the frame
+that many, or its own rating again to take it off. Click the flag or
+the reject to set it, or again to clear it. As on the frame menu, a
+click on a frame in the selection sets the whole selection, and a
+click on another frame sets that frame alone without selecting it.
+
+A frame with a color label has its whole cell tinted toward that
+color. A rejected frame's picture is dimmed.
+
+### Status icons on thumbnails
+
+Small icons sit in the top right corner of a thumbnail's picture, in
+the grid and the filmstrip, and grow with the picture:
+
+- **sliders** on a frame whose edit is not the default,
+- a **crop** icon on a frame whose edit crops or straightens it,
+- **sparkles** on a frame whose edit uses the learned denoiser,
 - a **bookmark** on a frame that is in a collection (see
-  [Collections](#collections));
-- **+JPEG** on a raw with the camera's JPEG beside it (below);
+  [Collections](#collections)),
 - an **hourglass** while the tile's picture is behind the frame's edit,
   and a **warning triangle** where making it from the edit failed.
 
-Hold the pointer on the marks and the tile says which picture it
+Hold the pointer on the icons and the tile says which picture it
 shows, "Showing the edit" or "Showing the camera preview", and why a
 picture is behind or failed: "Updating to show the edit..." or
 "Could not render the edit".
 
-A frame shows every mark it has. The exported mark stays after you
-undo past the export, or the export's row leaves the history. A
-version wears its own pencil and exported mark, and its own bookmark.
+A frame shows every icon it has. A version wears its own icons, and
+its own bookmark. A thumbnail has no icon for an exported frame. The
+frame's history lists its exports (see
+[Exports in the history](presets-and-history.md#exports-in-the-history)).
 
 ### A raw and its camera JPEG
 
 A camera set to RAW+JPEG writes two files for each press, such as
 `IMG_0001.CR3` and `IMG_0001.JPG`. greycard lists them as one frame,
-the raw, marked **+JPEG**; under the frame's name the panel says "With
-the camera's JPEG, IMG_0001.JPG". The pair has one rating, flag,
-label and set of keywords, kept in the raw's `.gcd`. Moving rejects,
-Move back and deleting take the JPEG with its raw, and the delete
-sheet counts the JPEGs. An export writes the raw's develop.
+the raw, its kind reading **CR3 + JPG**. Under the frame's name the
+panel says "With the camera's JPEG, IMG_0001.JPG". The pair has one
+rating, flag, label and set of keywords, kept in the raw's `.gcd`.
+Moving rejects, Move back and deleting take the JPEG with its raw, and
+the delete sheet counts the JPEGs. An export writes the raw's develop.
 
 Culling shows the camera's JPEG when it is at least as large as the
 preview inside the raw, and the status line says "the camera's JPEG

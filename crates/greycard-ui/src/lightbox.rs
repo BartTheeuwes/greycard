@@ -615,10 +615,14 @@ mod tests {
 
     #[test]
     fn a_tile_asks_for_the_least_size_that_covers_it() {
-        // Four across a 1500 window: 351 and the name's room, 373.
-        assert_eq!(picture_size(351.0, 1.0), 384);
-        // On a screen at twice the scale: 746, so 768.
-        assert_eq!(picture_size(351.0, 2.0), 768);
+        // Four across a 1500 window: 351 and the lines' room, 389, so
+        // 512.
+        assert_eq!(picture_size(351.0, 1.0), 512);
+        // On a screen at twice the scale: 778, so 1024.
+        assert_eq!(picture_size(351.0, 2.0), 1024);
+        // A slightly smaller tile is covered by 384 and 768.
+        assert_eq!(picture_size(340.0, 1.0), 384);
+        assert_eq!(picture_size(340.0, 2.0), 768);
         // Two across a 2560 window at 2: 2048 and no more.
         assert_eq!(picture_size(1250.0, 2.0), BIG);
         assert_eq!(picture_size(f32::INFINITY, 1.0), BIG);
@@ -673,13 +677,15 @@ mod tests {
     /// The viewport's badge under the sheet is not a cell's.
     fn drawn_badges(app: &App) -> usize {
         [
-            "GridSheet::cell-badges",
+            "GridSheet::cell-stars",
             "GridSheet::tile-badges",
-            "Filmstrip::cell-badges",
+            "Filmstrip::cell-stars",
         ]
         .into_iter()
         .flat_map(|id| crate::testing::all_by_id(app, id))
         .filter(|e| e.accessible_label().is_some_and(|l| !l.is_empty()))
+        // Drawn: a cell's stars take no room while they show none.
+        .filter(|e| e.size().width > 0.0)
         .count()
     }
 
@@ -778,7 +784,7 @@ mod tests {
             t.flag = 1;
             t.label = 2;
             t.edited = true;
-            t.exported = true;
+            t.cropped = true;
             model.set_row_data(r, t);
         }
         press(&app, "g");
@@ -786,7 +792,7 @@ mod tests {
             (
                 drawn_badges(app),
                 crate::testing::count_id(app, "ThumbMarks::edited-mark"),
-                crate::testing::count_id(app, "ThumbMarks::exported-mark"),
+                crate::testing::count_id(app, "ThumbMarks::cropped-mark"),
                 // Named on the sheet: the words under a cell, or any
                 // element of the name that is not a cell's own, read to
                 // a screen reader.
@@ -796,9 +802,9 @@ mod tests {
                 crate::testing::count_id(app, "ViewSwitch::lightbox-item"),
             )
         };
-        let (badges, edited, exported, name, button) = counts(&app);
+        let (badges, edited, cropped, name, button) = counts(&app);
         assert!(
-            badges >= 6 && edited >= 6 && exported >= 6,
+            badges >= 6 && edited >= 6 && cropped >= 6,
             "the grid draws them"
         );
         assert!(name >= 1, "the grid names the frame");
@@ -1230,6 +1236,8 @@ mod tests {
         let fresh: Vec<crate::Thumb> = (0..6)
             .map(|i| crate::Thumb {
                 name: format!("f{i:02}.CR3").into(),
+                stem: format!("f{i:02}").into(),
+                kind: "CR3".into(),
                 ..Default::default()
             })
             .collect();

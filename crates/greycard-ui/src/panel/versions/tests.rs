@@ -1200,6 +1200,7 @@ fn a_row_with_other_versions_moves_the_cells() {
             edited: true,
             exported: false,
             develop_key: Some(9),
+            marks: Default::default(),
         }],
         taken: None,
         edited_at: None,
@@ -1210,6 +1211,7 @@ fn a_row_with_other_versions_moves_the_cells() {
         camera_words: None,
         gps: None,
         gcd: false,
+        marks: Default::default(),
     };
     let mut st = state.borrow_mut();
     assert!(crate::rows::apply_row(&mut st, 0, &row));

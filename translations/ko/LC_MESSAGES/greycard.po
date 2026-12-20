@@ -4149,8 +4149,15 @@ msgstr "편집됨"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Exported"
-msgstr "내보냄"
+#, fuzzy
+msgid "Cropped"
+msgstr "자르기"
+
+#. Spoken by a screen reader: a thumbnail's badge, the learned denoiser on
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Denoised"
+msgstr "노이즈 제거"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
@@ -11876,3 +11883,6 @@ msgstr "브라우저에서 릴리스 페이지를 열었습니다: {url}"
 
 #~ msgid "No folders yet"
 #~ msgstr "아직 폴더 없음"
+
+#~ msgid "Exported"
+#~ msgstr "내보냄"

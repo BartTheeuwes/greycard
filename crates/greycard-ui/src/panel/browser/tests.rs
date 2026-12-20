@@ -619,11 +619,10 @@ fn a_row_carries_its_picture_while_a_view_has_a_cell_for_it() {
     let (state, _worker) = crate::testing::state_for(&app, files.clone());
     let pictured = |row: usize| app.get_thumbs().row_data(row).unwrap().image.size().width;
     app.set_grid_open(true);
-    // Eight columns of frames with no picture yet, laid out as
-    // 3:2, 146 apart: five rows and a part on screen, cells for rows
-    // 0 to 8, frames 0 to 71.
+    // Eight columns of square rows, 218 apart: three rows and a part
+    // on screen, cells for rows 0 to 6, frames 0 to 55.
     app.invoke_grid_range(0.0, 773.0, 8, 0.0);
-    assert_eq!(cells::window(&app, cells::View::Grid), (0, 72));
+    assert_eq!(cells::window(&app, cells::View::Grid), (0, 56));
     deliver(
         &app,
         Outcome::Thumbnails(crate::thumbpool::Batch::of(
@@ -741,9 +740,9 @@ fn a_batch_left_over_a_turn_is_taken_on_the_next() {
 /// `ListView` making one for each row, so the model's count is the
 /// count made.
 /// The grid of the tests' window, six 176 cells across, over
-/// `count` frames with no picture yet, each laid out as 3:2.
-fn shaped(count: i32) -> grid::Layout {
-    grid::Layout::new(176.0, 6, count, &[], |_| 0.0)
+/// `count` frames, every row square.
+fn sheet(count: i32) -> grid::Layout {
+    grid::Layout::square(176.0, 6, count, &[])
 }
 
 /// The top of the grid row frame `frame` is on, from the sheet's
@@ -803,13 +802,11 @@ fn five_thousand() -> (App, Rc<Shared>, Vec<PathBuf>) {
     (app, state, files)
 }
 
-/// The pictures' shapes lay the grid's rows out: landscapes close
-/// the rows up by the plate a square cell had, a portrait raises its
-/// row alone, its neighbors at the row's top, and a shape that comes
-/// in above the screen moves the scroll with it, so what is on
-/// screen stays where it was.
+/// The grid's rows are square whatever the pictures' shapes: every
+/// cell of every row a square's room, a landscape centered in it, so a
+/// shape coming in, above the screen or on it, moves nothing.
 #[test]
-fn the_rows_take_the_pictures_shapes_and_the_screen_stays_put() {
+fn the_grids_rows_stay_square_as_the_shapes_come_in() {
     use crate::panel::deliver::deliver;
     let app = window(120);
     app.window()
@@ -820,12 +817,19 @@ fn the_rows_take_the_pictures_shapes_and_the_screen_stays_put() {
     app.set_selected(0);
     press(&app, "g");
     assert_eq!(grid::columns(app.get_grid_w(), 176.0), 6);
+    let place = |i: i32| app.invoke_grid_place(i, 176.0, 6, ModelRc::default(), grid_shape(&app));
+    let before: Vec<_> = (0..120).map(|i| (place(i).y, place(i).pic)).collect();
+    // Scrolled to the eleventh row, landscapes and a portrait come in,
+    // above the screen and on it.
+    let to = row_top(&app, 6, 60);
+    app.invoke_scroll_by(to - app.get_grid_scroll());
+    let was = app.get_grid_scroll();
     deliver(
         &app,
         crate::worker::Outcome::Thumbnails(crate::thumbpool::Batch::of(
             (0..120)
                 .map(|i| match i {
-                    8 => portrait_for(&files, i),
+                    8 | 62 => portrait_for(&files, i),
                     _ => picture_shaped(&files, i, 3, 2),
                 })
                 .collect(),
@@ -835,112 +839,15 @@ fn the_rows_take_the_pictures_shapes_and_the_screen_stays_put() {
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
         slint::platform::update_timers_and_animations();
     }
-    let place =
-        |i: i32| app.invoke_grid_place(i, 176.0, 6, ModelRc::default(), app.get_grid_shape());
-    // A row of landscapes: 120 of picture where the square was 176.
-    assert_eq!((place(0).y, place(0).pic), (0.0, 120.0));
-    // The portrait's row: its picture the square, its neighbor's
-    // the landscape's, both at the row's top, 146 down.
-    assert_eq!((place(8).y, place(8).pic), (146.0, 176.0));
-    assert_eq!((place(7).y, place(7).pic), (146.0, 120.0));
-    // The row under it, a square row's pitch further.
-    assert_eq!(place(12).y, 146.0 + 202.0);
-    // The last row: eighteen rows of 146 and one of 202 above it.
-    assert_eq!(row_top(&app, 6, 114), grid::PAD + 18.0 * 146.0 + 202.0);
-    // Scrolled to the eleventh row, a portrait comes for the first
-    // frame: the first row grows by the plate, and the scroll with
-    // it.
-    let to = row_top(&app, 6, 60);
-    app.invoke_scroll_by(to - app.get_grid_scroll());
-    let was = app.get_grid_scroll();
+    let after: Vec<_> = (0..120).map(|i| (place(i).y, place(i).pic)).collect();
+    assert_eq!(after, before, "no row moved or changed height");
+    assert!(
+        after.iter().all(|&(_, pic)| pic == 176.0),
+        "every cell square"
+    );
+    assert_eq!(place(7).y, 176.0 + grid::LABEL + grid::GAP);
+    assert_eq!(app.get_grid_scroll(), was, "the screen stayed put");
     assert_eq!(state.borrow().views.grid_shown.map(|s| s.0), Some(60));
-    deliver(&app, portrait_for(&files, 0));
-    slint::platform::update_timers_and_animations();
-    assert_eq!(place(0).pic, 176.0);
-    assert_eq!(app.get_grid_scroll(), was + 56.0);
-    assert_eq!(state.borrow().views.grid_shown.map(|s| s.0), Some(60));
-}
-
-/// Rows that grow under a selected frame on screen keep it on
-/// screen, whole; and a sheet at its end stays at its end.
-#[test]
-fn shapes_that_come_later_keep_the_selection_and_the_end_in_view() {
-    use crate::panel::deliver::deliver;
-    let app = window(120);
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 950.0));
-    let files = crate::testing::folder(120);
-    let (state, _worker) = crate::testing::state_for(&app, files.clone());
-    state.borrow_mut().current = Some(0);
-    app.set_selected(0);
-    press(&app, "g");
-    let settle = || {
-        for _ in 0..10 {
-            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
-            slint::platform::update_timers_and_animations();
-        }
-    };
-    let batch = |which: &dyn Fn(usize) -> bool, portrait: bool| {
-        let pictures = (0..120)
-            .filter(|&i| which(i))
-            .map(|i| match portrait {
-                true => portrait_for(&files, i),
-                false => picture_shaped(&files, i, 3, 2),
-            })
-            .collect();
-        deliver(
-            &app,
-            crate::worker::Outcome::Thumbnails(crate::thumbpool::Batch::of(pictures)),
-        );
-        settle();
-    };
-    // Whole on screen: its row's top and its name's foot inside the
-    // sheet.
-    let whole = |i: i32| {
-        let p = app.invoke_grid_place(i, 176.0, 6, ModelRc::default(), app.get_grid_shape());
-        let (y, h, s) = (grid::PAD + p.y, app.get_grid_h(), app.get_grid_scroll());
-        assert!(
-            s <= y && y + p.pic + grid::LABEL <= s + h,
-            "frame {i} at {y} to {}, the sheet {s} to {}",
-            y + p.pic + grid::LABEL,
-            s + h
-        );
-    };
-    let max = || {
-        let count = app.get_thumbs().row_count() as i32;
-        cells::layout(&app, 176.0, 6, count, &[], grid_shape(&app))
-            .max_scroll(app.get_grid_h(), 0.0)
-    };
-    batch(&|_| true, false);
-    // Frame 60 chosen and revealed among landscapes, then every
-    // third frame turns out a portrait: rows above and its own grow.
-    app.set_selected(60);
-    press(&app, Key::Shift);
-    whole(60);
-    batch(&|i| i % 3 == 0, true);
-    whole(60);
-    // End, then more portraits: still at the end, the last frame
-    // whole.
-    press(&app, Key::End);
-    assert_eq!(app.get_selected(), 119);
-    assert_eq!(app.get_grid_scroll(), max());
-    batch(&|i| i % 3 == 1, true);
-    assert_eq!(app.get_grid_scroll(), max());
-    whole(119);
-    // The last four rows landscapes again, End, and up three rows
-    // to the first of them, the sheet still at its end; then those
-    // rows turn portrait, its own and the three under it growing.
-    // The end moves down, and the frame stays whole on screen.
-    batch(&|i| i >= 96, false);
-    press(&app, Key::End);
-    for _ in 0..3 {
-        press(&app, Key::UpArrow);
-    }
-    assert_eq!(app.get_selected(), 101);
-    assert_eq!(app.get_grid_scroll(), max());
-    whole(101);
-    batch(&|i| i >= 96 && i % 3 == 0, true);
-    whole(101);
 }
 
 /// A notch of the wheel that cuts the selected row at the top is
@@ -1035,16 +942,12 @@ fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
         Some((0, was_last)),
         cells::strip_layout(&app).shown(0.0, app.get_strip_view())
     );
-    // The first twenty, alternately portrait and landscape.
+    // The first twenty portraits, each cell the floor's, narrower
+    // than the landscape's it was laid out as.
     deliver(
         &app,
         crate::worker::Outcome::Thumbnails(crate::thumbpool::Batch::of(
-            (0..20)
-                .map(|i| match i % 2 {
-                    0 => portrait_for(&files, i),
-                    _ => picture_shaped(&files, i, 3, 2),
-                })
-                .collect(),
+            (0..20).map(|i| portrait_for(&files, i)).collect(),
         )),
     );
     settle();
@@ -1066,13 +969,13 @@ fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
     for row in was_last + 1..=last {
         assert!(cells::has_cell(&app, row as usize), "row {row} has no cell");
     }
-    // The cells drawn are the layout's: a portrait's the floor's 96
-    // wide around its picture's 61, a landscape's its picture's 137
-    // in its ring.
+    // The cells drawn are the layout's: a portrait's the floor's
+    // around its picture's 61, and a frame whose shape has not come,
+    // laid out as a landscape, its picture's 137 in its ring.
+    let el = app.get_edge_l();
     let drawn: Vec<(f32, f32)> = ElementHandle::find_by_element_id(&app, "Filmstrip::cell")
         .map(|e| (e.absolute_position().x, e.size().width))
         .collect();
-    let el = app.get_edge_l();
     for row in 0..4 {
         let (left, width) = cells::strip_layout(&app).place(row).unwrap();
         assert!(drawn.contains(&(el + left, width)), "row {row}: {drawn:?}");
@@ -1082,7 +985,7 @@ fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
         strip::cell_width(1.5, strip::PHOTO)
     );
     assert_eq!(
-        cells::strip_layout(&app).place(1).unwrap().1,
+        cells::strip_layout(&app).place(20).unwrap().1,
         strip::cell_width(2.0 / 3.0, strip::PHOTO)
     );
     // Along the strip, past frames whose pictures have not come.
@@ -1124,12 +1027,159 @@ fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
     );
 }
 
-/// A portrait's cell is the floor's width, wide enough for its
-/// twelve-character name, with the picture and its ring centered in
-/// it; a landscape's cell is its picture's, the ring at its edges.
-/// Either way the name sits under the ring, outside it.
+/// A portrait at the floor's width in a stack, under the pointer: its
+/// five stars are clear of the flags beside the stack's control (which
+/// give way where both cannot fit), so a click on the fifth star rates
+/// and does not flag.
 #[test]
-fn a_portraits_cell_shows_its_name_whole_and_a_landscapes_is_its_picture() {
+fn a_narrow_stacked_cells_stars_stay_clear_of_its_flags() {
+    use crate::panel::deliver::deliver;
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::WindowEvent;
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    cells::set_rows(
+        &app,
+        (0..3)
+            .map(|i| Thumb {
+                name: "IMG_0000.CR3".into(),
+                image: slint::Image::default(),
+                stack: if i == 0 { 12 } else { 0 },
+                stack_place: if i == 0 { 1 } else { 0 },
+                ..Default::default()
+            })
+            .collect(),
+    );
+    let files = crate::testing::folder(3);
+    let (_state, _worker) = crate::testing::state_for(&app, files.clone());
+    deliver(
+        &app,
+        crate::worker::Outcome::Thumbnails(crate::thumbpool::Batch::of(vec![portrait_for(
+            &files, 0,
+        )])),
+    );
+    for _ in 0..10 {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+        slint::platform::update_timers_and_animations();
+    }
+    let layout = cells::strip_layout(&app);
+    let (left, width) = layout.place(0).unwrap();
+    assert_eq!(width, strip::FLOOR);
+    let left = app.get_edge_l() + left;
+    let (cx, cy) = crate::testing::strip_cell(&app, 0);
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(cx, cy),
+    });
+    slint::platform::update_timers_and_animations();
+    let within = |id: &str| {
+        ElementHandle::find_by_element_id(&app, id)
+            .find(|e| {
+                let x = e.absolute_position().x;
+                e.size().width > 0.0 && x >= left && x < left + width
+            })
+            .unwrap_or_else(|| panic!("{id} in the first cell"))
+    };
+    let stars = within("Filmstrip::cell-stars");
+    let stars_end = stars.absolute_position().x + stars.size().width;
+    assert!(stars.size().width > 0.0);
+    // The fifth star rates five, and flags nothing.
+    let position = slint::LogicalPosition::new(stars_end - 2.0, stars.absolute_position().y + 4.0);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    let button = slint::platform::PointerEventButton::Left;
+    app.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    app.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    let st = _state.borrow();
+    assert_eq!(st.sidecars[0].meta.rating, 5);
+    assert_eq!(st.sidecars[0].meta.flag, greycard_edit::meta::Flag::None);
+}
+
+/// The floor holds a stacked cell's whole bottom line under the
+/// pointer: five stars at their full size, both flags, and an open
+/// stack's control at its widest, its top's "1/12", none of them over
+/// another.
+#[test]
+fn the_floor_holds_five_stars_both_flags_and_a_stacks_control() {
+    use crate::panel::deliver::deliver;
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::WindowEvent;
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    cells::set_rows(
+        &app,
+        (0..3)
+            .map(|i| Thumb {
+                name: "IMG_0000.CR3".into(),
+                image: slint::Image::default(),
+                stack: if i == 0 { 12 } else { 0 },
+                // The top member's control: its icon and "1/12", wider
+                // than any other member's place in plain words.
+                stack_place: if i == 0 { 1 } else { 0 },
+                stack_open: i == 0,
+                ..Default::default()
+            })
+            .collect(),
+    );
+    let files = crate::testing::folder(3);
+    let (_state, _worker) = crate::testing::state_for(&app, files.clone());
+    deliver(
+        &app,
+        crate::worker::Outcome::Thumbnails(crate::thumbpool::Batch::of(vec![portrait_for(
+            &files, 0,
+        )])),
+    );
+    for _ in 0..10 {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+        slint::platform::update_timers_and_animations();
+    }
+    let layout = cells::strip_layout(&app);
+    let (left, width) = layout.place(0).unwrap();
+    assert_eq!(width, strip::FLOOR);
+    let left = app.get_edge_l() + left;
+    let (cx, cy) = crate::testing::strip_cell(&app, 0);
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(cx, cy),
+    });
+    slint::platform::update_timers_and_animations();
+    let span = |id: &str| {
+        let e = ElementHandle::find_by_element_id(&app, id)
+            .find(|e| {
+                let x = e.absolute_position().x;
+                e.size().width > 0.0 && x >= left && x < left + width
+            })
+            .unwrap_or_else(|| panic!("{id} in the first cell"));
+        let x = e.absolute_position().x;
+        (x, x + e.size().width)
+    };
+    let stars = span("Filmstrip::cell-stars");
+    let flags = span("Filmstrip::cell-flag");
+    let stack = span("Filmstrip::cell-stack");
+    // Beside the control the stars give way, to no less than 6 px
+    // each, and the flags keep the grid's 11 px.
+    assert!(
+        stars.1 - stars.0 < 5.0 * 11.0,
+        "five stars, smaller: {stars:?}"
+    );
+    assert!(
+        stars.1 - stars.0 >= 5.0 * 6.0,
+        "five stars, not specks: {stars:?}"
+    );
+    assert_eq!(flags.1 - flags.0, 2.0 * 11.0 + 4.0, "both flags");
+    assert!(stars.0 >= left, "{stars:?}");
+    assert!(stars.1 <= flags.0, "{stars:?} {flags:?}");
+    assert!(flags.1 <= stack.0, "{flags:?} {stack:?}");
+    assert!(stack.1 <= left + width, "{stack:?}");
+}
+
+/// A portrait's cell is the floor's width, with the picture and its
+/// ring centered in it. A landscape's cell is its picture's, the ring
+/// at its edges. Each has its name on the line above its picture.
+#[test]
+fn a_portraits_cell_is_the_floors_and_a_landscapes_is_its_picture() {
     use crate::panel::deliver::deliver;
     use i_slint_backend_testing::ElementHandle;
     let app = window(10);
@@ -1191,25 +1241,26 @@ fn a_portraits_cell_shows_its_name_whole_and_a_landscapes_is_its_picture() {
         frame(el + p_left + p_inset, p_photo + 2.0 * strip::RING),
         frame(el + l_left, l_width),
     ];
-    // Each ring holds the picture and the band's room under it,
-    // the theme's `space-1`, and ends above the name.
-    let band = app.global::<crate::Theme>().get_space_1();
+    // Each ring hugs the picture. The lines above and below it are
+    // outside the ring.
     for ring in &rings {
-        assert_eq!(ring.size().height, strip::PHOTO + band + 2.0 * strip::RING);
+        assert_eq!(ring.size().height, strip::PHOTO + 2.0 * strip::RING);
     }
-    let ring_foot = rings[0].absolute_position().y + rings[0].size().height;
-    // Each name's box is its cell's width, a portrait's the floor,
-    // which these names fit in the theme's face (see `strip::FLOOR`):
-    // no longer cut to the picture's width, and under the ring.
-    for (name, left, width) in [(names[0], p_left, p_width), (names[1], l_left, l_width)] {
+    let ring_top = rings[0].absolute_position().y;
+    // Each name runs its cell's width, in 3 px from either edge, a
+    // portrait's the floor, on the line above the ring.
+    for (name, left, width) in [
+        (names[0], el + p_left, p_width),
+        (names[1], el + l_left, l_width),
+    ] {
         let text = crate::testing::cell_names(&app, name)
             .into_iter()
-            .find(|e| e.absolute_position().x == el + left)
-            .unwrap_or_else(|| panic!("{name} under its cell"));
-        assert_eq!(text.size().width, width);
+            .find(|e| e.absolute_position().x == left + 3.0)
+            .unwrap_or_else(|| panic!("{name} over its cell"));
+        assert_eq!(text.size().width, width - 6.0);
         assert!(
-            text.absolute_position().y >= ring_foot,
-            "{name} in the ring"
+            text.absolute_position().y + text.size().height <= ring_top,
+            "{name} above the picture"
         );
     }
 }
@@ -1222,10 +1273,11 @@ fn a_portraits_cell_shows_its_name_whole_and_a_landscapes_is_its_picture() {
 fn five_thousand_frames_make_cells_for_the_screen_alone() {
     let (app, state, _files) = five_thousand();
     // The strip between the two 48px sidebars (1404 wide) over square pictures,
-    // 96 a cell and 8 between: fourteen cells on screen, plus margin either side.
-    assert_eq!(cells_on_screen(&app, "Filmstrip::cell"), 14);
+    // the floor's 124 a cell and 8 between: eleven cells on screen, plus margin
+    // either side.
+    assert_eq!(cells_on_screen(&app, "Filmstrip::cell"), 11);
     let strip = app.get_strip_cells().row_count();
-    assert!(strip <= 16 + 2 * cells::STRIP_MARGIN, "{strip}");
+    assert!(strip <= 14 + 2 * cells::STRIP_MARGIN, "{strip}");
     assert_eq!(app.get_cells_made() as usize, strip, "the grid is closed");
     assert_eq!(cells_on_screen(&app, "GridSheet::cell"), 0);
     press(&app, "g");
@@ -1619,10 +1671,12 @@ fn the_grid_lays_out_and_reports_what_it_shows() {
     press(&app, Key::DownArrow);
     // Six 176 cells across the 1,164 the left pane and sidebars leave of
     // 1500; with the left pane hidden, 1,404 leaves seven cells a row.
+    // Square rows 218 apart: the sheet shows three rows and part of a
+    // fourth.
     let grid_h = app.get_grid_h();
     assert_eq!(*steps.borrow(), 6);
     assert_eq!(*seen.borrow(), vec![(0.0, grid_h, 6)]);
-    assert_eq!(shaped(120).visible(0.0, grid_h, 0.0), Some((0, 29)));
+    assert_eq!(sheet(120).visible(0.0, grid_h, 0.0), Some((0, 23)));
     // A frame at the foot of the sheet scrolls it there, and what
     // it says it shows follows the scroll.
     seen.borrow_mut().clear();
@@ -1630,10 +1684,10 @@ fn the_grid_lays_out_and_reports_what_it_shows() {
     // Slint runs the changed handlers with the next event, which
     // in a window is the next frame.
     press(&app, Key::Shift);
-    let scrolled = shaped(120).reveal(0.0, grid_h, 119, 0.0);
-    assert_eq!(scrolled, shaped(120).max_scroll(grid_h, 0.0));
+    let scrolled = sheet(120).reveal(0.0, grid_h, 119, 0.0);
+    assert_eq!(scrolled, sheet(120).max_scroll(grid_h, 0.0));
     assert_eq!(*seen.borrow(), vec![(scrolled, grid_h, 6)]);
-    assert_eq!(shaped(120).visible(scrolled, grid_h, 0.0), Some((90, 119)));
+    assert_eq!(sheet(120).visible(scrolled, grid_h, 0.0), Some((96, 119)));
     // The pane put away, by F7 as in the loupe: the sheet takes
     // the whole width between the sidebars (seven cells a row).
     seen.borrow_mut().clear();
@@ -2119,7 +2173,7 @@ fn wheel(app: &App, x: f32, y: f32, by: f32) {
 fn the_scroll_bar_sits_at_the_sheets_edge_and_its_thumb_drags() {
     let (app, seen) = grid_with_reports(120);
     let grid_h = app.get_grid_h();
-    let max = shaped(120).max_scroll(grid_h, 0.0);
+    let max = sheet(120).max_scroll(grid_h, 0.0);
     let (at, size) = crate::testing::by_id(&app, "GridSheet::band");
     // The band down the sheet's right edge, under the header.
     assert_eq!((at.x, size.width), (1500.0 - app.get_edge_r() - 14.0, 14.0));
@@ -2164,7 +2218,7 @@ fn the_scroll_bar_sits_at_the_sheets_edge_and_its_thumb_drags() {
     assert_eq!(seen.borrow().len(), 3, "{:?}", seen.borrow());
     let to = grid::bar_drag(grid_h, max, to, 60.0);
     assert!((last_scroll(&seen) - to).abs() < 0.01);
-    let (first, last) = shaped(120).visible(to, grid_h, 0.0).unwrap();
+    let (first, last) = sheet(120).visible(to, grid_h, 0.0).unwrap();
     let held: Vec<i32> = app.get_grid_cells().iter().map(|c| c.row).collect();
     assert!(
         held.contains(&first) && held.contains(&last),
@@ -2180,7 +2234,7 @@ fn the_scroll_bar_sits_at_the_sheets_edge_and_its_thumb_drags() {
 fn a_press_in_the_track_pages_and_the_wheel_over_the_bar_scrolls() {
     let (app, seen) = grid_with_reports(120);
     let grid_h = app.get_grid_h();
-    let max = shaped(120).max_scroll(grid_h, 0.0);
+    let max = sheet(120).max_scroll(grid_h, 0.0);
     let (at, _) = crate::testing::by_id(&app, "GridSheet::band");
     let x = at.x + 7.0;
     // Below the thumb: a sheet's height down.
@@ -2293,7 +2347,7 @@ fn the_bar_wakes_with_a_scroll_and_sleeps_at_rest() {
 #[test]
 fn no_bar_when_the_folder_fits() {
     let (app, seen) = grid_with_reports(12);
-    assert_eq!(shaped(12).max_scroll(805.0, 0.0), 0.0);
+    assert_eq!(sheet(12).max_scroll(805.0, 0.0), 0.0);
     let visible = |app: &App| {
         use i_slint_backend_testing::ElementHandle;
         press(app, Key::Shift);
@@ -2319,7 +2373,7 @@ fn no_bar_when_the_folder_fits() {
 fn a_thumb_dragged_past_the_end_and_back_follows_without_a_jump() {
     let (app, seen) = grid_with_reports(120);
     let grid_h = app.get_grid_h();
-    let max = shaped(120).max_scroll(grid_h, 0.0);
+    let max = sheet(120).max_scroll(grid_h, 0.0);
     let (at, _) = crate::testing::by_id(&app, "GridSheet::band");
     let x = at.x + 7.0;
     let grab = at.y + grid::bar_offset(grid_h, max, 0.0) + 10.0;
@@ -2534,7 +2588,9 @@ fn one_frame_has_no_strip_bar_and_a_folder_loaded_brings_one() {
         .expect("the frame's cell");
     let foot = cell.absolute_position().y + cell.size().height;
     assert_eq!(foot, 950.0 - 12.0);
-    crate::testing::click(&app, 100.0, foot - 1.0);
+    // At its left edge, in from the stars, which take their own click.
+    let edge = cell.absolute_position().x + 1.0;
+    crate::testing::click(&app, edge, foot - 1.0);
     assert_eq!(*clicks.borrow(), vec![0]);
     clicks.borrow_mut().clear();
     // A folder of forty swapped in while the strip is on screen:
@@ -2552,10 +2608,10 @@ fn one_frame_has_no_strip_bar_and_a_folder_loaded_brings_one() {
     assert_eq!(value, 0.0);
     // With the bar there the frame's last row is still the frame's,
     // and a press in the band below it is the bar's.
-    crate::testing::click(&app, 100.0, foot - 1.0);
+    crate::testing::click(&app, edge, foot - 1.0);
     assert_eq!(*clicks.borrow(), vec![0]);
     clicks.borrow_mut().clear();
-    crate::testing::click(&app, 100.0, foot + 1.0);
+    crate::testing::click(&app, edge, foot + 1.0);
     assert!(clicks.borrow().is_empty(), "{:?}", clicks.borrow());
     // Back to a folder that fits: gone again.
     cells::set_rows(&app, Vec::new());
@@ -2789,7 +2845,7 @@ fn home_and_end_go_to_the_ends_of_the_grid_and_choose_the_frame_there() {
     let seen = cells_from_reports(&app);
     app.invoke_select(0);
     press(&app, "g");
-    let max = shaped(120).max_scroll(app.get_grid_h(), 0.0);
+    let max = sheet(120).max_scroll(app.get_grid_h(), 0.0);
     press(&app, Key::End);
     assert_eq!(app.get_selected(), 119);
     assert_eq!(last_scroll(&seen), max);
@@ -3411,4 +3467,342 @@ fn the_strip_bar_names_the_cell_under_the_pointer() {
     assert!(summary().ends_with("/ f02.CR3"), "{}", summary());
     move_to(at.x + size.width / 2.0, 5.0);
     assert_eq!(summary(), before, "the open one's again");
+}
+
+#[test]
+fn middle_elide_name_preserves_prefix_and_extension() {
+    // Fits: untouched.
+    assert_eq!(
+        super::middle_elide_name("IMG_1234.ARW", 100.0, 80.0),
+        "IMG_1234.ARW"
+    );
+    // Long filename: keeps leading chars, '…', trailing stem chars, and extension.
+    let elided = super::middle_elide_name("2026-11-29_Very_Long_Event_DSC01234.ARW", 100.0, 234.0);
+    assert!(elided.starts_with("2026-"), "got {elided}");
+    assert!(elided.contains('…'), "got {elided}");
+    assert!(elided.ends_with(".ARW"), "got {elided}");
+    assert!(elided.chars().count() < 20, "got {elided}");
+    // Very narrow: still preserves at least 2 leading chars + '…' + extension.
+    assert_eq!(
+        super::middle_elide_name("VeryLongName.CR3", 25.0, 120.0),
+        "Ve….CR3"
+    );
+    // No extension: splits stem around '…'.
+    let no_ext = super::middle_elide_name("SuperLongFileNameWithoutExtension", 80.0, 200.0);
+    assert!(no_ext.starts_with("Super"), "got {no_ext}");
+    assert!(no_ext.contains('…'), "got {no_ext}");
+    assert!(no_ext.ends_with("sion"), "got {no_ext}");
+}
+
+/// A cell's caption takes the name apart at its last dot: the name on
+/// the left, the kind in capitals on the right, with the kinds of the
+/// camera's files beside a raw after it, each once.
+#[test]
+fn a_caption_is_the_name_and_its_kind() {
+    let split = |name: &str| stem_and_kind(Path::new(name));
+    assert_eq!(split("X.y.NEF"), ("X.y".to_string(), "NEF".to_string()));
+    assert_eq!(split("/a/b/_Z630118.nef").1, "NEF");
+    assert_eq!(split("/a/b/_Z630118.nef").0, "_Z630118");
+    assert_eq!(split("README"), ("README".to_string(), String::new()));
+    assert_eq!(split(".hidden"), (".hidden".to_string(), String::new()));
+    let raw = Path::new("/a/X.y.NEF");
+    assert_eq!(kinds_with(raw, &[PathBuf::from("/a/X.y.JPG")]), "NEF + JPG");
+    assert_eq!(
+        kinds_with(
+            raw,
+            &[PathBuf::from("/a/X.y.jpg"), PathBuf::from("/a/X.y.JPG")]
+        ),
+        "NEF + JPG"
+    );
+    assert_eq!(kinds_with(raw, &[]), "NEF");
+}
+
+/// A cell's top line says the file's kind apart from its name, and a
+/// raw with the camera's JPEG beside it says so to a screen reader.
+#[test]
+fn a_cells_top_line_says_its_kind() {
+    let app = window(0);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    cells::set_rows(
+        &app,
+        vec![
+            Thumb {
+                name: "a.NEF".into(),
+                stem: "a".into(),
+                kind: "NEF".into(),
+                ..Default::default()
+            },
+            Thumb {
+                name: "b.NEF".into(),
+                stem: "b".into(),
+                kind: "NEF + JPG".into(),
+                paired: true,
+                ..Default::default()
+            },
+        ],
+    );
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    crate::testing::settle(&app);
+    let said: Vec<String> = crate::testing::all_by_id(&app, "KindPill::words")
+        .iter()
+        .filter_map(|e| e.accessible_label())
+        .map(|l| l.to_string())
+        .collect();
+    assert_eq!(
+        said,
+        ["NEF".to_string(), crate::tr!("With the camera's JPEG")]
+    );
+}
+
+/// A rest on a strip cell says its file's name, and a row past the
+/// list says nothing.
+#[test]
+fn a_strip_cells_hover_says_its_name() {
+    let app = window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    let path = state.borrow().files[1].clone();
+    let name = super::file_name(&path);
+    let row = state
+        .borrow()
+        .views
+        .shown
+        .iter()
+        .position(|&c| c == 1)
+        .unwrap();
+    assert_eq!(super::cell_info(&mut state.borrow_mut(), row), name);
+    assert_eq!(app.invoke_strip_cell_info(row as i32).to_string(), name);
+    assert_eq!(super::cell_info(&mut state.borrow_mut(), 99), "");
+}
+
+/// An edit that crops or turns the picture marks its cell with the
+/// crop, and one that runs the learned denoiser with the sparkles,
+/// each beside the edit's own mark.
+#[test]
+fn a_crop_and_the_denoiser_each_mark_the_cell() {
+    let app = window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let said = |row: usize| {
+        let t = app.get_thumbs().row_data(row).unwrap();
+        (t.edited, t.cropped, t.denoised)
+    };
+    let count = |id: &str| crate::testing::count_id(&app, id);
+    assert_eq!((said(0), said(1), said(2)), Default::default());
+    assert_eq!(count("ThumbMarks::cropped-mark"), 0);
+    assert_eq!(count("ThumbMarks::denoised-mark"), 0);
+    {
+        let st = &mut *state.borrow_mut();
+        // Turned off level, with no crop drawn.
+        let mut turned = st.sidecars[0].current().clone();
+        turned.geometry.angle = 2.0;
+        assert!(st.sidecars[0].record(turned));
+        let mut cleaned = st.sidecars[1].current().clone();
+        cleaned.noise.enabled = true;
+        cleaned.noise.learned = greycard_edit::Learned::Fast;
+        assert!(st.sidecars[1].record(cleaned));
+        // An edit of the light alone wears neither.
+        let mut lit = st.sidecars[2].current().clone();
+        lit.light.exposure = 0.5;
+        assert!(st.sidecars[2].record(lit));
+        for c in 0..3 {
+            super::show_badges(st, &app, c);
+        }
+    }
+    crate::testing::settle(&app);
+    assert_eq!(said(0), (true, true, false));
+    assert_eq!(said(1), (true, false, true));
+    assert_eq!(said(2), (true, false, false));
+    assert_eq!(count("ThumbMarks::edited-mark"), 3);
+    assert_eq!(count("ThumbMarks::cropped-mark"), 1);
+    assert_eq!(count("ThumbMarks::denoised-mark"), 1);
+    // The marks are built with the rows as they are kept by a change.
+    {
+        let st = &mut *state.borrow_mut();
+        super::rebuild_browser(st, &app);
+    }
+    assert_eq!(said(0), (true, true, false));
+    assert_eq!(said(1), (true, false, true));
+}
+
+/// Unread cells show crop and denoise badges from their index row, and versions use their own row marks.
+#[test]
+fn unread_cell_shows_crop_and_denoise_marks_from_index_row() {
+    use greycard_library::{EditMarks, RowMeta, VersionRow};
+    let app = window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let said = |row: usize| {
+        let t = app.get_thumbs().row_data(row).unwrap();
+        (t.cropped, t.denoised)
+    };
+    let stand_in = |marks: EditMarks| crate::rows::FromRow {
+        read: false,
+        edited: true,
+        edit_marks: marks,
+        ..crate::rows::FromRow::read()
+    };
+    {
+        let st = &mut *state.borrow_mut();
+        st.from_row[0] = stand_in(EditMarks {
+            cropped: true,
+            denoised: false,
+        });
+        st.from_row[1] = stand_in(EditMarks {
+            cropped: false,
+            denoised: true,
+        });
+        st.from_row[2] = stand_in(EditMarks::default());
+        for c in 0..3 {
+            super::show_badges(st, &app, c);
+        }
+    }
+    crate::testing::settle(&app);
+    assert_eq!(
+        (said(0), said(1), said(2)),
+        ((true, false), (false, true), (false, false))
+    );
+    {
+        let st = &mut *state.borrow_mut();
+        super::rebuild_browser(st, &app);
+    }
+    assert_eq!(said(0), (true, false), "kept across rebuild");
+    assert_eq!(said(1), (false, true));
+    // Updating only edit_marks on an already-edited stand-in row reports a change so badges refresh.
+    {
+        let st = &mut *state.borrow_mut();
+        let updated = RowMeta {
+            id: 2,
+            hash: String::new(),
+            mtime: 0,
+            meta: Default::default(),
+            edited: true,
+            turns: 0,
+            exported: false,
+            iso: None,
+            sidecar_hash: None,
+            develop_key: None,
+            versions: Vec::new(),
+            taken: None,
+            gps: None,
+            edited_at: None,
+            focus: None,
+            camera_frame: None,
+            start: None,
+            camera_stars: None,
+            camera_words: None,
+            gcd: false,
+            marks: EditMarks {
+                cropped: true,
+                denoised: false,
+            },
+        };
+        assert!(crate::rows::apply_row(st, 2, &updated));
+        super::show_badges(st, &app, 2);
+    }
+    crate::testing::settle(&app);
+    assert_eq!(said(2), (true, false));
+    // Version rows carry their own marks, separate from the file's.
+    let row = crate::rows::FromRow {
+        versions: vec![VersionRow {
+            id: "v1".into(),
+            name: "Clean".into(),
+            made: 0,
+            edited: true,
+            exported: false,
+            develop_key: None,
+            marks: EditMarks {
+                cropped: false,
+                denoised: true,
+            },
+        }],
+        ..stand_in(EditMarks {
+            cropped: true,
+            denoised: false,
+        })
+    };
+    let marks = (
+        row.edit_marks(None),
+        row.edit_marks(Some("v1")),
+        row.edit_marks(Some("v9")),
+    );
+    assert_eq!(
+        (marks.0.cropped, marks.1.denoised, marks.1.cropped, marks.2),
+        (true, true, false, EditMarks::default())
+    );
+    // Once the sidecar is read, its loaded edit takes over.
+    {
+        let st = &mut *state.borrow_mut();
+        st.from_row[0] = crate::rows::FromRow::read();
+        super::show_badges(st, &app, 0);
+    }
+    crate::testing::settle(&app);
+    assert_eq!(said(0), (false, false));
+}
+
+/// A thumbnail's status marks are sized by its picture: larger on a
+/// strip dragged up, and held at 12 px of glyph on its plate.
+#[test]
+fn a_thumbnails_marks_grow_with_its_picture() {
+    let app = window(0);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    cells::set_rows(
+        &app,
+        (0..3)
+            .map(|i| Thumb {
+                name: format!("f{i}.CR3").into(),
+                edited: true,
+                ..Default::default()
+            })
+            .collect(),
+    );
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    crate::testing::settle(&app);
+    let marks = || -> Vec<f32> {
+        crate::testing::all_by_id(&app, "ThumbMarks::edited-mark")
+            .iter()
+            .map(|e| e.size().width)
+            .collect()
+    };
+    // The default strip's 91 px pictures: the least glyph, 10 px, and
+    // 3 px of plate round it.
+    assert_eq!(marks(), [16.0; 3]);
+    // Dragged up to 200 px: a fourteenth is over the marks' 12 px.
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1200.0));
+    app.set_strip_size(200.0);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_strip_photo(), 200.0);
+    assert_eq!(marks(), [18.0; 3]);
+}
+
+/// An open stack's control is on its top member alone, in the strip:
+/// the others say their place and take no press.
+#[test]
+fn an_open_stacks_button_is_on_its_top_alone() {
+    let app = window(0);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    cells::set_rows(
+        &app,
+        (0..3)
+            .map(|i| Thumb {
+                name: format!("f{i}.CR3").into(),
+                stack: 3,
+                stack_place: i + 1,
+                stack_open: true,
+                ..Default::default()
+            })
+            .collect(),
+    );
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    crate::testing::settle(&app);
+    let mut stacks = crate::testing::all_by_id(&app, "Filmstrip::cell-stack");
+    stacks.sort_by(|a, b| a.absolute_position().x.total_cmp(&b.absolute_position().x));
+    let enabled: Vec<bool> = stacks
+        .iter()
+        .map(|e| e.accessible_enabled().unwrap_or(true))
+        .collect();
+    assert_eq!(enabled, [true, false, false]);
+    // The top's control is the widest: its icon beside its place.
+    assert!(stacks[0].size().width > stacks[1].size().width);
 }

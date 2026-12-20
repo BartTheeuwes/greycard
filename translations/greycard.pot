@@ -3989,7 +3989,12 @@ msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Exported"
+msgid "Cropped"
+msgstr ""
+
+#. Spoken by a screen reader: a thumbnail's badge, the learned denoiser on
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Denoised"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge

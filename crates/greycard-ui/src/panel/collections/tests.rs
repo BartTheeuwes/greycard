@@ -415,7 +415,7 @@ fn a_drag_in_the_grid_reorders_the_collection() {
         ["shoot/x.tif", "shoot/y.tif", "shoot/z.tif"]
     );
     app.invoke_select(1);
-    // A cell, by its name under the picture: a point on its picture.
+    // A cell, by its name above the picture: a point on its picture.
     let at = |name: &str| {
         app.window()
             .dispatch_event(slint::platform::WindowEvent::PointerMoved {
@@ -426,7 +426,7 @@ fn a_drag_in_the_grid_reorders_the_collection() {
             .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
             .unwrap_or_else(|| panic!("no cell {name}"));
         let (p, size) = (e.absolute_position(), e.size());
-        (p.x + size.width / 2.0, p.y - 30.0)
+        (p.x + size.width / 2.0, p.y + size.height + 30.0)
     };
     let (zx, zy) = at("z.tif");
     let (xx, xy) = at("x.tif");

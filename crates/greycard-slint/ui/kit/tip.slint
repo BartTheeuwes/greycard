@@ -89,6 +89,10 @@ export component NameTip {
     /// and nothing is asked again until the pointer leaves the row.
     in property <bool> ask;
     callback asked() -> string;
+    /// Place the tip above the target instead of below it, with its bottom
+    /// edge offset by `above` from the target's top.
+    in property <bool> up;
+    in property <length> above: 0px;
     property <bool> tipped;
     property <bool> spent;
     property <bool> moved;
@@ -136,7 +140,11 @@ export component NameTip {
                 return;
             }
             root.tipped = true;
-            Tips.show(words, root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+            if (root.up) {
+                Tips.show-above(words, root.absolute-position.x, root.absolute-position.y + root.above - 2px);
+            } else {
+                Tips.show(words, root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+            }
         }
     }
 }

@@ -875,7 +875,7 @@ fn marks(app: &App, row: usize) -> (bool, bool) {
     (t.edited, t.exported)
 }
 
-/// A saved edit puts the pencil on the frame's cell, a reset takes
+/// A saved edit puts its mark on the frame's cell, a reset takes
 /// it off again whatever history it leaves, and a frame never
 /// touched wears nothing.
 #[test]
@@ -895,10 +895,6 @@ fn a_saved_edit_shows_its_mark_and_a_reset_hides_it() {
         1,
         "drawn once, on the one cell"
     );
-    assert_eq!(
-        crate::testing::count_id(&app, "ThumbMarks::exported-mark"),
-        0
-    );
 
     // Reset: the panel back to the default is a state of its own,
     // and the frame is no longer edited.
@@ -909,9 +905,9 @@ fn a_saved_edit_shows_its_mark_and_a_reset_hides_it() {
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 0);
 }
 
-/// An export landing puts its mark on the cell, beside the pencil
-/// when the frame is edited as well, and one that failed puts
-/// none.
+/// An export landing is on the frame's row, beside its edit when the
+/// frame is edited as well, and one that failed is not. The cell draws
+/// no mark for it.
 #[test]
 fn an_export_landing_shows_its_mark() {
     let app = crate::testing::window(2);
@@ -947,20 +943,12 @@ fn an_export_landing_shows_its_mark() {
     );
     assert_eq!(marks(&app, 0), (false, true));
     assert_eq!(marks(&app, 1), (false, false));
-    assert_eq!(
-        crate::testing::count_id(&app, "ThumbMarks::exported-mark"),
-        1
-    );
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 0);
 
-    // Edited as well: both, together.
+    // Edited as well: both on the row, and the edit's mark drawn.
     app.set_exposure(0.5);
     save(&app, &state);
     assert_eq!(marks(&app, 0), (true, true));
-    assert_eq!(
-        crate::testing::count_id(&app, "ThumbMarks::exported-mark"),
-        1
-    );
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 1);
 }
 

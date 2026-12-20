@@ -166,6 +166,9 @@ fn the_sliders_follow_the_chosen_wheel(app: &App, state: &Rc<Shared>, prefix: &s
     assert_eq!(app.get_grade_big(), 1);
     assert_eq!(app.get_grade_range(), 1, "the marker follows the enlarging");
     assert_eq!(sliders(app), before[1]);
+    // The enlarged wheel comes in above the row and can push past the
+    // view's foot, where it is not found: scrolled into view first.
+    crate::testing::by_id(app, "GradingSection::big-wheel");
     assert_eq!(
         crate::testing::count_id(app, "GradingSection::big-wheel"),
         1

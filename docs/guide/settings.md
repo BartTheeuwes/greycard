@@ -241,7 +241,7 @@ with no stars also as a rating of -1.
 
 **One frame** (default): the camera's JPEG beside its raw
 (`IMG_0001.JPG` beside `IMG_0001.CR3`) goes with the raw as one frame,
-marked **+JPEG**. **Separate frames**: each JPEG is a frame of its own,
+its kind reading **CR3 + JPG**. **Separate frames**: each JPEG is a frame of its own,
 with its own rating and its own sidecar, and moving or deleting the raw
 leaves it where it is. The open folder changes at once. See
 [A raw and its camera JPEG](library.md#a-raw-and-its-camera-jpeg).

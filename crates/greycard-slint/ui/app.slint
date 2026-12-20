@@ -246,10 +246,13 @@ export component App inherits Window {
     /// it current first when it is not in the selection
     /// (`selection::right_click`), and fills the menu's checks.
     callback frame-menu-asked(int);
-    /// The words over a frame's picture in the strip or the grid, by its
+    /// The words over a frame's picture in the grid, by its
     /// row, asked as they go up: its name and what the index knows of
     /// its taking (`picture_tip`).
     callback picture-tip(int) -> string;
+    /// A cell's name cut short in its middle to the room it has, given
+    /// the name's whole width: its start and its end kept.
+    pure callback elide-name(string, length, length) -> string;
     /// How many frames the menu acts on.
     in property <int> menu-count: 1;
     /// How many of them a paste goes onto.
@@ -372,6 +375,10 @@ export component App inherits Window {
     callback stack-unmake();
     callback stack-toggle();
     callback stack-badge(int);
+    /// A rating or a flag set by a click on a strip or grid cell's own
+    /// line, by its row: "rating" with 0 to 5, "flag" with 0 to 2. It
+    /// acts as the frame menu's does, on the set the cell is in.
+    callback cell-meta(int, string, int);
     callback stack-top(bool);
     callback stack-step(int);
     callback stack-remove();
@@ -436,13 +443,16 @@ export component App inherits Window {
     changed strip-photo => { root.strip-sized(); }
     in property <length> strip-ring: 2px;
     in property <length> strip-pad: 12px;
+    /// The room over the cells, under the strip's bar: less than the
+    /// pad at the row's ends, a cell's own top line standing between
+    /// the bar and its picture.
+    property <length> strip-top-pad: 6px;
     property <length> strip-foot: max(root.strip-pad, ScrollBars.band - 2px);
-    /// A cell's height: the picture in its ring with the `space-1` for
-    /// a color label's band, and under the ring, 2 px clear of it, the
-    /// name's line, 13 px for its 11 px text and a `space-1` under it
-    /// for the descenders.
+    /// A cell's height: the picture in its ring and the lines above and
+    /// below it (16 px each, 2 px clear of it): the name above, the
+    /// stars, flag and stack below.
     property <length> strip-cell-h: root.strip-photo + root.strip-cell-rest;
-    property <length> strip-cell-rest: 2 * root.strip-ring + Theme.space-1 + 2px + 13px + Theme.space-1;
+    property <length> strip-cell-rest: 2 * root.strip-ring + 36px;
     /// The strip's cells, each its picture's shape: where a row's cell
     /// is along the row, how long the row is, the rows a scroll shows,
     /// and the scroll that shows a row, asked of the arithmetic in
@@ -450,6 +460,9 @@ export component App inherits Window {
     /// asks again when a shape comes in.
     pure callback strip-place(int, int) -> StripPlace;
     pure callback strip-length(int) -> length;
+    /// The words a rest on the strip's row `row` puts up: its file's
+    /// name and when it was taken.
+    pure callback strip-cell-info(int) -> string;
     pure callback strip-shown(length, length, int) -> StripSpan;
     pure callback strip-reveal-to(length, length, int, int) -> length;
     /// How far the strip is scrolled along, and its width: what Rust
@@ -538,7 +551,7 @@ export component App inherits Window {
     /// the layout here and the arithmetic there cannot drift apart.
     in property <length> grid-gap: 4px;
     in property <length> grid-pad: 12px;
-    in property <length> grid-label: 22px;
+    in property <length> grid-label: 38px;
     /// The sheet's size, mirrored out of it so the reveal and the
     /// report read the same numbers Rust is given. Writable so a
     /// test can lay the grid out on a backend that never does.
@@ -547,8 +560,8 @@ export component App inherits Window {
     /// How far down the sheet is scrolled, logical pixels. Out for
     /// the tests.
     out property <length> grid-scroll: 0px;
-    /// The pitch a wheel's notch is a third of: a row of 3:2 frames,
-    /// the grid's common row, or the lightbox's square tiles' row.
+    /// The pitch a wheel's notch is a third of: the grid's square row,
+    /// or the lightbox's square tiles' row.
     pure callback grid-common-pitch(length) -> length;
     property <length> grid-row: root.lightbox ? root.tile-cell + root.grid-label + root.grid-gap
         : root.grid-common-pitch(root.tile-cell);
@@ -569,11 +582,14 @@ export component App inherits Window {
     in property <length> grid-head-h: 28px;
     property <[int]> grid-head-at: root.lightbox ? [] : root.grid-head-rows;
     /// The rows' shapes' layout, by number: Rust moves it on when a
-    /// picture's shape comes in, and every question of the layout
-    /// passes it so its binding asks again. -1 in the lightbox, whose
-    /// tiles are square.
+    /// picture's shape comes in, and every question of the strip's
+    /// layout passes it so its binding asks again.
     in property <int> grid-shape: 0;
-    property <int> grid-shape-at: root.lightbox ? -1 : root.grid-shape;
+    // The grid's rows are square, as the lightbox's tiles are: every
+    // row one known height whatever the pictures' shapes, so nothing
+    // moves as they come in. The strip alone takes the shapes
+    // (`grid-shape`).
+    property <int> grid-shape-at: -1;
     /// Where a frame sits: its column, its row, the headings above it,
     /// its row's top, and its picture's room; asked with the cell, the
     /// columns, the headings, and the layout's number.
@@ -1416,6 +1432,8 @@ export component App inherits Window {
     out property <string> tip-text;
     property <length> tip-x;
     property <length> tip-y;
+    /// The tip's foot is at `tip-y`, for a tip above what it names.
+    property <bool> tip-up;
     changed left-hidden => { root.tip-text = ""; }
     changed right-hidden => {
         root.tip-text = "";
@@ -1439,7 +1457,10 @@ export component App inherits Window {
     // What a TipArea has to say, from the controls' own global, and the
     // panel scrolled from under the pointer takes it down.
     property <int> tips-serial: Tips.serial;
-    changed tips-serial => { root.tip-at(Tips.text, Tips.x, Tips.y); }
+    changed tips-serial => {
+        root.tip-at(Tips.text, Tips.x, Tips.y);
+        root.tip-up = Tips.up;
+    }
     changed panel-scroll => { root.tip-text = ""; }
     // A scroll or a re-flow moves cells without destroying the one
     // under a still pointer (a whole-window jump, which does, comes
@@ -1455,6 +1476,7 @@ export component App inherits Window {
         root.tip-text = text;
         root.tip-x = x;
         root.tip-y = y;
+        root.tip-up = false;
     }
     /// The root sheet: a root's name, from its row's menu. The path
     /// is the root's, and the folder's own name is what an empty name
@@ -4021,7 +4043,7 @@ export component App inherits Window {
         root.left-most = max(240px, root.width / 3);
         root.right-most = max(334px, root.width / 3);
         root.strip-photo-most = max(root.strip-photo-default,
-            root.height / 3 - root.strip-pad - root.strip-cell-rest - root.strip-foot);
+            root.height / 3 - root.strip-top-pad - root.strip-cell-rest - root.strip-foot);
         // And the rows a menu fed from a list shows, and the room
         // for a submenu.
         MenuFit.window-height = root.height;
@@ -4044,7 +4066,7 @@ export component App inherits Window {
     changed right-w => { LabelColumn.panel-width = root.right-w; }
     // The strip's foot grows with the scroll bar's size, so a wider
     // thumb still keeps off the frames.
-    out property <length> strip-h: root.strip-hidden ? 0px : root.strip-pad + root.strip-cell-h + root.strip-foot;
+    out property <length> strip-h: root.strip-hidden ? 0px : root.strip-top-pad + root.strip-cell-h + root.strip-foot;
     /// Filmstrip header bar height; collapses with the strip.
     out property <length> strip-head-h: root.strip-hidden ? 0px : 34px;
     /// Combined height of the filmstrip and its header bar.
@@ -6779,7 +6801,8 @@ export component App inherits Window {
             frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
             frame-drag-ended => { root.frame-drag-ended(); }
             stack-clicked(r) => { root.stack-badge(r); }
-            picture-tip(r) => { return root.picture-tip(r); }
+            cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
+            cell-info(r, h) => { return root.strip-cell-info(r); }
             menu-shown => { return root.menu-shown(); }
             ctrl-click-menu: root.ctrl-click-menu;
             menu-at: root.grid-open ? -1 : root.menu-at;
@@ -6787,7 +6810,7 @@ export component App inherits Window {
             shape: root.grid-shape;
             strip-photo: root.strip-photo;
             strip-ring: root.strip-ring;
-            strip-pad: root.strip-pad;
+            strip-pad: root.strip-top-pad;
             cell-h: root.strip-cell-h;
             strip-place(r, s) => { return root.strip-place(r, s); }
             strip-length(s) => { return root.strip-length(s); }
@@ -6893,8 +6916,10 @@ export component App inherits Window {
         }
         frame-menu(r, x, y) => { root.frame-menu-at(r, x, y); }
         stack-clicked(r) => { root.stack-badge(r); }
+        cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
         picture-tip(r) => { return root.picture-tip(r); }
         menu-shown => { return root.menu-shown(); }
+        elide-name(n, a, f) => { return root.elide-name(n, a, f); }
         side-visit(back) => { root.visit-folder(back); }
         ctrl-click-menu: root.ctrl-click-menu;
         menu-at: root.menu-at;
@@ -8668,7 +8693,7 @@ export component App inherits Window {
     // the pointer rests on a name.
     if root.tip-text != "" && !root.sheet-open(): Rectangle {
         x: max(0px, min(root.tip-x, root.width - self.width - Theme.space-1));
-        y: max(0px, min(root.tip-y, root.height - self.height - Theme.space-1));
+        y: max(0px, min(root.tip-up ? root.tip-y - self.height : root.tip-y, root.height - self.height - Theme.space-1));
         width: min(tip-label.preferred-width + 2 * Theme.space-2, root.width);
         height: tip-label.preferred-height + 2 * Theme.space-1;
         background: Theme.raised;

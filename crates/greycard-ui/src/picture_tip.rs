@@ -1,5 +1,5 @@
-//! The words over a frame's picture in the strip and the grid, after a
-//! rest: its name, and what the library index knows of its taking,
+//! The words over a frame's picture in the grid, after a rest: its
+//! name, and what the library index knows of its taking,
 //! the capture time, the body and the lens, and the exposure. They are
 //! read as the tip goes up, never for a cell that is only drawn, so a
 //! sheet of a thousand frames asks the index nothing until a rest. A
@@ -105,9 +105,9 @@ mod tests {
         rest(app, (2.0, 2.0));
     }
 
-    /// A frame the index holds says, over its picture in the strip and
-    /// in the grid, its name and its taking; the index read only on
-    /// the rest.
+    /// A frame the index holds says, over its picture in the grid, its
+    /// name and its taking, and the index is read only on the rest. In
+    /// the strip the cell says the name and the time.
     #[test]
     fn a_picture_says_its_capture_data_after_a_rest() {
         let dir = crate::testing::scratch_dir("picture-tip");
@@ -147,15 +147,16 @@ mod tests {
         assert_eq!(said_lines.next(), None);
         assert_eq!(words(&mut state.borrow_mut(), 1), "", "no such row");
 
-        // In the strip, over the picture.
+        // In the strip, over the picture: the cell's own words, which
+        // name the frame and when it was taken.
         away(&app);
         assert_eq!(app.get_tip_text(), "");
         rest(&app, crate::testing::strip_cell(&app, 0));
-        assert_eq!(app.get_tip_text(), said.as_str());
+        assert_eq!(app.get_tip_text(), "x0.tif\n2024-08-24 15:32:39");
         away(&app);
         assert_eq!(app.get_tip_text(), "", "gone with the pointer");
 
-        // In the grid, over the picture: the cell's middle, above its
+        // In the grid, over the picture: the cell's middle, below its
         // name.
         app.set_grid_open(true);
         settle(&app);
@@ -173,7 +174,7 @@ mod tests {
             .filter(|p| p.1 > crate::testing::TOP_BAR + crate::testing::LIBRARY_BAR)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .expect("the grid's cell");
-        rest(&app, (name.0, name.1 - 40.0));
+        rest(&app, (name.0, name.1 + 40.0));
         assert_eq!(app.get_tip_text(), said.as_str());
         away(&app);
         // The index closed, so Windows lets its folder go.

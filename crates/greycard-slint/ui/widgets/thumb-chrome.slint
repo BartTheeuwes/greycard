@@ -89,21 +89,57 @@ export component ThumbBadges inherits Rectangle {
     }
 }
 
-// What a frame has been through, in the corner of its picture opposite
-// the badges' (rating, flag, color): a pencil for a frame whose edit
-// is not the default, a picture going down for a frame exported. Both
-// when both are so, nothing when neither. Quieter than the badges, in
-// the secondary text color on a lighter scrim. A raw with the camera's
-// JPEG beside it says so in a word, "+JPEG", after them. First of all,
-// an hourglass while the picture is behind the frame's edit (the
-// edit's picture on its way), or a warning triangle where that picture
-// could not be made. `tip` is what the plate says under the pointer:
-// which picture the cell shows, and why it is behind.
-export component ThumbMarks inherits Rectangle {
+
+// Computes thumbnail corner icon and tag sizes from the thumbnail dimension
+// so icons scale up on large cells without crowding the corner.
+export global MarkFit {
+    /// Icon size for a thumbnail of `size` (strip photo height or grid cell width).
+    public pure function glyph(size: length) -> length {
+        return clamp(size / 14, 10px, 16px);
+    }
+    /// Font size for a version tag over the picture.
+    public pure function words(size: length) -> length {
+        return clamp(size / 24, 9px, 10.5px);
+    }
+}
+
+// Single status icon on a dense dark plate so it remains legible over bright or busy images.
+component ThumbMark inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> glyph;
+    in property <color> tint: Theme.over-text;
+    property <length> pad: max(3px, round(root.glyph / 3.5 / 1px) * 1px);
+    width: root.glyph + 2 * root.pad;
+    height: root.glyph + 2 * root.pad;
+    border-radius: Theme.radius-sm;
+    background: Theme.over-plate-dense;
+    Image {
+        source: root.icon;
+        colorize: root.tint;
+        width: root.glyph;
+        height: root.glyph;
+        x: root.pad;
+        y: root.pad;
+        accessible-role: image;
+        accessible-label: root.label;
+    }
+}
+
+// What a frame has been through, on its picture's top right corner,
+// each mark on a plate of its own: sliders for a frame whose edit is
+// not the default, a crop for one cropped or straightened, sparkles
+// for the learned denoiser, a bookmark for one in a collection. First
+// of all, an hourglass while the picture is behind the frame's edit
+// (the edit's picture on its way), or a warning triangle where that
+// picture could not be made.
+// `tip` is what the marks say under the pointer: which picture the
+// cell shows, and why it is behind.
+export component ThumbMarks inherits HorizontalLayout {
     in property <bool> edited;
-    in property <bool> exported;
+    in property <bool> cropped;
+    in property <bool> denoised;
     in property <bool> collected;
-    in property <bool> paired;
     in property <bool> behind;
     in property <bool> unmade;
     /// As `Thumb.shows`: 1 the camera preview, 2 the edit, 0 nothing.
@@ -123,104 +159,83 @@ export component ThumbMarks inherits Rectangle {
     out property <string> tip: root.showing != "" && root.waiting != ""
         ? root.showing + "\n" + root.waiting
         : root.showing + root.waiting;
-    visible: root.edited || root.exported || root.collected || root.paired || root.behind
-        || root.unmade;
-    width: marks.preferred-width;
-    height: root.glyph + 6px;
-    border-radius: Theme.radius-sm;
-    background: #00000080;
-    marks := HorizontalLayout {
-        padding-left: root.glyph / 3;
-        padding-right: root.glyph / 3;
-        spacing: max(Theme.space-1, root.glyph / 4.5);
-        alignment: center;
-        if root.unmade: Rectangle {
-            width: root.glyph;
-            height: root.height;
-            unmade-mark := Image {
-                source: @image-url("../icons/triangle-alert.svg");
-                colorize: Theme.over-warning;
-                width: root.glyph;
-                height: root.glyph;
-                y: (parent.height - self.height) / 2;
-                accessible-role: image;
-                accessible-label: root.waiting;
-            }
-        }
-        if root.behind && !root.unmade: Rectangle {
-            width: root.glyph;
-            height: root.height;
-            behind-mark := Image {
-                source: @image-url("../icons/hourglass.svg");
-                colorize: Theme.over-text-secondary;
-                width: root.glyph;
-                height: root.glyph;
-                y: (parent.height - self.height) / 2;
-                accessible-role: image;
-                accessible-label: root.waiting;
-            }
-        }
-        if root.edited: Rectangle {
-            width: root.glyph;
-            height: root.height;
-            edited-mark := Image {
-                source: @image-url("../icons/pencil.svg");
-                colorize: Theme.over-text-secondary;
-                width: root.glyph;
-                height: root.glyph;
-                y: (parent.height - self.height) / 2;
-                accessible-role: image;
-                // Spoken by a screen reader: a thumbnail's badge
-                accessible-label: @tr("Edited");
-            }
-        }
-        if root.exported: Rectangle {
-            width: root.glyph;
-            height: root.height;
-            exported-mark := Image {
-                source: @image-url("../icons/image-down.svg");
-                colorize: Theme.over-text-secondary;
-                width: root.glyph;
-                height: root.glyph;
-                y: (parent.height - self.height) / 2;
-                accessible-role: image;
-                // Spoken by a screen reader: a thumbnail's badge
-                accessible-label: @tr("Exported");
-            }
-        }
-        if root.collected: Rectangle {
-            width: root.glyph;
-            height: root.height;
-            Image {
-                source: @image-url("../icons/bookmark.svg");
-                colorize: Theme.over-text-secondary;
-                width: root.glyph;
-                height: root.glyph;
-                y: (parent.height - self.height) / 2;
-                accessible-role: image;
-                // Spoken by a screen reader: a thumbnail's badge
-                accessible-label: @tr("In a collection");
-            }
-        }
-        if root.paired: Text {
-            text: "+JPEG";
-            color: Theme.over-text-secondary;
-            font-size: root.glyph;
-            font-weight: Theme.weight-medium;
-            vertical-alignment: center;
-            accessible-role: text;
-            // Spoken by a screen reader: a thumbnail's badge
-            accessible-label: @tr("With the camera's JPEG");
-        }
+    out property <bool> any: root.edited || root.cropped || root.denoised
+        || root.collected || root.behind || root.unmade;
+    // The marks grow with the picture less far than its words do. A
+    // mark is a glyph on a plate, and at the largest glyph a row of
+    // them crowds a corner of the picture.
+    property <length> mark: min(root.glyph, 12px);
+    visible: root.any;
+    width: self.preferred-width;
+    height: self.preferred-height;
+    spacing: max(2px, root.mark / 5);
+    if root.unmade: unmade-mark := ThumbMark {
+        icon: @image-url("../icons/triangle-alert.svg");
+        glyph: root.mark;
+        tint: Theme.over-warning;
+        label: root.waiting;
+    }
+    if root.behind && !root.unmade: behind-mark := ThumbMark {
+        icon: @image-url("../icons/hourglass.svg");
+        glyph: root.mark;
+        tint: Theme.over-text-secondary;
+        label: root.waiting;
+    }
+    if root.edited: edited-mark := ThumbMark {
+        icon: @image-url("../icons/sliders-horizontal.svg");
+        glyph: root.mark;
+        // Spoken by a screen reader: a thumbnail's badge
+        label: @tr("Edited");
+    }
+    if root.cropped: cropped-mark := ThumbMark {
+        icon: @image-url("../icons/crop.svg");
+        glyph: root.mark;
+        // Spoken by a screen reader: a thumbnail's badge
+        label: @tr("Cropped");
+    }
+    if root.denoised: denoised-mark := ThumbMark {
+        icon: @image-url("../icons/sparkles.svg");
+        glyph: root.mark;
+        // Spoken by a screen reader: a thumbnail's badge, the learned denoiser on
+        label: @tr("Denoised");
+    }
+    if root.collected: collected-mark := ThumbMark {
+        icon: @image-url("../icons/bookmark.svg");
+        glyph: root.mark;
+        // Spoken by a screen reader: a thumbnail's badge
+        label: @tr("In a collection");
     }
 }
 
-// A stack on its picture's bottom right, the corner the badges, the
-// marks and a version's name leave free: the layers glyph and how many
-// frames it shows on a closed stack's top, "2/5" on an open one's
-// members. A click opens or closes the stack, as S does; it is drawn
-// over the cell's own press so the cell does not take it. In the
-// marks' quiet colors, lit while the pointer is on it.
+// A file's kind on a cell's top line, "NEF", or "NEF + JPG" for a raw
+// with the camera's JPEG beside it. Lit on the current frame's cell.
+export component KindPill inherits Rectangle {
+    in property <string> kind;
+    /// The camera's JPEG is beside the raw, as `kind` says in letters.
+    in property <bool> paired;
+    in property <length> glyph: 9px;
+    in property <bool> lit: false;
+    width: words.preferred-width;
+    height: root.glyph + 4px;
+    words := Text {
+        x: (parent.width - self.width) / 2;
+        height: parent.height;
+        text: root.kind;
+        color: root.lit ? Theme.text : Theme.text-secondary;
+        font-size: root.glyph;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        accessible-role: text;
+        // Spoken by a screen reader: a thumbnail's badge
+        accessible-label: root.paired ? @tr("With the camera's JPEG") : root.kind;
+    }
+}
+
+// A stack's badge: the layers glyph and how many frames it shows on a
+// closed stack's top, "2/5" on an open one's members. A click opens or
+// closes the stack, as S does. It is drawn over the cell's own press so
+// the cell does not take it. On a picture it wears the marks' scrim and
+// quiet colors, and on a cell's bottom line (`flat`) the panel's.
 export component ThumbStack inherits Rectangle {
     in property <int> count;
     in property <int> place;
@@ -229,30 +244,44 @@ export component ThumbStack inherits Rectangle {
     /// Over a light surround rather than a picture: the denser scrim
     /// at rest too.
     in property <bool> light-ground: false;
+    /// On a cell's bottom line rather than over a picture.
+    in property <bool> flat: false;
+    /// An open stack's control on its top member alone. The others
+    /// show their place as plain words, not a button, so one press
+    /// stands for the stack (S and the frame menu still reach it from
+    /// any member).
+    in property <bool> top-only: false;
+    property <bool> quiet: root.top-only && root.open && root.place != 1;
     callback clicked();
     visible: root.count > 1;
-    width: row.preferred-width;
-    height: root.glyph + 6px;
+    width: root.count > 1 ? row.preferred-width : 0px;
+    height: root.flat ? root.glyph + 5px : root.glyph + 6px;
     border-radius: Theme.radius-sm;
-    background: touch.has-hover || root.light-ground ? Theme.over-plate-dense : #00000080;
+    background: root.quiet ? transparent : root.flat
+        ? (root.open && root.top-only ? (touch.has-hover ? Theme.hover : Theme.selection)
+            : touch.has-hover ? Theme.hover : Theme.raised)
+        : (touch.has-hover || root.light-ground ? Theme.over-plate-dense : #00000080);
     accessible-role: button;
+    accessible-enabled: !root.quiet;
     accessible-label: root.open
         // Spoken by a screen reader: a thumbnail's stack badge
         ? @tr("Frame {} of a stack of {}, open", root.place, root.count)
         // Spoken by a screen reader: a thumbnail's stack badge
         : @tr("Stack of {}", root.count);
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { if (!root.quiet) { root.clicked(); } }
     row := HorizontalLayout {
-        padding-left: root.glyph / 3;
-        padding-right: root.glyph / 3;
-        spacing: root.glyph / 4.5;
+        padding-left: root.flat ? 4px : root.glyph / 3;
+        padding-right: root.flat ? 4px : root.glyph / 3;
+        spacing: root.flat ? 2.5px : root.glyph / 4.5;
         alignment: center;
-        Rectangle {
+        if !root.quiet: Rectangle {
             width: root.glyph;
             height: root.height;
             Image {
                 source: @image-url("../icons/layers.svg");
-                colorize: touch.has-hover ? Theme.over-text : Theme.over-text-secondary;
+                colorize: root.flat
+                    ? (touch.has-hover ? Theme.text : Theme.text-secondary)
+                    : (touch.has-hover ? Theme.over-text : Theme.over-text-secondary);
                 width: root.glyph;
                 height: root.glyph;
                 y: (parent.height - self.height) / 2;
@@ -260,15 +289,191 @@ export component ThumbStack inherits Rectangle {
         }
         Text {
             text: root.open ? root.place + "/" + root.count : root.count;
-            color: touch.has-hover ? Theme.over-text : Theme.over-text-secondary;
+            color: root.flat
+                ? (touch.has-hover ? Theme.text : Theme.text-secondary)
+                : (touch.has-hover ? Theme.over-text : Theme.over-text-secondary);
             font-size: root.glyph;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
     }
     touch := TouchArea {
+        enabled: !root.quiet;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// Layout constants and helpers shared by grid and filmstrip thumbnail cells.
+export global CellFit {
+    /// Gap between adjacent stars.
+    out property <length> gap: 1.5px;
+    /// Minimum star icon size.
+    out property <length> least: 6px;
+    /// Gap between the pick and reject flags when both are shown.
+    out property <length> flag-gap: 4px;
+    /// Gap between the flags and the stack badge.
+    out property <length> stack-gap: 6px;
+    /// Minimum gap between the star row and the flags.
+    out property <length> stars-gap: 3px;
+    /// Font size for the file type label and the flat stack badge.
+    out property <length> badge-glyph: 9.5px;
+    /// Smallest size the grid's stars scale down to with the cell. A
+    /// narrow cell can still shrink them to `least` to clear the flags.
+    out property <length> grid-star-glyph: 9.5px;
+    /// Default/maximum glyph size for bottom-line stars and flags.
+    out property <length> max-glyph: 11px;
+    /// Image opacity for rejected thumbnails.
+    out property <float> rejected-opacity: 0.45;
+    /// Total width of both flags at `glyph`.
+    public pure function flags-width(glyph: length) -> length {
+        return 2 * glyph + self.flag-gap;
+    }
+    /// Total width of `n` stars at `glyph`.
+    public pure function stars-width(n: int, glyph: length) -> length {
+        return n > 0 ? n * (glyph + self.gap) - self.gap : 0px;
+    }
+    /// Largest star size that fits `n` stars in `room`, clamped to at least `least`.
+    public pure function stars-glyph(room: length, n: int) -> length {
+        return max(self.least, (room + self.gap) / max(1, n) - self.gap);
+    }
+    /// Whether `n` stars fit in `room` at `least`.
+    public pure function stars-fit(room: length, n: int) -> bool {
+        return room >= self.stars-width(max(1, n), self.least);
+    }
+}
+
+// Touch target for bottom-line thumbnail controls that ignores the click
+// when the press only dismissed an open context menu.
+component CellPress inherits TouchArea {
+    in property <bool> menu-up;
+    callback hit();
+    property <bool> closing;
+    mouse-cursor: MouseCursor.pointer;
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down) { self.closing = root.menu-up; }
+    }
+    clicked => {
+        if (!self.closing) { root.hit(); }
+    }
+}
+
+// A cell's stars on its bottom line, set by a click. At rest it draws
+// as many as the frame has, so an unrated frame shows none. Under the
+// pointer it draws all of them, the unset ones faint, and the run up
+// to the star under the pointer lit as a click there would leave it. A
+// click on the frame's own rating takes it off.
+export component CellStars inherits Rectangle {
+    in property <int> rating;
+    in property <int> stars: 5;
+    in property <length> glyph: 10px;
+    /// The cell is under the pointer: every star shows, to be set.
+    in property <bool> live;
+    /// A star under the pointer, for the cell's own hover to hold.
+    out property <bool> hovered: area.has-hover;
+    /// The frame menu is up: a press here only closes it, as a press
+    /// on the cell does.
+    in property <bool> menu-up;
+    callback rated(int);
+    property <int> shown: root.live ? root.stars : min(root.rating, root.stars);
+    property <length> pitch: root.glyph + CellFit.gap;
+    property <int> under: area.has-hover ? clamp(floor(area.mouse-x / root.pitch) + 1, 1, root.stars) : 0;
+    width: CellFit.stars-width(root.shown, root.glyph);
+    height: root.glyph + 4px;
+    accessible-role: slider;
+    accessible-label: root.rating == 0
+        // Spoken by a screen reader for a thumbnail: unrated
+        ? @tr("No stars")
+        // Spoken by a screen reader for a thumbnail: its stars
+        : @tr("{n} star" | "{n} stars" % min(root.rating, root.stars));
+    accessible-value: root.rating;
+    accessible-action-increment => { root.rated(min(root.stars, root.rating + 1)); }
+    accessible-action-decrement => { root.rated(max(0, root.rating - 1)); }
+    for s in root.shown: Image {
+        x: s * root.pitch;
+        y: (root.height - self.height) / 2;
+        width: root.glyph;
+        height: root.glyph;
+        source: @image-url("../icons/star.svg");
+        accessible-role: none;
+        colorize: root.under > 0
+            ? (s < root.under ? Theme.text : Theme.text-muted)
+            : (s < root.rating ? Theme.text : Theme.text-muted);
+        opacity: root.under == 0 && s >= root.rating ? 0.55 : 1;
+    }
+    area := CellPress {
+        enabled: root.live;
+        menu-up: root.menu-up;
+        hit => {
+            let n = clamp(floor(self.mouse-x / root.pitch) + 1, 1, root.stars);
+            root.rated(n == root.rating ? 0 : n);
+        }
+    }
+}
+
+// A cell's flag on its bottom line, set by a click. At rest it draws
+// the pick or the reject the frame has, or nothing. Under the pointer
+// it draws both, the one the frame has lit. A click on either sets it,
+// and a click on the one the frame has takes it off.
+export component CellFlag inherits Rectangle {
+    in property <int> flag;
+    in property <length> glyph: 10px;
+    in property <bool> live;
+    out property <bool> hovered: pick-area.has-hover || reject-area.has-hover;
+    /// The frame menu is up: a press here only closes it.
+    in property <bool> menu-up;
+    callback flagged(int);
+    property <bool> show-pick: root.live || root.flag == 1;
+    property <bool> show-reject: root.live || root.flag == 2;
+    property <length> gap: CellFit.flag-gap;
+    width: (root.show-pick ? root.glyph : 0px) + (root.show-reject ? root.glyph : 0px)
+        + (root.show-pick && root.show-reject ? root.gap : 0px);
+    height: root.glyph + 4px;
+    pick := Rectangle {
+        x: 0;
+        width: root.show-pick ? root.glyph : 0px;
+        visible: root.show-pick;
+        accessible-role: button;
+        // A thumbnail's flag: the pick, or its button under the pointer
+        accessible-label: @tr("Pick");
+        accessible-checked: root.flag == 1;
+        accessible-action-default => { root.flagged(root.flag == 1 ? 0 : 1); }
+        Image {
+            y: (parent.height - self.height) / 2;
+            width: root.glyph;
+            height: root.glyph;
+            source: @image-url("../icons/flag-filled.svg");
+            colorize: root.flag == 1 || pick-area.has-hover ? Theme.text : Theme.text-muted;
+            accessible-role: none;
+        }
+        pick-area := CellPress {
+            enabled: root.live;
+            menu-up: root.menu-up;
+            hit => { root.flagged(root.flag == 1 ? 0 : 1); }
+        }
+    }
+    reject := Rectangle {
+        x: pick.width + (root.show-pick && root.show-reject ? root.gap : 0px);
+        width: root.show-reject ? root.glyph : 0px;
+        visible: root.show-reject;
+        accessible-role: button;
+        // A thumbnail's flag: the reject, or its button under the pointer
+        accessible-label: @tr("Reject");
+        accessible-checked: root.flag == 2;
+        accessible-action-default => { root.flagged(root.flag == 2 ? 0 : 2); }
+        Image {
+            y: (parent.height - self.height) / 2;
+            width: root.glyph;
+            height: root.glyph;
+            source: @image-url("../icons/x.svg");
+            colorize: root.flag == 2 ? Theme.label-red : reject-area.has-hover ? Theme.text : Theme.text-muted;
+            accessible-role: none;
+        }
+        reject-area := CellPress {
+            enabled: root.live;
+            menu-up: root.menu-up;
+            hit => { root.flagged(root.flag == 2 ? 0 : 2); }
+        }
     }
 }
 
@@ -281,8 +486,9 @@ export component ThumbTag inherits Rectangle {
     /// The most it takes of the picture's width, the name elided past it.
     in property <length> most: 100px;
     visible: root.name != "";
-    width: min(root.most, words.preferred-width + root.glyph * 2 / 3);
-    height: root.glyph + 6px;
+    width: root.name != "" ? max(0px, min(root.most, words.preferred-width + root.glyph * 2 / 3)) : 0px;
+    /// As tall as the marks beside it.
+    height: root.glyph + 2 * max(3px, round(root.glyph / 3.5 / 1px) * 1px);
     border-radius: Theme.radius-sm;
     background: #00000080;
     accessible-role: text;
@@ -290,7 +496,7 @@ export component ThumbTag inherits Rectangle {
     accessible-label: @tr("Version {}", root.name);
     words := Text {
         x: root.glyph / 3;
-        width: parent.width - root.glyph * 2 / 3;
+        width: max(0px, parent.width - root.glyph * 2 / 3);
         text: root.name;
         color: Theme.over-text-secondary;
         font-size: root.glyph + 1px;

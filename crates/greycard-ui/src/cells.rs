@@ -107,8 +107,8 @@ struct Key {
     shape: i32,
 }
 
-/// The `shape` a question passes for every frame a square: the
-/// lightbox's, whose tiles fill their cells.
+/// The `shape` a question passes for every frame a square: the grid's
+/// rows, and the lightbox's, whose tiles fill their cells.
 pub(crate) const SQUARE: i32 = -1;
 
 /// Every row of the browser's list: the window's `thumbs`.
@@ -460,17 +460,6 @@ pub(crate) fn renumber(app: &App) {
     app.set_grid_shape(serial);
 }
 
-/// Row `row`'s shape as the layout has it, zero for not known.
-pub(crate) fn aspect(app: &App, row: usize) -> f32 {
-    shared(app)
-        .shape
-        .borrow()
-        .aspects
-        .get(row)
-        .copied()
-        .unwrap_or(0.0)
-}
-
 /// Whether either view has a cell for `row`.
 pub(crate) fn has_cell(app: &App, row: usize) -> bool {
     shared(app)
@@ -487,6 +476,7 @@ mod tests {
         (0..count)
             .map(|i| Thumb {
                 name: format!("f{i}").into(),
+                stem: format!("f{i}").into(),
                 ..Default::default()
             })
             .collect()

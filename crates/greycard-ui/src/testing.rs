@@ -163,6 +163,8 @@ pub(crate) fn window(count: usize) -> App {
     let thumbs: Vec<Thumb> = (0..count)
         .map(|i| Thumb {
             name: format!("f{i:02}.CR3").into(),
+            stem: format!("f{i:02}").into(),
+            kind: "CR3".into(),
             image: slint::Image::default(),
             ..Default::default()
         })
@@ -176,6 +178,9 @@ pub(crate) fn window(count: usize) -> App {
     crate::panel::browser::strip_layout(&app);
     app.on_grid_tiles_top(grid::tiles_top);
     app.on_grid_common_pitch(grid::common_pitch);
+    app.on_elide_name(|name, avail, full| {
+        crate::panel::browser::middle_elide_name(name.as_str(), avail, full).into()
+    });
     app.on_lightbox_cell(crate::lightbox::cell);
     crate::panel::browser::tile_size(&app);
     // The sections in their first order, as a fresh install has them.
@@ -986,10 +991,9 @@ pub(crate) fn strip_cell(app: &App, i: usize) -> (f32, f32) {
         .height;
     (
         left + width / 2.0 - app.get_strip_scroll(),
-        height - app.get_strip_h()
-            + crate::strip::PAD
-            + crate::strip::RING
-            + app.get_strip_photo() / 2.0,
+        // The room over the cells, a cell's top line and its gap, then
+        // the ring.
+        height - app.get_strip_h() + 6.0 + 18.0 + crate::strip::RING + app.get_strip_photo() / 2.0,
     )
 }
 
