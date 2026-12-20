@@ -456,6 +456,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       restarts, and named sets of checks to pick from; today it opens on
       the defaults and only a paste or a middle click takes the last
       ones, for the session (issue 726)
+- [ ] A preset renamed from its right-click menu, and a save under a
+      name already in use asks before writing over it (issue 811)
 
 ### Library, sidecars, culling, and search
 
@@ -683,6 +685,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A choice of the name a new XMP sidecar gets, IMG_0001.xmp or
       IMG_0001.ext.xmp as digiKam and darktable write; one already
       there keeps its name (issue 779)
+- [ ] A raw's camera JPEG parted into a frame of its own for that pair
+      alone, from its +JPEG mark, as unstacking does; and the RAW+JPEG
+      switch from the Library, for a folder or all (issue 807)
 
 ### Merge: HDR, panorama, and focus stacks
 
