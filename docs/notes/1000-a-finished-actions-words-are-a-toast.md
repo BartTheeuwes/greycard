@@ -1,4 +1,4 @@
-# A finished action's words are a toast
+# §1000. A finished action's words are a toast
 
 The status line already knows which of its words report a finished
 action ("export canceled", "preset saved", "copied the settings of

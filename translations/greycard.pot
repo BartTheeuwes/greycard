@@ -752,6 +752,11 @@ msgstr ""
 msgid "{} value"
 msgstr ""
 
+#. A toast's close button
+#: crates/greycard-slint/ui/kit/toast.slint
+msgid "Dismiss"
+msgstr ""
+
 #: crates/greycard-slint/ui/kit/tray.slint
 msgid "excluded"
 msgstr ""
@@ -4030,11 +4035,6 @@ msgstr ""
 msgid "Saves and restarts greycard on the GPU"
 msgstr ""
 
-#. Top bar banner: hides the banner for this run
-#: crates/greycard-slint/ui/panel/top-bar.slint
-msgid "Dismiss"
-msgstr ""
-
 #. Top bar update popup: dismisses the version notice
 #: crates/greycard-slint/ui/panel/top-bar.slint
 msgid "Not now: do not offer {} again"
@@ -6576,10 +6576,6 @@ msgstr ""
 #: crates/greycard-ui/src/panel/browser.rs
 #: crates/greycard-ui/src/roots/landing.rs
 msgid "nothing to open"
-msgstr ""
-
-#: crates/greycard-ui/src/panel/browser.rs
-msgid "{word}; hidden by the filter"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/browser.rs
@@ -9338,28 +9334,17 @@ msgid_plural "looking for this person: {looked} of {n} frames looked at"
 msgstr[0] ""
 msgstr[1] ""
 
-#. Status line, after the frame menu's Copy position
+#. After the frame menu's Copy position
 #: crates/greycard-ui/src/panel/position.rs
 msgid "copied the position of {name}"
 msgstr ""
 
-#. Cull: the word over the picture after Copy position
-#: crates/greycard-ui/src/panel/position.rs
-msgid "Position copied"
-msgstr ""
-
-#. Status line: Copy position on a frame that has none
+#. Copy position on a frame that has none
 #: crates/greycard-ui/src/panel/position.rs
 msgid "nothing copied: {name} has no position"
 msgstr ""
 
-#. Cull: the word over the picture after Copy position on a
-#. frame that has none
-#: crates/greycard-ui/src/panel/position.rs
-msgid "No position to copy"
-msgstr ""
-
-#. Status line, after the frame menu's Paste position
+#. After the frame menu's Paste position
 #: crates/greycard-ui/src/panel/position.rs
 msgid "pasted the position of {name} onto {n} frame"
 msgid_plural "pasted the position of {name} onto {n} frames"

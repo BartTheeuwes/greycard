@@ -817,6 +817,11 @@ msgstr "Resetuj"
 msgid "{} value"
 msgstr "{}: wartość"
 
+#. A toast's close button
+#: crates/greycard-slint/ui/kit/toast.slint
+msgid "Dismiss"
+msgstr ""
+
 #: crates/greycard-slint/ui/kit/tray.slint
 msgid "excluded"
 msgstr "wykluczone"
@@ -4293,11 +4298,6 @@ msgstr ""
 msgid "Saves and restarts greycard on the GPU"
 msgstr ""
 
-#. Top bar banner: hides the banner for this run
-#: crates/greycard-slint/ui/panel/top-bar.slint
-msgid "Dismiss"
-msgstr ""
-
 #. Top bar update popup: dismisses the version notice
 #: crates/greycard-slint/ui/panel/top-bar.slint
 msgid "Not now: do not offer {} again"
@@ -7204,10 +7204,6 @@ msgstr ""
 #: crates/greycard-ui/src/roots/landing.rs
 msgid "nothing to open"
 msgstr "nic do otwarcia"
-
-#: crates/greycard-ui/src/panel/browser.rs
-msgid "{word}; hidden by the filter"
-msgstr "{word}; ukryte przez filtr"
 
 #: crates/greycard-ui/src/panel/browser.rs
 msgid "choosing a folder to open..."
@@ -10440,34 +10436,19 @@ msgstr[0] "szukanie tej osoby: sprawdzono {looked} z {n} zdjęcia"
 msgstr[1] "szukanie tej osoby: sprawdzono {looked} z {n} zdjęć"
 msgstr[2] "szukanie tej osoby: sprawdzono {looked} z {n} zdjęć"
 
-#. Status line, after the frame menu's Copy position
+#. After the frame menu's Copy position
 #: crates/greycard-ui/src/panel/position.rs
 #, fuzzy
 #| msgid "copied the settings of {name}"
 msgid "copied the position of {name}"
 msgstr "skopiowano ustawienia {name}"
 
-#. Cull: the word over the picture after Copy position
-#: crates/greycard-ui/src/panel/position.rs
-#, fuzzy
-#| msgid "Position"
-msgid "Position copied"
-msgstr "Położenie"
-
-#. Status line: Copy position on a frame that has none
+#. Copy position on a frame that has none
 #: crates/greycard-ui/src/panel/position.rs
 msgid "nothing copied: {name} has no position"
 msgstr ""
 
-#. Cull: the word over the picture after Copy position on a
-#. frame that has none
-#: crates/greycard-ui/src/panel/position.rs
-#, fuzzy
-#| msgid "Nothing to copy."
-msgid "No position to copy"
-msgstr "Nic do skopiowania."
-
-#. Status line, after the frame menu's Paste position
+#. After the frame menu's Paste position
 #: crates/greycard-ui/src/panel/position.rs
 #, fuzzy
 #| msgid "used this person on {used} of {n} picture"
@@ -12422,6 +12403,19 @@ msgstr "Sprawdzanie..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "strona wydania jest otwarta w przeglądarce: {url}"
+
+#~ msgid "{word}; hidden by the filter"
+#~ msgstr "{word}; ukryte przez filtr"
+
+#, fuzzy
+#~| msgid "Position"
+#~ msgid "Position copied"
+#~ msgstr "Położenie"
+
+#, fuzzy
+#~| msgid "Nothing to copy."
+#~ msgid "No position to copy"
+#~ msgstr "Nic do skopiowania."
 
 #~ msgid "New mask with a Linear, placed by the next drag"
 #~ msgstr ""

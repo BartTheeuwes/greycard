@@ -1011,3 +1011,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§997. Release attestations](notes/997-release-attestations.md) (2026-12-21)
 - [§998. A strength for the perspective](notes/998-a-strength-for-the-perspective.md) (2026-12-21)
 - [§999. The non-local means faster on the CPU and the GPU](notes/999-the-non-local-means-faster-on-the-cpu-and-the-gpu.md) (2026-12-21)
+- [§1000. A finished action's words are a toast](notes/1000-a-finished-actions-words-are-a-toast.md) (2026-12-21)

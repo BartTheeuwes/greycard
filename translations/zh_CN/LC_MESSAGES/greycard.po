@@ -806,6 +806,11 @@ msgstr "复位"
 msgid "{} value"
 msgstr "{}的数值"
 
+#. A toast's close button
+#: crates/greycard-slint/ui/kit/toast.slint
+msgid "Dismiss"
+msgstr ""
+
 #: crates/greycard-slint/ui/kit/tray.slint
 msgid "excluded"
 msgstr "已排除"
@@ -4203,11 +4208,6 @@ msgstr ""
 msgid "Saves and restarts greycard on the GPU"
 msgstr ""
 
-#. Top bar banner: hides the banner for this run
-#: crates/greycard-slint/ui/panel/top-bar.slint
-msgid "Dismiss"
-msgstr ""
-
 #. Top bar update popup: dismisses the version notice
 #: crates/greycard-slint/ui/panel/top-bar.slint
 msgid "Not now: do not offer {} again"
@@ -6883,10 +6883,6 @@ msgstr "只读：{file} 的 RAW 文件可访问之前，无法放置其蒙版"
 #: crates/greycard-ui/src/roots/landing.rs
 msgid "nothing to open"
 msgstr "没有可打开的内容"
-
-#: crates/greycard-ui/src/panel/browser.rs
-msgid "{word}; hidden by the filter"
-msgstr "{word}；已被过滤器隐藏"
 
 #: crates/greycard-ui/src/panel/browser.rs
 msgid "choosing a folder to open..."
@@ -9789,34 +9785,19 @@ msgid "looking for this person: {looked} of {n} frame looked at"
 msgid_plural "looking for this person: {looked} of {n} frames looked at"
 msgstr[0] "正在查找此人物：已查看 {n} 张照片中的 {looked} 张"
 
-#. Status line, after the frame menu's Copy position
+#. After the frame menu's Copy position
 #: crates/greycard-ui/src/panel/position.rs
 #, fuzzy
 #| msgid "copied the settings of {name}"
 msgid "copied the position of {name}"
 msgstr "已拷贝 {name} 的设置"
 
-#. Cull: the word over the picture after Copy position
-#: crates/greycard-ui/src/panel/position.rs
-#, fuzzy
-#| msgid "Position"
-msgid "Position copied"
-msgstr "位置"
-
-#. Status line: Copy position on a frame that has none
+#. Copy position on a frame that has none
 #: crates/greycard-ui/src/panel/position.rs
 msgid "nothing copied: {name} has no position"
 msgstr ""
 
-#. Cull: the word over the picture after Copy position on a
-#. frame that has none
-#: crates/greycard-ui/src/panel/position.rs
-#, fuzzy
-#| msgid "Nothing to copy."
-msgid "No position to copy"
-msgstr "没有要拷贝的内容。"
-
-#. Status line, after the frame menu's Paste position
+#. After the frame menu's Paste position
 #: crates/greycard-ui/src/panel/position.rs
 #, fuzzy
 #| msgid "used this person on {used} of {n} picture"
@@ -11592,6 +11573,19 @@ msgstr "正在检查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在浏览器中打开发布页面：{url}"
+
+#~ msgid "{word}; hidden by the filter"
+#~ msgstr "{word}；已被过滤器隐藏"
+
+#, fuzzy
+#~| msgid "Position"
+#~ msgid "Position copied"
+#~ msgstr "位置"
+
+#, fuzzy
+#~| msgid "Nothing to copy."
+#~ msgid "No position to copy"
+#~ msgstr "没有要拷贝的内容。"
 
 #~ msgid "New mask with a Linear, placed by the next drag"
 #~ msgstr "新建线性渐变蒙版，由下一次拖动放置"
