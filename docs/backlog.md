@@ -2056,3 +2056,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       paints thinly (§881; issue 513)
 - [ ] While the camera's picture stands in, the pointer maps by the
       raw center, under half a pixel off the drawn one (§881)
+- [ ] The filmstrip's click mark left on a frame by a right-click
+      that did not select it, so a later step onto it does not move
+      the strip; and the centered mode's wait skipped while a menu is
+      up

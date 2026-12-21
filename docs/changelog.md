@@ -66,6 +66,7 @@ design note behind it.
 - Radial and Linear shapes gain feather and rotation handles on the picture, every shape shows a pin, and Delete removes the selected shape. Thanks to @alanqchen (PR 733)!
 - **M** shows or hides the Masks tab, where it started a mask with a Linear before; Shift+M still starts one with a Radial.
 - A menu bar holds every command: native on macOS and Windows, and shown by **Alt** on Linux (issue 647). Thanks to @alanqchen (PR 729, [§993](https://github.com/jessolmstead/greycard/blob/master/docs/notes/993-the-menu-bar.md))!
+- The filmstrip keeps a frame in view either side of the selected one, and a setting in Settings › Interface keeps the selected frame centered.
 
 ### Develop
 

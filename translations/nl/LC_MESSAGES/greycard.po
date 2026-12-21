@@ -3732,6 +3732,13 @@ msgstr "Eén sectie tegelijk open"
 msgid "Show the menu bar"
 msgstr "De filterbalk tonen"
 
+#. frame either side
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+#| msgid "Delete the selected frames, after a confirmation"
+msgid "Keep the selected frame centered in the filmstrip"
+msgstr "De geselecteerde foto's verwijderen, na bevestiging"
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"

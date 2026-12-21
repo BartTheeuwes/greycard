@@ -3721,6 +3721,13 @@ msgstr "Una sezione aperta alla volta"
 msgid "Show the menu bar"
 msgstr "Mostra la barra dei filtri"
 
+#. frame either side
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+#| msgid "Delete the selected frames, after a confirmation"
+msgid "Keep the selected frame centered in the filmstrip"
+msgstr "Elimina le foto selezionate, dopo una conferma"
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"

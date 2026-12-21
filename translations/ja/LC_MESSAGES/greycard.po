@@ -3690,6 +3690,13 @@ msgstr "一度に1つのセクションだけ開く"
 msgid "Show the menu bar"
 msgstr "フィルターバーを表示"
 
+#. frame either side
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+#| msgid "Delete the selected frames, after a confirmation"
+msgid "Keep the selected frame centered in the filmstrip"
+msgstr "確認の後、選択した写真を削除"
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"

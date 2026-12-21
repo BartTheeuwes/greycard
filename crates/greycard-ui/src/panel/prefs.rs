@@ -1218,6 +1218,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             keep(&state.borrow(), |s| s.one_section = on);
         });
     }
+    // The filmstrip's selected frame kept centered: kept as flipped.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_strip_centered_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let on = app.get_strip_centered();
+            keep(&state.borrow(), |s| s.strip_centered = on);
+        });
+    }
     // The aspect an uncropped frame's crop opens at: kept as chosen.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());

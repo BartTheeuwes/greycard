@@ -3678,6 +3678,13 @@ msgstr "一次只展开一个部分"
 msgid "Show the menu bar"
 msgstr "显示过滤栏"
 
+#. frame either side
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+#| msgid "Delete the selected frames, after a confirmation"
+msgid "Keep the selected frame centered in the filmstrip"
+msgstr "删除所选照片（需确认）"
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"

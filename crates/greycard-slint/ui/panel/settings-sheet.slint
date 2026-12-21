@@ -221,6 +221,9 @@ export component SettingsSheet inherits Rectangle {
     /// A frame chosen keeps the zoom of the frame left.
     in-out property <bool> keep-zoom;
     callback keep-zoom-changed();
+    /// The filmstrip keeps the selected frame at its center.
+    in-out property <bool> strip-centered;
+    callback strip-centered-changed();
     /// The monitor's profile: as the panel's MONITOR section has it.
     in-out property <string> display-profile;
     in-out property <string> display-monitor;
@@ -754,6 +757,15 @@ export component SettingsSheet inherits Rectangle {
                                     label: @tr("Show the menu bar");
                                     checked <=> root.menu-bar-shown;
                                     toggled => { root.menu-bar-changed(); }
+                                }
+                                strip-centered-toggle := Toggle {
+                                    // Interface: the filmstrip scrolls so the
+                                    // frame chosen sits at its middle, rather
+                                    // than only far enough to show it and a
+                                    // frame either side
+                                    label: @tr("Keep the selected frame centered in the filmstrip");
+                                    checked <=> root.strip-centered;
+                                    toggled => { root.strip-centered-changed(); }
                                 }
                                 HorizontalLayout {
                                     reset-order-button := PanelButton {

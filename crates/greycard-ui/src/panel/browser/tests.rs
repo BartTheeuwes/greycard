@@ -914,7 +914,7 @@ fn shapes_that_come_after_a_scroll_leave_the_sheet_where_it_was() {
 /// and a landscape wide, and a shape that comes in for a frame left
 /// of the view moves nothing on screen: a click where a frame was
 /// is still that frame. A frame chosen past the right edge comes in
-/// with the pad beside it.
+/// with the frame after it and the pad beside that.
 #[test]
 fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
     use crate::panel::deliver::deliver;
@@ -1016,15 +1016,267 @@ fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
     crate::testing::click(&app, x, y);
     assert_eq!(*clicks.borrow(), vec![first + 2]);
     // The first frame past the right edge, chosen: in view with the
-    // pad after it, at the strip's right.
+    // frame after it whole and the pad after that, at the strip's
+    // right.
     let past = last + 1;
     app.set_selected(past);
     press(&app, Key::Shift);
-    let (left, width) = cells::strip_layout(&app).place(past).unwrap();
+    let (left, width) = cells::strip_layout(&app).place(past + 1).unwrap();
     assert_eq!(
         left + width + strip::PAD,
         app.get_strip_scroll() + app.get_strip_view()
     );
+}
+
+/// A strip of the test window's frames, the selected the first, its
+/// steps and clicks choosing as the app's do, and how the strip
+/// shows row `row`: its cell's left and right on screen.
+fn stepping_strip() -> (App, impl Fn(i32) -> (f32, f32)) {
+    let app = window(120);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let files = crate::testing::folder(120);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    app.set_selected(0);
+    press(&app, Key::Shift);
+    let weak = app.as_weak();
+    app.on_step(move |by, _| {
+        let app = weak.unwrap();
+        app.set_selected(app.get_selected() + by);
+    });
+    // A plain click chooses its frame; a Ctrl or a Shift one changes
+    // the set and leaves the selected frame be.
+    let weak = app.as_weak();
+    app.on_frame_clicked(move |row, ctrl, shift| {
+        if !ctrl && !shift {
+            weak.unwrap().set_selected(row);
+        }
+    });
+    // A right-click on a frame outside the set chooses it, as
+    // `menu::menu_asked` does.
+    let weak = app.as_weak();
+    app.on_frame_menu_asked(move |row| weak.unwrap().set_selected(row));
+    let weak = app.as_weak();
+    let on_screen = move |row: i32| {
+        let app = weak.unwrap();
+        let (left, width) = cells::strip_layout(&app).place(row).unwrap();
+        let x = left - app.get_strip_scroll();
+        (x, x + width)
+    };
+    (app, on_screen)
+}
+
+/// A step along the strip keeps the frame after the selected one
+/// whole on screen, and a step back the one before; a click on a
+/// whole frame at the edge leaves the strip still under the pointer,
+/// so a second click lands on the same frame.
+#[test]
+fn a_step_along_the_strip_keeps_the_next_frame_in_view() {
+    let (app, on_screen) = stepping_strip();
+    let view = app.get_strip_view();
+    let whole = |row: i32| {
+        let (l, r) = on_screen(row);
+        l >= 0.0 && r <= view
+    };
+    for step in 1..30 {
+        press(&app, Key::RightArrow);
+        let sel = app.get_selected();
+        assert_eq!(sel, step);
+        assert!(whole(sel) && whole(sel + 1), "step {step}");
+        assert!(on_screen(sel + 1).1 + strip::PAD <= view, "step {step}");
+    }
+    for step in (1..29).rev() {
+        press(&app, Key::LeftArrow);
+        let sel = app.get_selected();
+        assert_eq!(sel, step);
+        assert!(whole(sel) && whole(sel - 1), "back to {step}");
+        assert!(on_screen(sel - 1).0 >= strip::PAD, "back to {step}");
+    }
+    // Scrolled so a frame rests whole at the right edge, the pad
+    // after it and the next cut: a click on it moves nothing.
+    let row = app.get_selected() + 10;
+    let (_, right) = on_screen(row);
+    assert!(app.invoke_scroll_by(right + strip::PAD - view));
+    let scroll = app.get_strip_scroll();
+    assert!(whole(row) && !whole(row + 1));
+    let (x, y) = crate::testing::strip_cell(&app, row as usize);
+    crate::testing::click(&app, x, y);
+    assert_eq!(app.get_selected(), row);
+    assert_eq!(app.get_strip_scroll(), scroll, "the click moved the strip");
+    crate::testing::click(&app, x, y);
+    assert_eq!(app.get_selected(), row);
+    // The next step brings the frame after it in whole.
+    press(&app, Key::RightArrow);
+    assert!(whole(row + 1) && whole(row + 2));
+}
+
+/// With the strip kept centered, a step along it puts the selected
+/// frame's center at the strip's, but near the row's ends; a click
+/// centers its frame only after a double-click's interval, so the
+/// second click of one lands on the same frame.
+#[test]
+fn kept_centered_a_step_puts_the_selected_frame_mid_strip() {
+    let (app, on_screen) = stepping_strip();
+    let view = app.get_strip_view();
+    app.set_strip_centered(true);
+    let centered = |row: i32| {
+        let (l, r) = on_screen(row);
+        (l + r) / 2.0 == view / 2.0
+    };
+    for step in 1..40 {
+        press(&app, Key::RightArrow);
+        let sel = app.get_selected();
+        assert_eq!(sel, step);
+        let (left, width) = cells::strip_layout(&app).place(sel).unwrap();
+        if left + width / 2.0 > view / 2.0 {
+            assert!(centered(sel), "step {step}: {:?}", on_screen(sel));
+        } else {
+            assert_eq!(app.get_strip_scroll(), 0.0, "step {step}");
+        }
+    }
+    press(&app, Key::LeftArrow);
+    assert!(centered(38));
+    // A click on a frame to the right: nothing moves until the
+    // double-click's interval has passed, and a second click in it
+    // is on the same frame.
+    let scroll = app.get_strip_scroll();
+    let row = 41;
+    let (x, y) = crate::testing::strip_cell(&app, row as usize);
+    crate::testing::click(&app, x, y);
+    assert_eq!(app.get_selected(), row);
+    assert_eq!(app.get_strip_scroll(), scroll);
+    crate::testing::click(&app, x, y);
+    assert_eq!(app.get_selected(), row);
+    let wait = |ms: u64| {
+        for _ in 0..ms / 50 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+            slint::platform::update_timers_and_animations();
+        }
+    };
+    wait(300);
+    assert_eq!(
+        app.get_strip_scroll(),
+        scroll,
+        "centered within the interval"
+    );
+    wait(400);
+    assert!(centered(row), "{:?}", on_screen(row));
+    // Turned off, the strip stays; the next step moves the least.
+    app.set_strip_centered(false);
+    let scroll = app.get_strip_scroll();
+    press(&app, Key::RightArrow);
+    assert_eq!(app.get_strip_scroll(), scroll);
+}
+
+/// Timers on by `ms`, in steps of 50 ms.
+fn wait_ms(ms: u64) {
+    for _ in 0..ms / 50 {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+        slint::platform::update_timers_and_animations();
+    }
+}
+
+/// Kept centered, a click on another frame within the wait after a
+/// click starts the wait again, so a double-click on the second lands
+/// on it too.
+#[test]
+fn kept_centered_a_second_click_starts_the_wait_again() {
+    let (app, on_screen) = stepping_strip();
+    let view = app.get_strip_view();
+    app.set_strip_centered(true);
+    for _ in 0..20 {
+        press(&app, Key::RightArrow);
+    }
+    let scroll = app.get_strip_scroll();
+    // Two frames whole on screen either side of the middle.
+    let (x, y) = crate::testing::strip_cell(&app, 22);
+    crate::testing::click(&app, x, y);
+    assert_eq!(app.get_selected(), 22);
+    wait_ms(400);
+    let (x, y) = crate::testing::strip_cell(&app, 24);
+    crate::testing::click(&app, x, y);
+    assert_eq!(app.get_selected(), 24);
+    wait_ms(150);
+    assert_eq!(app.get_strip_scroll(), scroll, "centered within the wait");
+    crate::testing::click(&app, x, y);
+    assert_eq!(app.get_selected(), 24);
+    wait_ms(400);
+    let (l, r) = on_screen(24);
+    assert_eq!((l + r) / 2.0, view / 2.0);
+}
+
+/// A click that chooses no other frame leaves no mark: a plain click
+/// on the selected frame, then a reveal (as after a sort), brings the
+/// frame after it in whole; a Ctrl+click on the next frame, then a
+/// step onto it, brings the one after that in whole.
+#[test]
+fn a_click_that_chooses_nothing_new_leaves_the_next_reveal_its_neighbor() {
+    let (app, on_screen) = stepping_strip();
+    let view = app.get_strip_view();
+    let whole = |row: i32| {
+        let (l, r) = on_screen(row);
+        l >= 0.0 && r <= view
+    };
+    // Frame 10 whole at the right edge, the pad after it, 11 cut.
+    let edge = |row: i32| {
+        let (_, right) = on_screen(row);
+        let by = right + strip::PAD - view;
+        assert!(by == 0.0 || app.invoke_scroll_by(by));
+        assert!(whole(row) && !whole(row + 1));
+    };
+    edge(10);
+    let (x, y) = crate::testing::strip_cell(&app, 10);
+    crate::testing::click(&app, x, y);
+    assert_eq!(app.get_selected(), 10);
+    assert!(!whole(11), "a click moves the least");
+    crate::testing::click(&app, x, y);
+    app.invoke_reveal_selected();
+    assert!(whole(10) && whole(11), "the click's mark was left");
+    // Ctrl+click on frame 12, whole at the edge: the set changes, the
+    // selection does not; the step onto 12 then shows 13 whole.
+    let selected = 11;
+    app.set_selected(selected);
+    press(&app, Key::Shift);
+    edge(12);
+    let control = || slint::SharedString::from(Key::Control);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: control() });
+    let (x, y) = crate::testing::strip_cell(&app, 12);
+    crate::testing::click(&app, x, y);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: control() });
+    assert_eq!(app.get_selected(), selected);
+    press(&app, Key::RightArrow);
+    assert_eq!(app.get_selected(), 12);
+    assert!(whole(12) && whole(13), "{:?}", on_screen(13));
+}
+
+/// A right-click on a frame outside the set chooses it and opens the
+/// menu: the strip does not move under the menu, with the frame kept
+/// centered or not.
+#[test]
+fn a_right_click_does_not_move_the_strip_under_its_menu() {
+    use slint::platform::PointerEventButton;
+    for centered in [false, true] {
+        let (app, on_screen) = stepping_strip();
+        let view = app.get_strip_view();
+        app.set_strip_centered(centered);
+        press(&app, Key::Shift);
+        let (_, right) = on_screen(10);
+        assert!(app.invoke_scroll_by(right + strip::PAD - view));
+        let scroll = app.get_strip_scroll();
+        let (x, y) = crate::testing::strip_cell(&app, 10);
+        crate::testing::click_with(&app, PointerEventButton::Right, x, y);
+        assert_eq!(app.get_selected(), 10);
+        assert_eq!(app.get_strip_scroll(), scroll, "centered: {centered}");
+        wait_ms(700);
+        assert_eq!(
+            app.get_strip_scroll(),
+            scroll,
+            "later, centered: {centered}"
+        );
+    }
 }
 
 /// A portrait at the floor's width in a stack, under the pointer: its

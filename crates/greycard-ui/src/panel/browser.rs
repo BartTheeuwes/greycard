@@ -1881,9 +1881,16 @@ pub(crate) fn strip_layout(app: &App) {
         StripSpan { first, last }
     });
     let weak = app.as_weak();
-    app.on_strip_reveal_to(move |offset, view, row, _| {
+    app.on_strip_reveal_to(move |offset, view, row, clicked, centered, _| {
         weak.upgrade().map_or(offset, |app| {
-            cells::strip_layout(&app).reveal(offset, view, row)
+            let layout = cells::strip_layout(&app);
+            if centered {
+                layout.reveal_centered(offset, view, row)
+            } else if clicked {
+                layout.reveal(offset, view, row)
+            } else {
+                layout.reveal_ahead(offset, view, row)
+            }
         })
     });
 }

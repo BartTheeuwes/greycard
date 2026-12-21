@@ -481,7 +481,20 @@ export component App inherits Window {
     /// name and when it was taken.
     pure callback strip-cell-info(int) -> string;
     pure callback strip-shown(length, length, int) -> StripSpan;
-    pure callback strip-reveal-to(length, length, int, int) -> length;
+    /// The first `bool` asks for the frame alone, the pad beside it;
+    /// the second for the frame at the strip's center; neither, a
+    /// whole frame either side comes with it (`reveal_ahead`).
+    pure callback strip-reveal-to(length, length, int, bool, bool, int) -> length;
+    /// The strip's row a click on its cell chose, until the reveal that
+    /// follows reads it; -1 for none. A frame chosen under the pointer
+    /// is shown whole and no more, so the strip does not slide a whole
+    /// cell under the pointer between a click and the next. Marked only
+    /// when the click will choose another frame (a plain click, or a
+    /// right-click), so no mark is left for a later reveal.
+    property <int> strip-clicked: -1;
+    /// The mark is a right-click's: kept centered, its frame is not
+    /// centered later either, so the strip never moves under its menu.
+    property <bool> strip-clicked-menu;
     /// How far the strip is scrolled along, and its width: what Rust
     /// holds still when shapes come in.
     out property <length> strip-scroll: -strip.content-x;
@@ -498,7 +511,8 @@ export component App inherits Window {
     callback strip-range(int, int);
     changed selected => { root.strip-reveal(); root.grid-reveal(); root.handles-down = false; }
     /// Scroll the strip the least that brings the selected frame into
-    /// view, leaving the padding beside it. Called when the selection
+    /// view with a whole frame either side, or alone with the padding
+    /// beside it when a click on its cell chose it. Called when the selection
     /// moves and when the strip is first laid out or refilled.
     ///
     /// The width guard is the launch case: Slint runs the changed
@@ -511,10 +525,35 @@ export component App inherits Window {
         // With nothing chosen the strip stays where it is, and still
         // says what it shows: its cells are made from what it says.
         if (root.selected >= 0) {
-            let wanted = root.strip-reveal-to(-strip.content-x, strip.width, root.selected, root.grid-shape);
+            let clicked = root.selected == root.strip-clicked;
+            let menu = clicked && root.strip-clicked-menu;
+            root.strip-clicked = -1;
+            root.strip-clicked-menu = false;
+            // Kept centered, a frame clicked is centered once a second
+            // click can no longer make it a double-click, so that one
+            // lands on the same frame; a click on another frame within
+            // the wait starts it again.
+            if (clicked && !menu && root.strip-centered) {
+                strip-center-wait.running = true;
+                strip-center-wait.restart();
+            }
+            let centered = root.strip-centered && !clicked;
+            let wanted = root.strip-reveal-to(-strip.content-x, strip.width, root.selected, clicked, centered, root.grid-shape);
             strip.content-x = min(0px, max(strip.width - strip.content-width, -wanted));
         }
         root.strip-report();
+    }
+    /// The wait before a frame clicked is centered: the double-click's
+    /// interval, Slint's own, 500 ms.
+    strip-center-wait := Timer {
+        interval: 500ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            // Never under a menu opened in the wait.
+            if (root.menu-shown()) { return; }
+            root.strip-reveal();
+        }
     }
     /// Put the strip where the selection is visible, worked out from
     /// the start rather than from where the strip stands. For a new
@@ -3233,6 +3272,12 @@ export component App inherits Window {
     /// the frame left, in Develop and Cull's loupe (`viewport::leaving`).
     in-out property <bool> keep-zoom: false;
     callback keep-zoom-changed();
+    /// The Settings sheet's switch: the filmstrip keeps the selected
+    /// frame at its center, as far as the row's ends allow
+    /// (`strip::Layout::reveal_centered`).
+    in-out property <bool> strip-centered: false;
+    callback strip-centered-changed();
+    changed strip-centered => { root.strip-reveal(); }
     /// A develop is on its way.
     in property <bool> busy;
     in property <bool> can-undo;
@@ -7803,11 +7848,20 @@ export component App inherits Window {
             cells: root.strip-cells;
             selected <=> root.selected;
             queue-view: root.frozen;
-            frame-clicked(a, b, c) => { root.commit-texts(); root.frame-clicked(a, b, c); }
+            frame-clicked(a, ctrl, shift) => {
+                root.commit-texts();
+                root.strip-clicked = !ctrl && !shift && a != root.selected ? a : -1;
+                root.strip-clicked-menu = false;
+                root.frame-clicked(a, ctrl, shift);
+            }
             frame-middle-clicked(r) => {
                 if (!root.sheet-open()) { root.frame-sync-asked(r); }
             }
-            frame-menu(r, x, y) => { root.frame-menu-at(r, x, y); }
+            frame-menu(r, x, y) => {
+                root.strip-clicked = r != root.selected ? r : -1;
+                root.strip-clicked-menu = true;
+                root.frame-menu-at(r, x, y);
+            }
             drag-count(r) => { return root.frame-drag-count(r); }
             frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
             frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
@@ -9420,6 +9474,8 @@ export component App inherits Window {
         actual-pixels-changed => { root.actual-pixels-changed(); }
         keep-zoom <=> root.keep-zoom;
         keep-zoom-changed => { root.keep-zoom-changed(); }
+        strip-centered <=> root.strip-centered;
+        strip-centered-changed => { root.strip-centered-changed(); }
         display-profile <=> root.display-profile;
         display-monitor <=> root.display-monitor;
         display-file: root.display-file;

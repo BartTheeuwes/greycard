@@ -3686,6 +3686,13 @@ msgstr "한 번에 한 섹션만 열기"
 msgid "Show the menu bar"
 msgstr "필터 막대 표시"
 
+#. frame either side
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+#| msgid "Delete the selected frames, after a confirmation"
+msgid "Keep the selected frame centered in the filmstrip"
+msgstr "확인 후 선택한 사진 삭제"
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"

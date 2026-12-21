@@ -178,6 +178,48 @@ impl Layout {
         };
         wanted.clamp(0.0, self.max_scroll(view))
     }
+
+    /// The least scroll from `offset` that shows row `row` whole with a
+    /// whole cell either side of it, the one before and the one after,
+    /// the pad beyond them, so a step along the row never leaves the
+    /// frame chosen at the very edge with nothing of what comes next.
+    /// A view too narrow for the three centers the row's cell instead,
+    /// as far as the row's range allows; one too narrow for the cell
+    /// alone is [`reveal`](Self::reveal)'s. The first and the last row
+    /// have only the one neighbor, so they rest against the row's ends.
+    pub fn reveal_ahead(&self, offset: f32, view: f32, row: i32) -> f32 {
+        let Some((left, width)) = self.place(row) else {
+            return offset.clamp(0.0, self.max_scroll(view));
+        };
+        let right = left + width;
+        if width + 2.0 * PAD > view {
+            return self.reveal(offset, view, row);
+        }
+        let from = self.place(row - 1).map_or(left, |(l, _)| l) - PAD;
+        let to = self.place(row + 1).map_or(right, |(l, w)| l + w) + PAD;
+        let wanted = if to - from > view {
+            (left + right - view) / 2.0
+        } else if from < offset {
+            from
+        } else if to > offset + view {
+            to - view
+        } else {
+            offset
+        };
+        wanted.clamp(0.0, self.max_scroll(view))
+    }
+
+    /// The scroll that puts row `row`'s cell's center at the center of
+    /// a view `view` wide, held to the row's range: the frames near
+    /// either end rest against it, and a row shorter than the view
+    /// does not move. From anywhere, the same.
+    pub fn reveal_centered(&self, offset: f32, view: f32, row: i32) -> f32 {
+        let wanted = match self.place(row) {
+            Some((left, width)) => left + width / 2.0 - view / 2.0,
+            None => offset,
+        };
+        wanted.clamp(0.0, self.max_scroll(view))
+    }
 }
 
 /// The scroll that keeps a view `view` wide still, scrolled `scroll`
@@ -318,6 +360,151 @@ mod tests {
         // The last frame: the strip's end.
         assert_eq!(l.reveal(0.0, view, 39), l.max_scroll(view));
         assert_eq!(l.reveal(0.0, view, 0), 0.0);
+    }
+
+    /// Mixed widths: portraits at the floor, landscapes, and a
+    /// panorama now and then.
+    fn mixed() -> Layout {
+        Layout::new(40, PHOTO, |i| match i % 5 {
+            0 | 3 => PORTRAIT,
+            4 => 0.3,
+            _ => LANDSCAPE,
+        })
+    }
+
+    /// Row `row`'s cell whole in a view `view` wide scrolled `s`.
+    fn whole(l: &Layout, s: f32, view: f32, row: i32) -> bool {
+        let (left, width) = l.place(row).unwrap();
+        left >= s && left + width <= s + view
+    }
+
+    #[test]
+    fn a_step_right_keeps_the_next_frame_whole_in_view() {
+        let l = mixed();
+        let view = 900.0;
+        let mut s = 0.0;
+        for row in 0..40 {
+            s = l.reveal_ahead(s, view, row);
+            assert!(whole(&l, s, view, row), "row {row}");
+            if row < 39 {
+                assert!(whole(&l, s, view, row + 1), "after {row}");
+            }
+            if row > 0 {
+                assert!(whole(&l, s, view, row - 1), "before {row}");
+            }
+            // Asked again, it stays.
+            assert_eq!(l.reveal_ahead(s, view, row), s);
+        }
+        assert_eq!(s, l.max_scroll(view));
+    }
+
+    #[test]
+    fn a_step_left_keeps_the_frame_before_whole_in_view() {
+        let l = mixed();
+        let view = 900.0;
+        let mut s = l.max_scroll(view);
+        for row in (0..40).rev() {
+            s = l.reveal_ahead(s, view, row);
+            assert!(whole(&l, s, view, row), "row {row}");
+            if row > 0 {
+                assert!(whole(&l, s, view, row - 1), "before {row}");
+                // The frame before rests a pad in from the left edge.
+                assert!(l.place(row - 1).unwrap().0 - PAD >= s, "{row}");
+            }
+        }
+        assert_eq!(s, 0.0);
+    }
+
+    #[test]
+    fn a_frame_in_the_middle_of_the_view_moves_nothing() {
+        let l = mixed();
+        let view = 1500.0;
+        let s = l.place(10).unwrap().0 - 30.0;
+        let (first, last) = l.shown(s, view).unwrap();
+        // Every frame with whole neighbors on screen leaves the strip be.
+        for row in first + 2..=last - 2 {
+            assert_eq!(l.reveal_ahead(s, view, row), s, "row {row}");
+        }
+        // The one at the right edge with its next cut: moved to show it.
+        let (left, width) = l.place(last).unwrap();
+        let (nl, nw) = l.place(last + 1).unwrap();
+        assert!(left < s + view && nl + nw > s + view);
+        let to = l.reveal_ahead(s, view, last);
+        assert_eq!(to, nl + nw + PAD - view);
+        assert!(to > s && left + width <= to + view);
+    }
+
+    #[test]
+    fn the_first_and_last_frames_rest_against_the_rows_ends() {
+        let l = mixed();
+        let view = 900.0;
+        assert_eq!(l.reveal_ahead(500.0, view, 0), 0.0);
+        assert_eq!(l.reveal_ahead(0.0, view, 39), l.max_scroll(view));
+        // A row shorter than the view never moves.
+        let short = Layout::new(3, PHOTO, |_| LANDSCAPE);
+        for row in 0..3 {
+            assert_eq!(short.reveal_ahead(0.0, 1500.0, row), 0.0);
+        }
+        // Rows that are not there: held to the range.
+        assert_eq!(l.reveal_ahead(1e6, view, 40), l.max_scroll(view));
+        let empty = Layout::new(0, PHOTO, |_| 0.0);
+        assert_eq!(empty.reveal_ahead(40.0, 1500.0, 0), 0.0);
+    }
+
+    #[test]
+    fn a_view_too_narrow_for_three_centers_the_frame() {
+        let l = mixed();
+        // Room for a landscape and a pad either side, not for three.
+        let view = 300.0;
+        for row in 1..39 {
+            let (left, width) = l.place(row).unwrap();
+            let s = l.reveal_ahead(0.0, view, row);
+            if width + 2.0 * PAD > view {
+                // A panorama wider than the view: the old reveal's.
+                assert_eq!(s, l.reveal(0.0, view, row), "row {row}");
+                continue;
+            }
+            assert!(whole(&l, s, view, row), "row {row}");
+            assert_eq!(s, left + width / 2.0 - view / 2.0, "row {row}");
+            // From anywhere, the same.
+            assert_eq!(l.reveal_ahead(s + 77.0, view, row), s);
+        }
+        // The ends still rest at the ends.
+        assert_eq!(l.reveal_ahead(400.0, view, 0), 0.0);
+        assert_eq!(l.reveal_ahead(0.0, view, 39), l.max_scroll(view));
+    }
+
+    #[test]
+    fn centered_the_selected_frame_sits_mid_view_but_at_the_ends() {
+        let l = mixed();
+        let view = 900.0;
+        let max = l.max_scroll(view);
+        for row in 0..40 {
+            let (left, width) = l.place(row).unwrap();
+            let s = l.reveal_centered(123.0, view, row);
+            assert_eq!(s, l.reveal_centered(4000.0, view, row), "row {row}");
+            let mid = left + width / 2.0 - view / 2.0;
+            if mid <= 0.0 {
+                assert_eq!(s, 0.0, "row {row} at the start");
+            } else if mid >= max {
+                assert_eq!(s, max, "row {row} at the end");
+            } else {
+                // Its center at the view's, whatever its width.
+                assert_eq!(s + view / 2.0, left + width / 2.0, "row {row}");
+            }
+        }
+        // The middle frames are centered, the ends rest at the ends.
+        assert_eq!(l.reveal_centered(0.0, view, 0), 0.0);
+        assert_eq!(l.reveal_centered(0.0, view, 39), max);
+        let (left, width) = l.place(20).unwrap();
+        assert_eq!(l.reveal_centered(0.0, view, 20), left + width / 2.0 - 450.0);
+        // A row shorter than the view does not move.
+        let short = Layout::new(3, PHOTO, |_| LANDSCAPE);
+        for row in 0..3 {
+            assert_eq!(short.reveal_centered(0.0, 1500.0, row), 0.0);
+        }
+        // A row that is not there: held to the range.
+        assert_eq!(l.reveal_centered(1e6, view, 40), max);
     }
 
     #[test]

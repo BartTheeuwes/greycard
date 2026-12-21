@@ -127,6 +127,11 @@ pub struct Settings {
     /// others of its tab. Off by default. Written as the switch is
     /// flipped.
     pub one_section: bool,
+    /// Whether the filmstrip keeps the selected frame at its center,
+    /// as far as the row's ends allow; off, it moves the least that
+    /// shows the frame with one either side (`strip::Layout`). Off by
+    /// default. Written as the switch is flipped.
+    pub strip_centered: bool,
     /// The grid's cell, logical pixels: the zoom it was left at.
     pub grid_cell: f32,
     /// Whether Ctrl and the wheel size the grid's cells. On by
@@ -997,6 +1002,7 @@ impl Default for Settings {
             section_orders: Default::default(),
             shares: Default::default(),
             one_section: false,
+            strip_centered: false,
             grid_cell: crate::grid::CELL,
             grid_wheel: true,
             info_expanded: false,
@@ -1547,6 +1553,25 @@ mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// The switch to keep the selected frame centered in the filmstrip
+    /// round-trips through the file, and a file from before it reads
+    /// off, the strip moving the least.
+    #[test]
+    fn the_strip_centered_switch_round_trips() {
+        let dir = crate::testing::scratch_dir("settings-strip-centered");
+        let file = dir.join("settings.json");
+        let mine = Settings {
+            strip_centered: true,
+            ..Settings::default()
+        };
+        mine.save_to(&file);
+        assert!(Settings::load_from(&file).strip_centered);
+        assert!(!Settings::default().strip_centered);
+        let read: Settings = serde_json::from_str(r#"{"ui_scale": 150}"#).unwrap();
+        assert!(!read.strip_centered);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     /// The switch to keep the zoom between frames round-trips through
     /// the file, and a file from before it reads off, each frame opening
     /// fitted.
@@ -1680,6 +1705,7 @@ mod tests {
             section_orders: Default::default(),
             shares: [("presets".to_string(), 1.5), ("history".to_string(), 0.5)].into(),
             one_section: true,
+            strip_centered: true,
             grid_cell: 256.0,
             grid_wheel: false,
             info_expanded: true,

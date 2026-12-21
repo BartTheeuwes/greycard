@@ -4853,15 +4853,16 @@ fn a_frame_deleted_mid_strip_leaves_the_strip_where_it_was() {
     // A new list after it is laid out afresh, from the start.
     crate::cells::set_rows(&app, vec![Default::default(); 30]);
     settle();
-    let fresh = crate::cells::strip_layout(&app).reveal(0.0, app.get_strip_view(), 20);
+    let fresh = crate::cells::strip_layout(&app).reveal_ahead(0.0, app.get_strip_view(), 20);
     assert_eq!(app.get_strip_scroll(), fresh);
 }
 
 /// The selected frame deleted while the wheel had taken it off
 /// screen, or cut it at the edge: the strip moves the least that
-/// shows the frame chosen in its place, and no further.
+/// shows the frame chosen in its place and the frame before it, and
+/// no further.
 #[test]
-fn a_frame_deleted_off_screen_brings_the_next_on_by_the_least() {
+fn a_frame_deleted_off_screen_brings_the_next_on_with_the_frame_before() {
     for away in [false, true] {
         let (app, state, worker) = long_strip(20);
         let layout = crate::cells::strip_layout(&app);
@@ -4874,7 +4875,7 @@ fn a_frame_deleted_off_screen_brings_the_next_on_by_the_least() {
         drop_files(&mut state.borrow_mut(), &app, &worker, &[20], "gone".into());
         settle();
         assert_eq!(app.get_selected(), 20);
-        let (left, _) = crate::cells::strip_layout(&app).place(20).unwrap();
+        let (left, _) = crate::cells::strip_layout(&app).place(19).unwrap();
         assert_eq!(
             app.get_strip_scroll(),
             left - crate::strip::PAD,
