@@ -22,29 +22,39 @@ pass over that folder's tree, so the parent's modify became
 folder a write touched, measured at last: the walk it costs is of the
 parent's whole tree, not of one folder.
 
-**The fix.** `debounce` drops a `Modify` that names a folder still
-there, unless it is a rename (`ModifyKind::Name`). Every entry that
+**The fix.** `debounce` drops a content modify (`ModifyKind::Any` or
+`ModifyKind::Data`) that names a folder still there. Every entry that
 changed in the folder reports itself: a new folder is a `Create`, and
 its tree's pass; a file is its folder's pass; a folder gone is a
 `Remove` and is walked from the highest folder gone, as before. A
 rename, a folder moved in from outside the root, and a folder created
-are each still a tree pass.
+are each still a tree pass. ReadDirectoryChangesW's modify is `Any`,
+so the case above is covered on every platform without a
+`cfg(windows)`.
 
-On Linux, inotify does not send `IN_MODIFY` for a folder's entries, and
-an `IN_ATTRIB` on a folder (a `chmod`) is a pass over nothing that
-changed, so dropping it there costs nothing. On macOS, FSEvents can
-still name a folder above a change through flags other than a modify
-(a must-scan-subdirs is `need_rescan`, already every root). That is
-left as it was.
+A metadata modify of a folder stays a change. On Linux and macOS a
+folder made readable by a `chmod` says so only as one (`IN_ATTRIB`,
+FSEvents' inode metadata flag). Its tree's pass comes from it, and
+under a root watched folder by folder, so does the folder's watch. The
+first cut dropped every modify but a rename, metadata too, which missed
+such a folder until the next launch; the review caught it before a
+release. On Linux inotify sends no `IN_MODIFY` for a folder's entries,
+so a content modify of a folder does not arise there. On macOS,
+FSEvents can still name a folder above a change through flags other
+than a modify (a must-scan-subdirs is `need_rescan`, already every
+root). That is left as it was.
 
 A root watched folder by folder (§174: one folder in it cannot be read)
 gives each readable folder a watch of its own, so the entries of a
 folder are still heard from the folder's own watch.
 
 **Tests.**
-- `a_folders_own_modify_is_not_a_change`: the classifier, over modify,
-  data, and metadata events on a folder and a file, renames, creates,
-  removes, and a folder gone.
+- `a_folders_own_modify_is_not_a_change`: the classifier, over content
+  modifies on a folder and a file, metadata modifies and renames on a
+  folder, creates, removes, and a folder gone.
+- `a_root_with_a_locked_folder_is_watched_around_it` (Unix): the locked
+  folder made readable is passed over, and a raw written in it
+  afterwards is heard, so it is watched.
 - `a_shoot_copied_in_is_its_own_pass_not_its_parents`: a live watcher
   over `root/2026/2026-12-19`, a shoot `2026-12-20` made with two raws
   in it. The batch must name the shoot, and nothing above it except on
