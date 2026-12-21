@@ -932,6 +932,11 @@ What we mean to build, in no order within a theme.
 - [ ] SignPath's padded version check changed for a version that is
       not six characters long (1.0.0), in `packaging/signpath` and in
       SignPath's copies (§732)
+- [ ] A workflow that refreshes the translation catalogs on master
+      after a merge that changes the window's strings, its tools
+      pinned; after 0.15.0, and only if the batches leave translators
+      behind (master's template may run behind meanwhile; a release
+      branch or a tag fails on one)
 
 ### The interface
 
