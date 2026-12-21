@@ -5157,7 +5157,7 @@ export component App inherits Window {
                     enabled: root.bar-develop;
                     checkable: true;
                     checked <=> root.check-tool-masks;
-                    activated => { root.tool-chosen("masks"); keys.focus(); root.check-tool-masks = root.tool-lit == "masks"; }
+                    activated => { if (root.picking != "") { root.stop-placing(); } root.tool-chosen("masks"); keys.focus(); root.check-tool-masks = root.tool-lit == "masks"; }
                 }
                 MenuItem {
                     title: @tr("Retouch");
