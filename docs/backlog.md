@@ -11,6 +11,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] Canon CR2 in the camera match: the picture style and its adaptive
+      settings read from a CR2's maker note, as from a CR3's (issue 855,
+      2026-12-21)
 - [ ] Camera match: why a fit's lightness falls at mid-grey at all (a
       Classic Neg set at DR100 refused at 0.0052 against the 0.005
       limit) when the current fit should fall by none; waits on more
