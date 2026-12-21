@@ -934,6 +934,10 @@ What we mean to build, in no order within a theme.
 
 ### The interface
 
+- [ ] Alt with the wheel, and Alt with the mouse's side buttons, step
+      the frames in the Loupe and Compare, Shift adding to the
+      selection; the side buttons alone go back and forward
+      everywhere (agreed 2026-12-21; after PR 825 is merged)
 - [ ] A setting changed by a held key and the wheel, a two-finger
       scroll, a drag, or the arrows, a key a slider, each bound on the
       Keys page, the whole hold one step in the history; its name not

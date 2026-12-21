@@ -1,4 +1,4 @@
-# Release attestations (2026-12-20)
+# §997. Release attestations
 
 `SHA256SUMS` (§657) sits on the release beside the files it covers. It
 finds a broken download, but whoever could replace a file there could

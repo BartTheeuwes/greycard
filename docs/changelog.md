@@ -277,6 +277,10 @@ design note behind it.
 - A merge refuses a link where its hidden work folder goes, instead of emptying the folder the link points to. Thanks to @GinIsTheAnswer (PR 794, [§987](https://github.com/jessolmstead/greycard/blob/master/docs/notes/987-a-merges-work-folder-is-never-a-link.md))!
 - A panorama's frames are vignetted in place, about half the time of that step and one picture less memory at its peak. Thanks to @Ragua1 (PR 823)!
 
+### Install
+
+- Each release's files carry a signed build attestation: check a download with `gh attestation verify`, as the user guide shows. Thanks to @ophilli (PR 832, [§997](https://github.com/jessolmstead/greycard/blob/master/docs/notes/997-release-attestations.md))!
+
 ## 0.14.1, 2026-12-12
 
 The first release with a signed Windows installer, with fixes for
