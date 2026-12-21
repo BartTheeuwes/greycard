@@ -161,8 +161,14 @@ opt-level = 3
 # The generated UI is the largest compile in the tree: line tables only
 # take 1.3 to 2 GB off rustc's peak and keep backtraces' line numbers.
 # A debugger shows no local variables inside the generated code.
+# Unoptimized as well, where CI raises the workspace's own crates to
+# opt-level 1: rustc runs a 7 GB Mac runner into swap on this crate, and
+# at 0 its compile there went from 20 minutes to 11, for 2 minutes more
+# of greycard-ui's tests (docs/notes, "The generated UI unoptimized in
+# CI").
 [profile.dev.package.greycard-slint]
 debug = "line-tables-only"
+opt-level = 0
 
 # scripts/ort-dylib.sh runs its helper in the dev profile; unoptimized,
 # unpacking the Windows archive's 928 MB through LZMA2 and hashing the

@@ -64,6 +64,7 @@ env:
   # leaves them at 0 for a quick build at a desk: a leg is an hour of
   # tests running to four minutes of them building, and with the
   # dependencies already at 2 the loops left are ours (issue 359).
+  # greycard-slint alone stays at 0, by its own profile in Cargo.toml.
   # Debug assertions and overflow checks belong to the dev profile and
   # not to the level, so they stay on. Set for the whole workflow, so
   # clippy, the ONNX Runtime step and the tests share one build of
@@ -252,7 +253,8 @@ jobs:
         # The workspace's own crates cached by a hash of what goes into
         # each compile, in the Actions cache: rust-cache keeps only the
         # dependencies, and without this every run compiles every crate
-        # of ours, greycard-slint's 8 to 19 minutes among them (#359).
+        # of ours, greycard-slint among them: 4 minutes by itself on
+        # Linux and 11 on the Mac (#359).
         # Libraries only; anything linked (test binaries, a library's
         # test build) can't be cached. Written from master only, like
         # rust-cache: a pull request reads master's entries. Only the
