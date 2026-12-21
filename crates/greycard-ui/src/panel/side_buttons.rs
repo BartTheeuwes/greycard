@@ -9,7 +9,8 @@
 //! or forward through the screens shown (`panel::visited`) in every
 //! module and view. The Mouse side buttons setting (`side-buttons`)
 //! changes only the Loupe and Compare: with "Frame" a press there steps
-//! to the previous or next frame as the arrow keys do. Handled presses
+//! to the previous or next frame as the arrow keys do, and with Alt
+//! held a press there steps whatever the setting. Handled presses
 //! and their matching releases are consumed, while unhandled presses
 //! (under a sheet, menu, or text field) propagate to Slint.
 //!
@@ -37,12 +38,13 @@ use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
 use crate::App;
 
 /// What the side buttons have heard: each button held, and whether its
-/// press was taken; Shift as the keyboard last reported it.
+/// press was taken; Shift and Alt as the keyboard last reported them.
 #[derive(Debug, Default)]
 pub(crate) struct SideButtons {
     held: [bool; 2],
     taken: [bool; 2],
     shift: bool,
+    alt: bool,
     /// The left button was let go, and a slider's hold is still to end
     /// with it unless the slider has ended it.
     released: Rc<Cell<bool>>,
@@ -70,12 +72,21 @@ impl SideButtons {
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.shift = m.state().shift_key();
+                self.alt = m.state().alt_key();
+            }
+            // A wheel turned with Alt held makes no tap of Alt: the
+            // drawn menu bar does not peek at its release.
+            WindowEvent::MouseWheel { .. } => {
+                app.invoke_alt_peek_cancel(false);
             }
             // A button held as the window lost the keyboard may never
             // report its release here. What its press was is kept: a
             // release that does come still goes with its press.
             WindowEvent::Focused(false) => {
                 self.held = [false; 2];
+                // Modifiers let go elsewhere are never reported here.
+                self.shift = false;
+                self.alt = false;
                 crate::panel::edit::hold_ends(app);
                 app.invoke_alt_peek_cancel(true);
             }
@@ -113,7 +124,7 @@ impl SideButtons {
                 let taken = match state {
                     ElementState::Pressed if !self.held[i] => {
                         self.held[i] = true;
-                        self.taken[i] = app.invoke_side_button(i == 0, self.shift);
+                        self.taken[i] = app.invoke_side_button(i == 0, self.shift, self.alt);
                         self.taken[i]
                     }
                     ElementState::Pressed => self.taken[i],
@@ -596,5 +607,294 @@ mod tests {
             at.y + size.height / 2.0,
         );
         assert_eq!(*visits.borrow(), [true]);
+    }
+
+    fn alt(b: &mut SideButtons, app: &App, held: ModifiersState) {
+        b.event(app, &WindowEvent::ModifiersChanged(Modifiers::from(held)));
+    }
+
+    /// With Alt held the side buttons step the frames in the Loupe and
+    /// Compare whatever the setting says, Shift adding; without it they
+    /// keep the setting's default, back and forward. Elsewhere Alt
+    /// changes nothing.
+    #[test]
+    fn with_alt_they_step_in_the_loupe_and_compare() {
+        let app = window(3);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (_state, _worker) = state_for(&app, folder(3));
+        let visits = Rc::new(RefCell::new(Vec::new()));
+        let seen = visits.clone();
+        app.on_visit(move |back| seen.borrow_mut().push(back));
+        let steps = steps_of(&app);
+        assert_eq!(app.get_side_buttons(), "Back and forward");
+        let mut b = SideButtons::default();
+        app.set_culling(true);
+        app.set_grid_open(false);
+        assert_eq!(app.get_library_view(), "loupe");
+        alt(&mut b, &app, ModifiersState::ALT);
+        assert_eq!(side(&mut b, &app, false), (true, true), "the Loupe");
+        assert_eq!(side(&mut b, &app, true), (true, true));
+        alt(&mut b, &app, ModifiersState::ALT | ModifiersState::SHIFT);
+        side(&mut b, &app, false);
+        app.set_compare(2);
+        assert_eq!(app.get_library_view(), "compare");
+        alt(&mut b, &app, ModifiersState::ALT);
+        assert_eq!(side(&mut b, &app, false), (true, true), "Compare");
+        assert_eq!(
+            *steps.borrow(),
+            [(1, false), (-1, false), (1, true), (1, false)]
+        );
+        assert!(visits.borrow().is_empty());
+        // Without Alt, the setting's back and forward, Shift or not.
+        alt(&mut b, &app, ModifiersState::empty());
+        side(&mut b, &app, true);
+        alt(&mut b, &app, ModifiersState::SHIFT);
+        side(&mut b, &app, false);
+        assert_eq!(*visits.borrow(), [true, false]);
+        assert_eq!(steps.borrow().len(), 4);
+        app.set_compare(1);
+        // In Develop, the grid, and the lightbox Alt changes nothing.
+        alt(&mut b, &app, ModifiersState::ALT);
+        app.set_culling(false);
+        assert_eq!(side(&mut b, &app, true), (true, true), "Develop");
+        press(&app, "g");
+        assert!(app.get_grid_open());
+        assert_eq!(side(&mut b, &app, false), (true, true), "the grid");
+        press(&app, "l");
+        assert!(app.get_lightbox());
+        assert_eq!(side(&mut b, &app, true), (true, true), "the lightbox");
+        assert_eq!(*visits.borrow(), [true, false, true, false, true]);
+        assert_eq!(steps.borrow().len(), 4);
+    }
+
+    /// Alt with the side buttons stops where the setting's step stops:
+    /// under a sheet or a text box nothing is taken.
+    #[test]
+    fn with_alt_a_sheet_or_box_keeps_the_frame() {
+        let app = window(3);
+        let steps = steps_of(&app);
+        let mut b = SideButtons::default();
+        app.set_culling(true);
+        alt(&mut b, &app, ModifiersState::ALT);
+        app.set_keys_open(true);
+        assert_eq!(side(&mut b, &app, true), (false, false), "a sheet");
+        app.set_keys_open(false);
+        app.global::<crate::Typing>().set_boxes(1);
+        assert_eq!(side(&mut b, &app, true), (false, false), "a text box");
+        app.global::<crate::Typing>().set_boxes(0);
+        assert!(steps.borrow().is_empty());
+        assert_eq!(side(&mut b, &app, true), (true, true));
+        assert_eq!(*steps.borrow(), [(-1, false)]);
+    }
+
+    /// The middle of the picture's area.
+    fn picture(app: &App) -> (f32, f32) {
+        let (at, size) = crate::testing::by_id(app, "Viewport::ta");
+        (at.x + size.width / 2.0, at.y + size.height / 2.0)
+    }
+
+    /// A key held or let go, as the window hears it.
+    fn key(app: &App, key: Key, down: bool) {
+        let text = key.into();
+        app.window().dispatch_event(if down {
+            slint::platform::WindowEvent::KeyPressed { text }
+        } else {
+            slint::platform::WindowEvent::KeyReleased { text }
+        });
+    }
+
+    /// The wheel at `at`, with `held` down for it.
+    fn wheel(app: &App, at: (f32, f32), dx: f32, dy: f32, held: &[Key]) {
+        for k in held {
+            key(app, *k, true);
+        }
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(at.0, at.1),
+                delta_x: dx,
+                delta_y: dy,
+            });
+        for k in held.iter().rev() {
+            key(app, *k, false);
+        }
+    }
+
+    /// Alt and the wheel over the picture step a frame a click in the
+    /// Loupe and Compare: up the previous, down the next, Shift adding,
+    /// a touchpad's small deltas adding up to a click, and a Mac's
+    /// sideways Shift wheel stepping as the wheel.
+    #[test]
+    fn alt_and_the_wheel_step_in_the_loupe_and_compare() {
+        let app = window(5);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (_state, _worker) = state_for(&app, folder(5));
+        let steps = steps_of(&app);
+        app.set_culling(true);
+        app.set_grid_open(false);
+        assert_eq!(app.get_library_view(), "loupe");
+        let at = picture(&app);
+        wheel(&app, at, 0.0, 60.0, &[Key::Alt]);
+        wheel(&app, at, 0.0, -60.0, &[Key::Alt]);
+        wheel(&app, at, 0.0, -60.0, &[Key::Alt, Key::Shift]);
+        assert_eq!(*steps.borrow(), [(-1, false), (1, false), (1, true)]);
+        steps.borrow_mut().clear();
+        // A Mac's Shift turns the wheel sideways.
+        wheel(&app, at, 60.0, 0.0, &[Key::Alt, Key::Shift]);
+        // Small deltas add up to one click, and a turn starts over.
+        for _ in 0..3 {
+            wheel(&app, at, 0.0, -15.0, &[Key::Alt]);
+        }
+        wheel(&app, at, 0.0, 15.0, &[Key::Alt]);
+        assert_eq!(*steps.borrow(), [(-1, true)], "not a click yet");
+        for _ in 0..4 {
+            wheel(&app, at, 0.0, 15.0, &[Key::Alt]);
+        }
+        // Two clicks in one event step one frame.
+        wheel(&app, at, 0.0, -120.0, &[Key::Alt]);
+        assert_eq!(*steps.borrow(), [(-1, true), (-1, false), (1, false)]);
+        steps.borrow_mut().clear();
+        app.set_compare(2);
+        assert_eq!(app.get_library_view(), "compare");
+        let at = picture(&app);
+        wheel(&app, at, 0.0, -60.0, &[Key::Alt]);
+        wheel(&app, at, 0.0, 60.0, &[Key::Alt, Key::Shift]);
+        assert_eq!(*steps.borrow(), [(1, false), (-1, true)], "Compare");
+    }
+
+    /// The wheel without Alt, with Ctrl, or with Shift alone steps no
+    /// frame in the Loupe, and Alt and the wheel step none in Develop,
+    /// under a sheet, or with the pointer off the picture.
+    #[test]
+    fn the_wheel_without_alt_or_off_the_picture_steps_nothing() {
+        let app = window(5);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (_state, _worker) = state_for(&app, folder(5));
+        let steps = steps_of(&app);
+        app.set_culling(true);
+        app.set_grid_open(false);
+        let zooms = Rc::new(RefCell::new(0));
+        let seen = zooms.clone();
+        app.on_zoom(move |_, _, _| *seen.borrow_mut() += 1);
+        let at = picture(&app);
+        wheel(&app, at, 0.0, -60.0, &[]);
+        wheel(&app, at, 0.0, -60.0, &[Key::Control]);
+        assert_eq!(*zooms.borrow(), 2, "the wheel and Ctrl zoom as before");
+        wheel(&app, at, 0.0, -60.0, &[Key::Shift]);
+        assert!(steps.borrow().is_empty(), "no Alt");
+        // Off the picture: over the filmstrip.
+        let strip = crate::testing::strip_cell(&app, 1);
+        wheel(&app, strip, 0.0, -60.0, &[Key::Alt]);
+        assert!(steps.borrow().is_empty(), "the filmstrip");
+        app.set_keys_open(true);
+        wheel(&app, at, 0.0, -60.0, &[Key::Alt]);
+        app.set_keys_open(false);
+        assert!(steps.borrow().is_empty(), "a sheet");
+        app.set_culling(false);
+        assert_eq!(app.get_workspace(), "develop");
+        let at = picture(&app);
+        wheel(&app, at, 0.0, -60.0, &[Key::Alt]);
+        assert!(steps.borrow().is_empty(), "Develop");
+        // The Loupe again, as a check that the wheel reaches it.
+        app.set_culling(true);
+        wheel(&app, picture(&app), 0.0, -60.0, &[Key::Alt]);
+        assert_eq!(*steps.borrow(), [(1, false)]);
+    }
+
+    /// Alt held for the wheel is no tap of Alt: a hidden drawn menu
+    /// bar does not peek at its release.
+    #[test]
+    fn alt_and_the_wheel_leave_the_menu_bar_hidden() {
+        let app = window(5);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (_state, _worker) = state_for(&app, folder(5));
+        let steps = steps_of(&app);
+        app.set_menu_bar_hideable(true);
+        app.set_menu_bar_shown(false);
+        app.set_culling(true);
+        app.set_grid_open(false);
+        let at = picture(&app);
+        wheel(&app, at, 0.0, -60.0, &[Key::Alt]);
+        assert_eq!(*steps.borrow(), [(1, false)]);
+        assert!(!app.get_menu_peek());
+        // The window's own wheel event, which Slint has not yet seen,
+        // cancels the tap too.
+        let mut b = SideButtons::default();
+        key(&app, Key::Alt, true);
+        b.event(
+            &app,
+            &WindowEvent::MouseWheel {
+                device_id: DeviceId::dummy(),
+                delta: slint::winit_030::winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
+                phase: slint::winit_030::winit::event::TouchPhase::Moved,
+            },
+        );
+        key(&app, Key::Alt, false);
+        assert!(!app.get_menu_peek());
+        // The same window peeks at a clean tap.
+        press(&app, Key::Alt);
+        assert!(app.get_menu_peek());
+    }
+
+    /// What is left of a click is forgotten after a pause, and when
+    /// the view changes, so a later nudge steps nothing.
+    #[test]
+    fn a_part_of_a_click_left_over_is_forgotten() {
+        use i_slint_backend_testing::mock_elapsed_time;
+        use std::time::Duration;
+        let app = window(5);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (_state, _worker) = state_for(&app, folder(5));
+        let steps = steps_of(&app);
+        app.set_culling(true);
+        app.set_grid_open(false);
+        let at = picture(&app);
+        mock_elapsed_time(Duration::from_secs(1));
+        wheel(&app, at, 0.0, -45.0, &[Key::Alt]);
+        mock_elapsed_time(Duration::from_millis(400));
+        wheel(&app, at, 0.0, -15.0, &[Key::Alt]);
+        assert!(steps.borrow().is_empty(), "after a pause");
+        mock_elapsed_time(Duration::from_millis(100));
+        wheel(&app, at, 0.0, -45.0, &[Key::Alt]);
+        assert_eq!(*steps.borrow(), [(1, false)], "within the pause");
+        steps.borrow_mut().clear();
+        // Out of the Loupe and back, with no time passing.
+        wheel(&app, at, 0.0, -45.0, &[Key::Alt]);
+        app.set_grid_open(true);
+        slint::platform::update_timers_and_animations();
+        app.set_grid_open(false);
+        slint::platform::update_timers_and_animations();
+        wheel(&app, at, 0.0, -15.0, &[Key::Alt]);
+        assert!(steps.borrow().is_empty(), "after a change of view");
+    }
+
+    /// While the picture is dragged, with the left button or the
+    /// middle, Alt and the wheel step nothing.
+    #[test]
+    fn alt_and_the_wheel_step_nothing_under_a_drag() {
+        use slint::platform::{PointerEventButton as B, WindowEvent as E};
+        let app = window(5);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (_state, _worker) = state_for(&app, folder(5));
+        let steps = steps_of(&app);
+        app.set_culling(true);
+        app.set_grid_open(false);
+        let at = picture(&app);
+        let position = slint::LogicalPosition::new(at.0, at.1);
+        for button in [B::Left, B::Middle] {
+            app.window()
+                .dispatch_event(E::PointerPressed { position, button });
+            wheel(&app, at, 0.0, -60.0, &[Key::Alt]);
+            app.window()
+                .dispatch_event(E::PointerReleased { position, button });
+            assert!(steps.borrow().is_empty(), "{button:?} held");
+        }
+        wheel(&app, at, 0.0, -60.0, &[Key::Alt]);
+        assert_eq!(*steps.borrow(), [(1, false)]);
     }
 }

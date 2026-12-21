@@ -5208,6 +5208,12 @@ msgstr "写真を選択に追加、または選択から外す"
 msgid "Select every frame from the open one to this one (with Ctrl, added)"
 msgstr "開いている写真からこの写真までをすべて選択（Ctrlで追加）"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "The first or the last frame (with Shift, added)"
+msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgstr "最初または最後の写真（Shiftで選択に追加）"
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Moving around"
@@ -5615,6 +5621,18 @@ msgstr "{}または{}"
 #: crates/greycard-ui/src/keys.rs
 msgid "click"
 msgstr "クリック"
+
+#. The mouse wheel's word, after its chord: "Alt+wheel".
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "{} wheel"
+msgid "wheel"
+msgstr "{}のホイール"
+
+#. A mouse's back and forward buttons, after a chord.
+#: crates/greycard-ui/src/keys.rs
+msgid "side buttons"
+msgstr ""
 
 #. What the sheets write for an action bound to no key.
 #: crates/greycard-ui/src/keys.rs crates/greycard-ui/src/keys/tests.rs
@@ -11887,8 +11905,8 @@ msgstr "ブラウザーでリリースページを開きました：{url}"
 #~ "1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
 #~ "compare · Enter develops"
 #~ msgstr ""
-#~ "1-5 星 · P 採用 · X 除外 · U フラグ解除 · 6-9 ラベル · Space 1:1 · V 比較 "
-#~ "· Enter 現像"
+#~ "1-5 星 · P 採用 · X 除外 · U フラグ解除 · 6-9 ラベル · Space 1:1 · V 比"
+#~ "較 · Enter 現像"
 
 #~ msgid "Turn"
 #~ msgstr "向き"

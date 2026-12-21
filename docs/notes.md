@@ -1018,3 +1018,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§1004. Clarity and Structure on a merge, at its reference frame's shadows](notes/1004-clarity-and-structure-on-a-merge.md) (2026-12-21)
 - [§1005. A move's destination, judged where it leads](notes/1005-a-moves-destination-judged-where-it-leads.md) (2026-12-21)
 - [§1006. Grain rendering quality](notes/1006-grain-rendering-quality.md) (2026-12-21)
+- [§1007. Alt with the wheel or the side buttons steps the frames](notes/1007-alt-with-the-wheel-or-the-side-buttons-steps-the-frames.md) (2026-12-21)

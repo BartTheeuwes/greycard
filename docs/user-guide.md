@@ -258,6 +258,8 @@ shows your own.
 | Ctrl+A | Select every frame shown |
 | Ctrl+click | Add a frame to the selection, or take it out |
 | Shift+click | Select every frame from the open one to this one (with Ctrl, added) |
+| Alt+wheel | In the Loupe and Compare, previous or next frame (with Shift, added) |
+| Alt+side buttons | In the Loupe and Compare, previous or next frame (with Shift, added) |
 
 **Alt+←** and **Alt+→**, the two arrows at the left of the top bar,
 **Back** and **Forward** in the **View** menu, or a mouse's back and
@@ -269,7 +271,9 @@ again returns to the folder before. Changing a tool, a frame, or a
 filter does not count as a new screen. To have the mouse's buttons
 move between frames in the Loupe and Compare instead, set **Mouse side
 buttons in Loupe and Compare views** in Settings to **Previous or next
-frame**.
+frame**. Whatever it is set to, **Alt** with the side buttons, or
+with the wheel over the picture, moves between frames in the Loupe
+and Compare (Alt is Option on a Mac).
 
 ### Views
 

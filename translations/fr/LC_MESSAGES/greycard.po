@@ -5282,6 +5282,12 @@ msgstr ""
 "Sélectionner toutes les photos de la photo ouverte jusqu'à celle-ci (avec "
 "Ctrl, ajouter)"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "The first or the last frame (with Shift, added)"
+msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgstr "Première ou dernière photo (avec Maj, ajouter)"
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Moving around"
@@ -5701,6 +5707,18 @@ msgstr "{} ou {}"
 #: crates/greycard-ui/src/keys.rs
 msgid "click"
 msgstr "clic"
+
+#. The mouse wheel's word, after its chord: "Alt+wheel".
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "{} wheel"
+msgid "wheel"
+msgstr "Roue {}"
+
+#. A mouse's back and forward buttons, after a chord.
+#: crates/greycard-ui/src/keys.rs
+msgid "side buttons"
+msgstr ""
 
 #. What the sheets write for an action bound to no key.
 #: crates/greycard-ui/src/keys.rs crates/greycard-ui/src/keys/tests.rs
@@ -10545,8 +10563,8 @@ msgstr ""
 #: crates/greycard-ui/src/panel/retouch.rs
 msgid "Needs {need} GiB VRAM, {have} available. Use Patch."
 msgstr ""
-"Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez « "
-"Correctif »."
+"Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez "
+"« Correctif »."
 
 #. A card short of the generative remove by what greycard's own
 #. memory holds, even with other programs closed: its need and the
@@ -10555,8 +10573,8 @@ msgstr ""
 #, fuzzy
 msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
 msgstr ""
-"Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez « "
-"Correctif »."
+"Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez "
+"« Correctif »."
 
 #. A removal too large for the card whatever is closed or freed;
 #. Patch still works.

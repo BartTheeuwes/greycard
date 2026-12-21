@@ -96,6 +96,9 @@ and Diffusion, and a Lens blur by the picture's depth.
       the status line for lines that need more turn or shear
 - [ ] The LOOK section's line under a running fit signed off (PR 708):
       "Fitting look..."
+- [ ] Alt's frame step's words signed off (§1007): "In the Loupe and
+      Compare, previous or next frame (with Shift, added)", "wheel",
+      and "side buttons"; and whether it steps in Develop too
 - [ ] Shortcuts under the Korean input: a table from the 2-set letters
       to the keys under them (issue 720)
 - [ ] Mimizan stays on the processor where the GPU is the slower of the
@@ -930,10 +933,6 @@ What we mean to build, in no order within a theme.
 
 ### The interface
 
-- [ ] Alt with the wheel, and Alt with the mouse's side buttons, step
-      the frames in the Loupe and Compare, Shift adding to the
-      selection; the side buttons alone go back and forward
-      everywhere (agreed 2026-12-21; after PR 825 is merged)
 - [ ] A setting changed by a held key and the wheel, a two-finger
       scroll, a drag, or the arrows, a key a slider, each bound on the
       Keys page, the whole hold one step in the history; its name not

@@ -72,6 +72,7 @@ design note behind it.
 - **Back** and **Forward** step through every screen shown, from the top bar, the View menu, **Alt+←** and **Alt+→**, or the mouse's side buttons. Thanks to @alanqchen (PR 825, [§1001](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1001-back-and-forward-through-the-screens-shown.md))!
 - Closing the window on Windows no longer crashes in an Intel graphics driver when no learned model was opened (issue 844).
 - **F5** hides the top bar and **F9** the side strips, and **Tab** leaves a handle for every part it hides. Thanks to @alanqchen (PR 830, [§1002](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1002-picture-only-the-bars-hide-with-tab.md))!
+- **Alt** with the wheel or a mouse's side buttons steps frames in the Loupe and Compare, and **Shift** adds each to the selection ([§1007](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1007-alt-with-the-wheel-or-the-side-buttons-steps-the-frames.md)).
 
 ### Develop
 

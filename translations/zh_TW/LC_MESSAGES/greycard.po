@@ -5184,6 +5184,12 @@ msgstr "將相片加入選取，或從中移出"
 msgid "Select every frame from the open one to this one (with Ctrl, added)"
 msgstr "選取從開啟的相片到此相片之間的每張相片（按住 Ctrl 則加入）"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "The first or the last frame (with Shift, added)"
+msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgstr "第一張或最後一張相片（按住 Shift 則加入）"
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Moving around"
@@ -5588,6 +5594,18 @@ msgstr "{} 或 {}"
 #: crates/greycard-ui/src/keys.rs
 msgid "click"
 msgstr "按一下"
+
+#. The mouse wheel's word, after its chord: "Alt+wheel".
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "{} wheel"
+msgid "wheel"
+msgstr "{}色輪"
+
+#. A mouse's back and forward buttons, after a chord.
+#: crates/greycard-ui/src/keys.rs
+msgid "side buttons"
+msgstr ""
 
 #. What the sheets write for an action bound to no key.
 #: crates/greycard-ui/src/keys.rs crates/greycard-ui/src/keys/tests.rs

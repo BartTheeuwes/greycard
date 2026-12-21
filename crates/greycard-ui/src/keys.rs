@@ -151,7 +151,8 @@ const fn shown(
 
 /// The pointer's own, which the sheet lists among the keys since a
 /// Lightroom hand looks for them there: not chords, and bound by the
-/// strip's and the grid's cells rather than the key handler.
+/// strip's and the grid's cells, the viewport's wheel, and the
+/// window's own events rather than the key handler.
 const POINTER: &[Binding] = &[
     shown(
         &[],
@@ -162,6 +163,19 @@ const POINTER: &[Binding] = &[
         &[],
         "Shift+click",
         marked::tr!("Select every frame from the open one to this one (with Ctrl, added)"),
+    ),
+    // Alt with the wheel over the picture, and Alt with the side
+    // buttons anywhere (`panel::side_buttons`), step as the arrows do.
+    shown(
+        &[],
+        "Alt+wheel",
+        // Keys sheet: Alt and the wheel, or Alt and the side buttons
+        marked::tr!("In the Loupe and Compare, previous or next frame (with Shift, added)"),
+    ),
+    shown(
+        &[],
+        "Alt+side buttons",
+        marked::tr!("In the Loupe and Compare, previous or next frame (with Shift, added)"),
     ),
 ];
 
@@ -767,7 +781,8 @@ const LOUPE: View = View {
 
 /// A line's own keys in the window's words: two chords either of
 /// which does it joined by "or", the chords as they are; a click's
-/// chord with the word after it; the rest translated as one.
+/// chord, the wheel's, or the side buttons' with the word after it;
+/// the rest translated as one.
 fn shown_words(s: &str) -> String {
     if let Some((a, b)) = s.split_once(" or ") {
         // Keys sheet: two keys that do the same
@@ -776,6 +791,10 @@ fn shown_words(s: &str) -> String {
     match s.rsplit_once('+') {
         // The pointer's word, after its chord: "Ctrl+click".
         Some((mods, "click")) => format!("{mods}+{}", tr!("click")),
+        // The mouse wheel's word, after its chord: "Alt+wheel".
+        Some((mods, "wheel")) => format!("{mods}+{}", tr!("wheel")),
+        // A mouse's back and forward buttons, after a chord.
+        Some((mods, "side buttons")) => format!("{mods}+{}", tr!("side buttons")),
         _ => text(s),
     }
 }
@@ -1357,7 +1376,7 @@ pub(crate) fn rows(query: &str, mac: bool) -> Vec<KeyRow> {
 /// The sheet's rows for a search: each group's heading over its
 /// lines, a line kept when its keys or its words hold `query` (case
 /// aside), a group kept when a line of it is or its title holds it.
-/// The pointer's two go under the first group. An empty query keeps
+/// The pointer's lines go under the first group. An empty query keeps
 /// everything.
 fn rows_in(map: &Keymap, query: &str, mac: bool) -> Vec<KeyRow> {
     let q = query.trim().to_lowercase();

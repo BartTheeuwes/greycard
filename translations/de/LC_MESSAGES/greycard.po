@@ -5226,6 +5226,12 @@ msgstr "Ein Bild zur Auswahl hinzufügen oder herausnehmen"
 msgid "Select every frame from the open one to this one (with Ctrl, added)"
 msgstr "Alle Bilder vom geöffneten bis hierher wählen (mit Ctrl: hinzufügen)"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "The first or the last frame (with Shift, added)"
+msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgstr "Das erste oder letzte Bild (mit Shift hinzugefügt)"
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Moving around"
@@ -5653,6 +5659,18 @@ msgstr "{} oder {}"
 #: crates/greycard-ui/src/keys.rs
 msgid "click"
 msgstr "Klick"
+
+#. The mouse wheel's word, after its chord: "Alt+wheel".
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "{} wheel"
+msgid "wheel"
+msgstr "Rad {}"
+
+#. A mouse's back and forward buttons, after a chord.
+#: crates/greycard-ui/src/keys.rs
+msgid "side buttons"
+msgstr ""
 
 #. What the sheets write for an action bound to no key.
 #: crates/greycard-ui/src/keys.rs crates/greycard-ui/src/keys/tests.rs

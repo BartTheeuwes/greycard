@@ -5284,6 +5284,12 @@ msgid "Select every frame from the open one to this one (with Ctrl, added)"
 msgstr ""
 "Alle foto's van de open foto tot deze selecteren (met Ctrl, toegevoegd)"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "The first or the last frame (with Shift, added)"
+msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgstr "De eerste of de laatste foto (met Shift, toegevoegd)"
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Moving around"
@@ -5699,6 +5705,18 @@ msgstr "{} of {}"
 #: crates/greycard-ui/src/keys.rs
 msgid "click"
 msgstr "klik"
+
+#. The mouse wheel's word, after its chord: "Alt+wheel".
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "{} wheel"
+msgid "wheel"
+msgstr "Wiel {}"
+
+#. A mouse's back and forward buttons, after a chord.
+#: crates/greycard-ui/src/keys.rs
+msgid "side buttons"
+msgstr ""
 
 #. What the sheets write for an action bound to no key.
 #: crates/greycard-ui/src/keys.rs crates/greycard-ui/src/keys/tests.rs
@@ -6929,8 +6947,8 @@ msgstr "{file} is niet geïmporteerd: {why}."
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} was not imported: there is a preset called \"{name}\" already."
 msgstr ""
-"{file} is niet geïmporteerd: er is al een voorinstelling met de naam "
-"\"{name}\"."
+"{file} is niet geïmporteerd: er is al een voorinstelling met de naam \"{name}"
+"\"."
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} could not be written into the list: {why}."

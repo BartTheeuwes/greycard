@@ -414,6 +414,10 @@ and forward through the screens you have seen, as **Alt+←** and
 
 **Reset to defaults** sets it back to **Go back or forward**.
 
+With **Alt** held, the side buttons move between frames in the Loupe
+and Compare whatever this is set to, as **Alt** and the wheel over
+the picture do.
+
 ## About
 
 Under **UPDATES** the version you are running, **Support greycard**,

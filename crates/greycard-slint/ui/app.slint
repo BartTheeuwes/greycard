@@ -4366,30 +4366,49 @@ export component App inherits Window {
             || root.lr-open || root.rt-open || root.keys-open;
     }
 
+    /// Whether a frame is open in Library's Loupe or Compare, where
+    /// the side buttons may step the frames and Alt with the wheel or
+    /// the side buttons does.
+    pure function frame-steps-here() -> bool {
+        return root.cull-mode && !root.grid-open && !root.lightbox;
+    }
     /// A mouse's back (true) or forward button pressed anywhere over
     /// the window, heard from the window's own events before any
     /// TouchArea has it (`panel::side_buttons`): Slint gives a press
     /// to the topmost TouchArea under the pointer whatever the button,
-    /// so no element of ours sees every one. Behavior depends on
-    /// A mouse's back or forward side button, wherever the pointer is.
+    /// so no element of ours sees every one.
     /// In the Loupe and Compare with `side-buttons` (Settings) on
-    /// "Frame", it steps the frames as the arrow keys do, and Shift
-    /// extends the selection. Everywhere else it goes back or forward
-    /// through the screens shown.
+    /// "Frame", or with Alt held whatever the setting, it steps the
+    /// frames as the arrow keys do, and Shift extends the selection.
+    /// Everywhere else it goes back or forward through the screens
+    /// shown.
     /// Returns true if the press was handled. Returns false under a sheet,
     /// menu, text field, focused slider, or active drag so the event passes
     /// through.
-    public function side-button(back: bool, shift: bool) -> bool {
+    public function side-button(back: bool, shift: bool, alt: bool) -> bool {
         if (!root.can-visit()) {
             return false;
         }
         root.tip-text = "";
-        if (root.side-buttons == "Frame" && root.cull-mode && !root.grid-open && !root.lightbox) {
+        if (root.frame-steps-here() && (alt || root.side-buttons == "Frame")) {
             root.step(back ? -1 : 1, shift);
         } else {
             root.visit(back);
         }
         return true;
+    }
+    /// Alt and a wheel's click over the picture in the Loupe or
+    /// Compare (`Viewport.alt-steps`): the previous frame (true) or
+    /// the next, as the arrow keys step, Shift adding. Under what
+    /// stops the side buttons it does nothing. Alt held for it is no
+    /// tap of Alt, so the drawn menu bar does not peek at its release.
+    public function alt-step(back: bool, shift: bool) {
+        root.alt-peek-cancel(false);
+        if (!root.can-visit() || !root.frame-steps-here()) {
+            return;
+        }
+        root.tip-text = "";
+        root.step(back ? -1 : 1, shift);
     }
 
     // A value typed into a field, set or let go: the keys are the
@@ -6484,6 +6503,8 @@ export component App inherits Window {
                     wheel-pan(a, b) => { root.wheel-pan(a, b); }
                     toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
                     toggle-zoom-200(a, b) => { root.toggle-zoom-200(a, b); }
+                    alt-steps: root.frame-steps-here();
+                    alt-step(back, shift) => { root.alt-step(back, shift); }
                     hovered(a, b, c) => { root.view-hovered(a, b, c); }
                     rgb-readouts: root.cull-mode || root.placeholder || root.original-on
                         ? [] : root.rgb-readouts;
