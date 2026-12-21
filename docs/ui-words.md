@@ -56,6 +56,7 @@ The word we use, the words we do not, and what it means.
 | section | A folding band inside a panel, its title in capitals | LIGHT, COLOR, CURVES |
 | panel | The left and right side areas | left panel, right panel |
 | bar | A horizontal row of controls | top bar, filter bar, filmstrip bar |
+| strip | The narrow column of buttons at a side of the window | the left strip (modules), the right strip (tools and tabs); together the side strips |
 | menu | Anything that opens over the window | Export menu, Settings, the frame menu |
 
 Never pane, sidebar, sheet, or dialog. In a sentence, Library,
