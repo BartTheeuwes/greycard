@@ -592,8 +592,9 @@ mod keystone {
     }
 
     /// A stretch and a shear resample as the keystone does, each frame
-    /// pixel from where `to_source` puts it; a stretch alone keeps the
-    /// frame's size and shows that much less of the source across it.
+    /// pixel from where `to_source` puts it, and so does a keystone at
+    /// less than its full strength; a stretch alone keeps the frame's
+    /// size and shows that much less of the source across it.
     #[test]
     fn a_stretch_and_a_shear_resample_where_to_source_says() {
         let (w, h) = (96usize, 64usize);
@@ -621,6 +622,22 @@ mod keystone {
                 vertical: 12.0,
                 stretch: -30.0,
                 shear: 6.0,
+                ..Default::default()
+            },
+            Geometry {
+                vertical: 25.0,
+                horizontal: -10.0,
+                strength: 60.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 1,
+                flip: true,
+                angle: 4.0,
+                vertical: 12.0,
+                stretch: -30.0,
+                shear: 6.0,
+                strength: 35.0,
                 ..Default::default()
             },
         ] {

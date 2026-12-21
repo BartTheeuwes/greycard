@@ -62,7 +62,7 @@ use crate::{
     camera::ProfileChoice,
     grading::Wheel,
     grain::Grain,
-    levels::{CURVATURE_LEVEL, NEGATIVE_LEVEL},
+    levels::{CURVATURE_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL},
     look::LutChoice,
 };
 
@@ -153,6 +153,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum LensFilter::Blue", 32, "variant"),
     ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
     ("enum Demosaic::MimizanBilinear", 33, "variant"),
+    ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -789,6 +790,7 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         horizontal,
         stretch,
         shear,
+        strength,
         crop => opt_of(crop_tree),
         aspect => aspect_tree,
         portrait,
@@ -1232,6 +1234,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.own_tone_curve = true;
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
+    e.geometry.strength = 70.0;
     e.geometry.past_edge = true;
     e.negative = Negative {
         enabled: true,
@@ -2183,6 +2186,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // And nothing a later level holds.
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
+        e.geometry.strength = crate::geometry::FULL_STRENGTH;
         e.own_render = None;
         e.own_tone_curve = false;
         e.geometry.past_edge = false;

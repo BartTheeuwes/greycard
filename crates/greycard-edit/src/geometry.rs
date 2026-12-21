@@ -186,6 +186,17 @@ pub struct Geometry {
     /// the top right and the bottom left. ±[`MAX_SHEAR`].
     #[serde(skip_serializing_if = "unset")]
     pub shear: f32,
+    /// How much of the keystone the tilts take out, percent: at
+    /// [`FULL_STRENGTH`] all of it, at zero none, the lines left
+    /// converging as they were shot. The tilts' row is scaled by it,
+    /// and two such rows add, so what is left is that share of the
+    /// keystone exactly: at 80 a fifth of it. The tilts stay the whole
+    /// correction, so a guide or Auto sets them as it always did and
+    /// this says how much of it shows; the stretch and the shear are
+    /// not scaled. Left out of a state at full, so a state from before
+    /// it reads, writes, and is keyed as it was.
+    #[serde(skip_serializing_if = "full")]
+    pub strength: f32,
     /// The crop, none for the whole frame (the largest that fits, when
     /// turned). Read leniently: a crop with a null or infinite side,
     /// which a build before §585 wrote from a fit into an unknown
@@ -217,6 +228,11 @@ fn unset(v: &f32) -> bool {
     *v == 0.0
 }
 
+/// Whether the perspective's strength is the whole of it.
+fn full(v: &f32) -> bool {
+    *v == FULL_STRENGTH
+}
+
 impl Default for Geometry {
     fn default() -> Self {
         Self {
@@ -227,6 +243,7 @@ impl Default for Geometry {
             horizontal: 0.0,
             stretch: 0.0,
             shear: 0.0,
+            strength: FULL_STRENGTH,
             crop: None,
             aspect: Aspect::Free,
             portrait: false,
@@ -248,6 +265,9 @@ pub const MAX_TILT: f32 = 40.0;
 pub const MAX_STRETCH: f32 = 140.0;
 /// The largest shear allowed, degrees.
 pub const MAX_SHEAR: f32 = 20.0;
+/// The perspective's strength that takes the whole keystone out, and
+/// the most allowed, percent.
+pub const FULL_STRENGTH: f32 = 100.0;
 /// The most shear [`Geometry::auto_perspective`] sets, degrees.
 pub const AUTO_SHEAR: f32 = 5.0;
 /// The most turn [`Geometry::auto_perspective`] sets, degrees.
@@ -453,9 +473,10 @@ impl Geometry {
         self.angle != 0.0 || self.keystoned() || self.skewed()
     }
 
-    /// Whether the perspective does anything.
+    /// Whether the perspective does anything: a tilt, at a strength
+    /// that shows some of it.
     pub fn keystoned(&self) -> bool {
-        self.vertical != 0.0 || self.horizontal != 0.0
+        (self.vertical != 0.0 || self.horizontal != 0.0) && self.strength > 0.0
     }
 
     /// Whether the stretch or the shear does anything.
@@ -505,8 +526,19 @@ impl Geometry {
     }
 
     /// The tilts' own row, for a point the stretch and the shear have
-    /// placed.
+    /// placed, at the strength in force.
     fn tilts(&self, w: f32, h: f32) -> [f32; 2] {
+        let k = self.whole_tilts(w, h);
+        if self.strength == FULL_STRENGTH {
+            return k;
+        }
+        let s = self.strength.clamp(0.0, FULL_STRENGTH) / FULL_STRENGTH;
+        [k[0] * s, k[1] * s]
+    }
+
+    /// The tilts' row at full strength: the whole correction they ask
+    /// for, which is what a guide solves for.
+    fn whole_tilts(&self, w: f32, h: f32) -> [f32; 2] {
         let (pw, ph) = self.plane_size(w, h);
         let kh = self
             .horizontal
@@ -2056,7 +2088,7 @@ impl Geometry {
         let dot = (ax * ax + ay * ay) * far / (ax * ux + ay * uy);
         // The tilt is the one whose row gives that dot with the other
         // axis's tilt held, half a side and a sign apart.
-        let held = self.tilts(w, h).map(f64::from);
+        let held = self.whole_tilts(w, h).map(f64::from);
         let tan = match axis {
             Guide::Vertical => -f64::from(ph) / 2.0 * (dot - held[0] * ax) / ay,
             Guide::Horizontal => f64::from(pw) / 2.0 * (dot - held[1] * ay) / ax,
@@ -5853,6 +5885,124 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// The strength scales the tilts' row: at full the map is the one
+    /// before it to the bit, at zero the tilts do nothing, and between
+    /// the two what is left of the keystone is the rest of it exactly.
+    /// The whole correction undone after one at strength `s` is the
+    /// keystone of `1 - s` of the tilts' tangents, under a turn, a
+    /// mirror, a stretch, and a shear.
+    #[test]
+    fn a_strength_leaves_the_rest_of_the_keystone() {
+        let full = Geometry {
+            turns: 1,
+            flip: true,
+            angle: 3.0,
+            vertical: 22.0,
+            horizontal: -9.0,
+            stretch: 15.0,
+            shear: -4.0,
+            ..Default::default()
+        };
+        let points = [(100.0f32, 200.0f32), (3000.0, 4000.0), (3999.0, 5999.0)];
+        let at = |strength: f32| Geometry {
+            strength,
+            ..full.clone()
+        };
+        let whole = at(FULL_STRENGTH);
+        assert_eq!(whole, full);
+        assert_eq!(whole.perspective(W, H), full.perspective(W, H));
+        for p in points {
+            assert_eq!(whole.to_source(p, W, H), full.to_source(p, W, H));
+        }
+
+        let none = Geometry {
+            strength: 0.0,
+            ..full.clone()
+        };
+        assert!(!none.keystoned() && none.resamples(), "{none:?}");
+        assert_eq!(none.perspective(W, H), [0.0, 0.0]);
+        let flat = Geometry {
+            vertical: 0.0,
+            horizontal: 0.0,
+            ..full.clone()
+        };
+        for p in points {
+            assert_eq!(none.to_source(p, W, H), flat.to_source(p, W, H));
+        }
+        let plain = Geometry {
+            vertical: 18.0,
+            strength: 0.0,
+            ..Default::default()
+        };
+        assert!(plain.is_identity_on(W, H, None) && !plain.resamples());
+
+        let tan = |d: f32| d.to_radians().tan();
+        let untan = |t: f32| t.atan().to_degrees();
+        for s in [0.25f32, 0.6, 0.8] {
+            let g = at(s * FULL_STRENGTH);
+            assert!(g.keystoned());
+            let (k, ks) = (full.tilts(W, H), g.tilts(W, H));
+            assert!(
+                (ks[0] - s * k[0]).abs() < 1e-9 && (ks[1] - s * k[1]).abs() < 1e-9,
+                "{s}: {ks:?} vs {k:?}"
+            );
+            // The rest of the keystone, and the same frame without one.
+            let left = Geometry {
+                vertical: untan((1.0 - s) * tan(full.vertical)),
+                horizontal: untan((1.0 - s) * tan(full.horizontal)),
+                ..full.clone()
+            };
+            let kept = Geometry {
+                vertical: 0.0,
+                horizontal: 0.0,
+                ..full.clone()
+            };
+            let (pw, ph) = full.plane_size(W, H);
+            for p in [
+                (0.1 * pw, 0.2 * ph),
+                (pw / 2.0, ph / 2.0),
+                (0.9 * pw, 0.7 * ph),
+            ] {
+                // Rows add, so the whole correction undone after this
+                // much of it is the rest of the keystone put back.
+                let through = full.to_plane(g.to_source(p, W, H), W, H);
+                let want = left.to_plane(kept.to_source(p, W, H), W, H);
+                assert!(
+                    (through.0 - want.0).abs() < 0.05 && (through.1 - want.1).abs() < 0.05,
+                    "{s} at {p:?}: {through:?} vs {want:?}"
+                );
+            }
+        }
+    }
+
+    /// A guide solves for the whole correction whatever the strength:
+    /// the tilts are the correction, the strength how much of it shows.
+    #[test]
+    fn a_guide_solves_for_the_whole_keystone_at_any_strength() {
+        for axis in [Guide::Vertical, Guide::Horizontal] {
+            let g = Geometry {
+                angle: 2.5,
+                vertical: if axis == Guide::Vertical { 14.0 } else { 6.0 },
+                horizontal: if axis == Guide::Vertical { -6.0 } else { -14.0 },
+                shear: 5.0,
+                ..Default::default()
+            };
+            let (a, b) = strokes(&g, axis, W, H);
+            let whole = g.guided_by(a, b, axis, W, H).expect("a solution");
+            for strength in [0.0f32, 40.0, 85.0] {
+                let held = Geometry {
+                    strength,
+                    ..g.clone()
+                };
+                let got = held.guided_by(a, b, axis, W, H).expect("a solution");
+                assert!(
+                    (got.angle - whole.angle).abs() < 1e-4 && (got.tilt - whole.tilt).abs() < 1e-4,
+                    "{axis:?} at {strength}: {got:?} vs {whole:?}"
+                );
             }
         }
     }

@@ -433,6 +433,7 @@ fn geometry(b: &Edit, a: &Edit) -> String {
         || x.horizontal != y.horizontal
         || x.stretch != y.stretch
         || x.shear != y.shear
+        || x.strength != y.strength
     {
         moved.push("Perspective".to_string());
     }

@@ -97,13 +97,15 @@ pub enum NotPlaced {
 }
 
 /// The perspective a Transform is carried as: the geometry's fields of
-/// the same names.
+/// the same names. A Transform is the whole of its keystone, so one
+/// carried has its strength at full, whatever the frame had.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Perspective {
     pub vertical: f32,
     pub horizontal: f32,
     pub stretch: f32,
     pub shear: f32,
+    pub strength: f32,
 }
 
 impl Perspective {
@@ -114,6 +116,7 @@ impl Perspective {
             horizontal: g.horizontal,
             stretch: g.stretch,
             shear: g.shear,
+            strength: g.strength,
         }
     }
 }
@@ -159,6 +162,7 @@ impl Placed {
             horizontal: p.horizontal,
             stretch: p.stretch,
             shear: p.shear,
+            strength: p.strength,
             crop: Some(self.crop),
             aspect: self.aspect,
             portrait: self.portrait,
@@ -242,6 +246,7 @@ impl PlacedTransform {
             horizontal: self.perspective.horizontal,
             stretch: self.perspective.stretch,
             shear: self.perspective.shear,
+            strength: self.perspective.strength,
             ..g.clone()
         };
         match self.frame {

@@ -45,6 +45,10 @@ pub const NEGATIVE_LEVEL: u32 = 24;
 /// The level of a linear gradient's curvature.
 pub const CURVATURE_LEVEL: u32 = 31;
 
+/// The level of the perspective's strength: a named number, settled at
+/// landing.
+pub const PERSPECTIVE_STRENGTH_LEVEL: u32 = 34;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -253,6 +257,14 @@ pub const LEVELS: &[Level] = &[
                 crate::Demosaic::Markesteijn3Bilinear | crate::Demosaic::MimizanBilinear
             )
         },
+    },
+    // 2026-12-20: the perspective's strength below full. A build at 33
+    // takes the whole keystone out, its crop over another part of the
+    // picture, and would drop the field.
+    Level {
+        level: PERSPECTIVE_STRENGTH_LEVEL,
+        name: "geometry.strength",
+        holds: |e| e.geometry.strength != crate::geometry::FULL_STRENGTH,
     },
 ];
 
@@ -635,6 +647,27 @@ mod tests {
         edit.geometry.stretch = 0.0;
         assert_eq!(write_floor([&edit]), 16);
         assert!(!(LEVELS[4].holds)(&edit) && (LEVELS[5].holds)(&edit));
+    }
+
+    /// A perspective's strength below full holds its level, with tilts
+    /// or without; at full it holds nothing.
+    #[test]
+    fn a_perspective_strength_holds_its_level() {
+        let mut edit = Edit::default();
+        edit.geometry.vertical = 10.0;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.geometry.strength = 60.0;
+        assert_eq!(write_floor([&edit]), PERSPECTIVE_STRENGTH_LEVEL);
+        edit.geometry.vertical = 0.0;
+        assert_eq!(write_floor([&edit]), PERSPECTIVE_STRENGTH_LEVEL);
+        edit.geometry.strength = crate::geometry::FULL_STRENGTH;
+        assert_eq!(write_floor([&edit]), VERSION);
+        const {
+            assert!(
+                KNOWN >= PERSPECTIVE_STRENGTH_LEVEL,
+                "this build knows the level"
+            )
+        };
     }
 
     /// A position in the meta, a place or withheld, holds its file

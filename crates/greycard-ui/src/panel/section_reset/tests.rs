@@ -1050,10 +1050,10 @@ fn review_rotate_property() {
     for crop in crops {
         for aspect in aspects {
             for portrait in [false, true] {
-                for (v, h, stretch, shear) in [
-                    (0.0f32, 0.0f32, 0.0f32, 0.0f32),
-                    (4.0, -3.0, 0.0, 0.0),
-                    (4.0, -3.0, 12.0, -2.0),
+                for (v, h, stretch, shear, strength) in [
+                    (0.0f32, 0.0f32, 0.0f32, 0.0f32, 100.0f32),
+                    (4.0, -3.0, 0.0, 0.0, 60.0),
+                    (4.0, -3.0, 12.0, -2.0, 100.0),
                 ] {
                     for angle in [0.0f32, 3.5] {
                         for ot in 0..4u8 {
@@ -1069,6 +1069,7 @@ fn review_rotate_property() {
                                     horizontal: h,
                                     stretch,
                                     shear,
+                                    strength,
                                     crop,
                                     aspect,
                                     portrait,
@@ -1099,6 +1100,7 @@ fn review_rotate_property() {
                                         && (r.horizontal - base.horizontal).abs() < 1e-6
                                         && r.stretch == base.stretch
                                         && r.shear == base.shear
+                                        && r.strength == base.strength
                                         && near(r.crop, base.crop)
                                         && r.aspect == base.aspect
                                         && r.portrait == base.portrait;
@@ -1118,8 +1120,19 @@ fn review_rotate_property() {
                                             bad.push("perspective moved the crop".into());
                                         }
                                         if other == "crop"
-                                            && (r2.vertical, r2.horizontal, r2.stretch, r2.shear)
-                                                != (g.vertical, g.horizontal, g.stretch, g.shear)
+                                            && (
+                                                r2.vertical,
+                                                r2.horizontal,
+                                                r2.stretch,
+                                                r2.shear,
+                                                r2.strength,
+                                            ) != (
+                                                g.vertical,
+                                                g.horizontal,
+                                                g.stretch,
+                                                g.shear,
+                                                g.strength,
+                                            )
                                         {
                                             bad.push("crop moved the perspective".into());
                                         }
@@ -1127,6 +1140,9 @@ fn review_rotate_property() {
                                             && (r2.stretch, r2.shear) != (0.0, 0.0)
                                         {
                                             bad.push("perspective left a stretch".into());
+                                        }
+                                        if other == "perspective" && r2.strength != 100.0 {
+                                            bad.push("perspective left a strength".into());
                                         }
                                     }
                                 }

@@ -6799,13 +6799,15 @@ fn a_one_and_a_half_ui_scale_at_100_is_not_past_1_to_1() {
 
 /// The source pixel under a point of the leveled plane, in f64 and
 /// written from the geometry's own description rather than its code:
-/// the stretch and the shear about the plane's center, the keystone,
-/// then the fine turn, the quarter turns, and the mirror, about the
-/// source's center.
+/// the stretch and the shear about the plane's center, the keystone at
+/// its strength, then the fine turn, the quarter turns, and the
+/// mirror, about the source's center.
 fn plane_to_source(g: &Geometry, (w, h): (f64, f64), r: (f64, f64)) -> (f64, f64) {
     let (pw, ph) = if g.turns % 2 == 1 { (h, w) } else { (w, h) };
-    let kh = f64::from(g.horizontal).to_radians().tan() / (pw / 2.0);
-    let kv = -f64::from(g.vertical).to_radians().tan() / (ph / 2.0);
+    // The tilts' row, scaled by the strength.
+    let shown = f64::from(g.strength) / 100.0;
+    let kh = shown * f64::from(g.horizontal).to_radians().tan() / (pw / 2.0);
+    let kv = -shown * f64::from(g.vertical).to_radians().tan() / (ph / 2.0);
     let (dx, dy) = (r.0 - pw / 2.0, r.1 - ph / 2.0);
     // The stretched axis reads that much less of the source; the
     // shear is its tangent off the diagonal.
@@ -6859,6 +6861,7 @@ fn a_carried_center_stays_over_the_same_source_pixel() {
             horizontal: rnd(-20.0, 20.0),
             stretch: rnd(-30.0, 30.0),
             shear: rnd(-10.0, 10.0),
+            strength: rnd(0.0, 100.0),
             crop: (rnd(0.0, 1.0) < 0.5).then(|| Crop {
                 x: rnd(0.0, 1.0 - w),
                 y: rnd(0.0, 1.0 - h),

@@ -363,8 +363,9 @@ impl Imported {
     /// `onto` with the profile's edit laid over it. The geometry is
     /// replaced but for what a profile has nothing to say about: the
     /// keystone, which RawTherapee's Perspective does by a model of its
-    /// own (named, not carried), the stretch and the shear beside it,
-    /// and a crop the profile could not place ([`Self::keeps_crop`]).
+    /// own (named, not carried), the stretch, the shear, and the
+    /// strength beside it, and a crop the profile could not place
+    /// ([`Self::keeps_crop`]).
     pub fn applied(&self, onto: &Edit) -> Edit {
         let mut edit = self.preset.applied(onto);
         if let Some(g) = &self.geometry {
@@ -374,6 +375,7 @@ impl Imported {
             g.horizontal = old.horizontal;
             g.stretch = old.stretch;
             g.shear = old.shear;
+            g.strength = old.strength;
             if self.keeps_crop {
                 g.crop = old.crop;
                 g.aspect = old.aspect;
@@ -1841,6 +1843,7 @@ Method=amaze
         developed.geometry.horizontal = -2.0;
         developed.geometry.stretch = 15.0;
         developed.geometry.shear = 3.0;
+        developed.geometry.strength = 75.0;
         developed.geometry.crop = Some(Crop {
             x: 0.1,
             y: 0.1,
@@ -1855,7 +1858,7 @@ Method=amaze
         assert!(!i.keeps_crop);
         let g = i.applied(&developed).geometry;
         assert_eq!((g.vertical, g.horizontal), (6.0, -2.0));
-        assert_eq!((g.stretch, g.shear), (15.0, 3.0));
+        assert_eq!((g.stretch, g.shear, g.strength), (15.0, 3.0, 75.0));
         assert_eq!(g.angle, 1.0);
         assert_ne!(g.crop, developed.geometry.crop, "the profile's crop placed");
         // With the frame's size unknown the profile's crop cannot be

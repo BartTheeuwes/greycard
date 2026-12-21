@@ -439,11 +439,13 @@ export component PerspectiveSection inherits Section {
     in-out property <float> geo-horizontal;
     in-out property <float> geo-stretch;
     in-out property <float> geo-shear;
+    in-out property <float> geo-strength: 100;
     /// One of the section's sliders being set, as the Angle slider's
     /// `angle-moving`: the viewport lays its grid on.
     in-out property <bool> perspective-moving;
     function moved() {
-        root.perspective-moving = vertical.moving || horizontal.moving || stretch.moving || shear.moving;
+        root.perspective-moving = vertical.moving || horizontal.moving || strength.moving
+            || stretch.moving || shear.moving;
     }
     callback geometry-settled();
     callback crop-toggled();
@@ -544,6 +546,29 @@ export component PerspectiveSection inherits Section {
             }
         }
         VerticalLayout {
+            // How much of the two tilts below shows: below full, the
+            // lines keep some of the lean they were shot with, which
+            // reads as more natural on a tall building.
+            strength := EditSlider {
+                // Perspective section: the slider
+                label: @tr("Strength");
+                // greycard_edit::geometry::FULL_STRENGTH.
+                minimum: 0;
+                maximum: 100;
+                default: 100;
+                step: 1;
+                steps: Steps.whole;
+                value <=> root.geo-strength;
+                text: round(root.geo-strength) + "%";
+                changed(v) => {
+                    root.moved();
+                    root.geometry-changed();
+                }
+                changed moving => {
+                    root.moved();
+                    if (!root.perspective-moving) { root.geometry-settled(); }
+                }
+            }
             vertical := EditSlider {
                 // Perspective section: the slider
                 label: @tr("Vertical");

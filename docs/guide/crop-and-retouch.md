@@ -156,6 +156,13 @@ out. If it finds nothing it can use, nothing changes and the status line
 says so; trace the lines with a guide instead. A second click changes
 nothing.
 
+**Strength** (0% to 100%) sets how much of the tilt correction shows.
+At 100% the lines stand fully upright. Lower, they keep some of the
+lean they were shot with: at 80% a fifth of it. A tall building often
+looks more natural with its sides still leaning in a little. The guides
+and **Auto** still find the whole correction, and **Strength** decides
+how much of it you see. It does not change **Stretch** or **Shear**.
+
 A strong correction can leave the picture out of proportion, a tower
 too tall for the building under it. Two more sliders put that right:
 

@@ -2609,6 +2609,33 @@ fn a_turn_slider_set_lays_the_grid_until_it_rests() {
     }
 }
 
+/// The Strength slider shows the frame's strength; the wheel sets the
+/// geometry's and lays the grid until the slider rests, and Reset all
+/// puts it back at full.
+#[test]
+fn the_strength_slider_sets_the_geometry_and_lays_the_grid() {
+    use greycard_edit::geometry::FULL_STRENGTH;
+    let (app, _state, _worker) = crop_tab();
+    let mut g = super::read_geometry(&app);
+    assert_eq!(g.strength, FULL_STRENGTH, "a new edit's");
+    g.vertical = 15.0;
+    g.strength = 50.0;
+    super::show_geometry(&g, &app);
+    assert_eq!(app.get_geo_strength(), 50.0);
+    let id = "PerspectiveSection::strength";
+    wheel(&app, id, App::get_geo_strength);
+    assert_eq!(grids(&app), 1, "the grid while it moves");
+    let read = super::read_geometry(&app);
+    assert!(
+        read.strength > 50.0 && read.strength <= FULL_STRENGTH && read.vertical == 15.0,
+        "{read:?}"
+    );
+    wait(2500);
+    assert_eq!(grids(&app), 0, "the grid goes when it rests");
+    app.invoke_geometry_reset();
+    assert_eq!(super::read_geometry(&app).strength, FULL_STRENGTH);
+}
+
 /// One perspective slider resting while another still moves leaves
 /// the grid on; it goes when both rest.
 #[test]

@@ -2499,6 +2499,7 @@ export component App inherits Window {
     in-out property <float> geo-horizontal: 0;
     in-out property <float> geo-stretch: 0;
     in-out property <float> geo-shear: 0;
+    in-out property <float> geo-strength: 100;
     in-out property <int> geo-turns: 0;
     in-out property <bool> geo-flip: false;
     callback geometry-turned(int);
@@ -7518,6 +7519,7 @@ export component App inherits Window {
                                     geo-horizontal <=> root.geo-horizontal;
                                     geo-stretch <=> root.geo-stretch;
                                     geo-shear <=> root.geo-shear;
+                                    geo-strength <=> root.geo-strength;
                                     perspective-moving <=> root.perspective-moving;
                                     geometry-settled => { root.geometry-settled(); }
                                     crop-toggled => { root.crop-toggled(); }
