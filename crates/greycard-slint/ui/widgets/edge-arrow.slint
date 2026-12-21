@@ -1,25 +1,26 @@
 import { Theme } from "../theme.slint";
 import { TipArea } from "../kit/tip.slint";
 
-/// Thin strip along the window's bottom (or side) edge that restores a
-/// collapsed panel without overlapping the viewport.
+/// Thin strip along one of the window's edges that restores a
+/// collapsed panel or bar without overlapping the viewport, with a
+/// chevron at its middle pointing the way the panel will move.
 export component EdgeStrip inherits Rectangle {
-    in property <image> icon;
     in property <string> words;
     in property <string> label;
-    /// Horizontal strip along the bottom rather than vertical along a side.
-    in property <bool> across: false;
+    /// Which window edge the handle sits on: "left", "right", "top", or "bottom".
+    in property <string> edge: "left";
     /// Draw a 1 px border on the content-facing inner edge.
     in property <bool> inner-border: false;
     callback clicked();
+    property <bool> across: root.edge == "top" || root.edge == "bottom";
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
     background: touch.has-hover ? Theme.hover : Theme.base;
     animate background { duration: Theme.quick; }
     if root.inner-border: Rectangle {
-        x: root.across ? 0px : parent.width - 1px;
-        y: 0px;
+        x: root.edge == "left" ? parent.width - 1px : 0px;
+        y: root.edge == "top" ? parent.height - 1px : 0px;
         width: root.across ? parent.width : 1px;
         height: root.across ? 1px : parent.height;
         background: Theme.border;
@@ -32,7 +33,11 @@ export component EdgeStrip inherits Rectangle {
     Image {
         width: root.across ? 10px : 8px;
         height: root.across ? 8px : 10px;
-        source: root.icon;
+        source: root.edge == "right" ? @image-url("../icons/chevron-left.svg")
+            : root.edge == "top" ? @image-url("../icons/chevron-down.svg")
+            : root.edge == "bottom" ? @image-url("../icons/chevron-up.svg")
+            : @image-url("../icons/chevron-right.svg");
         colorize: touch.has-hover ? Theme.text : Theme.text-muted;
     }
+    @children
 }

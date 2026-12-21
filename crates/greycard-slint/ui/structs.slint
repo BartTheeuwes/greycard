@@ -349,10 +349,20 @@ export struct Panes {
     left: bool,
     right: bool,
     strip: bool,
+    top: bool,
+    modules: bool,
+    tools: bool,
 }
 
 /// What Tab leaves: the panes put away, and what it will bring back.
 export struct TabPanes {
+    hidden: Panes,
+    kept: Panes,
+}
+
+/// One workspace's saved pane layout: which panes are hidden, and what
+/// Tab will bring back.
+export struct WorkspaceLayout {
     hidden: Panes,
     kept: Panes,
 }

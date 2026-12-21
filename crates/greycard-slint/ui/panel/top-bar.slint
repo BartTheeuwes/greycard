@@ -1,11 +1,10 @@
 // Top bar across the window above the strips and body. On the left are
 // back and forward buttons for screen history (`panel::visited`), with
 // back aligned above the module strip and each dimmed when unavailable.
-// The lost-GPU banner sits in the middle. On the right, in order, are
-// running jobs (what they are doing in words, then the ring of how far they
-// have got), Export with its menu, a rule, a newer release while there
-// is one, and the Help menu. The jobs' list and Export's menu open
-// under the bar on a click.
+// On the right, in order, are running jobs (what they are doing in
+// words, then the ring of how far they have got), Export with its menu,
+// a rule, a newer release while there is one, and the Help menu. The
+// jobs' list and Export's menu open under the bar on a click.
 
 import { PopMenu, PopItem, PopLine, PopSub, PopHead } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
@@ -173,14 +172,6 @@ export component TopBar inherits Rectangle {
     in property <string> update-version;
     callback update-open();
     callback update-dismissed();
-    /// The banner: the ops are on the CPU after a lost GPU.
-    in property <bool> gpu-banner;
-    /// The GPU was lost again in the run the retry started: the banner
-    /// says so and offers no retry (`gpu_lost::Offer::FailedAgain`).
-    in property <bool> gpu-retry-failed;
-    /// Attempt to Re-Enable GPU (`gpu_lost::offer_gpu_again`).
-    callback gpu-again();
-    callback gpu-banner-dismissed();
 
     background: Theme.base;
     accessible-role: groupbox;
@@ -313,66 +304,6 @@ export component TopBar inherits Rectangle {
             chosen => {
                 root.help-opened();
                 help-menu.open(0, 0);
-            }
-        }
-    }
-    // A lost GPU put the ops on the CPU: said in the middle of the
-    // bar, with the GPU to ask for again once, until dismissed. As
-    // wide as its words, and never into the row at the right (the
-    // jobs' words grow it): its width, and at least two buttons', is
-    // kept clear on each side.
-    property <length> banner-clear: max(2 * Theme.sidebar-strip, right-row.preferred-width) + Theme.space-2;
-    // Top bar banner: an error on the GPU turned acceleration off
-    property <string> gpu-failed: @tr("Error encountered on the GPU: Disabling GPU acceleration");
-    // Top bar banner: the GPU failed again after a retry
-    property <string> gpu-failed-again: @tr("Error encountered on the GPU again: GPU acceleration stays off");
-    if root.gpu-banner: gpu-banner := Rectangle {
-        width: min(self.preferred-width, root.width - 2 * root.banner-clear);
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        height: Theme.control-height + 2 * Theme.space-1;
-        background: Theme.raised;
-        border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: Theme.warn-yellow;
-        accessible-role: groupbox;
-        accessible-label: banner-text.text;
-        HorizontalLayout {
-            padding-left: Theme.space-2;
-            padding-right: Theme.space-1;
-            spacing: Theme.space-2;
-            Image {
-                source: @image-url("../icons/triangle-alert.svg");
-                colorize: Theme.warn-yellow;
-                width: Theme.icon;
-                height: Theme.icon;
-                y: (parent.height - self.height) / 2;
-            }
-            banner-text := Text {
-                text: root.gpu-retry-failed ? root.gpu-failed-again : root.gpu-failed;
-                font-size: Theme.font-sm;
-                color: Theme.text;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            if !root.gpu-retry-failed: gpu-again-button := PanelButton {
-                y: (parent.height - self.height) / 2;
-                // Top bar banner: turns GPU acceleration back on
-                text: @tr("Attempt to re-enable GPU");
-                // Top bar banner: what Attempt to Re-Enable GPU does
-                words: @tr("Saves and restarts greycard on the GPU");
-                horizontal-stretch: 0;
-                clicked => { root.gpu-again(); }
-            }
-            gpu-banner-dismiss := PanelButton {
-                y: (parent.height - self.height) / 2;
-                icon: @image-url("../icons/x.svg");
-                // Top bar banner: hides the banner for this run
-                words: @tr("Dismiss");
-                width: Theme.control-height;
-                horizontal-stretch: 0;
-                clicked => { root.gpu-banner-dismissed(); }
             }
         }
     }

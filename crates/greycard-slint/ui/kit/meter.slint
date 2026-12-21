@@ -1,20 +1,40 @@
 import { Theme } from "../theme.slint";
 
 // How full something is, or how far along: a track on `ground`, filled
-// from the left by `fill`, 0 to 1; anything above nothing shows at
-// least a dot. The settings' cache lines and `LoadingCard` draw theirs.
+// from the left by `fill`, 0 to 1, or sliding when progress is not
+// known. With `dot` (the default), any positive fill shows at least a
+// dot as wide as the bar is tall.
 export component Meter inherits Rectangle {
-    in property <float> fill;
+    in property <float> fill: 0;
     in property <brush> ground: Theme.border;
+    in property <brush> ink: Theme.accent;
+    /// Slide a segment across the track when progress is unknown.
+    /// Reads `animation-tick()` only while sliding, so a determinate
+    /// bar asks for no frames.
+    in property <bool> sliding: false;
+    /// Width of the sliding segment as a share of the track.
+    in property <float> slide-share: 1 / 3;
+    /// Show at least a dot (width == height) for tiny non-zero fills.
+    in property <bool> dot: true;
     height: 6px;
     border-radius: self.height / 2;
     background: root.ground;
     clip: true;
-    Rectangle {
+    if !root.sliding: Rectangle {
         x: 0;
-        width: root.fill <= 0 ? 0 : max(root.height, root.width * min(1, root.fill));
+        width: root.fill <= 0 ? 0
+            : root.dot ? max(root.height, root.width * min(1, root.fill))
+            : root.width * min(1, root.fill);
         height: root.height;
         border-radius: root.border-radius;
-        background: Theme.accent;
+        background: root.ink;
+    }
+    if root.sliding: Rectangle {
+        property <float> t: mod(animation-tick() / 1ms, 1400) / 1400;
+        width: root.width * root.slide-share;
+        x: -self.width + (root.width + self.width) * self.t;
+        height: root.height;
+        border-radius: root.border-radius;
+        background: root.ink;
     }
 }

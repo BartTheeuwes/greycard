@@ -12,10 +12,10 @@ import { Theme, ScrollBars, LabelColumn, MenuFit, Motion } from "theme.slint";
 // the Rust side's tests.
 export { SectionDrag, FrameDrag } from "kit/globals.slint";
 export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
-import { Tips, EdgeStrip, PanelButton, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
+import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { LibraryBar } from "panel/library-bar.slint";
 import { BesidePane } from "panel/beside.slint";
@@ -776,7 +776,7 @@ export component App inherits Window {
     in-out property <bool> lightbox-right-was;
     in-out property <bool> lightbox-strip-was;
     /// What Tab had kept before the lightbox, put back with the panes.
-    property <Panes> lightbox-tab-was;
+    in-out property <Panes> lightbox-tab-was;
     /// The sheet's scroll when the loupe was taken, -1px for none.
     property <length> lightbox-scroll: -1px;
     /// A tile's side for `lightbox-across` tiles across a sheet this
@@ -1062,11 +1062,12 @@ export component App inherits Window {
     /// keeps its own left and right sidebars and Tab memory
     /// (`panes::folds`), handed over as the workspace changes.
     in-out property <string> folds-for: "develop";
-    in-out property <bool> library-left-away;
     // Library's right panel starts closed beside the grid, so the grid
     // keeps its width, and open in the Loupe and Compare, whichever
     // comes first (`library-right-default`).
-    in-out property <bool> library-right-away: true;
+    in-out property <WorkspaceLayout> library-layout: {
+        hidden: { right: true },
+    };
     /// Whether Library's right panel has been opened or closed, by its
     /// first-time default or by hand; from then on its state is one for
     /// the grid, the Loupe and Compare, and is saved.
@@ -1081,33 +1082,42 @@ export component App inherits Window {
         root.right-hidden = false;
         root.library-right-set = true;
     }
-    in-out property <bool> develop-left-away;
-    in-out property <bool> develop-right-away;
-    property <Panes> library-tab-kept;
-    property <Panes> develop-tab-kept;
+    in-out property <WorkspaceLayout> develop-layout;
     function swap-folds() {
         if (root.lightbox || root.workspace == root.folds-for) { return; }
+        let save = {
+            hidden: {
+                left: root.left-hidden,
+                right: root.right-hidden,
+                strip: false,
+                top: root.top-hidden,
+                modules: root.modules-hidden,
+                tools: root.tools-hidden,
+            },
+            kept: root.tab-kept,
+        };
         if (root.folds-for == "library") {
-            root.library-left-away = root.left-hidden;
-            root.library-right-away = root.right-hidden;
-            root.library-tab-kept = root.tab-kept;
+            root.library-layout = save;
         } else {
-            root.develop-left-away = root.left-hidden;
-            root.develop-right-away = root.right-hidden;
-            root.develop-tab-kept = root.tab-kept;
+            root.develop-layout = save;
         }
         // The strip's part of Tab's memory goes with the strip, the
         // grid's or one picture's (`swap-strip`), not the workspace.
         let strip = root.tab-kept.strip;
-        if (root.workspace == "library") {
-            root.left-hidden = root.library-left-away;
-            root.right-hidden = root.library-right-away;
-            root.tab-kept = { left: root.library-tab-kept.left, right: root.library-tab-kept.right, strip: strip };
-        } else {
-            root.left-hidden = root.develop-left-away;
-            root.right-hidden = root.develop-right-away;
-            root.tab-kept = { left: root.develop-tab-kept.left, right: root.develop-tab-kept.right, strip: strip };
-        }
+        let load = root.workspace == "library" ? root.library-layout : root.develop-layout;
+        root.left-hidden = load.hidden.left;
+        root.right-hidden = load.hidden.right;
+        root.top-hidden = load.hidden.top;
+        root.modules-hidden = load.hidden.modules;
+        root.tools-hidden = load.hidden.tools;
+        root.tab-kept = {
+            left: load.kept.left,
+            right: load.kept.right,
+            strip: strip,
+            top: load.kept.top,
+            modules: load.kept.modules,
+            tools: load.kept.tools,
+        };
         root.folds-for = root.workspace;
     }
     changed workspace => {
@@ -1568,7 +1578,7 @@ export component App inherits Window {
         // after it. Library's own fold, brought in as the workspace
         // changes, is no change from what it was.
         if (root.workspace == "library" && root.folds-for == "library" && !root.lightbox
-                && root.right-hidden != root.library-right-away) {
+                && root.right-hidden != root.library-layout.hidden.right) {
             root.library-right-set = true;
         }
         // The panel put away: a field or a slider in it lets go of
@@ -3967,7 +3977,7 @@ export component App inherits Window {
     in property <string> update-url: "";
     callback update-open();
     callback update-dismissed();
-    /// The top bar's banner: the ops on the CPU after a lost GPU.
+    /// The banner over the view: the ops on the CPU after a lost GPU.
     in property <bool> gpu-banner: false;
     /// The GPU lost again in the run the retry started: the banner
     /// offers no retry.
@@ -4167,8 +4177,8 @@ export component App inherits Window {
     in-out property <bool> strip-for-grid: false;
     in-out property <bool> grid-strip-away: false;
     in-out property <bool> view-strip-away: false;
-    property <bool> grid-strip-tab: false;
-    property <bool> view-strip-tab: false;
+    in-out property <bool> grid-strip-tab: false;
+    in-out property <bool> view-strip-tab: false;
     public function swap-strip() {
         if (root.lightbox || root.grid-open == root.strip-for-grid) { return; }
         let kept = root.tab-kept;
@@ -4176,12 +4186,18 @@ export component App inherits Window {
             root.grid-strip-away = root.strip-hidden;
             root.grid-strip-tab = kept.strip;
             root.strip-hidden = root.view-strip-away;
-            root.tab-kept = { left: kept.left, right: kept.right, strip: root.view-strip-tab };
+            root.tab-kept = {
+                left: kept.left, right: kept.right, strip: root.view-strip-tab,
+                top: kept.top, modules: kept.modules, tools: kept.tools,
+            };
         } else {
             root.view-strip-away = root.strip-hidden;
             root.view-strip-tab = kept.strip;
             root.strip-hidden = root.grid-strip-away;
-            root.tab-kept = { left: kept.left, right: kept.right, strip: root.grid-strip-tab };
+            root.tab-kept = {
+                left: kept.left, right: kept.right, strip: root.grid-strip-tab,
+                top: kept.top, modules: kept.modules, tools: kept.tools,
+            };
         }
         root.strip-for-grid = root.grid-open;
     }
@@ -4279,23 +4295,35 @@ export component App inherits Window {
                 : id == "film" ? "Film" : id == "info" ? "Info" : "Develop");
         }
     }
-    /// The strips and the top bar go with the panes Tab puts away, and
-    /// in the lightbox, so the picture has the whole window. Panes put
-    /// away by hand (F6, F7, F8) leave them.
-    out property <bool> chrome-away: root.lightbox
-        || (root.left-hidden && root.right-hidden && root.strip-hidden
-            && (root.tab-kept.left || root.tab-kept.right || root.tab-kept.strip));
+    /// The top bar, the module strip, and the tool strip put away, by
+    /// Tab or by hand (F5, F9), each workspace's own as its panels are.
+    /// Each leaves its handle. The lightbox puts them away itself, with
+    /// no handle, and leaves these as they were.
+    in-out property <bool> top-hidden: false;
+    in-out property <bool> modules-hidden: false;
+    in-out property <bool> tools-hidden: false;
+    /// The left edge's handle: for the left panel put away, or the
+    /// module strip (none in the lightbox).
+    out property <bool> left-handle-shown: !root.lightbox
+        && (root.left-hidden || root.modules-hidden);
     /// Left edge of the main body: the module strip, plus the left edge
-    /// handle while the panel is hidden (none in the lightbox).
-    out property <length> edge-l: root.foot-l + (root.left-hidden && !root.lightbox ? Theme.edge-handle : 0px);
+    /// handle while the panel or the strip is hidden.
+    out property <length> edge-l: root.foot-l + (root.left-handle-shown ? Theme.edge-handle : 0px);
     /// Left edge of the filmstrip: module strip only (the left handle stops above the filmstrip).
-    out property <length> foot-l: root.chrome-away ? 0px : Theme.sidebar-strip;
-    out property <length> edge-r: root.chrome-away ? 0px : Theme.sidebar-strip;
-    /// Top bar height; the side strips and body start below it.
-    out property <length> top-h: root.chrome-away ? 0px : Theme.top-bar;
+    out property <length> foot-l: root.lightbox || root.modules-hidden ? 0px : Theme.sidebar-strip;
+    /// Right edge of the filmstrip: the tool strip only.
+    out property <length> foot-r: root.lightbox || root.tools-hidden ? 0px : Theme.sidebar-strip;
+    /// Right edge of the main body: the tool strip, or its handle while
+    /// it is hidden.
+    out property <length> edge-r: root.lightbox ? 0px : root.tools-hidden ? Theme.edge-handle : Theme.sidebar-strip;
+    /// Top bar height, or its handle's while it is hidden; the side
+    /// strips and body start below it.
+    out property <length> top-h: root.lightbox ? 0px : root.top-hidden ? Theme.edge-handle : Theme.top-bar;
+    /// Height of the stacking banner row at the top of the center view.
+    out property <length> banner-h: root.gpu-banner ? Theme.banner : 0px;
     /// What Tab put away and will bring back. Rust holds the rule
     /// (`panes.rs`).
-    property <Panes> tab-kept;
+    in-out property <Panes> tab-kept;
     pure callback tab-panes(Panes, Panes) -> TabPanes;
     /// A pane shown or put away by hand leaves what Tab will bring
     /// back, so the next Tab never undoes the hand.
@@ -4304,7 +4332,28 @@ export component App inherits Window {
             left: root.tab-kept.left && !left,
             right: root.tab-kept.right && !right,
             strip: root.tab-kept.strip && !strip,
+            top: root.tab-kept.top,
+            modules: root.tab-kept.modules,
+            tools: root.tab-kept.tools,
         };
+    }
+    /// A bar shown or put away by hand leaves what Tab will bring back,
+    /// as a pane does.
+    function bars-by-hand(top: bool, modules: bool, tools: bool) {
+        root.tab-kept = {
+            left: root.tab-kept.left,
+            right: root.tab-kept.right,
+            strip: root.tab-kept.strip,
+            top: root.tab-kept.top && !top,
+            modules: root.tab-kept.modules && !modules,
+            tools: root.tab-kept.tools && !tools,
+        };
+    }
+    /// Whether everything Tab puts away is away: the panels, the
+    /// filmstrip, the top bar, and both strips.
+    public pure function picture-only-active() -> bool {
+        return root.left-hidden && root.right-hidden && root.strip-hidden
+            && root.top-hidden && root.modules-hidden && root.tools-hidden;
     }
     /// Public so the Rust side asks the same question before it puts
     /// a sheet up of its own accord.
@@ -4549,6 +4598,10 @@ export component App inherits Window {
     property <bool> check-left-panel: true;
     property <bool> check-right-panel: true;
     property <bool> check-filmstrip: true;
+    property <bool> check-top-bar: true;
+    property <bool> picture-only: root.picture-only-active();
+    property <bool> check-picture-only: false;
+    property <bool> check-side-strips: true;
     property <bool> check-full-screen: false;
     property <bool> check-menu-bar: false;
     property <bool> check-beside: false;
@@ -4568,6 +4621,9 @@ export component App inherits Window {
         root.check-left-panel = !root.left-hidden;
         root.check-right-panel = !root.right-hidden;
         root.check-filmstrip = !root.strip-hidden;
+        root.check-top-bar = !root.top-hidden;
+        root.check-side-strips = !root.modules-hidden || !root.tools-hidden;
+        root.check-picture-only = root.picture-only;
         root.check-full-screen = root.full-screen;
         root.check-menu-bar = root.menu-bar-shown;
         root.check-beside = root.beside-on;
@@ -4587,6 +4643,10 @@ export component App inherits Window {
         root.check-tool-info = root.tool-lit == "info";
     }
     changed full-screen => { root.check-full-screen = root.full-screen; }
+    changed picture-only => { root.check-picture-only = root.picture-only; }
+    changed top-hidden => { root.check-top-bar = !root.top-hidden; }
+    changed modules-hidden => { root.check-side-strips = !root.modules-hidden || !root.tools-hidden; }
+    changed tools-hidden => { root.check-side-strips = !root.modules-hidden || !root.tools-hidden; }
     changed menu-bar-shown => {
         root.check-menu-bar = root.menu-bar-shown;
         if (root.menu-bar-shown) { root.menu-peek = false; }
@@ -4787,10 +4847,11 @@ export component App inherits Window {
     // application menu via their roles.
     //
     // Items with shortcuts route through `keys.on-chord` so view guards and
-    // sheet checks match keyboard behavior. Only modifier chords (Ctrl/Cmd,
-    // Alt, Meta) are bound as menu shortcuts. Single-key and held shortcuts
-    // stay in the window key handler. `menu-key` returns empty while a text
-    // input or shortcut recorder has focus.
+    // sheet checks match keyboard behavior. Modifier chords (Ctrl/Cmd, Alt,
+    // Meta) plus Tab and function keys (F1-F24) are bound as menu shortcuts;
+    // other single-key and held shortcuts stay in the window key handler.
+    // `menu-key` returns empty while a text input or shortcut recorder has
+    // focus.
     //
     // Inapplicable items are disabled rather than hidden, and toggles use
     // checkmarks instead of changing titles. Workspace/view items are not
@@ -5289,10 +5350,38 @@ export component App inherits Window {
                 }
             }
             MenuItem {
+                // Menu bar: View, checked while Tab has hidden them all
+                title: @tr("Hide panels and bars");
+                enabled: root.bar-free && !root.lightbox;
+                checkable: true;
+                checked <=> root.check-picture-only;
+                shortcut: root.menu-key("Tab", root.keys-rev, root.menu-live && !root.lightbox);
+                activated => { root.menu-chord("Tab", false); root.check-picture-only = root.picture-only; }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: View
+                title: @tr("Top bar");
+                enabled: root.bar-free && !root.lightbox;
+                checkable: true;
+                checked <=> root.check-top-bar;
+                shortcut: root.menu-key("F5", root.keys-rev, root.menu-live && !root.lightbox);
+                activated => { root.menu-chord("F5", false); root.check-top-bar = !root.top-hidden; }
+            }
+            MenuItem {
+                title: @tr("Filmstrip");
+                enabled: root.bar-free && !(root.grid-open && root.lightbox);
+                checkable: true;
+                checked <=> root.check-filmstrip;
+                shortcut: root.menu-key("F6", root.keys-rev, root.menu-live && !(root.grid-open && root.lightbox));
+                activated => { root.menu-chord("F6", false); root.check-filmstrip = !root.strip-hidden; }
+            }
+            MenuItem {
                 title: @tr("Left panel");
                 enabled: root.bar-free;
                 checkable: true;
                 checked <=> root.check-left-panel;
+                shortcut: root.menu-key("F7", root.keys-rev, root.menu-live);
                 activated => { root.menu-chord("F7", false); root.check-left-panel = !root.left-hidden; }
             }
             MenuItem {
@@ -5300,14 +5389,20 @@ export component App inherits Window {
                 enabled: root.bar-free && !(root.grid-open && root.lightbox);
                 checkable: true;
                 checked <=> root.check-right-panel;
+                shortcut: root.menu-key("F8", root.keys-rev, root.menu-live && !(root.grid-open && root.lightbox));
                 activated => { root.menu-chord("F8", false); root.check-right-panel = !root.right-hidden; }
             }
             MenuItem {
-                title: @tr("Filmstrip");
-                enabled: root.bar-free && !(root.grid-open && root.lightbox);
+                // Menu bar: View
+                title: @tr("Side strips");
+                enabled: root.bar-free && !root.lightbox;
                 checkable: true;
-                checked <=> root.check-filmstrip;
-                activated => { root.menu-chord("F6", false); root.check-filmstrip = !root.strip-hidden; }
+                checked <=> root.check-side-strips;
+                shortcut: root.menu-key("F9", root.keys-rev, root.menu-live && !root.lightbox);
+                activated => {
+                    root.menu-chord("F9", false);
+                    root.check-side-strips = !root.modules-hidden || !root.tools-hidden;
+                }
             }
             MenuItem {
                 // Menu bar: View
@@ -5315,7 +5410,8 @@ export component App inherits Window {
                 enabled: root.bar-free;
                 checkable: true;
                 checked <=> root.check-full-screen;
-                activated => { root.menu-picked("full-screen"); root.check-full-screen = root.full-screen; }
+                shortcut: root.menu-key("F11", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("F11", false); root.check-full-screen = root.full-screen; }
             }
             if root.menu-bar-hideable: MenuItem {
                 // Menu bar: View, toggle drawn menu bar visibility (Linux)
@@ -5718,28 +5814,80 @@ export component App inherits Window {
                 root.delete-asked("selection");
                 return EventResult.accept;
             }
-            // Over the lightbox grid, F7 and Tab toggle the left pane alone.
+            // Over the lightbox grid, F7 and Tab toggle the left pane
+            // alone. Held, these keys and the panes' and bars' below
+            // toggle once.
             if ((chord == "Tab" || chord == "F7") && root.grid-open && root.lightbox && !root.sheet-open()) {
+                if (repeat) { return EventResult.accept; }
                 root.left-hidden = !root.left-hidden;
                 root.panes-by-hand(true, false, false);
                 return EventResult.accept;
             }
-            // Tab toggles both sidebars and the filmstrip, in Library's grid
-            // as in the Loupe, remembering which ones were open so manually
-            // hidden panes stay hidden.
+            // Tab toggles both sidebars, the filmstrip, the top bar, and
+            // both strips, in Library's grid as in the Loupe, remembering
+            // which ones were open so parts hidden by hand stay hidden.
+            // Under the lightbox, which puts the bars away itself, the
+            // panes alone.
             if (chord == "Tab" && !root.sheet-open() && !(root.grid-open && root.lightbox)) {
+                if (repeat) { return EventResult.accept; }
                 let step = root.tab-panes(
-                    { left: root.left-hidden, right: root.right-hidden, strip: root.strip-hidden },
-                    root.tab-kept);
+                    {
+                        left: root.left-hidden,
+                        right: root.right-hidden,
+                        strip: root.strip-hidden,
+                        top: root.lightbox || root.top-hidden,
+                        modules: root.lightbox || root.modules-hidden,
+                        tools: root.lightbox || root.tools-hidden,
+                    },
+                    {
+                        left: root.tab-kept.left,
+                        right: root.tab-kept.right,
+                        strip: root.tab-kept.strip,
+                        top: !root.lightbox && root.tab-kept.top,
+                        modules: !root.lightbox && root.tab-kept.modules,
+                        tools: !root.lightbox && root.tab-kept.tools,
+                    });
                 root.left-hidden = step.hidden.left;
                 root.right-hidden = step.hidden.right;
                 root.strip-hidden = step.hidden.strip;
-                root.tab-kept = step.kept;
+                if (root.lightbox) {
+                    root.tab-kept = {
+                        left: step.kept.left,
+                        right: step.kept.right,
+                        strip: step.kept.strip,
+                        top: root.tab-kept.top,
+                        modules: root.tab-kept.modules,
+                        tools: root.tab-kept.tools,
+                    };
+                } else {
+                    root.top-hidden = step.hidden.top;
+                    root.modules-hidden = step.hidden.modules;
+                    root.tools-hidden = step.hidden.tools;
+                    root.tab-kept = step.kept;
+                }
+                return EventResult.accept;
+            }
+            // F5 for the top bar, F9 for both side strips (hides both when
+            // either shows, shows both when neither does). Not under a
+            // sheet, nor in the lightbox, which puts them away itself.
+            if (chord == "F5" && !root.sheet-open() && !root.lightbox) {
+                if (repeat) { return EventResult.accept; }
+                root.top-hidden = !root.top-hidden;
+                root.bars-by-hand(true, false, false);
+                return EventResult.accept;
+            }
+            if (chord == "F9" && !root.sheet-open() && !root.lightbox) {
+                if (repeat) { return EventResult.accept; }
+                let hide = !root.modules-hidden || !root.tools-hidden;
+                root.modules-hidden = hide;
+                root.tools-hidden = hide;
+                root.bars-by-hand(false, true, true);
                 return EventResult.accept;
             }
             // F7 and F8 toggle the left and right sidebars, F6 the filmstrip.
             if ((chord == "F6" || chord == "F7" || chord == "F8")
                 && !root.sheet-open() && !(root.grid-open && root.lightbox)) {
+                if (repeat) { return EventResult.accept; }
                 if (chord == "F6") { root.strip-hidden = !root.strip-hidden; }
                 if (chord == "F7") { root.left-hidden = !root.left-hidden; }
                 if (chord == "F8") { root.right-hidden = !root.right-hidden; }
@@ -6271,30 +6419,34 @@ export component App inherits Window {
             if !root.left-hidden: Rectangle { width: root.left-w; }
             // The Original side by side with the edit: as wide as the
             // viewport, which keeps the right half, with a gap between.
-            if root.beside-shows && !root.beside-split: beside-pane := BesidePane {
+            if root.beside-shows && !root.beside-split: VerticalLayout {
                 // No width of its own, as the viewport has none: the row's
                 // stretch makes the two one size, whatever each picture is.
                 horizontal-stretch: 1;
                 preferred-width: 0px;
-                typing: root.snapshot-editing >= 0 || SliderKeys.holder != 0 || Typing.editing
-                    || Typing.boxes > 0;
-                source: root.beside-texture;
-                canvas: root.canvas-colors[root.canvas-choice];
-                label: root.beside-label;
-                plate-ground: root.canvas-light ? Theme.over-plate-dense : #00000099;
-                plate-hidden: root.all-hidden();
-                pan(a, b) => { root.pan(a, b); }
-                zoom(a, b, c) => { root.zoom(a, b, c); }
-                wheel-pan(a, b) => { root.wheel-pan(a, b); }
-                toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
-                focus-keys => { if (!root.menu-shown()) { keys.focus(); } }
-                // As over the edit: the frame menu, and the middle
-                // button's pan through the viewport's own, the two
-                // halves being one size at one zoom and pan.
-                ctrl-click-menu: root.ctrl-click-menu;
-                menu-shown => { return root.menu-shown(); }
-                frame-menu(x, y) => { root.frame-menu-at(-1, x, y, false); }
-                middle(e, x, y) => { view.middle-event(e, x, y, false); }
+                // The banner row's room over the photo, as over the edit.
+                if root.banner-h > 0: Rectangle { height: root.banner-h; }
+                beside-pane := BesidePane {
+                    typing: root.snapshot-editing >= 0 || SliderKeys.holder != 0 || Typing.editing
+                        || Typing.boxes > 0;
+                    source: root.beside-texture;
+                    canvas: root.canvas-colors[root.canvas-choice];
+                    label: root.beside-label;
+                    plate-ground: root.canvas-light ? Theme.over-plate-dense : #00000099;
+                    plate-hidden: root.all-hidden();
+                    pan(a, b) => { root.pan(a, b); }
+                    zoom(a, b, c) => { root.zoom(a, b, c); }
+                    wheel-pan(a, b) => { root.wheel-pan(a, b); }
+                    toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
+                    focus-keys => { if (!root.menu-shown()) { keys.focus(); } }
+                    // As over the edit: the frame menu, and the middle
+                    // button's pan through the viewport's own, the two
+                    // halves being one size at one zoom and pan.
+                    ctrl-click-menu: root.ctrl-click-menu;
+                    menu-shown => { return root.menu-shown(); }
+                    frame-menu(x, y) => { root.frame-menu-at(-1, x, y, false); }
+                    middle(e, x, y) => { view.middle-event(e, x, y, false); }
+                }
             }
             // The compare view's gap (`zoom::TILE_GAP`), in the canvas.
             if root.beside-shows && !root.beside-split: Rectangle {
@@ -6312,8 +6464,9 @@ export component App inherits Window {
             VerticalLayout {
                 horizontal-stretch: 1;
                 preferred-width: 0px;
-                // Library's toolbar room over the photo: the bar
-                // itself is drawn after the grid, below.
+                // The banner row's and Library's toolbar's room over the
+                // photo: both are drawn after the grid, below.
+                if root.banner-h > 0: Rectangle { height: root.banner-h; }
                 if !root.grid-open && root.library-bar-h > 0: Rectangle { height: root.library-bar-h; }
                 view := Viewport {
                     horizontal-stretch: 1;
@@ -8020,15 +8173,14 @@ export component App inherits Window {
     if root.strip-hidden && !root.lightbox: bottom-strip := EdgeStrip {
         x: root.foot-l;
         y: root.height - root.edge-b;
-        width: root.width - root.foot-l - root.edge-r;
+        width: root.width - root.foot-l - root.foot-r;
         height: root.edge-b;
-        across: true;
+        edge: "bottom";
         inner-border: true;
         // View menu: the filmstrip
         label: @tr("Filmstrip");
         // View menu: the filmstrip
         words: @tr("Show filmstrip");
-        icon: @image-url("icons/chevron-up.svg");
         clicked => { root.strip-hidden = false; root.panes-by-hand(false, false, true); keys.focus(); }
     }
 
@@ -8063,10 +8215,10 @@ export component App inherits Window {
     out property <length> library-bar-h: root.library-bar-on ? library-bar.high : 0px;
 
     /// True while Library's right sidebar (METADATA) is visible beside the grid.
-    /// Reads `library-right-away` until `swap-folds` hands the fold over so
+    /// Reads Library's saved fold until `swap-folds` hands it over so
     /// the grid lays out once at its real width.
     out property <bool> library-right: root.grid-open && !root.lightbox
-        && (root.folds-for == "library" ? !root.right-hidden : !root.library-right-away);
+        && (root.folds-for == "library" ? !root.right-hidden : !root.library-layout.hidden.right);
 
     // The grid, over the window: the folder as a contact sheet, in
     // place of the viewport and both panels, above the filmstrip and
@@ -8076,9 +8228,9 @@ export component App inherits Window {
     // of the window can reach it.
     if root.grid-open: GridSheet {
         x: root.edge-l + root.left-w;
-        y: root.top-h;
+        y: root.top-h + root.banner-h;
         width: root.width - root.edge-l - root.edge-r - root.left-w - (root.library-right ? root.right-w : 0px);
-        height: root.height - root.top-h - root.strip-room - root.edge-b;
+        height: root.height - root.top-h - root.banner-h - root.strip-room - root.edge-b;
         head-room: root.library-bar-h;
         thumbs: root.thumbs;
         cells: root.grid-cells;
@@ -8169,7 +8321,7 @@ export component App inherits Window {
     library-bar := LibraryBar {
         view-keys: root.view-keys;
         x: root.edge-l + root.left-w;
-        y: root.top-h;
+        y: root.top-h + root.banner-h;
         width: root.width - root.edge-l - root.edge-r - root.left-w
             - (root.grid-open ? (root.library-right ? root.right-w : 0px) : root.right-w);
         visible: root.library-bar-on;
@@ -8892,27 +9044,64 @@ export component App inherits Window {
             action-pressed => { root.archive-cancel(); }
         }
     }
-    // The left panel shut: its handle, just right of the module
-    // strip, from the top bar down to the filmstrip. Open, the panel
+    // The left panel or the module strip shut: one handle, just right
+    // of the module strip, from the top bar down to the filmstrip. A
+    // click docks everything hidden on the left edge. Open, the panel
     // shuts from its head. Drawn before the strips, so their hover
     // cards, which reach out over it, stay on top.
-    if root.left-hidden && !root.lightbox: left-handle := EdgeStrip {
+    if root.left-handle-shown: left-handle := EdgeStrip {
         x: root.foot-l;
         y: root.top-h;
         width: Theme.edge-handle;
         height: root.height - root.top-h - root.strip-room - root.edge-b;
+        edge: "left";
         inner-border: true;
         // View menu
-        label: @tr("Left panel");
-        words: @tr("Show panel");
-        icon: @image-url("icons/chevron-right.svg");
-        clicked => { root.left-hidden = false; root.panes-by-hand(true, false, false); keys.focus(); }
+        label: root.left-hidden ? @tr("Left panel") : @tr("Modules");
+        // Edge handle: left edge when only the module strip is hidden
+        words: root.left-hidden ? @tr("Show panel") : @tr("Show modules");
+        clicked => {
+            if (root.left-hidden) {
+                root.left-hidden = false;
+                root.panes-by-hand(true, false, false);
+            }
+            if (root.modules-hidden) {
+                root.modules-hidden = false;
+                root.bars-by-hand(false, true, false);
+            }
+            keys.focus();
+        }
+    }
+    // The tool strip shut: its handle at the right edge, which also
+    // stands for the right panel when that is shut too. A click docks
+    // everything hidden on the right edge.
+    if root.tools-hidden && !root.lightbox: right-handle := EdgeStrip {
+        x: root.width - Theme.edge-handle;
+        y: root.top-h;
+        width: Theme.edge-handle;
+        height: root.height - root.top-h - root.strip-room - root.edge-b;
+        edge: "right";
+        inner-border: true;
+        label: root.right-hidden ? @tr("Right panel") : @tr("Tools");
+        // Edge handle: right edge when only the tool strip is hidden
+        words: root.right-hidden ? @tr("Show panel") : @tr("Show tools");
+        clicked => {
+            if (root.right-hidden) {
+                root.right-hidden = false;
+                root.panes-by-hand(false, true, false);
+            }
+            if (root.tools-hidden) {
+                root.tools-hidden = false;
+                root.bars-by-hand(false, false, true);
+            }
+            keys.focus();
+        }
     }
     // Left module strip and right tool strip.
     SidebarStrip {
         x: 0;
         y: root.top-h;
-        visible: !root.chrome-away;
+        visible: !root.lightbox && !root.modules-hidden;
         width: root.foot-l;
         height: root.height - root.top-h;
         // Left module strip landmark for screen readers
@@ -8927,10 +9116,10 @@ export component App inherits Window {
         }
     }
     SidebarStrip {
-        x: root.width - root.edge-r;
+        x: root.width - root.foot-r;
         y: root.top-h;
-        visible: !root.chrome-away;
-        width: root.edge-r;
+        visible: !root.lightbox && !root.tools-hidden;
+        width: root.foot-r;
         height: root.height - root.top-h;
         right: true;
         // Right tool strip landmark for screen readers
@@ -8941,10 +9130,45 @@ export component App inherits Window {
         lit: root.tool-lit;
         chosen(id) => { root.tool-chosen(id); keys.focus(); }
     }
+    // The top bar put away by hand: its handle across the window's top,
+    // with a 60 × 3 px jobs bar at its right end while work is running
+    // or has failed.
+    if root.top-hidden && !root.lightbox: top-handle := EdgeStrip {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: Theme.edge-handle;
+        edge: "top";
+        inner-border: true;
+        // View menu
+        label: @tr("Top bar");
+        // Edge handle: top edge when the top bar is hidden
+        words: @tr("Show top bar");
+        clicked => {
+            root.top-hidden = false;
+            root.bars-by-hand(true, false, false);
+            keys.focus();
+        }
+        if root.jobs-running > 0 || root.jobs-failed: jobs-bar := Meter {
+            x: parent.width - self.width - 10px;
+            y: (parent.height - self.height) / 2;
+            width: 60px;
+            height: 3px;
+            dot: false;
+            ground: Theme.border;
+            fill: root.jobs-running > 0 ? clamp(root.jobs-share, 0, 1) : 1;
+            ink: root.jobs-running > 0 ? Theme.accent : Theme.warn-red;
+            sliding: root.jobs-running > 0 && root.jobs-share < 0;
+            slide-share: 0.4;
+            // Jobs: the top handle's jobs bar, and how many are running
+            accessible-role: progress-indicator;
+            accessible-label: @tr("Jobs: {n} running" | "Jobs: {n} running" % root.jobs-running);
+        }
+    }
     top-bar := TopBar {
         x: 0;
         y: 0;
-        visible: !root.chrome-away;
+        visible: !root.lightbox && !root.top-hidden;
         width: root.width;
         height: root.top-h;
         jobs: root.jobs;
@@ -8991,11 +9215,6 @@ export component App inherits Window {
         update-version: root.update-version;
         update-open => { root.update-open(); }
         update-dismissed => { root.update-dismissed(); }
-        gpu-banner: root.gpu-banner;
-        gpu-retry-failed: root.gpu-retry-failed;
-        // The button pressed goes with the banner: the keys come back here.
-        gpu-again => { root.gpu-again(); keys.focus(); }
-        gpu-banner-dismissed => { root.gpu-banner-dismissed(); keys.focus(); }
         help-asked: root.help-menu-shown;
         help-taken => { root.help-menu-shown = false; }
         help-opened => { keys.focus(); }
@@ -9004,6 +9223,34 @@ export component App inherits Window {
             if (what == "keys") { root.keys-open = true; }
             if (what == "guide") { root.guide-asked(); root.menu-done(); }
             if (what == "report") { root.report-asked(); root.menu-done(); }
+        }
+    }
+    // Stacking notice banners at the top of the center view, between
+    // the side panels. Stays visible whether the top bar is shown or
+    // hidden.
+    // Notification banner: an error on the GPU turned acceleration off
+    property <string> gpu-failed: @tr("Error encountered on the GPU: Disabling GPU acceleration");
+    // Notification banner: the GPU failed again after a retry
+    property <string> gpu-failed-again: @tr("Error encountered on the GPU again: GPU acceleration stays off");
+    if root.banner-h > 0: banner-row := VerticalLayout {
+        x: root.edge-l + root.left-w;
+        y: root.top-h;
+        width: root.width - root.edge-l - root.edge-r - root.left-w - (root.grid-open ? (root.library-right ? root.right-w : 0px) : root.right-w);
+        height: root.banner-h;
+        if root.gpu-banner: gpu-banner := Banner {
+            text: root.gpu-retry-failed ? root.gpu-failed-again : root.gpu-failed;
+            dismissed => { root.gpu-banner-dismissed(); keys.focus(); }
+            if !root.gpu-retry-failed: gpu-again-button := PanelButton {
+                y: (parent.height - self.height) / 2;
+                // Notification banner: turns GPU acceleration back on
+                text: @tr("Attempt to re-enable GPU");
+                // Notification banner: what Attempt to re-enable GPU does
+                words: @tr("Saves and restarts greycard on the GPU");
+                outlined: true;
+                height: Theme.control-height;
+                horizontal-stretch: 0;
+                clicked => { root.gpu-again(); keys.focus(); }
+            }
         }
     }
     // An outcome with nothing wrong in it goes by itself.

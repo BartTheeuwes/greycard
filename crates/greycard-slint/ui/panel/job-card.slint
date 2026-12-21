@@ -7,7 +7,7 @@
 // today; any job with a count and a stop can.
 
 import { Theme } from "../theme.slint";
-import { PanelButton } from "../controls.slint";
+import { PanelButton, Meter } from "../controls.slint";
 
 export component JobCard inherits Rectangle {
     /// How much of the job is done, 0 to 1.
@@ -30,21 +30,14 @@ export component JobCard inherits Rectangle {
     // A click on the card is the card's, never what is under it; a
     // wheel, which this has no handler for, goes on beneath.
     TouchArea { }
-    track := Rectangle {
+    track := Meter {
         x: Theme.space-3;
         y: Theme.space-3;
         width: parent.width - 2 * Theme.space-3;
         height: 3px;
-        border-radius: 1.5px;
-        background: Theme.over-track;
-        clip: true;
-        bar := Rectangle {
-            x: 0;
-            width: parent.width * clamp(root.fraction, 0, 1);
-            height: 100%;
-            border-radius: 1.5px;
-            background: Theme.accent;
-        }
+        ground: Theme.over-track;
+        fill: clamp(root.fraction, 0, 1);
+        dot: false;
     }
     HorizontalLayout {
         x: Theme.space-3;

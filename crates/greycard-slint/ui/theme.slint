@@ -37,6 +37,7 @@ struct Tones {
     section-divider: color,
     border: color,
     border-strong: color,
+    border-on-tint: color,
     sheet: color,
     text: color,
     text-secondary: color,
@@ -139,7 +140,7 @@ export global Theme {
         hover: #2e2e2e, hover-veil: #ffffff0d, pressed: #353535,
         head: #2b2b2b, head-hover: #333333, head-control: #3d3d3d, head-control-pressed: #464646,
         section-body: #232323, section-divider: #121212,
-        border: #303030, border-strong: #3d3d3d, sheet: #232323,
+        border: #303030, border-strong: #3d3d3d, border-on-tint: #5e5e5e, sheet: #232323,
         text: #ececec, text-secondary: #a9a9a9, text-muted: #737373,
         text-strong: #ffffff,
         accent: #6ea8ff, accent-hover: #8dbbff, accent-pressed: #5b95ec,
@@ -156,7 +157,7 @@ export global Theme {
         hover: #4c4c4c, hover-veil: #ffffff10, pressed: #555555,
         head: #4a4a4a, head-hover: #525252, head-control: #5c5c5c, head-control-pressed: #656565,
         section-body: #404040, section-divider: #2a2a2a,
-        border: #4e4e4e, border-strong: #5c5c5c, sheet: #404040,
+        border: #4e4e4e, border-strong: #5c5c5c, border-on-tint: #7c7c7c, sheet: #404040,
         text: #f2f2f2, text-secondary: #c2c2c2, text-muted: #909090,
         text-strong: #ffffff,
         accent: #6ea8ff, accent-hover: #8dbbff, accent-pressed: #5b95ec,
@@ -173,7 +174,7 @@ export global Theme {
         hover: #c8c8c8, hover-veil: #00000010, pressed: #bcbcbc,
         head: #ececec, head-hover: #f5f5f5, head-control: #d4d4d4, head-control-pressed: #c6c6c6,
         section-body: #dcdcdc, section-divider: #b4b4b4,
-        border: #bababa, border-strong: #a4a4a4, sheet: #cbcbcb,
+        border: #bababa, border-strong: #a4a4a4, border-on-tint: #8a8a8a, sheet: #cbcbcb,
         text: #161616, text-secondary: #444444, text-muted: #666666,
         text-strong: #000000,
         accent: #6ea8ff, accent-hover: #8dbbff, accent-pressed: #5b95ec,
@@ -193,7 +194,7 @@ export global Theme {
         hover: #2e2e2e, hover-veil: #ffffff0d, pressed: #353535,
         head: #2b2b2b, head-hover: #333333, head-control: #3d3d3d, head-control-pressed: #464646,
         section-body: #232323, section-divider: #121212,
-        border: #303030, border-strong: #3d3d3d, sheet: #232323,
+        border: #303030, border-strong: #3d3d3d, border-on-tint: #5e5e5e, sheet: #232323,
         text: #ececec, text-secondary: #a9a9a9, text-muted: #737373,
         text-strong: #ffffff,
         accent: #fb7e14, accent-hover: #fc9a48, accent-pressed: #e86b01,
@@ -238,6 +239,9 @@ export global Theme {
     out property <color> section-divider: now.section-divider;
     out property <color> border: now.border;
     out property <color> border-strong: now.border-strong;
+    /// A ring on a tinted surface, such as a banner's buttons: a step
+    /// past border-strong, so it holds over the tint.
+    out property <color> border-on-tint: now.border-on-tint;
     // The grid's sheet, behind the thumbnails: a grey between the
     // panels and a control, so the contact sheet reads as part of the
     // window rather than a hole in it, and still quiet enough that a
@@ -442,6 +446,9 @@ export global Theme {
     out property <length> strip-icon: 20px;
     /// Collapsed panel expand handle thickness.
     out property <length> edge-handle: 14px;
+    /// A banner over the picture: the top bar's height, its buttons
+    /// the toolbar's size.
+    out property <length> banner: 40px;
 }
 
 /// Animation easings. Separate from `Theme` because Rust binds `Theme` and

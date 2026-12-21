@@ -1,0 +1,66 @@
+// A slim notice row at the top of the center view: an icon, one line
+// of text that elides, optional action buttons (`@children`), and an
+// optional Dismiss button. Stacked inside the window's banner row so
+// multiple notices push the view down cleanly without overlapping it.
+// Action buttons are `PanelButton`s with `outlined: true`, as Dismiss
+// is, so the banner's tint shows through them.
+
+import { Theme } from "../theme.slint";
+import { PanelButton } from "button.slint";
+
+export component Banner inherits Rectangle {
+    in property <string> text;
+    /// "warning" (amber) or "info" (neutral).
+    in property <string> tone: "warning";
+    in property <image> icon: @image-url("../icons/triangle-alert.svg");
+    in property <bool> dismissible: true;
+    callback dismissed();
+
+    height: Theme.banner;
+    background: Theme.raised;
+    accessible-role: groupbox;
+    accessible-label: root.text;
+
+    if root.tone == "warning": Rectangle {
+        background: Theme.warn-yellow.with-alpha(0.12);
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-2;
+        Image {
+            source: root.icon;
+            colorize: root.tone == "warning" ? Theme.warn-yellow : Theme.accent;
+            width: Theme.icon;
+            height: Theme.icon;
+            y: (parent.height - self.height) / 2;
+        }
+        banner-text := Text {
+            text: root.text;
+            font-size: Theme.font-sm;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        @children
+        if root.dismissible: dismiss-button := PanelButton {
+            y: (parent.height - self.height) / 2;
+            icon: @image-url("../icons/x.svg");
+            // Notification banner: hides the banner for this run
+            words: @tr("Dismiss");
+            height: Theme.control-height;
+            width: self.height;
+            outlined: true;
+            horizontal-stretch: 0;
+            clicked => { root.dismissed(); }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: root.tone == "warning" ? Theme.warn-yellow : Theme.border;
+        opacity: root.tone == "warning" ? 0.35 : 1;
+    }
+}

@@ -302,14 +302,16 @@ pub(crate) const TABLE: &[Group] = &[
             line(
                 &["Tab"],
                 marked::tr!(
-                    "Hide the panels and the filmstrip, and bring them back (in the grid, the side panels; in the lightbox, the left panel)"
+                    "Hide the panels, the filmstrip, the top bar, and the side strips, and bring them back (in the lightbox, the left panel)"
                 ),
             ),
+            act("top-bar", &["F5"], marked::tr!("Toggle top bar")),
             shown(
                 &["F6", "F7", "F8"],
                 "F6, F7, F8",
                 marked::tr!("The filmstrip, the left panel, or the develop panel alone"),
             ),
+            act("side-strips", &["F9"], marked::tr!("Toggle side strips")),
             // Not on a Mac (`NOT_MAC`).
             line(&["F11"], marked::tr!("Full screen, and back")),
             // Linux only (`LINUX_ONLY`).
@@ -1543,11 +1545,22 @@ pub(crate) fn load(app: &App, saved: &BTreeMap<String, String>) {
 
 /// Return the Slint shortcut for the action whose default chord is `default`.
 ///
-/// Only modifier chords (`Ctrl`/`Cmd`, `Alt`, `Meta`) are returned. Bare single
-/// keys stay in the window key handler. Returns empty when `live` is false
-/// (e.g., while a text field or shortcut recorder has focus), when the action
-/// is unbound, or when another action has been rebound onto the same chord.
+/// Only modifier chords (`Ctrl`/`Cmd`, `Alt`, `Meta`) plus bare `Tab` and
+/// function keys (`F1`–`F24`) are returned. Other bare single keys stay in
+/// the window key handler. Returns empty when `live` is false (e.g., while a
+/// text field or shortcut recorder has focus), when the action is unbound, or
+/// when another action has been rebound onto the same chord.
 pub(crate) fn menu_keys(default: &str, live: bool) -> slint::Keys {
+    menu_keys_on(default, live, cfg!(target_os = "macos"))
+}
+
+/// [`menu_keys`] on a Mac or not: a chord bound everywhere but a Mac
+/// (F11) gives none there, so the menu never shows a key that does
+/// nothing. Nor does a bare key (Tab, F7): the Mac's menu takes it
+/// ahead of the window, which then never hears that it is held, so
+/// each repeat would run the item again. The window's key handler
+/// does it there, once.
+fn menu_keys_on(default: &str, live: bool, mac: bool) -> slint::Keys {
     if !live {
         return slint::Keys::default();
     }
@@ -1562,35 +1575,57 @@ pub(crate) fn menu_keys(default: &str, live: bool) -> slint::Keys {
                 .any(|b| b.id != a.id && m.moved.contains_key(b.id) && m.holds(b, &chord));
         (!taken).then_some(chord)
     });
-    now.and_then(|c| menu_chord_keys(&c)).unwrap_or_default()
+    now.filter(|c| !(mac && (NOT_MAC.contains(&c.as_str()) || is_menu_bare_key(c))))
+        .and_then(|c| menu_chord_keys(&c))
+        .unwrap_or_default()
 }
 
-/// Parse a chord string (e.g. `"Ctrl+Shift+E"`) into `slint::Keys` if it
-/// includes a menu-eligible modifier (`Control`, `Alt`, or `Meta`).
+/// Whether `key` is safe as a menu shortcut without a `Ctrl`/`Alt`/`Meta`
+/// modifier: `Tab` and function keys (`F1`–`F24`).
+fn is_menu_bare_key(key: &str) -> bool {
+    key == "Tab"
+        || key
+            .strip_prefix('F')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=24).contains(&n))
+}
+
+/// Parse a chord string (e.g. `"Ctrl+Shift+E"`, `"F5"`, `"Tab"`) into
+/// `slint::Keys` if it includes a menu-eligible modifier (`Control`, `Alt`, or
+/// `Meta`) or is a menu-eligible bare key (`Tab`, `F1`–`F24`).
 /// Slint maps `Control` to `Cmd` on macOS.
 fn menu_chord_keys(chord: &str) -> Option<slint::Keys> {
-    // The key is what follows the last `+`, itself a `+` for "Ctrl++".
+    if chord.is_empty() {
+        return None;
+    }
+    // The key is what follows the last `+`, itself a `+` for "Ctrl++",
+    // or the whole chord when there is no modifier.
     let (mods, key) = match chord.strip_suffix("++") {
-        Some(mods) => (mods, "+"),
-        None => chord.rsplit_once('+')?,
+        Some(mods) => (Some(mods), "+"),
+        None => match chord.rsplit_once('+') {
+            Some((mods, key)) => (Some(mods), key),
+            None => (None, chord),
+        },
     };
     if key.is_empty() {
         return None;
     }
     let mut parts = Vec::new();
-    for m in mods.split('+') {
-        parts.push(match m {
-            "Ctrl" => "Control",
-            "Shift" => "Shift",
-            "Alt" => "Alt",
-            "Meta" => "Meta",
-            _ => return None,
-        });
+    if let Some(mods) = mods {
+        for m in mods.split('+') {
+            parts.push(match m {
+                "Ctrl" => "Control",
+                "Shift" => "Shift",
+                "Alt" => "Alt",
+                "Meta" => "Meta",
+                _ => return None,
+            });
+        }
     }
-    if !parts
+    let has_menu_mod = parts
         .iter()
-        .any(|p| matches!(*p, "Control" | "Alt" | "Meta"))
-    {
+        .any(|p| matches!(*p, "Control" | "Alt" | "Meta"));
+    if !has_menu_mod && !is_menu_bare_key(key) {
         return None;
     }
     // Map chord names that differ from Slint's `Key` variant names.

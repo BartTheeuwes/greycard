@@ -2884,7 +2884,10 @@ fn merged(
         hide_strip,
         hide_grid_strip,
         sidebars,
+        bars,
         library_right_set,
+        tab_kept_strip,
+        tab_kept_grid_strip,
         export_last_folder: _,
         export_profiles: _,
         scope: _,
@@ -2982,7 +2985,10 @@ fn merged(
         settings.hide_strip = hide_strip;
         settings.hide_grid_strip = hide_grid_strip;
         settings.sidebars = sidebars;
+        settings.bars = bars;
         settings.library_right_set = library_right_set;
+        settings.tab_kept_strip = tab_kept_strip;
+        settings.tab_kept_grid_strip = tab_kept_grid_strip;
     }
     settings
 }
@@ -3208,6 +3214,7 @@ fn interface_rgb(rgb: [f32; 3]) -> [f32; 3] {
 /// is put back from the file by the caller.
 pub(crate) fn remember(app: &App) -> settings::Settings {
     let strips = crate::panes::strips(app);
+    let tab_strips = crate::panes::tab_kept_strips(app);
     settings::Settings {
         shared: settings::Shared {
             export: read_sheet(app),
@@ -3296,6 +3303,9 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         hide_strip: strips.view,
         hide_grid_strip: strips.grid,
         sidebars: crate::panes::folds(app),
+        bars: crate::panes::bars(app),
+        tab_kept_strip: tab_strips.view,
+        tab_kept_grid_strip: tab_strips.grid,
         library_right_set: Some(app.get_library_right_set()),
         // The sizes stand while their panes are away, the lightbox's
         // or the keys'.

@@ -1039,7 +1039,7 @@ mod tests {
         testing::settle(&app);
         let full = testing::by_id(&app, "MetaSection::keyword-field").1.height;
         assert_eq!(full, empty, "on the Info tab");
-        app.set_library_right_away(false);
+        crate::panes::set_library_right_away(&app, false);
         app.set_grid_open(true);
         testing::settle(&app);
         testing::settle(&app);
@@ -1120,7 +1120,7 @@ mod tests {
         if grid {
             // The grid covers the panel; Library's right sidebar field is the
             // second built.
-            app.set_library_right_away(false);
+            crate::panes::set_library_right_away(&app, false);
             crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
             testing::by_id(&app, "MetaSection::keyword-field");
             app.set_grid_open(true);

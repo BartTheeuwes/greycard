@@ -567,6 +567,23 @@ msgstr "Film"
 msgid "Info"
 msgstr "Info"
 
+#. Menu bar: View, checked while Tab has hidden them all
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Hide panel"
+msgid "Hide panels and bars"
+msgstr "Bedienfeld ausblenden"
+
+#. Menu bar: View
+#: crates/greycard-slint/ui/app.slint
+msgid "Top bar"
+msgstr "Obere Leiste"
+
+#. View menu: the filmstrip
+#: crates/greycard-slint/ui/app.slint
+msgid "Filmstrip"
+msgstr "Filmstreifen"
+
 #. View menu
 #: crates/greycard-slint/ui/app.slint
 msgid "Left panel"
@@ -576,10 +593,12 @@ msgstr "Linkes Bedienfeld"
 msgid "Right panel"
 msgstr "Rechtes Bedienfeld"
 
-#. View menu: the filmstrip
+#. Menu bar: View
 #: crates/greycard-slint/ui/app.slint
-msgid "Filmstrip"
-msgstr "Filmstreifen"
+#, fuzzy
+#| msgid "Hide filmstrip"
+msgid "Side strips"
+msgstr "Filmstreifen ausblenden"
 
 #. Menu bar: View
 #: crates/greycard-slint/ui/app.slint
@@ -719,14 +738,65 @@ msgstr "Schließen"
 msgid "Cancel"
 msgstr "Abbrechen"
 
+#. View menu
+#: crates/greycard-slint/ui/app.slint
+msgid "Modules"
+msgstr "Module"
+
+#. Edge handle: left edge when only the module strip is hidden
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Show focus"
+msgid "Show modules"
+msgstr "Fokus anzeigen"
+
+#. Edge handle: left edge when only the module strip is hidden
 #: crates/greycard-slint/ui/app.slint
 msgid "Show panel"
 msgstr "Bedienfeld einblenden"
 
-#. Left module strip landmark for screen readers
+#. Edge handle: right edge when only the tool strip is hidden
 #: crates/greycard-slint/ui/app.slint
-msgid "Modules"
-msgstr "Module"
+#, fuzzy
+#| msgid "Show focus"
+msgid "Show tools"
+msgstr "Fokus anzeigen"
+
+#. Edge handle: top edge when the top bar is hidden
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Show the filter bar"
+msgid "Show top bar"
+msgstr "Filterleiste zeigen"
+
+#. Jobs: the top bar's jobs button, and how many are running
+#: crates/greycard-slint/ui/app.slint
+msgid "Jobs: {n} running"
+msgid_plural "Jobs: {n} running"
+msgstr[0] "Aufgaben: {n} aktiv"
+msgstr[1] "Aufgaben: {n} aktiv"
+
+#. Notification banner: an error on the GPU turned acceleration off
+#: crates/greycard-slint/ui/app.slint
+msgid "Error encountered on the GPU: Disabling GPU acceleration"
+msgstr "GPU-Fehler: GPU-Beschleunigung wird deaktiviert"
+
+#. Notification banner: the GPU failed again after a retry
+#: crates/greycard-slint/ui/app.slint
+msgid "Error encountered on the GPU again: GPU acceleration stays off"
+msgstr "Erneuter GPU-Fehler: GPU-Beschleunigung bleibt deaktiviert"
+
+#. Notification banner: turns GPU acceleration back on
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Attempt to Re-Enable GPU"
+msgid "Attempt to re-enable GPU"
+msgstr "GPU erneut aktivieren"
+
+#. Notification banner: what Attempt to re-enable GPU does
+#: crates/greycard-slint/ui/app.slint
+msgid "Saves and restarts greycard on the GPU"
+msgstr "Speichert und startet greycard mit GPU neu"
 
 #: crates/greycard-slint/ui/app.slint
 msgid "Search apps"
@@ -782,6 +852,11 @@ msgid_plural "Move {n} frames"
 msgstr[0] "{n} Bild verschieben"
 msgstr[1] "{n} Bilder verschieben"
 
+#. Notification banner: hides the banner for this run
+#: crates/greycard-slint/ui/kit/banner.slint
+msgid "Dismiss"
+msgstr "Schließen"
+
 #: crates/greycard-slint/ui/kit/button.slint
 msgid "Its model is downloaded first"
 msgstr "Modell wird zuerst heruntergeladen"
@@ -825,11 +900,6 @@ msgstr "Zurücksetzen"
 #: crates/greycard-slint/ui/kit/slider.slint
 msgid "{} value"
 msgstr "{} Wert"
-
-#. A toast's close button
-#: crates/greycard-slint/ui/kit/toast.slint
-msgid "Dismiss"
-msgstr "Schließen"
 
 #: crates/greycard-slint/ui/kit/tray.slint
 msgid "excluded"
@@ -4223,18 +4293,6 @@ msgstr ""
 msgid "Clear shift"
 msgstr "Verschiebung löschen"
 
-#. Jobs: the top bar's jobs button, and how many are running
-#: crates/greycard-slint/ui/panel/top-bar.slint
-msgid "Jobs: {n} running"
-msgid_plural "Jobs: {n} running"
-msgstr[0] "Aufgaben: {n} aktiv"
-msgstr[1] "Aufgaben: {n} aktiv"
-
-#. Top bar landmark for screen readers
-#: crates/greycard-slint/ui/panel/top-bar.slint
-msgid "Top bar"
-msgstr "Obere Leiste"
-
 #. Top bar update popup: a newer version is available; {} is its version
 #: crates/greycard-slint/ui/panel/top-bar.slint
 msgid "{} is available"
@@ -4247,28 +4305,6 @@ msgstr "Hilfe"
 #: crates/greycard-slint/ui/panel/top-bar.slint
 msgid "Help menu"
 msgstr "Hilfemenü"
-
-#. Top bar banner: an error on the GPU turned acceleration off
-#: crates/greycard-slint/ui/panel/top-bar.slint
-msgid "Error encountered on the GPU: Disabling GPU acceleration"
-msgstr "GPU-Fehler: GPU-Beschleunigung wird deaktiviert"
-
-#. Top bar banner: the GPU failed again after a retry
-#: crates/greycard-slint/ui/panel/top-bar.slint
-msgid "Error encountered on the GPU again: GPU acceleration stays off"
-msgstr "Erneuter GPU-Fehler: GPU-Beschleunigung bleibt deaktiviert"
-
-#. Top bar banner: turns GPU acceleration back on
-#: crates/greycard-slint/ui/panel/top-bar.slint
-#, fuzzy
-#| msgid "Attempt to Re-Enable GPU"
-msgid "Attempt to re-enable GPU"
-msgstr "GPU erneut aktivieren"
-
-#. Top bar banner: what Attempt to Re-Enable GPU does
-#: crates/greycard-slint/ui/panel/top-bar.slint
-msgid "Saves and restarts greycard on the GPU"
-msgstr "Speichert und startet greycard mit GPU neu"
 
 #. Top bar update popup: dismisses the version notice
 #: crates/greycard-slint/ui/panel/top-bar.slint
@@ -5293,19 +5329,29 @@ msgstr ""
 #, fuzzy
 #| msgid ""
 #| "Hide the panels and the filmstrip, and bring them back (in the grid, the "
-#| "sidebars; in the lightbox, the left pane)"
+#| "left pane)"
 msgid ""
-"Hide the panels and the filmstrip, and bring them back (in the grid, the "
-"side panels; in the lightbox, the left panel)"
+"Hide the panels, the filmstrip, the top bar, and the side strips, and bring "
+"them back (in the lightbox, the left panel)"
 msgstr ""
-"Bedienfelder und Filmstreifen aus- und einblenden (im Raster die "
-"Seitenleisten, im Leuchttisch den linken Bereich)"
+"Bedienfelder und Filmstreifen ausblenden und zurückholen (im Raster den "
+"linken Bereich)"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Top bar"
+msgid "Toggle top bar"
+msgstr "Obere Leiste"
 
 #: crates/greycard-ui/src/keys.rs
 #, fuzzy
 #| msgid "The filmstrip, the left pane or the develop panel alone"
 msgid "The filmstrip, the left panel, or the develop panel alone"
 msgstr "Nur den Filmstreifen, den linken Bereich oder das Entwicklungsfeld"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Toggle side strips"
+msgstr ""
 
 #. Not on a Mac (`NOT_MAC`).
 #: crates/greycard-ui/src/keys.rs
@@ -12033,6 +12079,17 @@ msgstr "Wird geprüft..."
 msgid "the release page is open in the browser: {url}"
 msgstr "die Release-Seite ist im Browser geöffnet: {url}"
 
+#, fuzzy
+#~| msgid ""
+#~| "Hide the panels and the filmstrip, and bring them back (in the grid, the "
+#~| "sidebars; in the lightbox, the left pane)"
+#~ msgid ""
+#~ "Hide the panels and the filmstrip, and bring them back (in the grid, the "
+#~ "side panels; in the lightbox, the left panel)"
+#~ msgstr ""
+#~ "Bedienfelder und Filmstreifen aus- und einblenden (im Raster die "
+#~ "Seitenleisten, im Leuchttisch den linken Bereich)"
+
 #~ msgid "In the grid, back or forward through the folders visited"
 #~ msgstr "Im Raster zurück oder vor durch die besuchten Ordner"
 
@@ -12398,13 +12455,6 @@ msgstr "die Release-Seite ist im Browser geöffnet: {url}"
 
 #~ msgid "learned: not on X-Trans yet"
 #~ msgstr "gelernt: noch nicht für X-Trans"
-
-#~ msgid ""
-#~ "Hide the panels and the filmstrip, and bring them back (in the grid, the "
-#~ "left pane)"
-#~ msgstr ""
-#~ "Bedienfelder und Filmstreifen ausblenden und zurückholen (im Raster den "
-#~ "linken Bereich)"
 
 #~ msgid "+ New collection..."
 #~ msgstr "+ Neue Sammlung..."

@@ -5,6 +5,7 @@
 import { Theme } from "../theme.slint";
 import { JobRow } from "../structs.slint";
 import { TipArea } from "../kit/tip.slint";
+import { Meter } from "../controls.slint";
 
 // Borderless square icon button for row actions (Stop, Dismiss).
 component JobActionButton inherits Rectangle {
@@ -104,27 +105,12 @@ export component JobLine inherits Rectangle {
                 color: root.job.phase == "failed" ? Theme.warn-red : Theme.text-secondary;
                 overflow: elide;
             }
-            Rectangle {
+            Meter {
                 height: 3px;
-                border-radius: 1.5px;
-                background: Theme.border;
-                clip: true;
-                // How far it has got, when it can say.
-                if root.job.progress >= 0: Rectangle {
-                    x: 0;
-                    width: parent.width * root.job.progress;
-                    border-radius: 1.5px;
-                    background: root.job.phase == "failed" ? Theme.warn-red : Theme.accent;
-                }
-                // Running and unable to say (a root's pass): a third of
-                // the track sliding across it, once every 1.4 s.
-                if root.job.progress < 0 && root.job.phase == "running" && !root.job.waiting: Rectangle {
-                    property <float> t: mod(animation-tick() / 1ms, 1400) / 1400;
-                    width: parent.width / 3;
-                    x: -self.width + (parent.width + self.width) * self.t;
-                    border-radius: 1.5px;
-                    background: Theme.accent;
-                }
+                dot: false;
+                fill: root.job.progress >= 0 ? root.job.progress : 0;
+                ink: root.job.phase == "failed" ? Theme.warn-red : Theme.accent;
+                sliding: root.job.progress < 0 && root.job.phase == "running" && !root.job.waiting;
             }
         }
         // Reserve the action column on every row so progress bars align

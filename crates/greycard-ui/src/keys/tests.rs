@@ -3106,10 +3106,37 @@ fn the_menu_shows_a_chord_with_a_modifier_as_bound_now() {
         menu_chord_keys("Ctrl+Esc"),
         Some(keys(&["Control", "Escape"]))
     );
-    for single in ["P", "1", "Delete", "F7", "\\"] {
+    for single in ["P", "1", "Delete", "\\"] {
         assert_eq!(menu_keys(single, true), slint::Keys::default(), "{single}");
     }
+    for bare in ["Tab", "F5", "F6", "F7", "F8", "F9"] {
+        assert_eq!(menu_keys_on(bare, true, false), keys(&[bare]), "{bare}");
+        assert_eq!(
+            menu_keys_on(bare, false, false),
+            slint::Keys::default(),
+            "{bare}"
+        );
+        // The Mac's menu would run it on each repeat of a held key.
+        assert_eq!(
+            menu_keys_on(bare, true, true),
+            slint::Keys::default(),
+            "{bare}"
+        );
+    }
+    assert_eq!(
+        menu_keys_on("Ctrl+Shift+Z", true, true),
+        keys(&["Control", "Shift", "Z"])
+    );
     assert_eq!(menu_keys("Ctrl+Z", false), slint::Keys::default());
+    // F11 is bound everywhere but a Mac, and the menu shows it so.
+    assert_eq!(menu_keys_on("F11", true, false), keys(&["F11"]));
+    assert_eq!(menu_keys_on("F11", true, true), slint::Keys::default());
+
+    KEYMAP.with(|m| m.borrow_mut().set("top-bar", "Ctrl+T"));
+    assert_eq!(menu_keys("F5", true), keys(&["Control", "T"]));
+    KEYMAP.with(|m| m.borrow_mut().set("top-bar", "T"));
+    assert_eq!(menu_keys("F5", true), slint::Keys::default());
+    KEYMAP.with(|m| m.borrow_mut().reset());
 
     KEYMAP.with(|m| m.borrow_mut().set("undo", "Ctrl+U"));
     assert_eq!(menu_keys("Ctrl+Z", true), keys(&["Control", "U"]));
@@ -3130,4 +3157,53 @@ fn the_menu_shows_a_chord_with_a_modifier_as_bound_now() {
     assert_eq!(menu_chord_keys("Ctrl++"), Some(keys(&["Control", "+"])));
     assert_eq!(menu_chord_keys("Shift+A"), None);
     assert_eq!(menu_chord_keys("Ctrl+"), None);
+}
+
+/// Held, Tab and F5 to F9 toggle once, as the window hears the key
+/// and its repeats ahead of the menu bar, which takes them first
+/// where it shows them.
+#[test]
+fn a_held_pane_or_bar_key_toggles_once() {
+    use slint::platform::Key as K;
+    let (app, _state, _worker) = develop_window();
+    let hold = |key: slint::SharedString| {
+        menu_repeat::key_pressed(false);
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.clone() });
+        for _ in 0..3 {
+            menu_repeat::key_pressed(true);
+            repeated(&app, &key);
+        }
+        menu_repeat::key_released(false);
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: key });
+    };
+    let panes = |app: &App| {
+        (
+            app.get_left_hidden(),
+            app.get_right_hidden(),
+            app.get_strip_hidden(),
+            app.get_top_hidden(),
+            app.get_modules_hidden(),
+            app.get_tools_hidden(),
+        )
+    };
+    let before = panes(&app);
+    hold(K::F7.into());
+    assert_eq!(app.get_left_hidden(), !before.0, "F7");
+    hold(K::F5.into());
+    assert_eq!(app.get_top_hidden(), !before.3, "F5");
+    hold(K::F9.into());
+    assert_ne!(app.get_modules_hidden(), before.4, "F9");
+    hold(K::F7.into());
+    hold(K::F5.into());
+    hold(K::F9.into());
+    assert_eq!(panes(&app), before, "each toggled once and back");
+    hold(K::Tab.into());
+    assert!(
+        app.get_left_hidden() && app.get_top_hidden(),
+        "Tab hid them"
+    );
+    hold(K::Tab.into());
+    assert_eq!(panes(&app), before, "Tab put them back");
 }

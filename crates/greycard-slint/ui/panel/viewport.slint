@@ -6,7 +6,7 @@ import { Theme, Motion } from "../theme.slint";
 import { MaskHandles, MasksState, PinIcon } from "../stores/masks.slint";
 import { SliderKeys, BrushFeather } from "../controls.slint";
 import { Pt, MaskBox, MaskPick, PersonBox, CompareTile, RgbReadout } from "../structs.slint";
-import { CropHandle, ThumbBadges, PanelButton, TipArea } from "../controls.slint";
+import { CropHandle, ThumbBadges, PanelButton, TipArea, Meter } from "../controls.slint";
 
 // The dark copy under a light stroke over the viewport: wider, so it
 // edges the stroke where the stroke runs over the white canvas, and
@@ -2043,44 +2043,24 @@ export component Viewport inherits Rectangle {
         height: 24px;
         border-radius: Theme.radius-md;
         background: root.plate-ground;
-        property <float> phase: 0;
-        Timer {
-            interval: 16ms;
-            running: root.busy;
-            triggered => { plate.phase = mod(plate.phase + 0.015, 1); }
-        }
-        if root.busy: busy-bar := Rectangle {
+        if root.busy: busy-bar := Meter {
             x: Theme.space-3;
             y: (parent.height - self.height) / 2;
             width: 60px;
             height: 3px;
-            border-radius: 1.5px;
-            background: Theme.over-track;
-            clip: true;
-            Rectangle {
-                x: (parent.width + 24px) * plate.phase - 24px;
-                width: 24px;
-                height: 100%;
-                border-radius: 1.5px;
-                background: Theme.accent;
-            }
+            ground: Theme.over-track;
+            sliding: true;
+            slide-share: 0.4;
         }
         // The fill's bar, the camera match's: filled to the steps made.
-        if root.filling: Rectangle {
+        if root.filling: Meter {
             x: Theme.space-3;
             y: (parent.height - self.height) / 2;
             width: 60px;
             height: 3px;
-            border-radius: 1.5px;
-            background: Theme.over-track;
-            clip: true;
-            Rectangle {
-                x: 0;
-                width: parent.width * clamp(root.fill-fraction, 0, 1);
-                height: 100%;
-                border-radius: 1.5px;
-                background: Theme.accent;
-            }
+            ground: Theme.over-track;
+            fill: clamp(root.fill-fraction, 0, 1);
+            dot: false;
         }
         status-text := Text {
             text: root.placeholder && root.placeholder-status != "" ? root.placeholder-status : root.status;

@@ -18,6 +18,51 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use greycard_engine::settings::Shared;
 
+/// What Tab put away in a workspace and will bring back, the
+/// filmstrip's part aside: that is saved with each filmstrip, the
+/// grid's and one picture's (`tab_kept_grid_strip`, `tab_kept_strip`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Kept {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) left: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) right: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) top: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) modules: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) tools: bool,
+}
+
+impl Kept {
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.left && !self.right && !self.top && !self.modules && !self.tools
+    }
+}
+
+/// Hidden state for the top bar and side strips, and Tab's memory,
+/// saved per workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Bars {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) top: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) modules: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) tools: bool,
+    #[serde(skip_serializing_if = "Kept::is_empty")]
+    pub(crate) kept: Kept,
+}
+
+impl Bars {
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.top && !self.modules && !self.tools && self.kept.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -166,6 +211,16 @@ pub struct Settings {
     /// starts closed (`panes::show_folds`).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) sidebars: std::collections::BTreeMap<String, [bool; 2]>,
+    /// Per-workspace hidden state for the top bar and side strips
+    /// (`panes::show_folds`, `panes::bars`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) bars: std::collections::BTreeMap<String, Bars>,
+    /// Whether Tab put away the strip under one picture, or the grid's,
+    /// and will bring it back (`panes::tab_kept_strips`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) tab_kept_strip: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) tab_kept_grid_strip: bool,
     /// Whether Library's right panel has been opened or closed, by its
     /// first-time default or by hand. Until it has, the grid leaves it
     /// closed and the Loupe or Compare opens it (`panes::library_right_set`).
@@ -1057,6 +1112,9 @@ impl Default for Settings {
             hide_strip: false,
             hide_grid_strip: false,
             sidebars: Default::default(),
+            bars: Default::default(),
+            tab_kept_strip: false,
+            tab_kept_grid_strip: false,
             library_right_set: None,
             left_width: None,
             right_width: None,
@@ -1762,6 +1820,9 @@ mod tests {
             hide_strip: true,
             hide_grid_strip: true,
             sidebars: [("develop".to_string(), [true, true])].into(),
+            bars: Default::default(),
+            tab_kept_strip: false,
+            tab_kept_grid_strip: false,
             library_right_set: Some(true),
             left_width: Some(300.0),
             right_width: Some(420.0),

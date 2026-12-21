@@ -92,6 +92,10 @@ export component PanelButton inherits Rectangle {
     /// Borderless and transparent at rest with a secondary-color icon that
     /// brightens on hover. Square (28 x 28) when used without text.
     in property <bool> quiet: false;
+    /// Ringed and see-through at rest, so the surface under it shows,
+    /// with a faint veil on hover. For a button on a tinted surface,
+    /// such as a banner's actions.
+    in property <bool> outlined: false;
     /// The room at each side of a worded button: less where several
     /// share a row.
     in property <length> side-padding: Theme.space-3;
@@ -136,10 +140,12 @@ export component PanelButton inherits Rectangle {
     min-width: root.quiet && root.text == "" ? self.height : 0px;
     border-radius: Theme.radius-md;
     border-width: (root.primary && root.enabled) || (root.quiet && !fs.has-focus) ? 0 : 1px;
-    border-color: fs.has-focus ? Theme.focus-ring : root.destructive && root.enabled ? Theme.warn-red : Theme.border-strong;
-    background: !root.enabled ? (root.quiet ? transparent : Theme.base)
+    border-color: fs.has-focus ? Theme.focus-ring : root.destructive && root.enabled ? Theme.warn-red
+        : root.outlined ? Theme.border-on-tint : Theme.border-strong;
+    background: !root.enabled ? (root.quiet || root.outlined ? transparent : Theme.base)
         : root.primary && root.destructive ? (ta.pressed ? Theme.warn-fill.darker(0.25) : ta.has-hover ? Theme.warn-fill.brighter(0.1) : Theme.warn-fill)
         : root.primary ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.outlined ? (ta.pressed ? Theme.text.with-alpha(0.12) : ta.has-hover ? Theme.hover-veil : transparent)
         : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : root.quiet ? transparent : Theme.raised);
     animate background { duration: Theme.quick; }
     HorizontalLayout {

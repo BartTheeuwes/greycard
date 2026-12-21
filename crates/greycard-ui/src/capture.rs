@@ -691,9 +691,11 @@ pub(crate) fn schedule_snapshot(
                         "tab" => Key::Tab.into(),
                         "home" => Key::Home.into(),
                         "end" => Key::End.into(),
+                        "f5" => Key::F5.into(),
                         "f6" => Key::F6.into(),
                         "f7" => Key::F7.into(),
                         "f8" => Key::F8.into(),
+                        "f9" => Key::F9.into(),
                         "f11" => Key::F11.into(),
                         other => other.into(),
                     };

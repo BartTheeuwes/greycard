@@ -215,15 +215,21 @@ mod tests {
     /// panes' keys do not.
     #[test]
     fn a_held_f11_toggles_once_and_a_sheet_keeps_it() {
+        use crate::keys::menu_repeat;
         let (app, _state, _worker) = develop_window();
+        // The menu takes F11 ahead of the key handler, and asks after
+        // a repeat by what the window heard, as winit reports it.
+        menu_repeat::key_pressed(false);
         app.window().dispatch_event(WindowEvent::KeyPressed {
             text: Key::F11.into(),
         });
         for _ in 0..3 {
+            menu_repeat::key_pressed(true);
             app.window().dispatch_event(WindowEvent::KeyPressRepeated {
                 text: Key::F11.into(),
             });
         }
+        menu_repeat::key_released(false);
         app.window().dispatch_event(WindowEvent::KeyReleased {
             text: Key::F11.into(),
         });

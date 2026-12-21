@@ -431,7 +431,7 @@ fn walk() -> Vec<(String, Survey)> {
         unwalked.join("\n")
     );
     app.set_panel_tab("Develop".into());
-    app.set_library_right_away(false);
+    crate::panes::set_library_right_away(&app, false);
     app.set_culling(true);
     look("Cull", &app);
     app.set_culling(false);

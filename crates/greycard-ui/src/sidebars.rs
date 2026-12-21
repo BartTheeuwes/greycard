@@ -423,20 +423,28 @@ mod tests {
         assert_eq!(app.get_top_h(), crate::testing::TOP_BAR);
 
         // Develop, by Ctrl+2. Tab puts the panes away and the strips and
-        // the top bar with them; Tab again brings all back. Panes put
-        // away by hand leave the strips.
+        // the top bar with them, each leaving its handle; Tab again
+        // brings all back. Panes put away by hand leave the strips.
         crate::testing::press_ctrl(&app, "2");
         crate::testing::settle(&app);
         assert_eq!(app.get_workspace(), "develop");
         crate::testing::press(&app, slint::platform::Key::Tab);
-        assert!(app.get_chrome_away());
-        // The left panel's handle is all that is left of the edge.
-        assert_eq!(crate::testing::count_id(&app, "App::left-handle"), 1);
+        crate::testing::settle(&app);
+        assert!(app.invoke_picture_only_active());
+        // The handles are all that is left of the edges.
+        for id in ["App::left-handle", "App::right-handle", "App::top-handle"] {
+            assert_eq!(crate::testing::count_id(&app, id), 1, "{id}");
+        }
         let (_, handle) = crate::testing::by_id(&app, "App::left-handle");
-        assert_eq!((app.get_edge_l(), app.get_top_h()), (handle.width, 0.0));
+        assert_eq!(
+            (app.get_edge_l(), app.get_edge_r(), app.get_top_h()),
+            (handle.width, handle.width, handle.width)
+        );
         crate::testing::press(&app, slint::platform::Key::Tab);
-        assert!(!app.get_chrome_away());
+        crate::testing::settle(&app);
+        assert!(!app.invoke_picture_only_active());
         assert!(!app.get_left_hidden() && !app.get_right_hidden());
+        assert!(!app.get_top_hidden() && !app.get_modules_hidden() && !app.get_tools_hidden());
         for key in [
             slint::platform::Key::F6,
             slint::platform::Key::F7,
@@ -445,7 +453,11 @@ mod tests {
             crate::testing::press(&app, key);
         }
         assert!(app.get_left_hidden() && app.get_right_hidden() && app.get_strip_hidden());
-        assert!(!app.get_chrome_away(), "put away by hand, the strips stay");
+        assert!(
+            !app.get_top_hidden() && !app.get_modules_hidden() && !app.get_tools_hidden(),
+            "put away by hand, the strips stay"
+        );
+        assert_eq!(app.get_top_h(), crate::testing::TOP_BAR);
         for key in [
             slint::platform::Key::F6,
             slint::platform::Key::F7,
@@ -592,8 +604,8 @@ mod tests {
         );
         assert_eq!(
             (
-                again.get_library_left_away(),
-                again.get_library_right_away()
+                again.get_library_layout().hidden.left,
+                again.get_library_layout().hidden.right
             ),
             (false, true)
         );

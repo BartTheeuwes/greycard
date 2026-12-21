@@ -285,8 +285,10 @@ frame**.
 | V | In Compare, two or four frames side by side |
 | Enter | Open the frame chosen in the grid or the lightbox; from the Loupe, Develop |
 | + − | Bigger or smaller tiles in the grid; fewer or more across the lightbox |
-| Tab | Hide the panels and the filmstrip, and bring them back (in the grid, the sidebars; in the lightbox, the left pane) |
+| Tab | Hide the panels, the filmstrip, the top bar, and the side strips, and bring them back (in the lightbox, the left pane). Each hidden part leaves a handle on its edge |
+| F5 | Toggle the top bar alone |
 | F6, F7, F8 | Toggle the filmstrip, the left pane, or the right sidebar alone |
+| F9 | Toggle the side strips alone |
 | F11 | Full screen, and back (on a Mac, the window's green button) |
 | Space | Fit (or fill) or 1:1, where the camera focused when the raw says |
 | Z | Fit (or fill) or 3:1, the same way |
