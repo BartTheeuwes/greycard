@@ -2974,6 +2974,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 scope: _,
                 hover: _,
                 hover_shown: _,
+                readouts: _,
+                readouts_luma_only: _,
                 curve_drag: _,
                 source_size: _,
                 shown_size: _,

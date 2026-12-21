@@ -2652,6 +2652,450 @@ fn the_readout_reads_the_spot_under_the_pointer() {
     HOVER_PICTURE.with(|p| p.borrow_mut().take());
 }
 
+#[test]
+fn pinned_readouts_follow_the_picture_and_are_removed() {
+    let (app, state, _worker) = hover_frames(1.0, 2);
+    let picture: Vec<[u8; 4]> = (0..16 * 8)
+        .map(|i| {
+            if i % 16 < 8 {
+                [200, 40, 40, 0]
+            } else {
+                [40, 40, 200, 255]
+            }
+        })
+        .collect();
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 16,
+            height: 8,
+            pixels: picture,
+        })
+    });
+    let (mx, my) = view_middle(&app);
+    let fit = effective_zoom(
+        &state.borrow(),
+        app.get_view_width() as u32,
+        app.get_view_height() as u32,
+    );
+    app.invoke_readout_add(mx - 1500.0 * fit, my);
+    app.invoke_readout_add(mx + 1500.0 * fit, my);
+    let rows = app.get_rgb_readouts();
+    assert_eq!(rows.row_count(), 2);
+    assert_eq!(rows.row_data(0).unwrap().red, "200");
+    assert_eq!(rows.row_data(1).unwrap().blue, "200");
+    assert_eq!(rows.row_data(0).unwrap().luma, "74");
+
+    // Panning moves the markers; an updated analysis changes their values.
+    let before = rows.row_data(0).unwrap().x;
+    state.borrow_mut().develop.center.0 += 50.0;
+    HOVER_PICTURE.with(|p| {
+        p.borrow_mut()
+            .as_mut()
+            .unwrap()
+            .pixels
+            .fill([10, 20, 30, 255]);
+    });
+    show_readouts(&mut state.borrow_mut(), &app);
+    let rows = app.get_rgb_readouts();
+    assert!(rows.row_data(0).unwrap().x < before);
+    assert_eq!(rows.row_data(0).unwrap().red, "10");
+    assert_eq!(rows.row_data(1).unwrap().blue, "30");
+    app.invoke_readout_remove(0);
+    assert_eq!(app.get_rgb_readouts().row_count(), 1);
+    app.invoke_readout_remove_all();
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+
+    app.invoke_readout_add(mx, my);
+    assert_eq!(app.get_rgb_readouts().row_count(), 1);
+    leaving(&mut state.borrow_mut(), &app, 1);
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+    assert!(state.borrow().develop.readouts.is_empty());
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+#[test]
+fn pinned_readouts_match_the_scope_on_texture_at_each_zoom() {
+    let (width, height) = (1024usize, 683usize);
+    for (scale, zoom, edge) in [
+        (1.0, 0.0, false),
+        (2.0, 0.0, true),
+        (1.0, 1.0, false),
+        (1.0, 2.0, false),
+    ] {
+        let (app, state, _worker) = hover_frame(scale);
+        state.borrow_mut().develop.zoom = zoom;
+        HOVER_PICTURE.with(|p| {
+            *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+                width: width as u32,
+                height: height as u32,
+                pixels: vec![[40, 50, 60, 255]; width * height],
+            })
+        });
+        let (mx, my) = view_middle(&app);
+        let fit = effective_zoom(
+            &state.borrow(),
+            app.get_view_width() as u32,
+            app.get_view_height() as u32,
+        );
+        let x = if edge {
+            mx - 2997.0 * fit / scale
+        } else {
+            mx + 17.25
+        };
+        app.invoke_readout_add(x, my + 13.25);
+        let row = app.get_rgb_readouts().row_data(0).expect("a visible pin");
+        let (u, v, radius) = scope_sample_at(&state.borrow(), &app, row.x, row.y).unwrap();
+        let px = ((u * width as f32) as usize).min(width - 1);
+        let py = ((v * height as f32) as usize).min(height - 1);
+        let reach = (radius * width as f32).round() as usize;
+        if edge {
+            assert_eq!(px, 0, "the sample touches the frame edge");
+        }
+        assert_eq!(reach == 0, zoom == 2.0);
+
+        for selected in [false, true] {
+            if selected && reach == 0 {
+                continue;
+            }
+            HOVER_PICTURE.with(|p| {
+                let mut picture = p.borrow_mut();
+                let pixels = &mut picture.as_mut().unwrap().pixels;
+                pixels.fill([40, 50, 60, if selected { 0 } else { 255 }]);
+                pixels[py * width + px] = [240, 15, 20, if selected { 0 } else { 255 }];
+                if selected {
+                    pixels[py * width + px + 1] = [20, 200, 30, 255];
+                }
+            });
+            let mut st = state.borrow_mut();
+            st.develop.hover = Some((row.x, row.y));
+            show_hover(&mut st, &app);
+            show_readouts(&mut st, &app);
+            let row = app.get_rgb_readouts().row_data(0).unwrap();
+            let expected: [u8; 3] = if selected {
+                [20, 200, 30]
+            } else if reach == 0 {
+                [240, 15, 20]
+            } else {
+                [40, 50, 60]
+            };
+            assert_eq!(
+                app.get_scope_readout(),
+                scope::readout(expected.map(|c| f32::from(c) / 255.0)),
+                "scale {scale}, zoom {zoom}, selection {selected}"
+            );
+            assert_eq!(
+                format!(
+                    "R {}  G {}  B {}  L {}",
+                    row.red, row.green, row.blue, row.luma
+                ),
+                app.get_scope_readout().as_str(),
+                "scale {scale}, zoom {zoom}, selection {selected}"
+            );
+        }
+        HOVER_PICTURE.with(|p| p.borrow_mut().take());
+    }
+}
+
+#[test]
+fn pinned_readouts_rotate_with_the_photo() {
+    let point = Readout {
+        at: (0.2, 0.3),
+        turn: 1,
+        color: None,
+    };
+    for (turn, expected) in [
+        (1, (0.2, 0.3)),
+        (2, (0.7, 0.2)),
+        (3, (0.8, 0.7)),
+        (0, (0.3, 0.8)),
+    ] {
+        let got = readout_point(&point, turn);
+        assert!((got.0 - expected.0).abs() < 1e-6);
+        assert!((got.1 - expected.1).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn dragging_a_pinned_readout_moves_its_sample_without_jumping() {
+    use i_slint_backend_testing::ElementHandle;
+
+    let (app, state, _worker) = hover_frame(1.0);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 2,
+            height: 1,
+            pixels: vec![[200, 40, 40, 255], [40, 40, 200, 255]],
+        })
+    });
+    let (mx, my) = view_middle(&app);
+    let fit = effective_zoom(
+        &state.borrow(),
+        app.get_view_width() as u32,
+        app.get_view_height() as u32,
+    );
+    app.invoke_readout_add(mx - 1500.0 * fit, my);
+    app.invoke_readout_add(mx + 1500.0 * fit, my + 30.0);
+    let before = app.get_rgb_readouts().row_data(0).unwrap();
+    assert_eq!(before.red, "200");
+    let other = app.get_rgb_readouts().row_data(1).unwrap();
+    let view = ElementHandle::find_by_element_id(&app, "App::view")
+        .next()
+        .unwrap();
+    let origin = view.absolute_position();
+    let start = (origin.x + before.x + 12.0, origin.y + before.y + 12.0);
+    let distance = 3000.0 * fit;
+    crate::testing::drag(
+        &app,
+        &[
+            start,
+            (start.0 + distance / 3.0, start.1),
+            (start.0 + distance * 2.0 / 3.0, start.1),
+            (start.0 + distance, start.1),
+        ],
+    );
+    let moved = app.get_rgb_readouts().row_data(0).unwrap();
+    assert!((moved.x - before.x - distance).abs() < 1.0);
+    assert!((moved.y - before.y).abs() < 1.0);
+    assert_eq!(moved.red, "40");
+    assert_eq!(moved.blue, "200");
+    let unchanged = app.get_rgb_readouts().row_data(1).unwrap();
+    assert_eq!((unchanged.x, unchanged.y), (other.x, other.y));
+
+    app.invoke_readout_move(0, -100.0, my);
+    app.invoke_readout_move(0, f32::NAN, my);
+    let after = app.get_rgb_readouts().row_data(0).unwrap();
+    assert_eq!((after.x, after.y), (moved.x, moved.y));
+    let cross = (origin.x + moved.x, origin.y + moved.y);
+    crate::testing::drag(
+        &app,
+        &[
+            cross,
+            (cross.0 - distance / 2.0, cross.1),
+            (cross.0 - distance, cross.1),
+        ],
+    );
+    let returned = app.get_rgb_readouts().row_data(0).unwrap();
+    assert!((returned.x - before.x).abs() < 1.0);
+    assert_eq!(returned.red, "200");
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+#[test]
+fn pinned_readouts_share_luminance_mode_across_photos_and_fit_their_contents() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::{Key, PointerEventButton};
+
+    let (app, state, _worker) = hover_frames(1.0, 2);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 1,
+            height: 1,
+            pixels: vec![[200, 40, 40, 255]],
+        })
+    });
+    let (x, y) = view_middle(&app);
+    app.invoke_readout_add(x - 50.0, y);
+    app.invoke_readout_add(x + 50.0, y);
+    let card = || {
+        ElementHandle::find_by_element_id(&app, "Viewport::readout-card")
+            .next()
+            .expect("the readout card")
+    };
+    let full_size = card().size();
+    assert!(full_size.width < 52.0, "RGBL card width: {full_size:?}");
+    assert!(full_size.height < 76.0, "RGBL card height: {full_size:?}");
+    let view = ElementHandle::find_by_element_id(&app, "App::view")
+        .next()
+        .unwrap();
+    let origin = view.absolute_position();
+    let choose = |label: &str, crosshair: bool| {
+        let row = app.get_rgb_readouts().row_data(0).unwrap();
+        let offset = if crosshair { 0.0 } else { 12.0 };
+        crate::testing::click_with(
+            &app,
+            PointerEventButton::Right,
+            origin.x + row.x + offset,
+            origin.y + row.y + offset,
+        );
+        for _ in 0..crate::testing::downs_to(&app, &crate::i18n::text(label), "readout menu") {
+            crate::testing::press(&app, Key::DownArrow);
+        }
+        crate::testing::press(&app, Key::Return);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+    };
+    choose("Show L only", true);
+    let rows = app.get_rgb_readouts();
+    assert!(rows.row_data(0).unwrap().luma_only);
+    assert!(rows.row_data(1).unwrap().luma_only);
+    let luma_size = card().size();
+    assert!(luma_size.height < full_size.height / 2.0);
+    assert!(luma_size.width <= full_size.width);
+    app.invoke_readout_add(x, y + 50.0);
+    assert!(app.get_rgb_readouts().row_data(2).unwrap().luma_only);
+    app.invoke_readout_remove_all();
+    app.invoke_readout_add(x, y);
+    assert!(app.get_rgb_readouts().row_data(0).unwrap().luma_only);
+
+    hover_open(&app, &state, 1);
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+    state.borrow_mut().develop.shown_turn = Some((1, 0));
+    app.invoke_readout_add(x, y);
+    assert!(app.get_rgb_readouts().row_data(0).unwrap().luma_only);
+    app.invoke_readout_add(x + 50.0, y);
+    choose("Show RGB and L", false);
+    assert!(!app.get_rgb_readouts().row_data(0).unwrap().luma_only);
+    assert!(!app.get_rgb_readouts().row_data(1).unwrap().luma_only);
+    assert_eq!(card().size(), full_size);
+    app.invoke_readout_add(x - 50.0, y);
+    assert!(!app.get_rgb_readouts().row_data(2).unwrap().luma_only);
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+#[test]
+fn pinned_readouts_are_added_and_removed_from_context_menus() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::{Key, PointerEventButton};
+
+    let (app, _state, _worker) = hover_frame(1.0);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 1,
+            height: 1,
+            pixels: vec![[42, 43, 44, 255]],
+        })
+    });
+    let view = ElementHandle::find_by_element_id(&app, "App::view")
+        .next()
+        .unwrap();
+    let origin = view.absolute_position();
+    let (x, y) = view_middle(&app);
+    crate::testing::click_with(&app, PointerEventButton::Right, origin.x + x, origin.y + y);
+    let add = crate::i18n::text("Add RGB readout");
+    for _ in 0..crate::testing::downs_to(&app, &add, "frame menu") {
+        crate::testing::press(&app, Key::DownArrow);
+    }
+    crate::testing::press(&app, Key::Return);
+    assert_eq!(app.get_rgb_readouts().row_count(), 1);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+
+    let row = app.get_rgb_readouts().row_data(0).unwrap();
+    crate::testing::click_with(
+        &app,
+        PointerEventButton::Right,
+        origin.x + row.x + 12.0,
+        origin.y + row.y + 12.0,
+    );
+    let remove = crate::i18n::text("Remove readout");
+    for _ in 0..crate::testing::downs_to(&app, &remove, "readout menu") {
+        crate::testing::press(&app, Key::DownArrow);
+    }
+    crate::testing::press(&app, Key::Return);
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+    app.invoke_readout_add(x - 30.0, y);
+    app.invoke_readout_add(x + 30.0, y);
+    let row = app.get_rgb_readouts().row_data(0).unwrap();
+    crate::testing::click_with(
+        &app,
+        PointerEventButton::Right,
+        origin.x + row.x + 12.0,
+        origin.y + row.y + 12.0,
+    );
+    let remove_all = crate::i18n::text("Remove all readouts");
+    for _ in 0..crate::testing::downs_to(&app, &remove_all, "readout menu") {
+        crate::testing::press(&app, Key::DownArrow);
+    }
+    crate::testing::press(&app, Key::Return);
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+/// A crop's handle over a pinned readout takes the press: its corner
+/// over the pin's cross, its body over the card. The pin stays put.
+#[test]
+fn a_crop_handle_over_a_pinned_readout_takes_the_press() {
+    use i_slint_backend_testing::ElementHandle;
+    use std::cell::RefCell;
+
+    let (app, _state, _worker) = hover_frame(1.0);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 1,
+            height: 1,
+            pixels: vec![[42, 43, 44, 255]],
+        })
+    });
+    let (x, y) = view_middle(&app);
+    app.invoke_readout_add(x, y);
+    let pin = app.get_rgb_readouts().row_data(0).unwrap();
+    let origin = ElementHandle::find_by_element_id(&app, "App::view")
+        .next()
+        .unwrap()
+        .absolute_position();
+    app.set_crop_mode(true);
+    app.set_crop_left(pin.x);
+    app.set_crop_top(pin.y);
+    app.set_crop_width(200.0);
+    app.set_crop_height(200.0);
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    {
+        let pressed = pressed.clone();
+        app.on_crop_pressed(move |i| pressed.borrow_mut().push(i));
+    }
+    for (offset, id) in [(0.0, 0), (12.0, 8)] {
+        pressed.borrow_mut().clear();
+        click(&app, origin.x + pin.x + offset, origin.y + pin.y + offset);
+        assert_eq!(*pressed.borrow(), [id], "the handle at {offset}");
+    }
+    let after = app.get_rgb_readouts().row_data(0).unwrap();
+    assert_eq!((after.x, after.y), (pin.x, pin.y));
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+/// In the split view a pin reads the edit, so none shows, is put, or
+/// is dragged left of the divider, on the Original: one the divider
+/// moves past hides, and comes back when it moves back.
+#[test]
+fn pinned_readouts_stay_off_the_splits_original() {
+    use i_slint_backend_testing::ElementHandle;
+
+    let (app, _state, _worker) = hover_frame(1.0);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 1,
+            height: 1,
+            pixels: vec![[42, 43, 44, 255]],
+        })
+    });
+    app.set_beside_texture(slint::Image::from_rgba8(slint::SharedPixelBuffer::new(
+        1, 1,
+    )));
+    app.set_beside_ready(true);
+    app.set_beside_split(true);
+    app.set_beside_on(true);
+    app.set_beside_at(0.5);
+    let (x, y) = view_middle(&app);
+    app.invoke_readout_add(x / 2.0, y);
+    assert_eq!(
+        app.get_rgb_readouts().row_count(),
+        0,
+        "none on the Original"
+    );
+    app.invoke_readout_add(x * 1.5, y);
+    assert_eq!(app.get_rgb_readouts().row_count(), 1, "one on the edit");
+    app.invoke_readout_move(0, x / 2.0, y);
+    let pin = app.get_rgb_readouts().row_data(0).unwrap();
+    assert!(pin.x > x, "the drag stops at the divider: {}", pin.x);
+    let cards = || ElementHandle::find_by_element_id(&app, "Viewport::readout-card").count();
+    assert_eq!(cards(), 1);
+    app.set_beside_at(0.9);
+    assert_eq!(cards(), 0, "the divider past it hides it");
+    app.set_beside_at(0.5);
+    assert_eq!(cards(), 1, "and back shows it");
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
 /// The pointer leaving while the state is borrowed still takes the
 /// color under it off the scope, a frame's time later.
 #[test]

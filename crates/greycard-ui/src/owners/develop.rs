@@ -220,6 +220,9 @@ pub(crate) struct Develop {
     /// which scope: a move that reads the same leaves the marks be,
     /// rather than restart their glide to where they already are.
     pub(crate) hover_shown: Option<(scope::Scope, scope::Reading)>,
+    pub(crate) readouts: Vec<crate::panel::viewport::Readout>,
+    /// The readouts' display mode for this run, across photos.
+    pub(crate) readouts_luma_only: bool,
     /// The curve point under the pointer while it is held.
     pub(crate) curve_drag: Option<usize>,
     /// The developed picture's size, the source of the geometry.

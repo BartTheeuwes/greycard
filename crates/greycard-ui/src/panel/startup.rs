@@ -24,8 +24,8 @@ use crate::panel::mask::{ask_for, chosen_shape, show_shape};
 use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines, source_outline};
 use crate::panel::viewport::{
     display_key, drawn_kind, effective_zoom, picture_up, proof_settings, settle_source_size,
-    show_crop_on_view, show_hover, show_source_shape, source_known, source_to_view, sync_display,
-    zoom_label,
+    show_crop_on_view, show_hover, show_readouts, show_source_shape, source_known, source_to_view,
+    sync_display, zoom_label,
 };
 use crate::render::{Renderer, View};
 use crate::worker::{Job, WhiteBase, Worker};
@@ -1960,6 +1960,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // the fit or a resize puts another spot there.
                     if new_picture || (drew && st.develop.hover.is_some()) {
                         show_hover(st, &app);
+                    }
+                    if new_picture || drew {
+                        show_readouts(st, &app);
                     }
                     // The variable is the gate; the line is kept at info so
                     // asking for it is enough to get it.

@@ -79,6 +79,10 @@
 "S"
 " (L)"
 # Color spaces, channels, file formats, and forms of a value.
+"R "
+"G "
+"B "
+"L "
 "R/G"
 "RGB"
 "sRGB"

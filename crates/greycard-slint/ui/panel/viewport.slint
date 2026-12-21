@@ -5,7 +5,7 @@
 import { Theme, Motion } from "../theme.slint";
 import { MaskHandles, MasksState, PinIcon } from "../stores/masks.slint";
 import { SliderKeys, BrushFeather } from "../controls.slint";
-import { Pt, MaskBox, MaskPick, PersonBox, CompareTile } from "../structs.slint";
+import { Pt, MaskBox, MaskPick, PersonBox, CompareTile, RgbReadout } from "../structs.slint";
 import { CropHandle, ThumbBadges, PanelButton, TipArea } from "../controls.slint";
 
 // The dark copy under a light stroke over the viewport: wider, so it
@@ -94,6 +94,44 @@ component AlignGrid inherits Rectangle {
     }
 }
 
+component ReadoutTouch inherits TouchArea {
+    in property <int> readout-id;
+    in property <bool> luma-only;
+    in property <float> point-x;
+    in property <float> point-y;
+    in property <length> view-x;
+    in property <length> view-y;
+    in property <bool> ctrl-click-menu;
+    callback move-point(int, length, length);
+    callback menu(int, bool, length, length);
+    property <length> grab-x;
+    property <length> grab-y;
+    property <bool> dragging;
+    mouse-cursor: self.dragging ? MouseCursor.grabbing : MouseCursor.grab;
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down
+            && (e.button == PointerEventButton.right
+                || (root.ctrl-click-menu && e.button == PointerEventButton.left && e.modifiers.meta))) {
+            root.menu(root.readout-id, root.luma-only, self.absolute-position.x + self.mouse-x,
+                self.absolute-position.y + self.mouse-y);
+        } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            self.grab-x = self.absolute-position.x + self.mouse-x - root.view-x - root.point-x * 1px;
+            self.grab-y = self.absolute-position.y + self.mouse-y - root.view-y - root.point-y * 1px;
+            self.dragging = true;
+        } else if (e.kind == PointerEventKind.cancel
+            || (e.kind == PointerEventKind.up && e.button == PointerEventButton.left)) {
+            self.dragging = false;
+        }
+    }
+    moved => {
+        if (self.dragging && self.pressed) {
+            root.move-point(root.readout-id,
+                self.absolute-position.x + self.mouse-x - root.view-x - self.grab-x,
+                self.absolute-position.y + self.mouse-y - root.view-y - self.grab-y);
+        }
+    }
+}
+
 // A line by its commands, in view pixels, with the same dark copy
 // under it when `halo`: a curved linear's.
 component Curve inherits Rectangle {
@@ -114,6 +152,9 @@ component Curve inherits Rectangle {
 }
 
 export component Viewport inherits Rectangle {
+    in property <[RgbReadout]> rgb-readouts;
+    callback readout-move(int, length, length);
+    callback readout-menu(int, bool, length, length);
     /// A name is being typed in a panel's text box: the pointer
     /// crossing the picture leaves the keys where they are.
     in property <bool> typing: false;
@@ -1096,6 +1137,66 @@ export component Viewport inherits Rectangle {
             font-size: 20px;
             font-weight: 600;
             vertical-alignment: center;
+        }
+    }
+    // The pinned readouts: a cross at each point, and its card beside
+    // it, both taking a drag or a right-click. Declared under the
+    // tools' overlays, so a crop's or a shape's handle over a pin takes
+    // the press, and none on the split's Original half, whose values
+    // they do not read.
+    property <length> original-edge: root.beside-shows ? root.width * root.beside-at : 0px;
+    for readout in root.rgb-readouts: Rectangle {
+        if readout.x * 1px >= root.original-edge: readout-cross := Rectangle {
+            x: readout.x * 1px - 5px;
+            y: readout.y * 1px - 5px;
+            width: 11px;
+            height: 11px;
+            Rectangle { x: 0; y: 4px; width: 11px; height: 3px; background: #222222; }
+            Rectangle { x: 4px; y: 0; width: 3px; height: 11px; background: #222222; }
+            Rectangle { x: 1px; y: 5px; width: 9px; height: 1px; background: #ffffff; }
+            Rectangle { x: 5px; y: 1px; width: 1px; height: 9px; background: #ffffff; }
+            ReadoutTouch {
+                readout-id: readout.id;
+                luma-only: readout.luma-only;
+                point-x: readout.x;
+                point-y: readout.y;
+                view-x: root.absolute-position.x;
+                view-y: root.absolute-position.y;
+                ctrl-click-menu: root.ctrl-click-menu;
+                move-point(id, x, y) => { root.readout-move(id, x, y); }
+                menu(id, luma-only, x, y) => { root.readout-menu(id, luma-only, x, y); }
+            }
+        }
+    }
+    for readout in root.rgb-readouts: Rectangle {
+        if readout.x * 1px >= root.original-edge: readout-card := Rectangle {
+            x: clamp(readout.x * 1px + 8px, 0px, max(0px, root.width - self.width));
+            y: clamp(readout.y * 1px + 8px, 0px, max(0px, root.height - self.height));
+            width: readout-content.preferred-width;
+            height: readout-content.preferred-height;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: #aaaaaa;
+            background: #222222e8;
+            readout-content := VerticalLayout {
+                padding: 3px;
+                spacing: 0px;
+                if !readout.luma-only: Text { text: "R " + readout.red; color: #ff6666; font-size: Theme.font-xs; }
+                if !readout.luma-only: Text { text: "G " + readout.green; color: #77ee77; font-size: Theme.font-xs; }
+                if !readout.luma-only: Text { text: "B " + readout.blue; color: #8497ff; font-size: Theme.font-xs; }
+                Text { text: "L " + readout.luma; color: #eeeeee; font-size: Theme.font-xs; }
+            }
+            ReadoutTouch {
+                readout-id: readout.id;
+                luma-only: readout.luma-only;
+                point-x: readout.x;
+                point-y: readout.y;
+                view-x: root.absolute-position.x;
+                view-y: root.absolute-position.y;
+                ctrl-click-menu: root.ctrl-click-menu;
+                move-point(id, x, y) => { root.readout-move(id, x, y); }
+                menu(id, luma-only, x, y) => { root.readout-menu(id, luma-only, x, y); }
+            }
         }
     }
     // The color pick's square about the point, what its mean is

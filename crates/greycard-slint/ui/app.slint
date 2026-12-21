@@ -14,7 +14,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { LibraryBar } from "panel/library-bar.slint";
 import { BesidePane } from "panel/beside.slint";
@@ -263,6 +263,18 @@ export component App inherits Window {
     /// it current first when it is not in the selection
     /// (`selection::right_click`), and fills the menu's checks.
     callback frame-menu-asked(int);
+    in property <[RgbReadout]> rgb-readouts;
+    pure callback readout-can-add(length, length) -> bool;
+    callback readout-add(length, length);
+    callback readout-move(int, length, length);
+    callback readout-toggle-luma();
+    callback readout-remove(int);
+    callback readout-remove-all();
+    property <bool> menu-add-readout;
+    property <length> menu-readout-x;
+    property <length> menu-readout-y;
+    property <int> menu-readout-id;
+    property <bool> menu-readout-luma-only;
     /// The words over a frame's picture in the grid, by its
     /// row, asked as they go up: its name and what the index knows of
     /// its taking (`picture_tip`).
@@ -4066,8 +4078,12 @@ export component App inherits Window {
             root.archive-rejects-asked(at);
         }
     }
-    function frame-menu-at(row: int, x: length, y: length) {
+    function frame-menu-at(row: int, x: length, y: length, on-view: bool) {
         if (root.sheet-open()) { return; }
+        root.menu-readout-x = x - view.absolute-position.x;
+        root.menu-readout-y = y - view.absolute-position.y;
+        root.menu-add-readout = on-view
+            && root.readout-can-add(root.menu-readout-x, root.menu-readout-y);
         root.frame-menu-asked(row);
         frame-menu.open(x, y);
     }
@@ -6198,7 +6214,7 @@ export component App inherits Window {
                 // halves being one size at one zoom and pan.
                 ctrl-click-menu: root.ctrl-click-menu;
                 menu-shown => { return root.menu-shown(); }
-                frame-menu(x, y) => { root.frame-menu-at(-1, x, y); }
+                frame-menu(x, y) => { root.frame-menu-at(-1, x, y, false); }
                 middle(e, x, y) => { view.middle-event(e, x, y, false); }
             }
             // The compare view's gap (`zoom::TILE_GAP`), in the canvas.
@@ -6237,6 +6253,14 @@ export component App inherits Window {
                     toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
                     toggle-zoom-200(a, b) => { root.toggle-zoom-200(a, b); }
                     hovered(a, b, c) => { root.view-hovered(a, b, c); }
+                    rgb-readouts: root.cull-mode || root.placeholder || root.original-on
+                        ? [] : root.rgb-readouts;
+                    readout-move(id, x, y) => { root.readout-move(id, x, y); }
+                    readout-menu(id, luma-only, x, y) => {
+                        root.menu-readout-id = id;
+                        root.menu-readout-luma-only = luma-only;
+                        readout-menu.open(x, y);
+                    }
                     hand: root.hand-key || (root.shift-held && !self.shift-holds);
                     hand-panned <=> root.hand-panned;
                     placeholder: root.placeholder;
@@ -6354,7 +6378,7 @@ export component App inherits Window {
                     focus-keys => { if (!root.menu-shown()) { keys.focus(); } }
                     plate-hidden: root.all-hidden();
                     ctrl-click-menu: root.ctrl-click-menu;
-                    frame-menu(x, y) => { root.frame-menu-at(-1, x, y); }
+                    frame-menu(x, y) => { root.frame-menu-at(-1, x, y, true); }
                     menu-shown => { return root.menu-shown(); }
             }
             }
@@ -7865,7 +7889,7 @@ export component App inherits Window {
             frame-menu(r, x, y) => {
                 root.strip-clicked = r != root.selected ? r : -1;
                 root.strip-clicked-menu = true;
-                root.frame-menu-at(r, x, y);
+                root.frame-menu-at(r, x, y, false);
             }
             drag-count(r) => { return root.frame-drag-count(r); }
             frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
@@ -7985,7 +8009,7 @@ export component App inherits Window {
         frame-middle-clicked(r) => {
             if (!root.sheet-open()) { root.frame-sync-asked(r); }
         }
-        frame-menu(r, x, y) => { root.frame-menu-at(r, x, y); }
+        frame-menu(r, x, y) => { root.frame-menu-at(r, x, y, false); }
         stack-clicked(r) => { root.stack-badge(r); }
         cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
         picture-tip(r) => { return root.picture-tip(r); }
@@ -9623,12 +9647,40 @@ export component App inherits Window {
         }
     }
 
+    // A pinned RGB readout's menu, opened where the right-click on
+    // it was. A popup, so it draws over everything as well.
+    readout-menu := PopMenu {
+        x: 0;
+        y: 0;
+        PopItem {
+            // Readout menu: show only the luminance line, or all four again
+            text: root.menu-readout-luma-only ? @tr("Show RGB and L") : @tr("Show L only");
+            activated => { root.readout-toggle-luma(); root.menu-done(); }
+        }
+        PopLine { }
+        PopItem {
+            // Readout menu: remove the readout right-clicked
+            text: @tr("Remove readout");
+            activated => { root.readout-remove(root.menu-readout-id); root.menu-done(); }
+        }
+        PopItem {
+            // Readout menu: remove every readout on the frame
+            text: @tr("Remove all readouts");
+            activated => { root.readout-remove-all(); root.menu-done(); }
+        }
+    }
+
     // The frame menu: one for the window, opened where the
     // right-click was. Declared last, though its menu is a popup and
     // draws over everything wherever it is declared.
     frame-menu := FrameMenu {
         x: 0;
         y: 0;
+        can-add-readout: root.menu-add-readout;
+        add-readout => {
+            root.readout-add(root.menu-readout-x, root.menu-readout-y);
+            root.menu-done();
+        }
         count: root.menu-count;
         paste-from: root.clip-from;
         paste-count: root.menu-paste-count;
@@ -9652,6 +9704,7 @@ export component App inherits Window {
             collection-menu-delay.fresh = false;
             collection-menu-delay.running = true;
         }
+
         collection-new => {
             collection-menu-delay.choice = { name: "", id: "" };
             collection-menu-delay.fresh = true;

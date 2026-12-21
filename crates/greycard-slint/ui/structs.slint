@@ -162,6 +162,17 @@ export struct ScopeMark {
     channel: int,
 }
 
+export struct RgbReadout {
+    id: int,
+    x: float,
+    y: float,
+    red: string,
+    green: string,
+    blue: string,
+    luma: string,
+    luma-only: bool,
+}
+
 export struct Thumb {
     name: string,
     /// The name as its caption shows it: without its extension, which

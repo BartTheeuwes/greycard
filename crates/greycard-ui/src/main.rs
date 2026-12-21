@@ -1094,6 +1094,8 @@ impl State {
                 curve_drag: None,
                 hover: None,
                 hover_shown: None,
+                readouts: Vec::new(),
+                readouts_luma_only: false,
                 // Nothing until a develop says so: a turn pressed
                 // before one lands must not measure the frame by the
                 // last frame's shape, or by a square.
