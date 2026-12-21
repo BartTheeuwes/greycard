@@ -746,9 +746,13 @@ jobs:
     name: GitHub release
     needs: [version, build, tests]
     runs-on: ubuntu-24.04
-    # To create the release and upload its files.
+    # contents, to create the release and upload its files; the other
+    # two for the attestation: id-token proves to Sigstore which
+    # workflow is signing, attestations stores what it signed.
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       # Only the changelog is read; the write token stays out of .git.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -811,6 +815,18 @@ jobs:
             greycard-"$VERSION"-*-setup.exe > SHA256SUMS
           cat SHA256SUMS
           sha256sum -c SHA256SUMS
+
+      # A signed statement, kept by GitHub, that this workflow made each
+      # file in SHA256SUMS from this commit: whoever swaps a release's
+      # files can swap SHA256SUMS with them, but cannot sign this from
+      # outside the workflow.
+      # Checked with `gh attestation verify`
+      # (docs/notes/release-attestations.md). Before the release, so a
+      # file is never published without one.
+      - name: Attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: target/dist/SHA256SUMS
 
       - name: Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6

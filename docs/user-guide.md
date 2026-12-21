@@ -133,6 +133,14 @@ To check a download, put the release's `SHA256SUMS` beside it and run
 `sha256sum -c SHA256SUMS --ignore-missing` there (`shasum -a 256 -c
 SHA256SUMS` on a Mac).
 
+Releases after 0.14.1 also carry a signed record that greycard's own
+release workflow made each file. To check it, use a current
+[GitHub CLI](https://cli.github.com), signed in:
+
+```
+gh attestation verify <file> --repo jessolmstead/greycard --signer-workflow jessolmstead/greycard/.github/workflows/release.yml
+```
+
 ## The basics
 
 1. **Open a folder** with **Ctrl+O** or **Open folder...**. The
