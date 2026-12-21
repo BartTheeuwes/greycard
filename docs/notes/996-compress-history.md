@@ -1,4 +1,4 @@
-# Compress history (2026-12-06)
+# §996. Compress history
 
 A run of small moves on one control fills the History panel with rows
 that say the same thing: four "Vignette" rows and two "Grain" rows in a

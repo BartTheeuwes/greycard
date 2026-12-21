@@ -433,6 +433,12 @@ msgstr "원본으로 재설정"
 msgid "Clear history"
 msgstr "작업 내역 비우기"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Clear history"
+msgid "Compress history"
+msgstr "작업 내역 비우기"
+
 #. Menu bar: Frame, toggle black and white
 #: crates/greycard-slint/ui/app.slint
 msgid "Black and white"

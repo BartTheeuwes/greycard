@@ -165,6 +165,7 @@ design note behind it.
 - Moving two sliders one after the other records two history steps, so Undo takes back one at a time (issue 436). Thanks to @iblazhko (PR 745, [§967](https://github.com/jessolmstead/greycard/blob/master/docs/notes/967-one-setting-a-history-step.md))!
 - A step between frames no longer waits while greycard frees the frames and learned pairs it lets go of. Thanks to @Ragua1 (PR 814, [§990](https://github.com/jessolmstead/greycard/blob/master/docs/notes/990-the-shelfs-frees-off-the-worker.md))!
 - Right-click the picture to pin RGB readouts, drag them, or switch them all to L only (issues 277, 353). Thanks to @edbaak (PR 736, [§994](https://github.com/jessolmstead/greycard/blob/master/docs/notes/994-rgb-readouts.md))!
+- **Compress history**, in the frame menu and the menu bar's Frame menu, leaves each control one step at its last value, in the order last moved (issue 436). Thanks to @iblazhko (PR 748, [§996](https://github.com/jessolmstead/greycard/blob/master/docs/notes/996-compress-history.md))!
 
 ### Library
 

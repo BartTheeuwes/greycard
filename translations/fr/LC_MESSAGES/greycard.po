@@ -435,6 +435,12 @@ msgstr "Réinitialiser"
 msgid "Clear history"
 msgstr "Effacer l'historique"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Clear history"
+msgid "Compress history"
+msgstr "Effacer l'historique"
+
 #. Menu bar: Frame, toggle black and white
 #: crates/greycard-slint/ui/app.slint
 msgid "Black and white"

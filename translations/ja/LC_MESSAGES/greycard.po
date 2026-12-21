@@ -433,6 +433,12 @@ msgstr "元の状態にリセット"
 msgid "Clear history"
 msgstr "ヒストリーをクリア"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Clear history"
+msgid "Compress history"
+msgstr "ヒストリーをクリア"
+
 #. Menu bar: Frame, toggle black and white
 #: crates/greycard-slint/ui/app.slint
 msgid "Black and white"

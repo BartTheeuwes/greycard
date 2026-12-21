@@ -4704,6 +4704,7 @@ export component App inherits Window {
         else if (what == "queue-remove") { root.queue-menu-remove(); }
         else if (what == "reset") { root.menu-reset(); }
         else if (what == "clear-history") { root.menu-clear-history(); }
+        else if (what == "compress-history") { root.menu-compress-history(); }
         else if (what == "compare-versions") { root.version-compare-asked(); }
         else if (what == "hdr") { root.merge-hdr(); }
         else if (what == "panorama") { root.merge-pano(); }
@@ -5075,6 +5076,11 @@ export component App inherits Window {
                 title: @tr("Clear history");
                 enabled: root.bar-live && root.menu-can-clear-history;
                 activated => { root.menu-picked("clear-history"); }
+            }
+            MenuItem {
+                title: @tr("Compress history");
+                enabled: root.bar-live && root.menu-can-compress-history;
+                activated => { root.menu-picked("compress-history"); }
             }
             MenuItem {
                 // Menu bar: Frame, toggle black and white

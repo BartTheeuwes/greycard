@@ -491,12 +491,6 @@ What we mean to build, in no order within a theme.
       (the owner, 2026-11-29)
 - [ ] White balance presets from the camera's own, where a maker
       note carries them (Canon, Nikon), under the fixed six (§636)
-- [ ] Compress history beside Clear history (a step for each setting
-      touched landed as §967), a step kept for
-      each setting by its last change, never past a preset, a sync, a
-      paste, an export, or a mask added. Compress makes states where
-      Clear only removes them, so the sidecars' join is settled first
-      (issue 436)
 - [ ] The `.gcp` preset format written down in the guide: it is
       plain JSON, and nothing says so (issue 420)
 
