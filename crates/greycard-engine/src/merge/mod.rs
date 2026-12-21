@@ -15,6 +15,7 @@
 //! HDR both run [`hdr`]; neither has a merge of its own. The panorama
 //! is [`pano`]'s, and the focus stack [`focus`]'s.
 
+pub mod burst;
 pub mod focus;
 pub mod pano;
 
@@ -1066,12 +1067,13 @@ pub struct Overrides {
 }
 
 /// What a merge made again did: the bracket's report, the
-/// panorama's, or the focus stack's.
+/// panorama's, the focus stack's, or the burst's.
 #[derive(Debug, Clone)]
 pub enum Again {
     Hdr(Report),
     Pano(Box<pano::Report>),
     Stack(Box<focus::Report>),
+    Burst(Box<burst::Report>),
 }
 
 /// What [`again`] says of a file written before its recipe was kept.
@@ -1197,7 +1199,9 @@ impl Mosaics {
 /// learned denoiser takes them ([`take_learned`]).
 pub fn can_denoise_again(file: &Path, tag: &merge::Tag) -> bool {
     !crate::ai::learned_off_card()
-        && frames_of(file, tag).is_ok_and(|(_, frames)| take_learned(&frames).is_ok())
+        && frames_of(file, tag).is_ok_and(|(recipe, frames)| {
+            !matches!(recipe.geometry, Geometry::Burst(_)) && take_learned(&frames).is_ok()
+        })
 }
 
 /// The merged file `file` made again from the recipe its tag keeps,
@@ -1345,6 +1349,32 @@ pub fn again(
             progress,
         )
         .map(|r| Again::Stack(Box::new(r))),
+        Geometry::Burst(recipe) => burst::burst_of(
+            &Files(&frames),
+            &out,
+            edit,
+            &burst::Options {
+                burst: greycard_core::merge::burst::BurstOptions {
+                    scale: recipe.scale,
+                    alignment: recipe.alignment,
+                    fusion: recipe.fusion,
+                    extend_dr: recipe.extend_dr,
+                    lucky_imaging: recipe.lucky_imaging,
+                    lucky_cutoff: recipe.lucky_cutoff,
+                    suppress_flicker: recipe.suppress_flicker,
+                    reference: Some(tag.reference),
+                    tile_size: recipe.tile_size,
+                    robustness: recipe.robustness,
+                },
+                out: Some(out.clone()),
+                on_exists,
+                ca,
+                placed: Some(recipe.frames),
+                ..burst::Options::default()
+            },
+            progress,
+        )
+        .map(|r| Again::Burst(Box::new(r))),
     }
 }
 
@@ -1476,7 +1506,7 @@ impl Reserved {
     }
 
     /// Where the file is written until its rename.
-    fn part(&self) -> PathBuf {
+    pub(super) fn part(&self) -> PathBuf {
         self.dir.join("merged.part")
     }
 

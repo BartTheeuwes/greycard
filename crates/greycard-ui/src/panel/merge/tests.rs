@@ -1472,3 +1472,371 @@ fn an_old_focus_stack_is_made_again_in_its_recorded_order() {
     assert_eq!(recipe_frames(&made.out), recorded);
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// Merge burst... stays hidden on a single frame or in the export queue,
+/// refuses < 2 selected frames without opening the sheet, and with >= 2
+/// frames populates the default preset, syncs presets <-> modular options,
+/// guards incompatible scale > 1x combinations, and closes cleanly on Cancel.
+#[test]
+fn burst_sheet_refuses_single_frame_and_syncs_presets_and_options() {
+    let menu =
+        std::fs::read_to_string(Path::new(greycard_slint::PANEL_DIR).join("frame-menu.slint"))
+            .unwrap();
+    let item = menu
+        .split("PopItem {")
+        .zip(menu.split("PopItem {").skip(1))
+        .find(|(_, body)| body.contains("root.merge-burst()"))
+        .map(|(guard, _)| guard.rsplit('\n').next().unwrap().to_string())
+        .expect("the item");
+    assert!(item.contains("!root.queue && root.count > 1"), "{item}");
+
+    let dir = crate::testing::scratch_dir("merge-burst-sheet");
+    let root = dir.join("photos");
+    let shoot = root.join("shoot");
+    std::fs::create_dir_all(&shoot).unwrap();
+    let (w, h) = (96, 64);
+    let files: Vec<PathBuf> = (0..3)
+        .map(|k| {
+            let p = shoot.join(format!("IMG_{k}.dng"));
+            write_dng(
+                &p,
+                mosaic(w, h, 0.25, Noise::ASSUMED, 50 + k as u64),
+                w,
+                h,
+                (1, 100),
+                "Burst",
+            );
+            p
+        })
+        .collect();
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_tree(&root, &mut |_| {}).unwrap();
+    let app = window(0);
+    app.window()
+        .set_size(slint::LogicalSize::new(1400.0, 900.0));
+    app.set_grid_open(true);
+    let (state, worker) = state_for(&app, Vec::new());
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+        st.views.sort = crate::sort::Kept::by_name();
+        st.views.library.roots.add(&root).unwrap();
+        let collections = dir.join(crate::collections::DIR);
+        st.views.collections.dir = Some(collections.clone());
+        st.views.stacks =
+            crate::stacks::Store::load(greycard_library::stacks::dir_in(&collections));
+    }
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_sent(&state, &app, &worker);
+    let cell = |i: usize| {
+        let st = state.borrow();
+        let f = st.file_by_path(&files[i]).unwrap();
+        st.own_cell(f).unwrap()
+    };
+    let row = |c: usize| crate::panel::browser::row_of(&state.borrow(), c).unwrap() as i32;
+
+    // One frame selected: sheet does not open.
+    app.invoke_select(row(cell(0)));
+    state.borrow_mut().views.picked = vec![cell(0)];
+    app.invoke_merge_burst_asked();
+    assert!(!app.get_burst_open());
+    assert_eq!(app.get_status(), "select two frames or more to merge");
+
+    // Three frames selected: sheet opens collapsed on Clean 1×.
+    state.borrow_mut().views.picked = vec![cell(0), cell(1), cell(2)];
+    app.invoke_merge_burst_asked();
+    assert!(app.get_burst_open());
+    assert_eq!(app.get_burst_count(), 3);
+    assert!(!app.get_burst_options_open());
+    assert_eq!(app.get_burst_preset(), "clean-1x");
+    assert_eq!(app.get_burst_alignment(), "tile-flow");
+    assert_eq!(app.get_burst_fusion(), "kernel-splat");
+    assert_eq!(app.get_burst_scale(), "1");
+    assert!(!app.get_burst_extend_dr());
+    assert!(!app.get_burst_lucky());
+    assert!(!app.get_burst_flicker());
+    assert!(app.get_burst_ready());
+    assert!(app.get_burst_refusal().is_empty());
+    assert!(!app.get_burst_description().is_empty());
+
+    // Picking presets updates all modular options cleanly.
+    app.invoke_burst_preset_picked("super-res-2x".into());
+    assert_eq!(app.get_burst_preset(), "super-res-2x");
+    assert_eq!(app.get_burst_scale(), "2");
+    assert_eq!(app.get_burst_alignment(), "tile-flow");
+    assert_eq!(app.get_burst_fusion(), "kernel-splat");
+    assert!(!app.get_burst_extend_dr());
+
+    app.invoke_burst_preset_picked("hdr-burst".into());
+    assert_eq!(app.get_burst_preset(), "hdr-burst");
+    assert_eq!(app.get_burst_scale(), "1");
+    assert_eq!(app.get_burst_fusion(), "tile-wiener");
+    assert!(app.get_burst_extend_dr());
+
+    app.invoke_burst_preset_picked("virtual-nd".into());
+    assert_eq!(app.get_burst_alignment(), "global");
+    assert_eq!(app.get_burst_fusion(), "mean");
+    assert!(!app.get_burst_extend_dr());
+
+    app.invoke_burst_preset_picked("remove-movers".into());
+    assert_eq!(app.get_burst_alignment(), "global");
+    assert_eq!(app.get_burst_fusion(), "sigma-clip");
+
+    app.invoke_burst_preset_picked("light-trails".into());
+    assert_eq!(app.get_burst_alignment(), "global");
+    assert_eq!(app.get_burst_fusion(), "max");
+
+    // Switching alignment to none while at 2× drops scale back to 1× and enters custom mode.
+    app.invoke_burst_preset_picked("super-res-2x".into());
+    app.set_burst_alignment("none".into());
+    app.invoke_burst_option_changed();
+    assert_eq!(app.get_burst_scale(), "1");
+    assert_eq!(app.get_burst_preset(), "");
+    assert!(app.get_burst_ready());
+
+    // Toggling an option clears the preset highlight; toggling it back restores it.
+    app.invoke_burst_preset_picked("clean-1x".into());
+    app.set_burst_flicker(true);
+    app.invoke_burst_option_changed();
+    assert_eq!(app.get_burst_preset(), "");
+    app.set_burst_flicker(false);
+    app.invoke_burst_option_changed();
+    assert_eq!(app.get_burst_preset(), "clean-1x");
+
+    // An invalid combination forced directly is refused on confirm without closing.
+    app.set_burst_scale("2".into());
+    app.set_burst_alignment("none".into());
+    app.invoke_burst_answered(true);
+    assert!(app.get_burst_open());
+    assert!(!app.get_burst_ready());
+    assert!(!app.get_burst_refusal().is_empty());
+
+    // Cancel closes the sheet without submitting a job.
+    app.invoke_burst_answered(false);
+    assert!(!app.get_burst_open());
+    assert_eq!(app.get_jobs().row_count(), 0);
+
+    drop(writer);
+    drop(app);
+    drop(worker);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Confirming Merge burst submits the job, writes the preset-suffixed linear
+/// DNG beside the first frame, stacks it on top of its sources, and derives
+/// the edit (keeping reference exposure when `extend_dr` is off, clearing it
+/// when `extend_dr` is on, and always clearing the learned denoiser).
+#[test]
+fn a_burst_merge_runs_names_stacks_and_derives_its_edit() {
+    let dir = crate::testing::scratch_dir("merge-burst-run");
+    let root = dir.join("photos");
+    let shoot = root.join("shoot");
+    std::fs::create_dir_all(&shoot).unwrap();
+    let (w, h) = (96, 64);
+    let files: Vec<PathBuf> = (0..3)
+        .map(|k| {
+            let p = shoot.join(format!("IMG_{k}.dng"));
+            write_dng(
+                &p,
+                mosaic(w, h, 0.25, Noise::ASSUMED, 60 + k as u64),
+                w,
+                h,
+                (1, 100),
+                "Burst",
+            );
+            p
+        })
+        .collect();
+    let mut edited = Edit::default();
+    edited.light.exposure = 0.6;
+    edited.noise.learned = Learned::Fast;
+    for f in &files {
+        Sidecar {
+            line: Line::of(edited.clone(), 0).unwrap(),
+            ..Sidecar::default()
+        }
+        .save(f)
+        .unwrap();
+    }
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_tree(&root, &mut |_| {}).unwrap();
+    let app = window(0);
+    app.window()
+        .set_size(slint::LogicalSize::new(1400.0, 900.0));
+    app.set_grid_open(true);
+    let (state, worker) = state_for(&app, Vec::new());
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+        st.views.sort = crate::sort::Kept::by_name();
+        st.views.library.roots.add(&root).unwrap();
+        let collections = dir.join(crate::collections::DIR);
+        st.views.collections.dir = Some(collections.clone());
+        st.views.stacks =
+            crate::stacks::Store::load(greycard_library::stacks::dir_in(&collections));
+    }
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_sent(&state, &app, &worker);
+    let cell = |i: usize| {
+        let st = state.borrow();
+        let f = st.file_by_path(&files[i]).unwrap();
+        st.own_cell(f).unwrap()
+    };
+    let row = |c: usize| crate::panel::browser::row_of(&state.borrow(), c).unwrap() as i32;
+    app.invoke_select(row(cell(0)));
+    state.borrow_mut().views.picked = vec![cell(0), cell(1), cell(2)];
+
+    // Default Clean 1× (`extend_dr == false`): writes `-clean.dng`, keeps exposure, stacks on top.
+    app.invoke_merge_burst_asked();
+    assert!(app.get_burst_open());
+    app.invoke_burst_answered(true);
+    assert!(!app.get_burst_open());
+    let out_clean = shoot.join("IMG_0-clean.dng");
+    assert!(out_clean.is_file());
+    assert_eq!(app.get_status(), "merged 3 frames into IMG_0-clean.dng");
+    let rows: Vec<(String, String, String)> = app
+        .get_jobs()
+        .iter()
+        .map(|r| (r.name.to_string(), r.phase.to_string(), r.line.to_string()))
+        .collect();
+    assert_eq!(
+        rows,
+        [(
+            "Merge 3 frames as a burst".to_string(),
+            "done".to_string(),
+            "Merged 3 frames into IMG_0-clean.dng".to_string()
+        )]
+    );
+    let sidecar_clean = Sidecar::load_as_file(&out_clean)
+        .unwrap()
+        .expect("a sidecar beside clean burst");
+    assert_eq!(sidecar_clean.current().light.exposure, 0.6);
+    assert_eq!(sidecar_clean.current().noise.learned, Learned::Off);
+    let stacks = state.borrow().views.stacks.list.clone();
+    assert_eq!(stacks.len(), 1);
+    assert!(stacks[0].refs[0].hint.ends_with("IMG_0-clean.dng"));
+
+    // HDR burst (`extend_dr == true`): writes `-burst.dng` and clears exposure.
+    {
+        let mut st = state.borrow_mut();
+        st.views.stacks.set_open(&stacks[0].id, true);
+        crate::panel::stacks::settle(&mut st, &app, &worker);
+    }
+    state.borrow_mut().views.picked = vec![cell(0), cell(1), cell(2)];
+    app.invoke_merge_burst_asked();
+    app.invoke_burst_preset_picked("hdr-burst".into());
+    app.invoke_burst_answered(true);
+    let out_hdr = shoot.join("IMG_0-burst.dng");
+    assert!(out_hdr.is_file());
+    assert_eq!(app.get_status(), "merged 3 frames into IMG_0-burst.dng");
+    let sidecar_hdr = Sidecar::load_as_file(&out_hdr)
+        .unwrap()
+        .expect("a sidecar beside HDR burst");
+    assert_eq!(sidecar_hdr.current().light.exposure, 0.0);
+    assert_eq!(sidecar_hdr.current().noise.learned, Learned::Off);
+
+    drop(writer);
+    drop(app);
+    drop(worker);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Hover tooltips work inside an open BurstSheet, and any active tooltip is
+/// cleared when opening the sheet, expanding or collapsing its Options fold,
+/// and closing the sheet.
+#[test]
+fn burst_sheet_shows_hover_tips_and_clears_on_open_fold_and_close() {
+    use slint::platform::WindowEvent;
+
+    let app = window(2);
+    app.window()
+        .set_size(slint::LogicalSize::new(1400.0, 900.0));
+    let (_state, _worker) = state_for(&app, crate::testing::folder(2));
+    app.set_grid_open(false);
+    app.set_strip_hidden(false);
+    crate::testing::settle(&app);
+
+    let hover_for_tip = |at: slint::LogicalPosition, size: slint::LogicalSize| {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(
+                at.x + size.width / 2.0,
+                at.y + size.height / 2.0,
+            ),
+        });
+        slint::platform::update_timers_and_animations();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(800));
+        slint::platform::update_timers_and_animations();
+    };
+
+    // 1. Trigger a hover tip in the main window, then open BurstSheet: opening
+    //    the sheet clears the stale tip without moving the pointer.
+    let collapse = crate::testing::all_by_id(&app, "StripBar::strip-collapse")
+        .into_iter()
+        .next()
+        .expect("filmstrip collapse button");
+    let (at, size) = crate::testing::bounds_of(&collapse);
+    hover_for_tip(at, size);
+    let before = app.get_tip_text().to_string();
+    assert!(
+        !before.is_empty(),
+        "expected hover tip before opening BurstSheet"
+    );
+
+    app.set_burst_count(2);
+    app.set_burst_open(true);
+    slint::platform::update_timers_and_animations();
+    assert!(app.get_burst_open());
+    assert_eq!(app.get_tip_text(), "");
+
+    // 2. While BurstSheet is open, hovering a preset segment displays its tip.
+    crate::testing::settle(&app);
+    let (at, size) = crate::testing::segment(&app, "BurstSheet::preset-choice", "clean-1x");
+    hover_for_tip(at, size);
+    let preset_tip = app.get_tip_text().to_string();
+    assert!(
+        !preset_tip.is_empty(),
+        "expected hover tip inside open BurstSheet"
+    );
+    assert_ne!(preset_tip, before);
+
+    // 3. Expanding the Options fold clears the active tip; hovering a control
+    //    inside the expanded fold shows its tip, and collapsing the fold clears it.
+    app.set_burst_options_open(true);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(app.get_tip_text(), "");
+
+    crate::testing::settle(&app);
+    let tile_flow = crate::testing::keyed(&app, "Segmented::seg", "tile-flow")
+        .expect("tile-flow alignment segment");
+    let (at, size) = crate::testing::bounds_of(&tile_flow);
+    hover_for_tip(at, size);
+    let option_tip = app.get_tip_text().to_string();
+    assert!(
+        !option_tip.is_empty(),
+        "expected hover tip inside expanded Options fold"
+    );
+    assert_ne!(option_tip, preset_tip);
+
+    app.set_burst_options_open(false);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(app.get_tip_text(), "");
+
+    // 4. Trigger a hover tip inside BurstSheet again, then close BurstSheet:
+    //    closing the sheet clears the tip.
+    crate::testing::settle(&app);
+    let (at, size) = crate::testing::segment(&app, "BurstSheet::preset-choice", "super-res-2x");
+    hover_for_tip(at, size);
+    assert!(
+        !app.get_tip_text().is_empty(),
+        "expected hover tip before closing BurstSheet"
+    );
+
+    app.set_burst_open(false);
+    slint::platform::update_timers_and_animations();
+    assert!(!app.get_burst_open());
+    assert_eq!(app.get_tip_text(), "");
+}

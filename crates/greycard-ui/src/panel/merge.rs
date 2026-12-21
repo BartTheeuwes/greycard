@@ -31,9 +31,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::tr;
+use greycard_core::merge::burst::{AlignmentMode, BurstOptions, BurstPreset, FusionMode};
 use greycard_edit::{Edit, Learned, Line, Placement, Sidecar};
 use greycard_edit_io::on_disk::Fresh;
-use greycard_engine::merge::{self, Options, Step, focus, pano};
+use greycard_engine::merge::{self, Options, Step, burst, focus, pano};
 use greycard_library::collections::Reference;
 use slint::ComponentHandle;
 
@@ -69,12 +70,18 @@ fn with_queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
 }
 
 /// Which merge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Kind {
     Hdr,
     Pano,
     /// A focus stack: the CLI's defaults, as `focus::Options` has them.
     Focus,
+    /// A computational RAW burst merge, with its options and optional
+    /// preset filename suffix (`-clean`, `-SR`, `-burst`, `-ND`, `-trails`).
+    Burst {
+        options: Box<BurstOptions>,
+        suffix: Option<&'static str>,
+    },
 }
 
 /// One merge asked: of frames chosen, or a merged file made again.
@@ -207,9 +214,8 @@ struct Made {
     edit: Option<Edit>,
 }
 
-/// The frame menu's Merge to HDR, Merge to Panorama, or Merge to Focus
-/// stack: the frames chosen, each file once.
-pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
+/// Unique selected cells (one per file) ready for a merge.
+fn merge_cells(st: &State) -> Vec<usize> {
     let mut cells: Vec<usize> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for c in chosen_frames(st) {
@@ -218,6 +224,13 @@ pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
             cells.push(c);
         }
     }
+    cells
+}
+
+/// The frame menu's Merge to HDR, Merge to Panorama, Merge to Focus
+/// stack, or Merge burst: the frames chosen, each file once.
+pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
+    let cells = merge_cells(st);
     if cells.len() < 2 {
         app.set_status(tr!("select two frames or more to merge").into());
         return;
@@ -363,7 +376,7 @@ pub(crate) fn left(app: &App) {
 fn job_name(job: &Job) -> String {
     let n = job.frames();
     match job {
-        Job::Merge(m) => match m.kind {
+        Job::Merge(m) => match &m.kind {
             // Jobs list: a merge, by how many frames and what it makes
             Kind::Hdr => tr!("Merge {n} frame to HDR" | "Merge {n} frames to HDR" % n),
             Kind::Pano => {
@@ -371,6 +384,10 @@ fn job_name(job: &Job) -> String {
             }
             Kind::Focus => {
                 tr!("Merge {n} frame to a focus stack" | "Merge {n} frames to a focus stack" % n)
+            }
+            // Jobs list: a computational RAW burst merge
+            Kind::Burst { .. } => {
+                tr!("Merge {n} frame as a burst" | "Merge {n} frames as a burst" % n)
             }
         },
         // Jobs list: a merged file made again from its frames
@@ -535,7 +552,7 @@ impl Merge {
             };
             let progress = |step: Step| said(step_line(step));
             let (out, headroom_stops, seconds, warnings, merged_edit, learned_skipped) =
-                match self.kind {
+                match &self.kind {
                     Kind::Focus => {
                         // The frames are walked under the reference's
                         // edit, as a bracket's are; a reference the
@@ -682,6 +699,29 @@ impl Merge {
                             r.learned_skipped,
                         )
                     }
+                    Kind::Burst { options, suffix } => {
+                        let burst_opts = burst::Options {
+                            burst: **options,
+                            suffix: *suffix,
+                            ..burst::Options::default()
+                        };
+                        let walked = edit_of(0).unwrap_or_default();
+                        let r = burst::burst(&self.files, &walked, &burst_opts, &progress)?;
+                        let ref_edit = edit_of(r.reference)?;
+                        let merged_edit = if options.extend_dr {
+                            merge::edit_for_merge(&ref_edit)
+                        } else {
+                            focus::edit_for_stack(&ref_edit)
+                        };
+                        (
+                            r.out,
+                            r.headroom_stops,
+                            r.seconds,
+                            r.warnings,
+                            merged_edit,
+                            None,
+                        )
+                    }
                 };
             for w in &warnings {
                 tracing::warn!("merge: {w}");
@@ -778,6 +818,10 @@ impl Remerge {
                 merge::Again::Stack(r) => {
                     frames = r.names.len();
                     (r.out, r.warnings, r.seconds, r.learned_skipped)
+                }
+                merge::Again::Burst(r) => {
+                    frames = r.frames.len();
+                    (r.out, r.warnings, r.seconds, None)
                 }
             };
             for w in &warnings {
@@ -1131,15 +1175,192 @@ pub(crate) fn indexed(state: &Rc<Shared>, app: &App) {
     }
 }
 
+fn scale_name(scale: f32) -> &'static str {
+    if (scale - 2.0).abs() < 1e-4 {
+        "2"
+    } else if (scale - 1.5).abs() < 1e-4 {
+        "1.5"
+    } else {
+        "1"
+    }
+}
+
+fn parse_scale(name: &str) -> f32 {
+    match name {
+        "1.5" => 1.5,
+        "2" => 2.0,
+        _ => 1.0,
+    }
+}
+
+fn matching_burst_preset(opts: &BurstOptions) -> Option<BurstPreset> {
+    BurstPreset::ALL
+        .iter()
+        .copied()
+        .find(|p| p.options() == *opts)
+}
+
+fn burst_description(preset: Option<BurstPreset>) -> String {
+    match preset {
+        // Burst merge menu: description of the Clean 1× preset
+        Some(BurstPreset::Clean1x) => tr!(
+            "Aligns handheld frames and merges raw photosites directly for lower noise and \
+             finer detail at native size."
+        ),
+        // Burst merge menu: description of the Super-res 2× preset
+        Some(BurstPreset::SuperRes2x) => {
+            tr!("Combines sub-pixel handheld shifts into a 2× higher-resolution linear DNG.")
+        }
+        // Burst merge menu: description of the HDR burst preset
+        Some(BurstPreset::HdrBurst) => tr!(
+            "Merges handheld bursts across varying exposures with frequency-domain noise \
+             reduction and motion rejection."
+        ),
+        // Burst merge menu: description of the Virtual ND preset
+        Some(BurstPreset::VirtualNd) => tr!(
+            "Averages aligned frames in linear light to smooth moving water and clouds \
+             while keeping still subjects sharp."
+        ),
+        // Burst merge menu: description of the Remove movers preset
+        Some(BurstPreset::RemoveMovers) => tr!(
+            "Rejects passing people, cars, and other temporary objects to leave a clean \
+             view of the static scene."
+        ),
+        // Burst merge menu: description of the Light trails preset
+        Some(BurstPreset::LightTrails) => tr!(
+            "Keeps the brightest linear radiance across frames for fireworks, light \
+             painting, and star trails."
+        ),
+        // Burst merge menu: description when options do not match a preset
+        None => {
+            tr!("Merges the selected frames using custom alignment, fusion, and scale settings.")
+        }
+    }
+}
+
+fn burst_refusal(opts: &BurstOptions) -> String {
+    if opts.validate().is_ok() {
+        return String::new();
+    }
+    if opts.scale > 1.0 && opts.fusion != FusionMode::KernelSplat {
+        // Burst merge menu: shown when a scale above 1× is paired with an incompatible fusion mode
+        tr!("Scale above 1× requires kernel splat fusion.")
+    } else if opts.scale > 1.0 && opts.alignment == AlignmentMode::None {
+        // Burst merge menu: shown when a scale above 1× is paired with alignment turned off
+        tr!("Scale above 1× requires alignment.")
+    } else {
+        // Burst merge menu: fallback when burst options fail validation
+        tr!("These burst options cannot be combined.")
+    }
+}
+
+fn read_burst_options(app: &App) -> BurstOptions {
+    let mut opts = BurstOptions::default();
+    if let Some(a) = AlignmentMode::named(app.get_burst_alignment().as_str()) {
+        opts.alignment = a;
+    }
+    if let Some(f) = FusionMode::named(app.get_burst_fusion().as_str()) {
+        opts.fusion = f;
+    }
+    opts.scale = parse_scale(app.get_burst_scale().as_str());
+    opts.extend_dr = app.get_burst_extend_dr();
+    opts.lucky_imaging = app.get_burst_lucky();
+    opts.suppress_flicker = app.get_burst_flicker();
+    opts
+}
+
+fn sync_burst_state(app: &App, opts: &BurstOptions) {
+    let preset = matching_burst_preset(opts);
+    app.set_burst_preset(preset.map_or("", BurstPreset::name).into());
+    app.set_burst_description(burst_description(preset).into());
+    let refusal = burst_refusal(opts);
+    let ready = refusal.is_empty();
+    app.set_burst_refusal(refusal.into());
+    app.set_burst_ready(ready);
+}
+
+fn apply_burst_preset(app: &App, preset: BurstPreset) {
+    let opts = preset.options();
+    app.set_burst_preset(preset.name().into());
+    app.set_burst_alignment(opts.alignment.name().into());
+    app.set_burst_fusion(opts.fusion.name().into());
+    app.set_burst_scale(scale_name(opts.scale).into());
+    app.set_burst_extend_dr(opts.extend_dr);
+    app.set_burst_lucky(opts.lucky_imaging);
+    app.set_burst_flicker(opts.suppress_flicker);
+    app.set_burst_description(burst_description(Some(preset)).into());
+    app.set_burst_refusal(String::new().into());
+    app.set_burst_ready(true);
+}
+
+fn open_burst(st: &State, app: &App) {
+    let cells = merge_cells(st);
+    if cells.len() < 2 {
+        app.set_status(tr!("select two frames or more to merge").into());
+        app.set_burst_open(false);
+        return;
+    }
+    app.set_burst_count(cells.len() as i32);
+    app.set_burst_options_open(false);
+    apply_burst_preset(app, BurstPreset::Clean1x);
+    app.set_burst_open(true);
+}
+
+fn burst_preset_picked(app: &App, name: &str) {
+    if let Some(preset) = BurstPreset::named(name) {
+        apply_burst_preset(app, preset);
+    }
+}
+
+fn burst_option_changed(app: &App) {
+    let mut opts = read_burst_options(app);
+    // Super-resolution (>1x) requires KernelSplat and alignment; drop back to
+    // 1x when switching alignment to None or fusion away from KernelSplat so a
+    // disabled option never stays selected.
+    if opts.scale > 1.0
+        && (opts.fusion != FusionMode::KernelSplat || opts.alignment == AlignmentMode::None)
+    {
+        opts.scale = 1.0;
+        app.set_burst_scale("1".into());
+    }
+    sync_burst_state(app, &opts);
+}
+
+fn burst_answered(st: &mut State, app: &App, worker: &Worker, yes: bool) {
+    if !yes {
+        app.set_burst_open(false);
+        return;
+    }
+    let opts = read_burst_options(app);
+    let refusal = burst_refusal(&opts);
+    if !refusal.is_empty() {
+        app.set_burst_refusal(refusal.into());
+        app.set_burst_ready(false);
+        return;
+    }
+    let suffix = matching_burst_preset(&opts).map(BurstPreset::suffix);
+    app.set_burst_open(false);
+    ask(
+        st,
+        app,
+        worker,
+        Kind::Burst {
+            options: Box::new(opts),
+            suffix,
+        },
+    );
+}
+
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
     for kind in [Kind::Hdr, Kind::Pano, Kind::Focus] {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app_weak.clone());
+        let cb_kind = kind.clone();
         let asked = move || {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            ask(&mut state.borrow_mut(), &app, &worker, kind);
+            ask(&mut state.borrow_mut(), &app, &worker, cb_kind.clone());
             #[cfg(test)]
             for done in LANDED.with(|l| std::mem::take(&mut *l.borrow_mut())) {
                 land(&state, &app, &worker, done);
@@ -1149,7 +1370,48 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             Kind::Hdr => app.on_merge_hdr(asked),
             Kind::Pano => app.on_merge_pano(asked),
             Kind::Focus => app.on_merge_focus(asked),
+            Kind::Burst { .. } => unreachable!(),
         }
+    }
+    {
+        let (state, app_weak) = (state.clone(), app_weak.clone());
+        app.on_merge_burst_asked(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            open_burst(&state.borrow(), &app);
+        });
+    }
+    {
+        let app_weak = app_weak.clone();
+        app.on_burst_preset_picked(move |name| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            burst_preset_picked(&app, name.as_str());
+        });
+    }
+    {
+        let app_weak = app_weak.clone();
+        app.on_burst_option_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            burst_option_changed(&app);
+        });
+    }
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app_weak.clone());
+        app.on_burst_answered(move |yes| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            burst_answered(&mut state.borrow_mut(), &app, &worker, yes);
+            #[cfg(test)]
+            for done in LANDED.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+                land(&state, &app, &worker, done);
+            }
+        });
     }
     app.on_merge_again(move || {
         let Some(app) = app_weak.upgrade() else {

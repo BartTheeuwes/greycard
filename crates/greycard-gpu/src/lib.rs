@@ -52,6 +52,7 @@ macro_rules! with_halves {
 }
 
 mod amaze;
+mod burst_splat;
 mod ca;
 mod ca_xtrans;
 mod defringe;
@@ -78,6 +79,7 @@ mod transfer;
 mod xtrans;
 mod xtrans_blend;
 
+pub use burst_splat::GpuSplatAccumulator;
 pub use denoise::DenoiseTerms;
 pub use film::FilmTables;
 pub use film_frame::{FilmPasses, FilmStage};
@@ -421,6 +423,8 @@ pub struct Context {
     /// The viewport's picture's shrink before a read back, built on its
     /// first use.
     shrink: OnceLock<std::result::Result<shrink::Pipelines, String>>,
+    /// The burst kernel-splat pipeline, built on its first use.
+    burst_splat: OnceLock<std::result::Result<burst_splat::Pipelines, String>>,
     /// The film's whole print's measured speed.
     film_frame_pace: pace::Learned,
     /// The bytes of planes the last film print made ([`Context::film_print_made`]).
@@ -581,6 +585,7 @@ impl Context {
             film: OnceLock::new(),
             film_frame: OnceLock::new(),
             shrink: OnceLock::new(),
+            burst_splat: OnceLock::new(),
             film_frame_pace: pace::Learned::default(),
             film_print_made: std::sync::atomic::AtomicU64::new(0),
             film_rate: std::sync::atomic::AtomicU64::new(0),

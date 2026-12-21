@@ -51,6 +51,7 @@ import { LocalPreviewsSheet } from "panel/local-previews-sheet.slint";
 import { LookRenameSheet } from "panel/look-rename-sheet.slint";
 import { TimeShiftSheet } from "panel/time-shift-sheet.slint";
 import { GeotagSheet } from "panel/geotag-sheet.slint";
+import { BurstSheet } from "panel/burst-sheet.slint";
 import { OverwriteSheet } from "panel/overwrite-sheet.slint";
 import { ArchiveSheet } from "panel/archive-sheet.slint";
 import { JobCard } from "panel/job-card.slint";
@@ -398,6 +399,25 @@ export component App inherits Window {
     callback merge-pano();
     /// Merge to Focus stack: the frames chosen merged sharp everywhere.
     callback merge-focus();
+    /// Merge burst...: opens the burst merge sheet over the selection
+    /// (panel/burst-sheet.slint, `panel::merge`).
+    callback merge-burst-asked();
+    in-out property <bool> burst-open: false;
+    in property <int> burst-count: 0;
+    in-out property <string> burst-preset: "clean-1x";
+    in property <string> burst-description: "";
+    in-out property <bool> burst-options-open: false;
+    in-out property <string> burst-alignment: "tile-flow";
+    in-out property <string> burst-fusion: "kernel-splat";
+    in-out property <string> burst-scale: "1";
+    in-out property <bool> burst-extend-dr: false;
+    in-out property <bool> burst-lucky: false;
+    in-out property <bool> burst-flicker: false;
+    in property <string> burst-refusal: "";
+    in property <bool> burst-ready: true;
+    callback burst-preset-picked(string);
+    callback burst-option-changed();
+    callback burst-answered(bool);
     /// The menu's Copy settings: the frame right-clicked, where Ctrl+C
     /// copies the frame on screen.
     callback menu-copy();
@@ -4177,7 +4197,7 @@ export component App inherits Window {
     public pure function sheet-open() -> bool {
         return root.export-open || root.fetch-open || root.preset-open || root.rejects-open
             || root.delete-open || root.look-remove-open || root.move-confirm-open || root.local-previews-open || root.look-rename-open || root.overwrite-open || root.archive-open || root.archive-rejects-open
-            || root.time-shift-open || root.geotag-open
+            || root.time-shift-open || root.geotag-open || root.burst-open
             || root.settings-open || root.sync-open || root.import-open || root.match-open
             || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.preset-report-open
             || root.lr-open || root.rt-open || root.keys-open;
@@ -4247,6 +4267,8 @@ export component App inherits Window {
     changed look-rename-open => { if (!root.look-rename-open && !root.sheet-open()) { keys.focus(); } }
     changed time-shift-open => { if (!root.time-shift-open && !root.sheet-open()) { keys.focus(); } }
     changed geotag-open => { if (!root.geotag-open && !root.sheet-open()) { keys.focus(); } }
+    changed burst-open => { if (!root.burst-open && !root.sheet-open()) { keys.focus(); } }
+    changed burst-options-open => { root.tip-text = ""; }
     changed overwrite-open => { if (!root.overwrite-open && !root.sheet-open()) { keys.focus(); } }
     changed archive-open => { if (root.archive-open || !root.sheet-open()) { keys.focus(); } }
     changed archive-rejects-open => {
@@ -4273,7 +4295,7 @@ export component App inherits Window {
         + (root.look-remove-open ? 1 : 0) + (root.move-confirm-open ? 1 : 0) + (root.local-previews-open ? 1 : 0) + (root.look-rename-open ? 1 : 0)
         + (root.overwrite-open ? 1 : 0) + (root.archive-open ? 1 : 0)
         + (root.archive-rejects-open ? 1 : 0) + (root.time-shift-open ? 1 : 0)
-        + (root.geotag-open ? 1 : 0)
+        + (root.geotag-open ? 1 : 0) + (root.burst-open ? 1 : 0)
         + (root.settings-open ? 1 : 0) + (root.sync-open ? 1 : 0) + (root.import-open ? 1 : 0)
         + (root.match-open ? 1 : 0) + (root.root-sheet-open ? 1 : 0)
         + (root.collection-picker-open ? 1 : 0) + (root.choice-sheet-open ? 1 : 0)
@@ -4282,6 +4304,10 @@ export component App inherits Window {
         + (root.keys-open ? 1 : 0);
     property <int> sheets-were: 0;
     changed sheets-up => {
+        // Opening or closing any sheet clears any stale tip from behind
+        // or inside the sheet, while still letting controls inside a sheet
+        // (such as Settings and Burst merge) show their own hover tips.
+        root.tip-text = "";
         if (root.sheets-up < root.sheets-were) { keys.focus(); }
         root.sheets-were = root.sheets-up;
     }
@@ -4437,6 +4463,7 @@ export component App inherits Window {
             }
             if (chord == "Esc" && root.time-shift-open) { root.time-shift-answered(0); return accept; }
             if (chord == "Esc" && root.geotag-open) { root.geotag-answered(false); return accept; }
+            if (chord == "Esc" && root.burst-open) { root.burst-answered(false); return accept; }
             if (chord == "Esc" && root.overwrite-open) { root.overwrite-answered(0); return accept; }
             if (chord == "Esc" && root.archive-open) { root.archive-answered(false); return accept; }
             if (chord == "Esc" && root.archive-rejects-open) { root.archive-rejects-answered(0); return accept; }
@@ -8074,6 +8101,29 @@ export component App inherits Window {
         }
     }
 
+    // The burst merge sheet over the selection. The keys go back to
+    // the window after.
+    if root.burst-open: BurstSheet {
+        burst-count: root.burst-count;
+        burst-preset <=> root.burst-preset;
+        burst-description: root.burst-description;
+        burst-options-open <=> root.burst-options-open;
+        burst-alignment <=> root.burst-alignment;
+        burst-fusion <=> root.burst-fusion;
+        burst-scale <=> root.burst-scale;
+        burst-extend-dr <=> root.burst-extend-dr;
+        burst-lucky <=> root.burst-lucky;
+        burst-flicker <=> root.burst-flicker;
+        burst-refusal: root.burst-refusal;
+        burst-ready: root.burst-ready;
+        burst-preset-picked(p) => { root.burst-preset-picked(p); }
+        burst-option-changed => { root.burst-option-changed(); }
+        burst-answered(yes) => {
+            root.burst-answered(yes);
+            if (!root.burst-open) { keys.focus(); }
+        }
+    }
+
     // The overwrite sheet: the files an export would write over, and
     // keep both or overwrite. The keys go back to the window after.
     if root.overwrite-open: OverwriteSheet {
@@ -8710,6 +8760,11 @@ export component App inherits Window {
         merge-hdr => { root.merge-hdr(); root.menu-done(); }
         merge-pano => { root.merge-pano(); root.menu-done(); }
         merge-focus => { root.merge-focus(); root.menu-done(); }
+        // The sheet takes the focus itself, as the geotag's does.
+        merge-burst => {
+            if (!root.sheet-open()) { root.merge-burst-asked(); }
+            if (!root.burst-open) { root.menu-done(); }
+        }
         // The Delete key's own path; the sheet takes the focus itself,
         // as the export's does.
         delete => {
@@ -8718,11 +8773,11 @@ export component App inherits Window {
         }
     }
 
-    // The hover text, over everything and kept inside the window (a
-    // name in the strip, at the window's foot, has it over the name
-    // rather than under); not over a sheet, which a key can open while
-    // the pointer rests on a name.
-    if root.tip-text != "" && !root.sheet-open(): Rectangle {
+    // The hover text, over everything (including open sheets) and kept
+    // inside the window (a name in the strip, at the window's foot, has it
+    // over the name rather than under). Opening or closing a sheet clears
+    // any stale tip in `changed sheets-up`.
+    if root.tip-text != "": Rectangle {
         x: max(0px, min(root.tip-x, root.width - self.width - Theme.space-1));
         y: max(0px, min(root.tip-up ? root.tip-y - self.height : root.tip-y, root.height - self.height - Theme.space-1));
         width: min(tip-label.preferred-width + 2 * Theme.space-2, root.width);

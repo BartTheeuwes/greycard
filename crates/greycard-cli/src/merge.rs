@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
+use greycard_core::merge::burst::{AlignmentMode, BurstPreset, FusionMode, MoverMethod};
 use greycard_core::output::OnExists;
 use greycard_engine::merge::{self, CaFits, Deghost, Options, Step};
 
@@ -35,6 +36,9 @@ pub(crate) enum MergeKind {
     /// asked; 2 when it was written but went without something, each
     /// said; 1 when nothing was written
     Pano(PanoArgs),
+    /// Merge a burst of RAW frames into one linear DNG using a goal preset
+    /// or composable alignment, exposure, fusion, and output scale options
+    Burst(BurstArgs),
     /// Make a merged file again from the recipe it keeps: its frames
     /// found beside it by name and checked against the hashes it keeps,
     /// and merged as they were, with the same options and in the same
@@ -108,6 +112,92 @@ pub(crate) struct HdrArgs {
     deghost: Deghost,
 }
 
+#[derive(Args)]
+pub(crate) struct BurstArgs {
+    /// The burst's frames: raw files of one body and one size
+    #[arg(required = true, num_args = 2..)]
+    frames: Vec<PathBuf>,
+    /// Goal preset: clean-1x, super-res-2x, hdr-burst, virtual-nd,
+    /// remove-movers, or light-trails
+    #[arg(long, value_name = "PRESET", value_parser = burst_preset_named)]
+    preset: Option<BurstPreset>,
+    /// Output linear scale factor: 1.0, 1.5, or 2.0 (scales > 1.0 require
+    /// kernel-splat fusion and alignment)
+    #[arg(long, value_name = "SCALE")]
+    scale: Option<f32>,
+    /// Alignment mode: none, global, or tile-flow
+    #[arg(long, value_name = "ALIGN", value_parser = alignment_named)]
+    align: Option<AlignmentMode>,
+    /// Fusion mode: kernel-splat, tile-wiener, mean, median, sigma-clip, or max
+    #[arg(long, value_name = "MODE", value_parser = fusion_named)]
+    mode: Option<FusionMode>,
+    /// Sigma threshold for sigma-clip mover removal (default 2.5)
+    #[arg(long, value_name = "SIGMA")]
+    sigma: Option<f32>,
+    /// Normalize varying exposures and merge highlights with clip-masked
+    /// inverse-variance weights
+    #[arg(long)]
+    hdr: bool,
+    /// Disable dynamic-range extension even if enabled by the preset
+    #[arg(long, conflicts_with = "hdr")]
+    no_hdr: bool,
+    /// Weight frames by sharpness and reject soft frames ("Lucky Imaging")
+    #[arg(long)]
+    lucky: bool,
+    /// Minimum sharpness ratio relative to the sharpest frame kept under
+    /// --lucky (0.0 to 1.0, default 0.65)
+    #[arg(long, value_name = "RATIO")]
+    lucky_cutoff: Option<f32>,
+    /// Estimate and remove periodic row-wise LED rolling-shutter flicker
+    #[arg(long)]
+    flicker: bool,
+    /// Tile side in binned analysis pixels (power of two from 8 to 64)
+    #[arg(long, value_name = "N")]
+    tile_size: Option<usize>,
+    /// Motion rejection sensitivity multiplier (default 1.0)
+    #[arg(long, value_name = "FACTOR")]
+    robustness: Option<f32>,
+    /// Lateral CA fitting across the burst: once, per-frame, or off
+    #[arg(long, value_name = "CA", default_value = "once", value_parser = ca_named)]
+    ca: CaFits,
+    /// The reference frame, counting from 0; automatic without one
+    #[arg(long, value_name = "N")]
+    reference: Option<usize>,
+    /// Where the merge goes, a .dng; without one, beside the first frame
+    #[arg(long, short, value_name = "OUT.dng")]
+    out: Option<PathBuf>,
+    /// What to do when the file is there already
+    #[arg(long, value_name = "WHAT", default_value = "increment",
+          value_parser = common::on_exists_named)]
+    on_exists: OnExists,
+    /// Force the CPU backend even when a hardware GPU is available
+    #[arg(long)]
+    cpu: bool,
+}
+
+fn burst_preset_named(name: &str) -> Result<BurstPreset, String> {
+    BurstPreset::named(name).ok_or_else(|| {
+        format!(
+            "want clean-1x, super-res-2x, hdr-burst, virtual-nd, remove-movers, or light-trails, \
+             not {name}"
+        )
+    })
+}
+
+fn alignment_named(name: &str) -> Result<AlignmentMode, String> {
+    AlignmentMode::named(name).ok_or_else(|| format!("want none, global, or tile-flow, not {name}"))
+}
+
+fn fusion_named(name: &str) -> Result<FusionMode, String> {
+    FusionMode::named(name).ok_or_else(|| {
+        format!("want kernel-splat, tile-wiener, mean, median, sigma-clip, or max, not {name}")
+    })
+}
+
+fn ca_named(name: &str) -> Result<CaFits, String> {
+    CaFits::named(name).ok_or_else(|| format!("want once, per-frame, or off, not {name}"))
+}
+
 /// A `--deghost` by its name.
 fn deghost_named(name: &str) -> Result<Deghost, String> {
     Deghost::named(name).ok_or_else(|| format!("want on, off, or auto, not {name}"))
@@ -119,6 +209,7 @@ pub(crate) fn run(kind: MergeKind) -> Result<u8> {
     match kind {
         MergeKind::Hdr(args) => hdr(args),
         MergeKind::Pano(args) => pano(args),
+        MergeKind::Burst(args) => burst(args),
         MergeKind::Again(args) => again(args),
     }
 }
@@ -183,6 +274,7 @@ fn again(args: AgainArgs) -> Result<u8> {
         merge::Again::Hdr(report) => said_hdr(&report),
         merge::Again::Pano(report) => said_pano(&report),
         merge::Again::Stack(report) => said_stack(&report),
+        merge::Again::Burst(report) => said_burst(&report),
     })
 }
 
@@ -306,6 +398,113 @@ fn said_pano(report: &greycard_engine::merge::pano::Report) -> u8 {
     }
     println!("wrote         {}", report.out.display());
     if notes.is_empty() { 0 } else { 2 }
+}
+
+fn burst(args: BurstArgs) -> Result<u8> {
+    dng_only(args.out.as_ref())?;
+    let mut opts = args.preset.map(BurstPreset::options).unwrap_or_default();
+    if let Some(scale) = args.scale {
+        opts.scale = scale;
+    }
+    if let Some(align) = args.align {
+        opts.alignment = align;
+    }
+    if let Some(mode) = args.mode {
+        opts.fusion = mode;
+    }
+    if let Some(sigma) = args.sigma {
+        opts.fusion = FusionMode::RemoveMovers(MoverMethod::sigma_clip(sigma));
+    }
+    if args.hdr {
+        opts.extend_dr = true;
+    }
+    if args.no_hdr {
+        opts.extend_dr = false;
+    }
+    if args.lucky {
+        opts.lucky_imaging = true;
+    }
+    if let Some(cutoff) = args.lucky_cutoff {
+        opts.lucky_cutoff = cutoff;
+    }
+    if args.flicker {
+        opts.suppress_flicker = true;
+    }
+    if let Some(tile_size) = args.tile_size {
+        opts.tile_size = tile_size;
+    }
+    if let Some(robustness) = args.robustness {
+        opts.robustness = robustness;
+    }
+    opts.reference = args.reference;
+    opts.validate()?;
+
+    let options = merge::burst::Options {
+        burst: opts,
+        out: args.out,
+        on_exists: args.on_exists,
+        ca: args.ca,
+        suffix: args.preset.map(BurstPreset::suffix),
+        use_gpu: !args.cpu,
+        ..Default::default()
+    };
+    let report = merge::burst::burst(
+        &args.frames,
+        &greycard_edit::Edit::default(),
+        &options,
+        &said,
+    )?;
+    Ok(said_burst(&report))
+}
+
+fn said_burst(report: &merge::burst::Report) -> u8 {
+    let backend = if report.gpu { ", gpu" } else { "" };
+    println!(
+        "frames        {} at {}x{} -> {}x{} ({:.1}x, {}, {}{backend})",
+        report.frames.len(),
+        report.width,
+        report.height,
+        report.output_width,
+        report.output_height,
+        report.scale,
+        report.alignment,
+        report.fusion
+    );
+    for (i, f) in report.frames.iter().enumerate() {
+        let role = if i == report.reference {
+            "the reference".to_string()
+        } else if f.dropped_blur {
+            format!("dropped (blur, sharpness {:.4})", f.sharpness)
+        } else {
+            let mut extra = String::new();
+            if let Some(r) = f.mean_robustness {
+                extra.push_str(&format!(", robustness {:.2}", r));
+            }
+            if let Some(fl) = f.flicker_rms {
+                extra.push_str(&format!(", flicker {:.2}%", fl * 100.0));
+            }
+            format!(
+                "sharpness {:.4}, weight {:.2}, exposure x{:.4}, moved {:.2} px{extra}",
+                f.sharpness, f.weight, f.exposure, f.moved
+            )
+        };
+        println!("  {:<24}  {role}", f.name);
+    }
+    println!(
+        "effective     {:.2} frames; headroom {:.2} stops; noise S {:.3e}, O {:.3e}",
+        report.effective_frames,
+        report.headroom_stops,
+        report.noise_profile[0],
+        report.noise_profile[1]
+    );
+    for (name, s) in &report.seconds {
+        println!("time          {name}: {s:.2} s");
+    }
+    for w in &report.warnings {
+        println!("note          {w}");
+    }
+    println!("wrote         {}", report.out.display());
+    if report.warnings.is_empty() { 0 } else { 2 }
 }
 
 fn hdr(args: HdrArgs) -> Result<u8> {

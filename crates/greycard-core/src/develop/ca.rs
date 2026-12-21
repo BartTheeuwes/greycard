@@ -177,6 +177,11 @@ impl CaFit {
             stats: CaStats::default(),
         }
     }
+
+    /// True when applying this fit would leave every photosite unchanged.
+    pub fn is_noop(&self) -> bool {
+        self.passes.is_empty() && self.factors.is_none()
+    }
 }
 
 /// [`fit_ca`] on a mosaic whose `noise` is known, in its own units
@@ -395,16 +400,27 @@ pub fn apply_ca(
         return super::ca_xtrans::apply_ca(samples, width, height, pattern, fit);
     }
     check(samples, width, height, pattern)?;
-    let mut current = samples.to_vec();
-    for pass in &fit.passes {
+    let mut current = if let Some((first, rest)) = fit.passes.split_first() {
         let image = Image {
-            samples: &current,
+            samples,
             width,
             height,
             pattern,
         };
-        current = resample(&image, pass, false).0;
-    }
+        let mut out = resample(&image, first, false).0;
+        for pass in rest {
+            let image = Image {
+                samples: &out,
+                width,
+                height,
+                pattern,
+            };
+            out = resample(&image, pass, false).0;
+        }
+        out
+    } else {
+        samples.to_vec()
+    };
     if let Some(factors) = &fit.factors {
         apply_color_shift(&mut current, factors, width, pattern);
     }

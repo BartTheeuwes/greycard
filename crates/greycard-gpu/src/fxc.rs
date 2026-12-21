@@ -516,6 +516,7 @@ fn frame(@builtin(global_invocation_id) id: vec3<u32>) {
     /// is built from.
     fn shipped() -> Vec<(Vec<&'static str>, String)> {
         let mut out: Vec<(Vec<&'static str>, String)> = [
+            ("burst_splat.wgsl", include_str!("burst_splat.wgsl")),
             ("ca_xtrans.wgsl", include_str!("ca_xtrans.wgsl")),
             ("defringe.wgsl", include_str!("defringe.wgsl")),
             ("film.wgsl", include_str!("film.wgsl")),

@@ -836,6 +836,293 @@ pub fn fit_homography_from(
     fit_warp(reference, moving, width, height, options, initial)
 }
 
+/// A reference plane's precomputed log-luminance pyramid and per-level
+/// standardized templates, built once via [`prepare_reference`] and reused
+/// across multiple moving frames via [`fit_pair_with_reference`].
+pub struct PreparedReference {
+    width: usize,
+    height: usize,
+    floor_stops: f32,
+    max_levels: usize,
+    min_side: usize,
+    finest_level: usize,
+    /// Log-luminance pyramid, level 0 (finest) first.
+    pyramid: Vec<Plane>,
+    /// Per-level `(mean, contrast, standardized)` for levels `finest..levels`,
+    /// or `None` for levels finer than `finest_level`.
+    standardized: Vec<Option<(f64, f64, Plane)>>,
+}
+
+impl PreparedReference {
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    pub fn levels(&self) -> usize {
+        self.pyramid.len()
+    }
+
+    pub fn finest_level(&self) -> usize {
+        self.finest_level
+    }
+}
+
+/// Precompute a reference plane's log-luminance pyramid and per-level
+/// `(mean, contrast, standardized)` templates for repeated registration
+/// against multiple moving frames with [`fit_pair_with_reference`].
+pub fn prepare_reference(
+    reference: &[f32],
+    width: usize,
+    height: usize,
+    options: &Options,
+) -> Result<PreparedReference> {
+    if reference.len() != width * height {
+        return Err(Error::Unsupported(format!(
+            "registration wants a {width}x{height} plane, got {}",
+            reference.len()
+        )));
+    }
+    if width < 3 || height < 3 {
+        return Err(Error::NoFit(format!(
+            "{width}x{height} is too small to fit"
+        )));
+    }
+
+    let pyr = pyramid(
+        log_plane(reference, options.floor_stops),
+        width,
+        height,
+        options,
+    );
+    let levels = pyr.len();
+    let finest = options.finest_level.min(levels - 1);
+    let standardized_levels = pyr
+        .iter()
+        .enumerate()
+        .map(|(level, plane)| {
+            if level < finest {
+                None
+            } else {
+                let (mean, contrast) = moments(plane);
+                Some((mean, contrast, standardized(plane, mean, contrast)))
+            }
+        })
+        .collect();
+
+    Ok(PreparedReference {
+        width,
+        height,
+        floor_stops: options.floor_stops,
+        max_levels: options.max_levels,
+        min_side: options.min_side,
+        finest_level: finest,
+        pyramid: pyr,
+        standardized: standardized_levels,
+    })
+}
+
+/// Fit a translation transform from [`Transform::IDENTITY`] (`trans_opts`)
+/// followed by a similarity refinement initialized from it (`sim_opts`),
+/// building `moving`'s log-luminance pyramid once and reusing `reference`'s
+/// precomputed standardized levels.
+///
+/// Returns `(trans_fit, sim_fit)`, where `sim_fit` is `None` if the second
+/// pass fails to converge with sufficient overlap. Phase refinement is only
+/// supported via [`fit_from`].
+pub fn fit_pair_with_reference(
+    reference: &PreparedReference,
+    moving: &[f32],
+    trans_opts: &Options,
+    sim_opts: &Options,
+) -> Result<(Fit, Option<Fit>)> {
+    if trans_opts.model == Model::Homography || sim_opts.model == Model::Homography {
+        return Err(Error::Unsupported(
+            "a homography is fitted by fit_homography_from".to_string(),
+        ));
+    }
+    if trans_opts.refine == Refine::Phase || sim_opts.refine == Refine::Phase {
+        return Err(Error::Unsupported(
+            "fit_pair_with_reference does not support Refine::Phase".to_string(),
+        ));
+    }
+    let (width, height) = (reference.width, reference.height);
+    if moving.len() != width * height {
+        return Err(Error::Unsupported(format!(
+            "registration wants a {width}x{height} plane, got {}",
+            moving.len()
+        )));
+    }
+
+    let pyr_opts = Options {
+        max_levels: reference.max_levels,
+        min_side: reference.min_side,
+        floor_stops: reference.floor_stops,
+        ..*trans_opts
+    };
+    let b = pyramid(
+        log_plane(moving, reference.floor_stops),
+        width,
+        height,
+        &pyr_opts,
+    );
+    let levels = reference.pyramid.len();
+    let min_finest = trans_opts
+        .finest_level
+        .min(sim_opts.finest_level)
+        .min(levels - 1);
+
+    enum PlaneRef<'a> {
+        Borrowed(&'a Plane),
+        Owned(Plane),
+    }
+
+    impl PlaneRef<'_> {
+        fn as_plane(&self) -> &Plane {
+            match self {
+                PlaneRef::Borrowed(p) => p,
+                PlaneRef::Owned(p) => p,
+            }
+        }
+    }
+
+    struct LevelPair<'a> {
+        ref_contrast: f64,
+        moving_contrast: f64,
+        template: Option<PlaneRef<'a>>,
+        moved: Option<Plane>,
+    }
+
+    let pairs: Vec<Option<LevelPair<'_>>> = (0..levels)
+        .map(|level| {
+            if level < min_finest {
+                return None;
+            }
+            let (moving_mean, moving_contrast) = moments(&b[level]);
+            let (ref_contrast, template) = match &reference.standardized[level] {
+                Some((_, contrast, plane)) => (*contrast, Some(PlaneRef::Borrowed(plane))),
+                None => {
+                    let (ref_mean, contrast) = moments(&reference.pyramid[level]);
+                    let usable = has_contrast(contrast, moving_contrast, trans_opts.min_contrast)
+                        || has_contrast(contrast, moving_contrast, sim_opts.min_contrast);
+                    let plane = usable.then(|| {
+                        PlaneRef::Owned(standardized(&reference.pyramid[level], ref_mean, contrast))
+                    });
+                    (contrast, plane)
+                }
+            };
+            let usable = has_contrast(ref_contrast, moving_contrast, trans_opts.min_contrast)
+                || has_contrast(ref_contrast, moving_contrast, sim_opts.min_contrast);
+            let (template, moved) = if usable {
+                (
+                    template,
+                    Some(standardized(&b[level], moving_mean, ref_contrast)),
+                )
+            } else {
+                (None, None)
+            };
+            Some(LevelPair {
+                ref_contrast,
+                moving_contrast,
+                template,
+                moved,
+            })
+        })
+        .collect();
+    drop(b);
+
+    let top = &reference.pyramid[levels - 1];
+    let coarsest = (top.width, top.height);
+
+    let run_prepared = |options: &Options, initial: &Transform| -> Result<Fit> {
+        if initial.inverse().is_none() {
+            return Err(Error::NoFit(format!(
+                "the transform to start from is singular: {initial:?}"
+            )));
+        }
+        let finest = options.finest_level.min(levels - 1);
+        let mut t = initial.at_scale(0.5f64.powi((levels - 1) as i32));
+        let mut iterations = 0;
+        let mut converged = false;
+        let mut finest_ran = false;
+
+        for level in (finest..levels).rev() {
+            if level < levels - 1 {
+                t = t.at_scale(2.0);
+            }
+            let pair = pairs[level].as_ref().expect("level populated");
+            let contrast = pair.ref_contrast;
+            let moving_contrast = pair.moving_contrast;
+            if !has_contrast(contrast, moving_contrast, options.min_contrast) {
+                if level == finest {
+                    return Err(Error::NoFit(format!(
+                        "the frames vary by {contrast:.2e} and {moving_contrast:.2e} stops: \
+                         nothing to fit"
+                    )));
+                }
+                continue;
+            }
+            let template = pair.template.as_ref().expect("template").as_plane();
+            let moved = pair.moved.as_ref().expect("moved plane");
+            let step = run_level(template, moved, t, options);
+            t = step.transform;
+            iterations += step.iterations;
+            if level == finest {
+                converged = step.converged;
+                finest_ran = true;
+            }
+        }
+
+        if !finest_ran {
+            return Err(Error::NoFit(
+                "the finest level had nothing to fit".to_string(),
+            ));
+        }
+        let pair = pairs[finest].as_ref().expect("finest level populated");
+        let template = pair.template.as_ref().expect("template").as_plane();
+        let moved = pair.moved.as_ref().expect("moved plane");
+        let scored = score(template, moved, &t);
+        let countable = ((template.width - 2) * (template.height - 2)) as f32;
+        let overlap = scored.count as f32 / countable;
+        if overlap < options.min_overlap {
+            return Err(Error::NoFit(format!(
+                "the frames overlap over {:.0}% of the reference, under the {:.0}% asked for",
+                overlap * 100.0,
+                options.min_overlap * 100.0
+            )));
+        }
+        let count = scored.count.max(1) as f64;
+        let variance = (scored.sse - scored.error_sum * scored.error_sum / count) / count;
+        let residual = variance.max(0.0).sqrt() as f32;
+
+        Ok(Fit {
+            transform: t.at_scale(2f64.powi(finest as i32)),
+            residual,
+            overlap,
+            levels,
+            finest,
+            coarsest,
+            iterations,
+            converged,
+        })
+    };
+
+    let trans_fit = run_prepared(trans_opts, &Transform::IDENTITY)?;
+    let sim_fit = run_prepared(sim_opts, &trans_fit.transform).ok();
+    Ok((trans_fit, sim_fit))
+}
+
+#[inline]
+fn has_contrast(ref_contrast: f64, moving_contrast: f64, min_contrast: f32) -> bool {
+    ref_contrast.is_finite()
+        && moving_contrast.is_finite()
+        && (ref_contrast as f32) >= min_contrast
+        && (moving_contrast as f32) >= min_contrast
+}
+
 fn fit_warp<W: Warp + std::fmt::Debug>(
     reference: &[f32],
     moving: &[f32],

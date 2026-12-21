@@ -1,0 +1,333 @@
+// The burst merge sheet: combines a burst of raw frames into one
+// linear DNG using a goal preset or composable alignment, fusion,
+// scale, and per-frame options. Escape is Cancel.
+
+import { Theme } from "../theme.slint";
+import { PanelButton, Segmented, Toggle, Fold } from "../controls.slint";
+
+// A setting's name beside its segmented control; said by the control,
+// so the label itself is hidden from screen readers.
+component BurstSettingName inherits Text {
+    accessible-role: none;
+    width: 110px;
+    color: Theme.text;
+    font-size: Theme.font-sm;
+    vertical-alignment: center;
+}
+
+export component BurstSheet inherits Rectangle {
+    /// How many selected frames the merge will combine.
+    in property <int> burst-count: 0;
+    /// Active preset key ("clean-1x", "super-res-2x", "hdr-burst",
+    /// "virtual-nd", "remove-movers", "light-trails"), or empty for custom.
+    in-out property <string> burst-preset: "clean-1x";
+    /// Concise one-sentence description of the active preset or custom mode.
+    in property <string> burst-description;
+    /// Whether the modular options fold is expanded.
+    in-out property <bool> burst-options-open: false;
+    /// Alignment mode key ("none", "global", "tile-flow").
+    in-out property <string> burst-alignment: "tile-flow";
+    /// Fusion mode key ("kernel-splat", "tile-wiener", "mean",
+    /// "sigma-clip", "median", "max").
+    in-out property <string> burst-fusion: "kernel-splat";
+    /// Output scale key ("1", "1.5", "2").
+    in-out property <string> burst-scale: "1";
+    /// Normalize varying exposures to extend dynamic range.
+    in-out property <bool> burst-extend-dr: false;
+    /// Weight frames by sharpness and reject softer frames.
+    in-out property <bool> burst-lucky: false;
+    /// Estimate and remove periodic row-wise rolling-shutter flicker.
+    in-out property <bool> burst-flicker: false;
+    /// Non-empty when an incompatible combination prevents merging.
+    in property <string> burst-refusal;
+    /// Whether the primary merge action is enabled.
+    in property <bool> burst-ready: true;
+
+    callback burst-preset-picked(string);
+    callback burst-option-changed();
+    /// false Cancel, true Merge.
+    callback burst-answered(bool);
+
+    // Why scale factors above 1× are disabled when fusion or alignment
+    // cannot support multi-frame super-resolution.
+    property <string> scale-why-not:
+        root.burst-fusion != "kernel-splat" && root.burst-alignment == "none"
+            // Burst merge menu: hover text when scale above 1× is disabled because both alignment and fusion are incompatible
+            ? @tr("Needs alignment and kernel splat fusion")
+        : root.burst-fusion != "kernel-splat"
+            // Burst merge menu: hover text when scale above 1× is disabled because fusion is not kernel splat
+            ? @tr("Needs kernel splat fusion")
+        : root.burst-alignment == "none"
+            // Burst merge menu: hover text when scale above 1× is disabled because alignment is off
+            ? @tr("Needs alignment turned on")
+        : "";
+
+    background: #000000a0;
+    TouchArea { clicked => { root.burst-answered(false); } }
+    Rectangle {
+        width: min(620px, root.width - 2 * Theme.space-5);
+        height: sheet.preferred-height;
+        background: Theme.surface;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000099;
+        TouchArea { }
+        FocusScope {
+            // No stop of its own: Tab goes round the card's controls.
+            focus-on-tab-navigation: false;
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.burst-answered(false);
+                    return accept;
+                }
+                if (e.text == Key.Return && !e.repeat && root.burst-ready) {
+                    root.burst-answered(true);
+                    return accept;
+                }
+                return reject;
+            }
+            init => { self.focus(); }
+            sheet := VerticalLayout {
+                padding: Theme.space-5;
+                spacing: Theme.space-3;
+                VerticalLayout {
+                    spacing: Theme.space-1;
+                    Text {
+                        // Burst merge menu: heading at the top of the menu
+                        text: @tr("Burst merge");
+                        font-size: Theme.font-lg;
+                        font-weight: Theme.weight-medium;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        // Burst merge menu: subtitle showing how many frames are selected
+                        text: @tr("{n} frame selected" | "{n} frames selected" % root.burst-count);
+                        font-size: Theme.font-sm;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+                preset-choice := Segmented {
+                    // Burst merge menu: accessible name for the six goal presets
+                    name: @tr("Burst preset");
+                    per-row: 3;
+                    equal-width: true;
+                    enters: true;
+                    options: [
+                        "clean-1x",
+                        "super-res-2x",
+                        "hdr-burst",
+                        "virtual-nd",
+                        "remove-movers",
+                        "light-trails",
+                    ];
+                    labels: [
+                        // Burst merge menu: preset for 1× demosaic-free noise reduction
+                        @tr("Clean 1×"),
+                        // Burst merge menu: preset for 2× handheld super-resolution
+                        @tr("Super-res 2×"),
+                        // Burst merge menu: preset for handheld HDR and low-light bursts
+                        @tr("HDR burst"),
+                        // Burst merge menu: preset for synthetic long exposure
+                        @tr("Virtual ND"),
+                        // Burst merge menu: preset for crowd and moving-object removal
+                        @tr("Remove movers"),
+                        // Burst merge menu: preset for peak-light stacking
+                        @tr("Light trails"),
+                    ];
+                    tips: [
+                        // Burst merge menu: hover tip for the Clean 1× preset
+                        @tr("Demosaic-free native merge for lower noise and cleaner fine detail"),
+                        // Burst merge menu: hover tip for the Super-res 2× preset
+                        @tr("Double width and height from sub-pixel handheld shifts"),
+                        // Burst merge menu: hover tip for the HDR burst preset
+                        @tr("Frequency-domain noise reduction and motion rejection across exposures"),
+                        // Burst merge menu: hover tip for the Virtual ND preset
+                        @tr("Smooth moving water and clouds while keeping still areas sharp"),
+                        // Burst merge menu: hover tip for the Remove movers preset
+                        @tr("Erase passing people, cars, and other temporary objects"),
+                        // Burst merge menu: hover tip for the Light trails preset
+                        @tr("Keep peak linear light for fireworks, stars, and traffic trails"),
+                    ];
+                    current <=> root.burst-preset;
+                    selected(p) => { root.burst-preset-picked(p); }
+                }
+                if root.burst-description != "": Text {
+                    text: root.burst-description;
+                    font-size: Theme.font-sm;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                options-fold := Fold {
+                    // Burst merge menu: toggles the modular alignment, fusion, and scale controls
+                    title: @tr("Options");
+                    open <=> root.burst-options-open;
+                }
+                if root.burst-options-open: VerticalLayout {
+                    spacing: Theme.space-2;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        align-label := BurstSettingName {
+                            // Burst merge menu: label for the frame alignment mode row
+                            text: @tr("Alignment");
+                        }
+                        Segmented {
+                            name: align-label.text;
+                            horizontal-stretch: 1;
+                            equal-width: true;
+                            options: ["none", "global", "tile-flow"];
+                            labels: [
+                                // Burst merge menu: no frame alignment (tripod locked)
+                                @tr("None"),
+                                // Burst merge menu: single global transform alignment per frame
+                                @tr("Global"),
+                                // Burst merge menu: local tile-based optical flow alignment
+                                @tr("Tile flow"),
+                            ];
+                            tips: [
+                                // Burst merge menu: hover tip for None alignment
+                                @tr("Skip alignment for locked tripod bursts"),
+                                // Burst merge menu: hover tip for Global alignment
+                                @tr("Fit one shift, turn, and scale for the whole frame; best for flat scenes or long-exposure blur"),
+                                // Burst merge menu: hover tip for Tile flow alignment
+                                @tr("Refine overlapping tiles locally after global fit to handle hand shake, wobble, and slight parallax"),
+                            ];
+                            current <=> root.burst-alignment;
+                            selected(o) => { root.burst-option-changed(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        fusion-label := BurstSettingName {
+                            // Burst merge menu: label for the pixel fusion mode row
+                            text: @tr("Fusion");
+                        }
+                        Segmented {
+                            name: fusion-label.text;
+                            horizontal-stretch: 1;
+                            per-row: 3;
+                            equal-width: true;
+                            options: [
+                                "kernel-splat",
+                                "tile-wiener",
+                                "mean",
+                                "sigma-clip",
+                                "median",
+                                "max",
+                            ];
+                            labels: [
+                                // Burst merge menu: anisotropic kernel regression fusion from raw photosites
+                                @tr("Kernel splat"),
+                                // Burst merge menu: frequency-domain tile Wiener fusion
+                                @tr("Wiener tiles"),
+                                // Burst merge menu: inverse-variance weighted temporal mean fusion
+                                @tr("Mean"),
+                                // Burst merge menu: Winsorized sigma-clipped mean for mover removal
+                                @tr("Sigma clip"),
+                                // Burst merge menu: per-pixel temporal median for mover removal
+                                @tr("Median"),
+                                // Burst merge menu: peak linear radiance fusion for light trails
+                                @tr("Max"),
+                            ];
+                            tips: [
+                                // Burst merge menu: hover tip for Kernel splat fusion
+                                @tr("Merge raw photosites with edge-aware kernels for sharp native or upscaled output"),
+                                // Burst merge menu: hover tip for Wiener tiles fusion
+                                @tr("Frequency-domain tile merge with strong low-light noise reduction and soft motion rejection"),
+                                // Burst merge menu: hover tip for Mean fusion
+                                @tr("Average aligned frames in linear light to blur moving water or clouds smoothly"),
+                                // Burst merge menu: hover tip for Sigma clip fusion
+                                @tr("Drop statistical outliers across frames to erase movers while keeping low noise"),
+                                // Burst merge menu: hover tip for Median fusion
+                                @tr("Take the middle sample per pixel across frames to clear heavy crowd or traffic motion"),
+                                // Burst merge menu: hover tip for Max fusion
+                                @tr("Keep the highest linear radiance per pixel with hot-pixel protection"),
+                            ];
+                            current <=> root.burst-fusion;
+                            selected(o) => { root.burst-option-changed(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        scale-label := BurstSettingName {
+                            // Burst merge menu: label for the output scale factor row
+                            text: @tr("Scale");
+                        }
+                        Segmented {
+                            name: scale-label.text;
+                            horizontal-stretch: 1;
+                            equal-width: true;
+                            options: ["1", "1.5", "2"];
+                            labels: ["1×", "1.5×", "2×"];
+                            tips: [
+                                // Burst merge menu: hover tip for 1× output scale
+                                @tr("Output at the camera sensor's native width and height"),
+                                // Burst merge menu: hover tip for 1.5× output scale
+                                @tr("Upscale 1.5× per side from sub-pixel handheld detail"),
+                                // Burst merge menu: hover tip for 2× output scale
+                                @tr("Upscale 2× per side (four times the pixels) from sub-pixel handheld detail"),
+                            ];
+                            why-not: ["", root.scale-why-not, root.scale-why-not];
+                            current <=> root.burst-scale;
+                            selected(o) => { root.burst-option-changed(); }
+                        }
+                    }
+                    VerticalLayout {
+                        padding-top: Theme.space-1;
+                        spacing: Theme.space-1;
+                        Toggle {
+                            // Burst merge menu: switch to normalize varying exposures and extend highlight headroom
+                            label: @tr("Extend dynamic range");
+                            // Burst merge menu: hover tip for the Extend dynamic range toggle
+                            tip: @tr("Match varying exposures and recover highlights from darker frames");
+                            checked <=> root.burst-extend-dr;
+                            toggled => { root.burst-option-changed(); }
+                        }
+                        Toggle {
+                            // Burst merge menu: switch to weight frames by sharpness and reject softer frames
+                            label: @tr("Favor sharper frames");
+                            // Burst merge menu: hover tip for the Favor sharper frames toggle
+                            tip: @tr("Weight frames by sharpness and drop softer motion-blurred frames");
+                            checked <=> root.burst-lucky;
+                            toggled => { root.burst-option-changed(); }
+                        }
+                        Toggle {
+                            // Burst merge menu: switch to remove periodic row-wise rolling-shutter flicker
+                            label: @tr("Suppress flicker");
+                            // Burst merge menu: hover tip for the Suppress flicker toggle
+                            tip: @tr("Remove horizontal rolling-shutter banding from artificial lighting");
+                            checked <=> root.burst-flicker;
+                            toggled => { root.burst-option-changed(); }
+                        }
+                    }
+                }
+                if root.burst-refusal != "": Text {
+                    text: root.burst-refusal;
+                    font-size: Theme.font-sm;
+                    color: Theme.warn-red;
+                    wrap: word-wrap;
+                }
+                Rectangle { height: Theme.space-2; }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    Rectangle { }
+                    cancel := PanelButton {
+                        // Burst merge menu: closes the menu without merging
+                        text: @tr("Cancel");
+                        clicked => { root.burst-answered(false); }
+                    }
+                    go := PanelButton {
+                        // Burst merge menu: starts merging the selected burst frames
+                        text: @tr("Merge {n} frame" | "Merge {n} frames" % root.burst-count);
+                        primary: true;
+                        enabled: root.burst-ready;
+                        clicked => { root.burst-answered(true); }
+                    }
+                }
+            }
+        }
+    }
+}

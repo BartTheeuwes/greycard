@@ -12,6 +12,7 @@
 //! as before, with no recipe.
 
 use super::Noise;
+use super::burst::{AlignmentMode, FusionMode, MoverMethod};
 use super::pano::{Axis, Canvas, Kernel, Model, Projection, Rect, of_quaternion, quaternion};
 use crate::develop::lens::{ChromaticAberration, Distortion, LensCorrection, Scale, Vignetting};
 use crate::register::{Homography, Transform};
@@ -19,7 +20,7 @@ use crate::register::{Homography, Transform};
 /// What a merge of ours says of itself.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Tag {
-    /// The kind of merge: `hdr`, `pano`, or `stack`.
+    /// The kind of merge: `hdr`, `pano`, `stack`, or `burst`.
     pub kind: String,
     /// The frames' file names, in the order given.
     pub frames: Vec<String>,
@@ -102,6 +103,35 @@ pub enum Geometry {
     Pano(Box<Laid>),
     /// A focus stack's.
     Stack(Stacked),
+    /// A computational RAW burst merge's.
+    Burst(BurstRecipe),
+}
+
+/// One frame placed inside a burst merge recipe.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BurstPlaced {
+    /// Its exposure relative to the reference's, as used in the merge.
+    pub exposure: f64,
+    /// Its Lucky Imaging frame weight (`0.0` for a blur-rejected frame).
+    pub weight: f32,
+    /// Its global affine transform (`ref -> frame`); `None` for identity.
+    pub shift: Option<Transform>,
+}
+
+/// A computational burst merge as kept in `DNGPrivateData`: enough to replay
+/// bit-identically through `greycard merge again` without re-fitting alignment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BurstRecipe {
+    pub scale: f32,
+    pub alignment: AlignmentMode,
+    pub fusion: FusionMode,
+    pub extend_dr: bool,
+    pub lucky_imaging: bool,
+    pub lucky_cutoff: f32,
+    pub suppress_flicker: bool,
+    pub tile_size: usize,
+    pub robustness: f32,
+    pub frames: Vec<BurstPlaced>,
 }
 
 /// A focus stack as merged: the core's options it ran with, and where
@@ -462,6 +492,29 @@ impl Recipe {
                     }
                 }
             }
+            Geometry::Burst(burst) => {
+                fact("scale", burst.scale.to_string());
+                fact("align", burst.alignment.name().into());
+                fact("fusion", burst.fusion.name().into());
+                if let FusionMode::RemoveMovers(MoverMethod::SigmaClip { sigma_tenths }) =
+                    burst.fusion
+                {
+                    fact("sigma-tenths", sigma_tenths.to_string());
+                }
+                fact("extend-dr", u8::from(burst.extend_dr).to_string());
+                fact("lucky", u8::from(burst.lucky_imaging).to_string());
+                fact("lucky-cutoff", burst.lucky_cutoff.to_string());
+                fact("flicker", u8::from(burst.suppress_flicker).to_string());
+                fact("tile-size", burst.tile_size.to_string());
+                fact("robustness", burst.robustness.to_string());
+                for (k, f) in burst.frames.iter().enumerate() {
+                    fact("exposure", format!("{k} {}", f.exposure));
+                    fact("weight", format!("{k} {}", f.weight));
+                    if let Some(t) = f.shift {
+                        fact("shift", format!("{k} {}", join(&t.m)));
+                    }
+                }
+            }
         }
     }
 }
@@ -497,6 +550,17 @@ struct Read {
     uncompressed: bool,
     reconstructed: bool,
     spill: Option<bool>,
+    scale: Option<f32>,
+    align: Option<AlignmentMode>,
+    fusion: Option<FusionMode>,
+    sigma_tenths: Option<u16>,
+    extend_dr: Option<bool>,
+    lucky: Option<bool>,
+    lucky_cutoff: Option<f32>,
+    flicker: Option<bool>,
+    tile_size: Option<usize>,
+    robustness: Option<f32>,
+    weights: Vec<(usize, f32)>,
 }
 
 /// One value a frame, in the frames' order: none unless each of the
@@ -603,6 +667,65 @@ impl Read {
                     })
                 })
                 .is_some(),
+            "scale" => numbers::<1, f32>(value, ' ')
+                .map(|[s]| self.scale = Some(s))
+                .is_some(),
+            "align" => AlignmentMode::named(value)
+                .map(|a| self.align = Some(a))
+                .is_some(),
+            "fusion" => FusionMode::named(value)
+                .map(|f| self.fusion = Some(f))
+                .is_some(),
+            "sigma-tenths" => value
+                .parse::<u16>()
+                .map(|s| self.sigma_tenths = Some(s))
+                .is_ok(),
+            "extend-dr" => match value {
+                "0" => {
+                    self.extend_dr = Some(false);
+                    true
+                }
+                "1" => {
+                    self.extend_dr = Some(true);
+                    true
+                }
+                _ => false,
+            },
+            "lucky" => match value {
+                "0" => {
+                    self.lucky = Some(false);
+                    true
+                }
+                "1" => {
+                    self.lucky = Some(true);
+                    true
+                }
+                _ => false,
+            },
+            "lucky-cutoff" => numbers::<1, f32>(value, ' ')
+                .map(|[v]| self.lucky_cutoff = Some(v))
+                .is_some(),
+            "flicker" => match value {
+                "0" => {
+                    self.flicker = Some(false);
+                    true
+                }
+                "1" => {
+                    self.flicker = Some(true);
+                    true
+                }
+                _ => false,
+            },
+            "tile-size" => value
+                .parse::<usize>()
+                .map(|v| self.tile_size = Some(v))
+                .is_ok(),
+            "robustness" => numbers::<1, f32>(value, ' ')
+                .map(|[v]| self.robustness = Some(v))
+                .is_some(),
+            "weight" => of_frame::<1>(value)
+                .map(|(k, [w])| self.weights.push((k, w as f32)))
+                .is_some(),
             _ => return false,
         };
         self.seen = true;
@@ -705,6 +828,45 @@ impl Read {
                     uncompressed: self.uncompressed,
                     reconstructed: self.reconstructed,
                     spill: self.spill,
+                })
+            }
+            "burst" => {
+                let exposures = each(self.exposures, n).ok_or_else(|| every("exposure"))?;
+                let weights = each(self.weights, n).ok_or_else(|| every("weight"))?;
+                let mut frames: Vec<BurstPlaced> = exposures
+                    .into_iter()
+                    .zip(weights)
+                    .map(|(exposure, weight)| BurstPlaced {
+                        exposure,
+                        weight,
+                        shift: None,
+                    })
+                    .collect();
+                for (k, t) in self.shifts {
+                    frames
+                        .get_mut(k)
+                        .ok_or_else(|| format!("shift={k} past the frames"))?
+                        .shift = Some(t);
+                }
+                let mut fusion = self.fusion.ok_or_else(|| one("fusion"))?;
+                if let (
+                    FusionMode::RemoveMovers(MoverMethod::SigmaClip { .. }),
+                    Some(sigma_tenths),
+                ) = (fusion, self.sigma_tenths)
+                {
+                    fusion = FusionMode::RemoveMovers(MoverMethod::SigmaClip { sigma_tenths });
+                }
+                Geometry::Burst(BurstRecipe {
+                    scale: self.scale.ok_or_else(|| one("scale"))?,
+                    alignment: self.align.ok_or_else(|| one("align"))?,
+                    fusion,
+                    extend_dr: self.extend_dr.ok_or_else(|| one("extend-dr"))?,
+                    lucky_imaging: self.lucky.ok_or_else(|| one("lucky"))?,
+                    lucky_cutoff: self.lucky_cutoff.ok_or_else(|| one("lucky-cutoff"))?,
+                    suppress_flicker: self.flicker.ok_or_else(|| one("flicker"))?,
+                    tile_size: self.tile_size.ok_or_else(|| one("tile-size"))?,
+                    robustness: self.robustness.ok_or_else(|| one("robustness"))?,
+                    frames,
                 })
             }
             k => return Err(format!("merge={k}")),
@@ -1137,6 +1299,65 @@ mod tests {
         let bare = full.replace("selectivity=2\n", "");
         let back = Tag::parse(bare.as_bytes()).unwrap();
         assert_eq!(back.unread.as_deref(), Some("no selectivity="));
+    }
+
+    /// A burst recipe round-trips to the bit: scale, alignment, fusion,
+    /// modifiers, per-frame exposures, Lucky Imaging weights, and shifts.
+    #[test]
+    fn a_burst_recipe_round_trips() {
+        let tag = Tag {
+            kind: "burst".into(),
+            frames: vec!["b0.CR3".into(), "b1.CR3".into(), "b2.CR3".into()],
+            reference: 0,
+            denoised: false,
+            headroom_stops: 1.25,
+            lens_corrected: false,
+            heads: vec![
+                Some("aa".repeat(32)),
+                Some("bb".repeat(32)),
+                Some("cc".repeat(32)),
+            ],
+            wholes: vec![None, None, None],
+            unread: None,
+            recipe: Some(Recipe {
+                ca: "once".into(),
+                denoise: None,
+                noise: None,
+                deghost: None,
+                kernel: None,
+                geometry: Geometry::Burst(BurstRecipe {
+                    scale: 2.0,
+                    alignment: AlignmentMode::TileFlow,
+                    fusion: FusionMode::KernelSplat,
+                    extend_dr: true,
+                    lucky_imaging: true,
+                    lucky_cutoff: 0.65,
+                    suppress_flicker: true,
+                    tile_size: 16,
+                    robustness: 1.2,
+                    frames: vec![
+                        BurstPlaced {
+                            exposure: 1.0,
+                            weight: 1.0,
+                            shift: None,
+                        },
+                        BurstPlaced {
+                            exposure: 0.501_234_567,
+                            weight: 0.85,
+                            shift: Some(Transform {
+                                m: [1.000_1, -0.002, 1.375, 0.002, 1.000_1, -0.625],
+                            }),
+                        },
+                        BurstPlaced {
+                            exposure: 2.0,
+                            weight: 0.0,
+                            shift: None,
+                        },
+                    ],
+                }),
+            }),
+        };
+        assert_eq!(Tag::parse(&tag.to_bytes()), Some(tag));
     }
 
     /// A rotation kept as its quaternion comes back within rounding,
