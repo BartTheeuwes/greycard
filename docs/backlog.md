@@ -83,6 +83,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Raw development: cameras, lenses, and image quality
 
+- [ ] A Panasonic RW2 opens at the aspect chosen in the camera, through
+      the camera frame Olympus fills (§681; issue 845); waits on a
+      sample at a non-3:2 aspect
 - [ ] A staggered mosaic (a Fuji S100FS's 4x2 RGBGBGRG, as a RAF
       or a converted DNG) developed: a demosaic for the staggered
       grid, and the file's `DefaultScale` read. It is refused today
@@ -919,6 +922,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### The interface
 
+- [ ] A thumbnail's version name on the marks' dense plate in their
+      brighter text, legible over busy pictures and in a small
+      filmstrip (issue 847)
 - [ ] An open choice list with tighter rows, or more of them before it
       scrolls: Aspect's eleven or more entries scroll past ten today
       (issue 770)
