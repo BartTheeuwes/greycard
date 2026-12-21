@@ -391,10 +391,12 @@ jobs:
         run: python3 scripts/translations-check.py --self-test
 
       # A pull request leaves the template alone (CONTRIBUTING.md), so a
-      # string it adds or drops is a note there; the merge refreshes the
-      # template, and the push's run fails if it did not.
+      # string it adds or drops is a note there, and on master too: the
+      # template is refreshed in batches, not at every merge. A release
+      # branch or a tag fails on a template that is behind, so no
+      # release ships one.
       - name: The catalogs against the source
-        run: python3 scripts/translations-check.py ${{ github.event_name == 'pull_request' && '--template-behind' || '' }}
+        run: python3 scripts/translations-check.py ${{ !(startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release-')) && '--template-behind' || '' }}
 
       - name: The comment guard's rules
         run: python3 scripts/comment-guard.py --self-test
