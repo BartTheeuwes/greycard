@@ -1893,6 +1893,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       on CI's Linux runner (`a_save_waits_for_its_develop_past_another_job`,
       2026-12-17): the test said ok, then the exit crashed; not seen
       here in the gates
+- [ ] `the_rejects_folder_a_move_makes_shows_in_the_tree_and_the_tiles`
+      timed out once on its 20 s wait for the indexer, in the gates
+      beside another build (2026-12-21); it passed in the next run alone
 - [ ] A worker test that fails can take the whole test process down
       with SIGABRT, so the run names no cause: seen twice at
       `a_cached_thumbnail_job_finds_what_the_pool_kept` under load
