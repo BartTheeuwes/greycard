@@ -306,15 +306,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
       of it and the edges' middles a tenth. Decide whether the corner
       should always get the full Amount; that changes existing edits
       (discussion 170)
-- [ ] Sample points kept on the picture: a click pins a point, one or
-      several, and its values follow every edit, in a unit the user
-      picks (percent, 8-bit sRGB, lightness, Lab), with the sample
-      size settable, the pointer's readout too, as RawTherapee's
-      lockable color picker has them. The histogram's readout follows
-      the pointer only today. Asked for to set a grey wall to a known
-      value when photographing artwork (issue 277); and to read skin
-      and the brightest parts against one another, several points at
-      once (issue 353)
+- [ ] The pinned RGB readouts (§994) in a unit the user picks (percent,
+      8-bit sRGB, Lab), with the sample size settable, the pointer's
+      readout too, as RawTherapee's lockable color picker has them
+      (issues 277, 353)
 - [ ] A scale beside the perspective sliders to bring back what was
       pushed out, as darktable has, and the empty corners of a crop
       past the edge kept transparent for a pixel editor (§844;

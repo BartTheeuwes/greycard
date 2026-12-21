@@ -1,4 +1,4 @@
-# Pinned RGB readouts
+# §994. Pinned RGB readouts
 
 RGB readouts indicate the color and luminance at chosen points on the
 picture.

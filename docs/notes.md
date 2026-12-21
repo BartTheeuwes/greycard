@@ -1005,3 +1005,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§991. The negative's channels stretched apart](notes/991-the-negatives-channels-stretched-apart.md) (2026-12-20)
 - [§992. A move checks every file of a frame](notes/992-a-move-checks-every-file-of-a-frame.md) (2026-12-20)
 - [§993. The menu bar](notes/993-the-menu-bar.md) (2026-12-20)
+- [§994. Pinned RGB readouts](notes/994-rgb-readouts.md) (2026-12-21)
+- [§995. The generated UI unoptimized in CI](notes/995-the-generated-ui-unoptimized-in-ci.md) (2026-12-21)

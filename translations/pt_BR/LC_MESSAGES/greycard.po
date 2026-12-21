@@ -722,6 +722,31 @@ msgstr "Nenhum aplicativo correspondente."
 msgid "No matching archives."
 msgstr "Nenhum acervo correspondente."
 
+#. Readout menu: show only the luminance line, or all four again
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Show panel"
+msgid "Show L only"
+msgstr "Mostrar painel"
+
+#. Readout menu: show only the luminance line, or all four again
+#: crates/greycard-slint/ui/app.slint
+msgid "Show RGB and L"
+msgstr ""
+
+#. Readout menu: remove the readout right-clicked
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+msgid "Remove readout"
+msgstr "Remover de {}"
+
+#. Readout menu: remove every readout on the frame
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Remove from group"
+msgid "Remove all readouts"
+msgstr "Remover do grupo"
+
 #: crates/greycard-slint/ui/app.slint
 #, fuzzy
 msgid "Move {n} frame to {}"
@@ -2277,6 +2302,11 @@ msgstr "Com subpastas"
 #, fuzzy
 msgid "Make local previews..."
 msgstr "prévia da câmera"
+
+#. Frame menu: pin a readout at the point right-clicked
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Add RGB readout"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Copy settings of {}"

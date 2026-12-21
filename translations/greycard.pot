@@ -673,6 +673,26 @@ msgstr ""
 msgid "No matching archives."
 msgstr ""
 
+#. Readout menu: show only the luminance line, or all four again
+#: crates/greycard-slint/ui/app.slint
+msgid "Show L only"
+msgstr ""
+
+#. Readout menu: show only the luminance line, or all four again
+#: crates/greycard-slint/ui/app.slint
+msgid "Show RGB and L"
+msgstr ""
+
+#. Readout menu: remove the readout right-clicked
+#: crates/greycard-slint/ui/app.slint
+msgid "Remove readout"
+msgstr ""
+
+#. Readout menu: remove every readout on the frame
+#: crates/greycard-slint/ui/app.slint
+msgid "Remove all readouts"
+msgstr ""
+
 #: crates/greycard-slint/ui/app.slint
 msgid "Move {n} frame to {}"
 msgid_plural "Move {n} frames to {}"
@@ -2173,6 +2193,11 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/folders.slint
 msgid "Make local previews..."
+msgstr ""
+
+#. Frame menu: pin a readout at the point right-clicked
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Add RGB readout"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
