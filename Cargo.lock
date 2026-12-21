@@ -4943,7 +4943,7 @@ checksum = "1839c82df8c23135a69c027587efada55602a7311af4b5849313062f831630ca"
 [[package]]
 name = "rawler"
 version = "0.8.0"
-source = "git+https://github.com/jessolmstead/dnglab?rev=c335f0ce1c758c7677ac439aa3f491aebf66577f#c335f0ce1c758c7677ac439aa3f491aebf66577f"
+source = "git+https://github.com/jessolmstead/dnglab?rev=6b2bf7c7f1b74b972878d7bc6abea0b4b675719d#6b2bf7c7f1b74b972878d7bc6abea0b4b675719d"
 dependencies = [
  "backtrace",
  "bitstream-io",

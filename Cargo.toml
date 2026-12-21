@@ -106,23 +106,26 @@ slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030"
 
 # The pinned branch, nikon-he-exact-pin, is upstream main at 33499b00
 # (which now has the Deflate floating point DNGs, the Panasonic v4
-# window, the Sony ILX-LR1, and an SRW's embedded preview) and five
+# window, the Sony ILX-LR1, and an SRW's embedded preview) and six
 # things on top:
 # dnglab/dnglab#929, lenses sharing an id told apart by the EXIF
 # LensSpecification;
 # dnglab/dnglab#937, the Canon EOS R8 Mark II;
 # dnglab/dnglab#1021, a Sony lens id read at the model's offset on the
 # ILCE-7M5 and ILCE-7RM6;
-# dnglab/dnglab#621, GoPro GPR's VC-5 compression; and
+# dnglab/dnglab#621, GoPro GPR's VC-5 compression;
 # dnglab/dnglab#1023, Nikon High Efficiency decoding, behind a `jpegxs`
 # feature that is off unless greycard's `nikon-he` turns it on. It
 # reads the transfer curve from the stream, where #835 and our refit
 # of it guessed one (§867). Upstream's a52e37e6, describing an HE
-# frame without reading its stream, is picked on top. The patch comes
-# out when a release has all five. fuzz/Cargo.toml carries a copy of
-# this line, its workspace being its own; change both.
+# frame without reading its stream, is picked on top; and
+# dnglab/dnglab#1041, an RW2's EXIF and GPS read from its embedded
+# JPEG, where some bodies keep them.
+# The patch comes out when a release has all six. fuzz/Cargo.toml
+# carries a copy of this line, its workspace being its own; change
+# both.
 [patch.crates-io]
-rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "c335f0ce1c758c7677ac439aa3f491aebf66577f" }
+rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "6b2bf7c7f1b74b972878d7bc6abea0b4b675719d" }
 # Slint's femtovg renderer, drawing glyph runs from whole pixels (271).
 # slint pins it =1.19.0: past that this stops applying; text_pixel_grid fails.
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }

@@ -9676,6 +9676,63 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A schema 39 library's Panasonic RW2 row with no position has its
+    /// EXIF marked to read again; one with a position, another make's
+    /// RW2, and a Panasonic file of another format stay read.
+    #[test]
+    fn a_schema_39_library_reads_its_panasonic_rw2_rows_without_gps_again() {
+        let dir = scratch("migrate-39-rw2-gps");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        for n in ["a.tif", "b.tif", "c.tif", "d.tif"] {
+            image::RgbImage::new(2, 2).save(shoot_dir.join(n)).unwrap();
+        }
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch(&format!(
+                    "UPDATE files SET make = 'Panasonic', name = 'a.RW2', gps_lat = NULL
+                         WHERE name = 'a.tif';
+                     UPDATE files SET make = 'Panasonic', name = 'b.rw2', gps_lat = 1.5,
+                         gps_lon = 2.5 WHERE name = 'b.tif';
+                     UPDATE files SET make = 'Sony', name = 'c.rw2', gps_lat = NULL
+                         WHERE name = 'c.tif';
+                     UPDATE files SET make = 'Panasonic', gps_lat = NULL WHERE name = 'd.tif';
+                     UPDATE files SET exif_unread = NULL;
+                     PRAGMA user_version = {};",
+                    crate::RW2_GPS_FROM
+                ))
+                .unwrap();
+        }
+        let lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        let unread: Vec<(String, Option<i64>)> = lib
+            .conn
+            .prepare("SELECT name, exif_unread FROM files ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            unread,
+            [
+                ("a.RW2".to_string(), Some(1)),
+                ("b.rw2".to_string(), None),
+                ("c.rw2".to_string(), None),
+                ("d.tif".to_string(), None),
+            ]
+        );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A schema 27 library's Sony A7 V and a7R VI rows, whose lens the
     /// reader before named a Sigma 24-70mm, have their EXIF read again
     /// on the next pass, the wrong name replaced; another Sony body's

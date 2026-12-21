@@ -263,6 +263,7 @@ design note behind it.
 - `{total}` in an import's Name or Folders and an export's Name is the count of frames, for names like `3 of 40` (discussion 59)
   ([§914](https://github.com/jessolmstead/greycard/blob/master/docs/notes/914-a-total-naming-token.md)).
 - Exported JPEG, TIFF, and PNG files now say 300 pixels per inch, where viewers showed their own 72 or 96 (issue 555).
+- Panasonic raws that keep their GPS only in the embedded JPEG, as the S1R II does, show their position and keep it in exports (issue 800).
 
 ### Merge
 

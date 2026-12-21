@@ -18,14 +18,14 @@
 //! |---|---|
 //! | All | the first 64 KB, the bytes the content hash reads |
 //! | CR3 | the boxes' headers, the `moov` box, and the CTMD record its table points at |
-//! | TIFF (NEF, ARW, DNG, ORF, RW2) | every IFD, every value stored outside its entry up to 256 KB, the maker note whole |
+//! | TIFF (NEF, ARW, DNG, ORF, RW2) | every IFD, every value stored outside its entry up to 256 KB, the maker note whole; an RW2's JPEG's EXIF segment |
 //! | RAF | its header, the JPEG's EXIF as a TIFF, the RAF's own directory, and the TIFF at its CFA pointer |
 //!
 //! Never read: image data (strips, tiles, the samples a CR3's `mdat`
 //! holds), the previews pointed at, and values over 256 KB (a DNG's
-//! copy of the original raw and its look table, an RW2's JPEG). Read
-//! all the same: a preview inside a maker note, as an ORF's is, since
-//! the maker note is read whole.
+//! copy of the original raw and its look table, an RW2's JPEG but its
+//! EXIF). Read all the same: a preview inside a maker note, as an
+//! ORF's is, since the maker note is read whole.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -273,9 +273,76 @@ pub(crate) fn fetch_metadata<R: Read + Seek>(sparse: &mut Sparse<R>) -> std::io:
         return raf(sparse);
     }
     if head.starts_with(b"II") || head.starts_with(b"MM") {
-        return Ok(tiff(sparse, 0, &[])?.is_some());
+        let walked = tiff(sparse, 0, &[])?.is_some();
+        if walked && head.starts_with(RW2_MAGIC) {
+            // A failed read fails the pieces, which its callers then
+            // read on from (a whole read, or one tried again), so a
+            // dropped share never gives a row without its GPS.
+            rw2_jpeg_exif(sparse)?;
+        }
+        return Ok(walked);
     }
     Ok(false)
+}
+
+/// An RW2's head: a little-endian TIFF's with 0x55 for 42.
+const RW2_MAGIC: &[u8] = b"IIU\0";
+
+/// Panasonic's JpgFromRaw, the JPEG an RW2 embeds, in IFD0.
+const RW2_JPEG: u16 = 0x002e;
+
+/// The most segments before the JPEG's EXIF looked past: it is the
+/// first, or follows a JFIF APP0.
+const MAX_JPEG_SEGMENTS: usize = 8;
+
+/// The APP1 EXIF segment of an RW2's embedded JPEG, read whole: some
+/// bodies keep the GPS IFD and the maker note only there, and the JPEG
+/// itself is too long for the walk ([`BULK`]). The index's read has it
+/// already where the maker's style was read from it, but a probe
+/// without the style (an import's, a Lightroom folder's) does not.
+/// Its length is the segment's own, at most 64 KB. A JPEG that is
+/// absent, out of the file, or has no such segment among its first
+/// few reads nothing more.
+fn rw2_jpeg_exif<R: Read + Seek>(sparse: &mut Sparse<R>) -> std::io::Result<()> {
+    let Some((_, n, at)) = ifd0_entries(sparse)?
+        .and_then(|(_, entries)| entries.into_iter().find(|e| e.0 == RW2_JPEG))
+        .map(|(_, kind, n, value)| (kind, u64::from(n), u64::from(value)))
+        .filter(|&(kind, n, _)| kind == 7 && n > 4)
+    else {
+        return Ok(());
+    };
+    let Some(end) = at.checked_add(n).filter(|&end| end <= sparse.len) else {
+        return Ok(());
+    };
+    // Inside the file, checked above: a piece that fails is the disk's.
+    if sparse.piece(at, 2)? != [0xff, 0xd8] {
+        return Ok(());
+    }
+    let mut segment = at + 2;
+    for _ in 0..MAX_JPEG_SEGMENTS {
+        // A marker, an APPn's, and the length after it, which counts
+        // itself and not the marker.
+        if segment.checked_add(10).is_none_or(|e| e > end) {
+            return Ok(());
+        }
+        let header = sparse.piece(segment, 10)?;
+        let (marker, len) = (
+            header[1],
+            u64::from(u16::from_be_bytes([header[2], header[3]])),
+        );
+        if header[0] != 0xff || !(0xe0..=0xef).contains(&marker) || len < 2 {
+            return Ok(());
+        }
+        let next = segment + 2 + len;
+        if next > end {
+            return Ok(());
+        }
+        if marker == 0xe1 && len >= 8 && &header[4..10] == b"Exif\0\0" {
+            return sparse.fetch(segment, 2 + len);
+        }
+        segment = next;
+    }
+    Ok(())
 }
 
 /// Read into `sparse` a TIFF's every directory and its values as
@@ -575,6 +642,44 @@ pub(crate) fn tiff<R: Read + Seek>(
 pub(crate) fn ifd0_strip<R: Read + Seek>(
     sparse: &mut Sparse<R>,
 ) -> std::io::Result<Option<(u64, u64)>> {
+    let Some((magic, entries)) = ifd0_entries(sparse)? else {
+        return Ok(None);
+    };
+    if magic != 42 {
+        return Ok(None);
+    }
+    let (mut offset, mut length) = (None, None);
+    for (tag, kind, n, value) in entries {
+        let value = match (kind, n) {
+            (3 | 4, 1) => u64::from(value),
+            _ => continue,
+        };
+        match tag {
+            0x0111 => offset = Some(value),
+            0x0117 => length = Some(value),
+            _ => {}
+        }
+    }
+    Ok(match (offset, length) {
+        (Some(at), Some(n))
+            if at >= 8 && n > 0 && at.checked_add(n).is_some_and(|end| end <= sparse.len) =>
+        {
+            Some((at, n))
+        }
+        _ => None,
+    })
+}
+
+/// An IFD's entry: its tag, type, count, and value.
+type Entry = (u16, u16, u32, u32);
+
+/// A classic TIFF's magic (42, an RW2's 0x55) and IFD0's entries,
+/// `(tag, type, count, value)`, the value a lone SHORT's or the four
+/// bytes' as a LONG. None for a head that is no TIFF's, or an IFD0
+/// empty, of more than [`MAX_ENTRIES`], or past the file's end.
+fn ifd0_entries<R: Read + Seek>(
+    sparse: &mut Sparse<R>,
+) -> std::io::Result<Option<(u16, Vec<Entry>)>> {
     let Ok(header) = sparse.piece(0, 8).map(<[u8]>::to_vec) else {
         return Ok(None);
     };
@@ -593,16 +698,14 @@ pub(crate) fn ifd0_strip<R: Read + Seek>(
     };
     let u32_of = |b: &[u8]| {
         let b = [b[0], b[1], b[2], b[3]];
-        u64::from(if little {
+        if little {
             u32::from_le_bytes(b)
         } else {
             u32::from_be_bytes(b)
-        })
+        }
     };
-    if u16_of(&header[2..4]) != 42 {
-        return Ok(None);
-    }
-    let at = u32_of(&header[4..8]);
+    let magic = u16_of(&header[2..4]);
+    let at = u64::from(u32_of(&header[4..8]));
     let Ok(count) = sparse.piece(at, 2).map(u16_of) else {
         return Ok(None);
     };
@@ -613,32 +716,24 @@ pub(crate) fn ifd0_strip<R: Read + Seek>(
     let Ok(entries) = sparse.piece(at + 2, count * 12).map(<[u8]>::to_vec) else {
         return Ok(None);
     };
-    let (mut offset, mut length) = (None, None);
-    for entry in entries.as_chunks::<12>().0 {
-        let (tag, kind, n) = (
-            u16_of(&entry[0..2]),
-            u16_of(&entry[2..4]),
-            u32_of(&entry[4..8]),
-        );
-        let value = match (kind, n) {
-            (3, 1) => u64::from(u16_of(&entry[8..10])),
-            (4, 1) => u32_of(&entry[8..12]),
-            _ => continue,
-        };
-        match tag {
-            0x0111 => offset = Some(value),
-            0x0117 => length = Some(value),
-            _ => {}
-        }
-    }
-    Ok(match (offset, length) {
-        (Some(at), Some(n))
-            if at >= 8 && n > 0 && at.checked_add(n).is_some_and(|end| end <= sparse.len) =>
-        {
-            Some((at, n))
-        }
-        _ => None,
-    })
+    let entries = entries
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(|entry| {
+            let (tag, kind, n) = (
+                u16_of(&entry[0..2]),
+                u16_of(&entry[2..4]),
+                u32_of(&entry[4..8]),
+            );
+            let value = match (kind, n) {
+                (3, 1) => u32::from(u16_of(&entry[8..10])),
+                _ => u32_of(&entry[8..12]),
+            };
+            (tag, kind, n, value)
+        })
+        .collect();
+    Ok(Some((magic, entries)))
 }
 
 /// The bytes a TIFF type's value takes, by its number.
@@ -852,6 +947,200 @@ mod tests {
         let mut sparse = Sparse::new(Cursor::new(file.clone()), file.len() as u64).unwrap();
         assert!(fetch_metadata(&mut sparse).unwrap());
         assert_eq!(sparse.into_parts().1, HEAD);
+    }
+
+    /// An RW2's JPEG, at `at` in a file of `len` bytes: IFD0 at 8 with
+    /// its Make and a JpgFromRaw of `n` bytes at `at`, and there `jpeg`.
+    fn an_rw2(len: usize, at: u32, n: u32, jpeg: &[u8]) -> Vec<u8> {
+        let mut file = a_tiff(len, &[(0x010f, 2, 4, 0x0050_4150), (RW2_JPEG, 7, n, at)]);
+        file[2] = 0x55;
+        let end = (at as usize + jpeg.len()).min(len);
+        file[at as usize..end].copy_from_slice(&jpeg[..end - at as usize]);
+        file
+    }
+
+    /// A JPEG's head: SOI, `segments` as `(marker, length field,
+    /// payload)`, then the pattern stands for its image data.
+    fn a_jpeg(segments: &[(u8, u16, &[u8])]) -> Vec<u8> {
+        let mut jpeg = vec![0xff, 0xd8];
+        for (marker, len, payload) in segments {
+            jpeg.extend([0xff, *marker]);
+            jpeg.extend(len.to_be_bytes());
+            jpeg.extend_from_slice(payload);
+        }
+        jpeg
+    }
+
+    /// An EXIF payload of `n` bytes, its TIFF a pattern after the mark.
+    fn exif(n: usize) -> Vec<u8> {
+        let mut p = b"Exif\0\0II\x2a\x00\x08\x00\x00\x00".to_vec();
+        p.extend(pattern(n - p.len()));
+        p
+    }
+
+    /// The JPEG's offset and length in [`an_rw2`]'s files: past the
+    /// head, and too long for the walk to read.
+    const JPEG_AT: u32 = 0x10_0000;
+    const JPEG_LEN: u32 = 600_000;
+    const RW2_LEN: usize = 0x20_0000;
+
+    /// `file` read as the index reads it: its buffer and the bytes read.
+    fn sparse_read(file: &[u8]) -> (Vec<u8>, u64) {
+        let mut sparse = Sparse::new(Cursor::new(file.to_vec()), file.len() as u64).unwrap();
+        assert!(fetch_metadata(&mut sparse).unwrap());
+        assert!(sparse.take_failed().is_none());
+        let (buf, read) = sparse.into_parts();
+        (buf.to_vec(), read)
+    }
+
+    /// An RW2's JPEG's EXIF segment is read whole, after a JFIF APP0 or
+    /// first, and the JPEG's image data is not: the head, one block at
+    /// the JPEG, and the segment's.
+    #[test]
+    fn an_rw2s_jpeg_gives_its_exif_segment_and_nothing_else() {
+        let payload = exif(52_000);
+        let len = payload.len() as u16 + 2;
+        for jfif in [false, true] {
+            let mut segments = vec![(0xe1, len, &payload[..])];
+            if jfif {
+                segments.insert(0, (0xe0, 16, &b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"[..]));
+            }
+            let jpeg = a_jpeg(&segments);
+            let file = an_rw2(RW2_LEN, JPEG_AT, JPEG_LEN, &jpeg);
+            let (buf, read) = sparse_read(&file);
+            let at = JPEG_AT as usize;
+            assert_eq!(buf[at..at + jpeg.len()], jpeg[..], "jfif {jfif}");
+            // The image data past the segment's last block is zeros.
+            let block = BLOCK as usize;
+            let past = (at + jpeg.len()).div_ceil(block) * block;
+            assert!(buf[past..at + JPEG_LEN as usize].iter().all(|&b| b == 0));
+            let most = HEAD + (jpeg.len() as u64).div_ceil(BLOCK) * BLOCK + BLOCK;
+            assert!(read <= most, "jfif {jfif}: {read}");
+        }
+    }
+
+    /// No JpgFromRaw, a JPEG cut off by the file's end or its own
+    /// length, no SOI, an EXIF segment whose length is zero, too short,
+    /// or longer than the JPEG, an EXIF segment past the first few, or
+    /// a JpgFromRaw in a TIFF that is no RW2 or of a type not
+    /// UNDEFINED: no error, and no more of the JPEG read than its first
+    /// block (or, under 256 KB, the walk's whole value).
+    #[test]
+    fn an_rw2s_broken_jpeg_reads_no_more() {
+        let payload = exif(52_000);
+        let len = payload.len() as u16 + 2;
+        let good = a_jpeg(&[(0xe1, len, &payload)]);
+        // Eight segments, then an EXIF one past the most looked at.
+        let mut app2 = vec![(0xe2, 6, &b"abcd"[..]); MAX_JPEG_SEGMENTS];
+        app2.push((0xe1, len, &payload));
+        // A plain TIFF's JpgFromRaw, and one of another type than 7.
+        let mut plain = an_rw2(RW2_LEN, JPEG_AT, JPEG_LEN, &good);
+        plain[2] = 0x2a;
+        let mut typed = an_rw2(RW2_LEN, JPEG_AT, JPEG_LEN, &good);
+        typed[24..26].copy_from_slice(&1u16.to_le_bytes());
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("no JPEG", a_tiff(RW2_LEN, &[(0x010f, 2, 4, 0x0050_4150)])),
+            (
+                "past the end",
+                an_rw2(JPEG_AT as usize + 1000, JPEG_AT, JPEG_LEN, &good),
+            ),
+            ("cut short", an_rw2(RW2_LEN, JPEG_AT, 30_000, &good)),
+            ("no SOI", an_rw2(RW2_LEN, JPEG_AT, JPEG_LEN, &good[1..])),
+            (
+                "length zero",
+                an_rw2(RW2_LEN, JPEG_AT, JPEG_LEN, &a_jpeg(&[(0xe1, 0, &payload)])),
+            ),
+            (
+                "length one",
+                an_rw2(RW2_LEN, JPEG_AT, JPEG_LEN, &a_jpeg(&[(0xe1, 1, &payload)])),
+            ),
+            (
+                "length past the JPEG",
+                an_rw2(
+                    RW2_LEN,
+                    JPEG_AT,
+                    40_000,
+                    &a_jpeg(&[(0xe1, 0xffff, &payload)]),
+                ),
+            ),
+            (
+                "EXIF past the first few",
+                an_rw2(RW2_LEN, JPEG_AT, JPEG_LEN, &a_jpeg(&app2)),
+            ),
+            ("plain TIFF", plain),
+            ("not UNDEFINED", typed),
+        ];
+        for (case, mut file) in cases {
+            if case == "no JPEG" {
+                file[2] = 0x55;
+            }
+            // A JPEG under 256 KB the walk reads whole, as any value.
+            let walked = match case {
+                "cut short" => 30_000,
+                "length past the JPEG" => 40_000,
+                _ => 0,
+            };
+            let (buf, read) = sparse_read(&file);
+            let blocks = (walked as u64).div_ceil(BLOCK).max(1);
+            assert!(read <= HEAD + blocks * BLOCK, "{case}: {read}");
+            let from = JPEG_AT as usize + blocks as usize * BLOCK as usize;
+            let to = buf.len().min(JPEG_AT as usize + 60_000);
+            assert!(buf[from.min(to)..to].iter().all(|&b| b == 0), "{case}");
+        }
+    }
+
+    /// A file whose reads fail from `from` on, as a share that drops.
+    struct FailsFrom {
+        file: Cursor<Vec<u8>>,
+        from: u64,
+    }
+
+    impl Read for FailsFrom {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let at = self.file.position();
+            if at >= self.from {
+                return Err(std::io::Error::other("the share is gone"));
+            }
+            let n = out.len().min((self.from - at) as usize);
+            self.file.read(&mut out[..n])
+        }
+    }
+
+    impl Seek for FailsFrom {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(to)
+        }
+    }
+
+    /// An RW2 whose reads fail at its JPEG, past the JPEG's first
+    /// block in its EXIF segment, or at that segment's header, fails
+    /// the pieces, which its callers read on from, rather than giving
+    /// them a file without its EXIF.
+    #[test]
+    fn an_rw2_whose_jpeg_will_not_read_fails_its_pieces() {
+        let payload = exif(52_000);
+        let exif_len = payload.len() as u16 + 2;
+        let jpeg = a_jpeg(&[(0xe1, exif_len, &payload)]);
+        let file = an_rw2(RW2_LEN, JPEG_AT, JPEG_LEN, &jpeg);
+        // A long APP2 first: the EXIF segment's header is in the JPEG's
+        // second block, the read that fails.
+        let app2 = vec![7u8; 5000];
+        let late = a_jpeg(&[(0xe2, 5002, &app2), (0xe1, exif_len, &payload)]);
+        let late = an_rw2(RW2_LEN, JPEG_AT, JPEG_LEN, &late);
+        let cases = [
+            (&file, JPEG_AT as u64),
+            (&file, JPEG_AT as u64 + BLOCK),
+            (&late, JPEG_AT as u64 + BLOCK),
+        ];
+        for (file, from) in cases {
+            let len = file.len() as u64;
+            let reader = FailsFrom {
+                file: Cursor::new(file.clone()),
+                from,
+            };
+            let mut sparse = Sparse::new(reader, len).unwrap();
+            assert!(fetch_metadata(&mut sparse).is_err(), "{from}");
+        }
     }
 
     /// IFD0's one strip is found in a classic TIFF where it lies past

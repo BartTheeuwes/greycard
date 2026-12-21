@@ -125,7 +125,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = EDIT_MARKS_FROM + 1;
+pub const SCHEMA_VERSION: i32 = RW2_GPS_FROM + 1;
 
 /// The version the step that reads keywords again for their paths
 /// steps from: the one number to change when the step is renumbered.
@@ -137,9 +137,13 @@ pub const SCHEMA_VERSION: i32 = EDIT_MARKS_FROM + 1;
 pub(crate) const KEYWORD_PATHS_FROM: i32 = 37;
 
 /// The version the step that adds `edit_marks` steps from: the one
-/// number to change when the step is renumbered, [`SCHEMA_VERSION`]
-/// following it.
+/// number to change when the step is renumbered.
 pub(crate) const EDIT_MARKS_FROM: i32 = 38;
+
+/// The version the step that reads a Panasonic RW2's EXIF again for
+/// its GPS steps from: the one number to change when the step is
+/// renumbered, [`SCHEMA_VERSION`] following it.
+pub(crate) const RW2_GPS_FROM: i32 = 39;
 
 /// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
 /// only where they named keywords: a packet that holds paths and no
@@ -372,6 +376,11 @@ macro_rules! taken_at {
 /// adds them, it clears the sidecar's hash of each row that can carry
 /// a mark (an edited frame, or one with versions), and the next pass
 /// reads those sidecars once ([`WHEN_ADDED`]).
+///
+/// Schema 40 adds nothing: some Panasonic bodies keep the GPS IFD only
+/// in the EXIF of the JPEG their RW2 embeds, which the reader now
+/// reads, so every Panasonic RW2 row with no position has its EXIF
+/// read again, once ([`RW2_GPS_FROM`]).
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -591,6 +600,13 @@ const MIGRATIONS: &[(i32, &str)] = &[
     // (`COLUMNS_ADDED`); where it is added, the sidecars that can carry
     // a mark are read again once (`WHEN_ADDED`).
     (EDIT_MARKS_FROM, ""),
+    // A Panasonic RW2's GPS from its embedded JPEG's EXIF: the rows
+    // with no position read again, once.
+    (
+        RW2_GPS_FROM,
+        "UPDATE files SET exif_unread = 1 WHERE make LIKE 'Panasonic%'
+             AND lower(name) LIKE '%.rw2' AND gps_lat IS NULL;",
+    ),
 ];
 
 /// The statements a step runs only where it added its columns
