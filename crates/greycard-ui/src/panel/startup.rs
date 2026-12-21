@@ -2220,10 +2220,23 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // the driver (on Windows its TLS callback at process detach, Dawn,
     // D3D12 and the shader compiler with it), the crash
     // `greycard_ai::runtime::leave` is about, and the quit ends by
-    // `_exit` too.
-    if !worker.finished() || greycard_ai::runtime::loaded() {
+    // `_exit` too. On Windows every quit ends this way: with no model
+    // opened, the return's drop of the window, its renderer, and their
+    // devices, and the C library's exit after, died in Intel's Vulkan
+    // driver on the window's thread (issue 844), and nothing a return
+    // does past this point is ours to keep but the carried sets'
+    // writes, waited for here as their drop waits.
+    if ends_at_once(
+        worker.finished(),
+        greycard_ai::runtime::loaded(),
+        cfg!(windows),
+    ) {
         if let Err(e) = &ran {
             eprintln!("Error: {e:?}");
+        }
+        let carrier = state.borrow().views.collections.carrier.clone();
+        if let Some(carrier) = carrier {
+            carrier.leave();
         }
         let index = state.borrow().views.index_path.clone();
         if let Some(index) = index {
@@ -2237,6 +2250,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     } else {
         std::process::ExitCode::SUCCESS
     })
+}
+
+/// Whether the window's quit ends by `headless::leave` rather than by
+/// returning: a worker still in a job, a model opened, or Windows,
+/// whose return died in the GPU's driver with neither (issue 844).
+fn ends_at_once(worker_finished: bool, model_loaded: bool, windows: bool) -> bool {
+    !worker_finished || model_loaded || windows
 }
 
 /// Slint asks winit for a transparent window on every platform, so
@@ -3756,6 +3776,26 @@ fn variant_build_said() -> crate::render::VariantBuild {
 
 #[cfg(test)]
 mod tests {
+    /// The quit returns only off Windows, its worker finished and no
+    /// model opened; every other case ends at once (issue 844).
+    #[test]
+    fn quit_ends_at_once_on_windows_and_after_a_model_or_a_job() {
+        use super::ends_at_once;
+        for worker_finished in [false, true] {
+            for model_loaded in [false, true] {
+                for windows in [false, true] {
+                    assert_eq!(
+                        ends_at_once(worker_finished, model_loaded, windows),
+                        !(worker_finished && !model_loaded && !windows),
+                        "finished {worker_finished}, model {model_loaded}, windows {windows}"
+                    );
+                }
+            }
+        }
+        assert!(!ends_at_once(true, false, false));
+        assert!(ends_at_once(true, false, true));
+    }
+
     /// `GREYCARD_SHADER_VARIANTS`: unset and unknown leave the window's
     /// choice, each value names its build, whatever its case.
     #[test]

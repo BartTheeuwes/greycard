@@ -94,11 +94,13 @@ fn lent(cpu_ops: bool) -> greycard_engine::headless::Lent {
 /// there: the set is done, the worker asked to stop (and joined, unless
 /// it outlasts the wait), every file written is closed.
 ///
-/// The window, only when its worker is still in a job after the
-/// quit's wait (`startup::main`). The exit handlers would tear the GPU
-/// driver down under a worker that may be waiting on a fence in it.
-/// Its saves are all written by then; what the worker had in hand is
-/// lost, as a quit always lost it.
+/// The window, when its worker is still in a job after the quit's
+/// wait, a model was opened, or on Windows always (`startup::main`).
+/// The exit handlers would tear the GPU driver down under a worker
+/// that may be waiting on a fence in it, and on Windows the window's
+/// own teardown died in Intel's Vulkan driver (issue 844). Its saves
+/// are all written by then; what the worker had in hand is lost, as a
+/// quit always lost it.
 ///
 /// For both, the log's file and stderr are written unbuffered, and
 /// stdout and the C library's streams are flushed first.

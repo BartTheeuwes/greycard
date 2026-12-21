@@ -709,9 +709,16 @@ impl Carrier {
 }
 
 impl Drop for Carrier {
-    /// A quit waits a moment for the writes asked for before it; one
-    /// held up by a share is tried again at the next launch.
     fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+impl Carrier {
+    /// A quit waits a moment for the writes asked for before it; one
+    /// held up by a share is tried again at the next launch. The drop's
+    /// wait, and a quit's that ends with no drops (`startup::main`).
+    pub fn leave(&self) {
         if self.tx.is_some() && !self.wait(QUIT_WAIT) {
             tracing::info!("carried sets: writes still waiting at quit; tried again next launch");
         }

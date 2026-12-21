@@ -47,6 +47,8 @@ raws:
       window: same color, same brightness.
 - [ ] The Library scrolls and its thumbnails fill in.
 - [ ] Quit, start again: the edit is as it was left.
+- [ ] On Windows, start it, open nothing, and close the window: no
+      crash report, and the log ends cleanly (issue 844).
 
 ### 3. The log
 
