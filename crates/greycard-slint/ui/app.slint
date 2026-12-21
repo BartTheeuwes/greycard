@@ -10,6 +10,7 @@ import { Palette } from "std-widgets.slint";
 import { Theme, ScrollBars, LabelColumn, MenuFit, Motion } from "theme.slint";
 // The theme's name, the label column, and the menus' fit are read on
 // the Rust side's tests.
+export { SectionDrag, FrameDrag } from "kit/globals.slint";
 export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
@@ -1009,6 +1010,53 @@ export component App inherits Window {
     /// two to four. Read from the views' own flags, and holds no state
     /// of its own.
     out property <string> library-view: root.grid-open ? "grid" : root.compare > 1 ? "compare" : "loupe";
+    /// Current screen recorded by the navigation history (`panel::visited`):
+    /// module plus Library view. The lightbox counts as a Library view
+    /// regardless of the view underneath it.
+    out property <string> screen-view: root.lightbox ? "lightbox"
+        : root.workspace == "library" ? root.library-view : "";
+    out property <string> screen: root.lightbox ? "library/lightbox"
+        : root.workspace + "/" + root.screen-view;
+    /// Fires when the screen changes or a list lands (`screen-tick`, set
+    /// from Rust). Runs after the current event once all flags settle, so a
+    /// multi-flag transition is recorded once.
+    callback screen-changed();
+    in-out property <int> screen-tick;
+    /// Whether there is a screen to go back to and one to go forward
+    /// to, for the top bar's two buttons.
+    in property <bool> visit-back-on;
+    in property <bool> visit-forward-on;
+    /// Current keybindings for Back and Forward, formatted for the OS
+    /// (`keys::show_bindings`), shown in hover cards and tooltips.
+    in property <string> visit-back-key: "Alt+Left";
+    in property <string> visit-forward-key: "Alt+Right";
+    /// Shared guard for every back/forward entry point (top bar, keys,
+    /// mouse side buttons, and grid pointer handler).
+    pure function can-visit() -> bool {
+        return !root.sheet-open() && !root.menu-shown()
+            && !Typing.editing && Typing.boxes == 0
+            && SliderKeys.holder == 0
+            && !SectionDrag.active && !FrameDrag.active;
+    }
+    changed screen => { root.screen-changed(); }
+    changed screen-tick => { root.screen-changed(); }
+    /// Switches to a screen by module and view for back/forward navigation:
+    /// first the module via `workspace-asked`, then the view. When leaving
+    /// the export queue list (which is not a place), switching the module
+    /// reloads the previous place, and Rust reapplies the view once its
+    /// list lands.
+    public function show-screen(module: string, view: string) {
+        let queued = root.queue-view-on;
+        if (queued || root.workspace != module || (root.lightbox && view != "lightbox")) {
+            root.workspace-asked(module);
+        }
+        if (queued || root.workspace != module) { return; }
+        if (view == "lightbox") {
+            root.lightbox-enter();
+        } else if (module == "library") {
+            root.library-view-to(view);
+        }
+    }
     /// Which workspace's panes are in use: Library's ("library"), over
     /// its grid, Loupe and Compare alike, or Develop's ("develop"). Each
     /// keeps its own left and right sidebars and Tab memory
@@ -1157,6 +1205,11 @@ export component App inherits Window {
     /// view", the one it was left in, or "Grid" (Settings).
     in-out property <string> library-return: "Last view";
     callback library-return-changed();
+    /// What a mouse's side buttons do in the Loupe and Compare (Settings):
+    /// "Back and forward" goes through the screens shown, as in every other
+    /// view, and "Frame" steps the frames as the arrow keys do.
+    in-out property <string> side-buttons: "Back and forward";
+    callback side-buttons-changed();
     /// Library's view by its name, the way its switch and its keys go:
     /// the grid, the Loupe on one frame, Compare on two to four, or the
     /// lightbox. Compare opened from another view pins the open frame
@@ -1496,9 +1549,10 @@ export component App inherits Window {
     /// tile's number.
     in property <[FolderTile]> grid-tiles: [];
     callback grid-tile-picked(int);
-    /// A mouse's back or forward button over the grid (true for
-    /// back): the folder visited before, or the one gone back from.
-    callback visit-folder(bool);
+    /// Navigate back (true) or forward through screen history
+    /// (`panel::visited`), triggered by the top bar buttons, Alt+Left and
+    /// Alt+Right, or mouse side buttons.
+    callback visit(bool);
     callback grid-tile-reveal(int);
     /// The hover text over everything, and where; empty for none.
     out property <string> tip-text;
@@ -4267,20 +4321,25 @@ export component App inherits Window {
     /// the window, heard from the window's own events before any
     /// TouchArea has it (`panel::side_buttons`): Slint gives a press
     /// to the topmost TouchArea under the pointer whatever the button,
-    /// so no element of ours sees every one. In Cull, the frame before
-    /// or after, by the arrows' own step, Shift adding as theirs does;
-    /// true, and the press goes no further. Elsewhere false, and it
-    /// goes on as before: the grid's to the folders visited, the
-    /// loupe's to nobody. Not under a sheet, a menu, a text field, or
-    /// a slider holding the keys.
+    /// so no element of ours sees every one. Behavior depends on
+    /// A mouse's back or forward side button, wherever the pointer is.
+    /// In the Loupe and Compare with `side-buttons` (Settings) on
+    /// "Frame", it steps the frames as the arrow keys do, and Shift
+    /// extends the selection. Everywhere else it goes back or forward
+    /// through the screens shown.
+    /// Returns true if the press was handled. Returns false under a sheet,
+    /// menu, text field, focused slider, or active drag so the event passes
+    /// through.
     public function side-button(back: bool, shift: bool) -> bool {
-        if (!root.cull-mode || root.grid-open || root.lightbox || root.sheet-open()
-            || root.menu-shown() || Typing.editing || Typing.boxes > 0
-            || SliderKeys.holder != 0) {
+        if (!root.can-visit()) {
             return false;
         }
         root.tip-text = "";
-        root.step(back ? -1 : 1, shift);
+        if (root.side-buttons == "Frame" && root.cull-mode && !root.grid-open && !root.lightbox) {
+            root.step(back ? -1 : 1, shift);
+        } else {
+            root.visit(back);
+        }
         return true;
     }
 
@@ -5113,6 +5172,21 @@ export component App inherits Window {
         Menu {
             // Menu bar: a menu's title
             title: @tr("menu" => "View");
+            // Back and forward through the screens shown, as the top
+            // bar's two buttons.
+            MenuItem {
+                title: @tr("Back");
+                enabled: root.bar-free && root.visit-back-on;
+                shortcut: root.menu-key("Alt+Left", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Alt+Left", false); }
+            }
+            MenuItem {
+                title: @tr("Forward");
+                enabled: root.bar-free && root.visit-forward-on;
+                shortcut: root.menu-key("Alt+Right", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Alt+Right", false); }
+            }
+            MenuSeparator { }
             MenuItem {
                 title: @tr("Library");
                 enabled: root.bar-free;
@@ -5437,6 +5511,13 @@ export component App inherits Window {
             // keys leave the picture behind it alone.
             if (root.original-on && chord != "\\" && !root.sheet-open()) { root.original-off(); }
             if (!repeat) { root.fill-esc-held = false; }
+            // Back and forward through screen history in every module.
+            // Runs after Original reset and drag checks, and does not
+            // repeat when held.
+            if ((chord == "Alt+Left" || chord == "Alt+Right") && !root.sheet-open()) {
+                if (!repeat && root.can-visit()) { root.visit(chord == "Alt+Left"); }
+                return EventResult.accept;
+            }
             // The wheel in hand put down, and Esc goes on to mean
             // what else it means; under a sheet, only that.
             if (chord == "Esc" && !root.sheet-open()) { root.wheel-hand = -1; }
@@ -5587,14 +5668,6 @@ export component App inherits Window {
                 }
                 if (chord == "Left" || chord == "Shift+Left") { root.grid-step(-1, 0, root.grid-cols, shift); return EventResult.accept; }
                 if (chord == "Right" || chord == "Shift+Right") { root.grid-step(1, 0, root.grid-cols, shift); return EventResult.accept; }
-                // The mouse's back and forward side buttons, as a
-                // browser's Alt+arrows have them, with the buttons'
-                // guards: not while a menu is up, and once for a held
-                // key, since a button does not repeat.
-                if (chord == "Alt+Left" || chord == "Alt+Right") {
-                    if (!repeat && !root.menu-shown()) { root.visit-folder(chord == "Alt+Left"); }
-                    return EventResult.accept;
-                }
                 if (chord == "Up" || chord == "Shift+Up") { root.grid-step(0, -1, root.grid-cols, shift); return EventResult.accept; }
                 if (chord == "Down" || chord == "Shift+Down") { root.grid-step(0, 1, root.grid-cols, shift); return EventResult.accept; }
                 // The sheet's top or its foot, and the frame there
@@ -8020,7 +8093,8 @@ export component App inherits Window {
         picture-tip(r) => { return root.picture-tip(r); }
         menu-shown => { return root.menu-shown(); }
         elide-name(n, a, f) => { return root.elide-name(n, a, f); }
-        side-visit(back) => { root.visit-folder(back); }
+        can-visit => { return root.can-visit(); }
+        side-visit(back) => { root.visit(back); }
         ctrl-click-menu: root.ctrl-click-menu;
         menu-at: root.menu-at;
         set-count: root.set-count;
@@ -8881,6 +8955,16 @@ export component App inherits Window {
         jobs-label-more: root.jobs-label-more;
         jobs-any: root.jobs-any;
         jobs-shown <=> root.jobs-shown;
+        back-on: root.visit-back-on;
+        forward-on: root.visit-forward-on;
+        back-key: root.visit-back-key;
+        forward-key: root.visit-forward-key;
+        visit(back) => {
+            if (!root.sheet-open()) {
+                root.visit(back);
+                if (!Typing.editing && Typing.boxes == 0) { keys.focus(); }
+            }
+        }
         job-stopped(id) => { root.job-stopped(id); }
         job-dismissed(id) => { root.job-dismissed(id); }
         export-enabled: root.can-export();
@@ -9562,6 +9646,10 @@ export component App inherits Window {
         double-click-changed => { root.double-click-changed(); }
         library-return <=> root.library-return;
         library-return-changed => { root.library-return-changed(); }
+        side-buttons <=> root.side-buttons;
+        side-buttons-changed => { root.side-buttons-changed(); }
+        visit-back-key: root.visit-back-key;
+        visit-forward-key: root.visit-forward-key;
         scroll-bar-size <=> root.scroll-bar-size;
         scroll-bar-size-changed => { root.scroll-bar-size-changed(); }
         languages: root.languages;

@@ -916,6 +916,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             tracing::info!("back to Library: {name}");
         });
     }
+    // What a mouse's side buttons do.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_side_buttons_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let name = settings::named(&settings::SIDE_BUTTONS, &app.get_side_buttons());
+            app.set_side_buttons(name.into());
+            keep(&state.borrow(), |s| s.side_buttons = name.into());
+            tracing::info!("side buttons: {name}");
+        });
+    }
     // The scroll bars' way and size, as the palette is.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());

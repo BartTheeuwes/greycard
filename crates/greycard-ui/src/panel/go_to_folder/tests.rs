@@ -186,7 +186,7 @@ fn from_a_collection_to_the_frames_folder_with_it_chosen() {
     // The folder is the place shown now: nothing to go to.
     s.app.invoke_frame_menu_asked(-1);
     assert!(!s.app.get_menu_go_to_folder());
-    s.app.invoke_visit_folder(true);
+    s.app.invoke_visit(true);
     land_sent(&s.state, &s.app, &s.worker);
     assert_eq!(s.state.borrow().views.view, View::Collection { id });
     assert_eq!(on_screen(&s).0, z2, "back on the frame left");

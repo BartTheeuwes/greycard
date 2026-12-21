@@ -76,12 +76,15 @@ export component GridSheet inherits Rectangle {
     /// A name cut short in its middle to fit `avail`, given its whole
     /// width: its start and its end kept, where a camera's counter is.
     pure callback elide-name(string, length, length) -> string;
-    /// A mouse's back or forward button (true for back): the folder
-    /// visited before, or the one gone back from, as a browser has
-    /// them. The arrows step the frames.
+    /// Whether a back/forward press is allowed right now (no sheet, menu,
+    /// text field, focused slider, or active drag).
+    pure callback can-visit() -> bool;
+    /// A mouse's back or forward button (true for back): back or
+    /// forward through the screens shown, as in a browser. The arrow
+    /// keys step the frames.
     callback side-visit(bool);
     /// Whether `e` is a press of a mouse's back or forward button,
-    /// going back or forward if no menu is up. Every press is the
+    /// going back or forward if allowed. Every press is the
     /// topmost TouchArea's, so a cell, a tile, the bar and the sheet
     /// between them each ask this first, and the button works wherever
     /// the pointer is over the frames.
@@ -90,7 +93,7 @@ export component GridSheet inherits Rectangle {
             || (e.button != PointerEventButton.back && e.button != PointerEventButton.forward)) {
             return false;
         }
-        if (!root.menu-shown()) { root.side-visit(e.button == PointerEventButton.back); }
+        if (root.can-visit()) { root.side-visit(e.button == PointerEventButton.back); }
         return true;
     }
     in property <bool> ctrl-click-menu;

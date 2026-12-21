@@ -2401,22 +2401,24 @@ fn alt(app: &App, key: impl Into<SharedString>) {
 fn visits_of(app: &App) -> Rc<RefCell<Vec<bool>>> {
     let visits = Rc::new(RefCell::new(Vec::new()));
     let asked = visits.clone();
-    app.on_visit_folder(move |back| asked.borrow_mut().push(back));
+    app.on_visit(move |back| asked.borrow_mut().push(back));
     visits
 }
 
-/// Alt+← and Alt+→ are the mouse's side buttons: in the grid and
-/// the lightbox, once for a held key, and nobody's in the Loupe,
-/// under a sheet, or in the filter's words. The plain arrows still
-/// step the frames.
+/// Alt+Left and Alt+Right go back and forward in every module (Develop,
+/// the grid, and the lightbox), once for a held key, and do nothing
+/// under a sheet or in the filter text field. Plain arrow keys still
+/// step frames.
 #[test]
-fn alt_and_the_arrows_go_back_and_forward_in_the_grid() {
+fn alt_and_the_arrows_go_back_and_forward_in_every_module() {
     let (app, _state, _worker) = develop_window();
     let visits = visits_of(&app);
     let left = SharedString::from(Key::LeftArrow);
     let right = SharedString::from(Key::RightArrow);
+    assert_eq!(app.get_workspace(), "develop");
     alt(&app, left.clone());
-    assert!(visits.borrow().is_empty(), "not in the Loupe");
+    assert_eq!(*visits.borrow(), [true], "in Develop");
+    visits.borrow_mut().clear();
 
     press(&app, "g");
     assert!(app.get_grid_open());
@@ -2502,6 +2504,53 @@ fn the_way_back_rebound_goes_by_its_new_key() {
     assert!(visits.borrow().is_empty());
     press(&app, "q");
     assert_eq!(*visits.borrow(), [true]);
+}
+
+/// Alt+Left/Right turn off Original preview in Develop and do not navigate
+/// while a section or frame drag is active.
+#[test]
+fn alt_arrows_turn_off_original_and_skip_during_drags() {
+    let (app, _state, _worker) = develop_window();
+    let visits = visits_of(&app);
+    let original_off = Rc::new(std::cell::Cell::new(0usize));
+    let off = original_off.clone();
+    app.on_original_off(move || off.set(off.get() + 1));
+    app.set_original_on(true);
+    alt(&app, Key::LeftArrow);
+    assert_eq!(original_off.get(), 1, "Original turned off");
+    assert_eq!(*visits.borrow(), [true]);
+    visits.borrow_mut().clear();
+
+    app.global::<crate::SectionDrag>().set_active(true);
+    alt(&app, Key::LeftArrow);
+    assert!(visits.borrow().is_empty(), "skipped during section drag");
+    app.global::<crate::SectionDrag>().set_active(false);
+
+    app.global::<crate::FrameDrag>().set_active(true);
+    alt(&app, Key::RightArrow);
+    assert!(visits.borrow().is_empty(), "skipped during frame drag");
+    app.global::<crate::FrameDrag>().set_active(false);
+}
+
+/// Rebinding `visit-back` updates the top bar hover key and works outside
+/// the grid. Reset to defaults restores both the binding and the mouse
+/// side buttons setting.
+#[test]
+fn rebinding_visit_keys_updates_top_bar_and_reset_restores_side_buttons() {
+    let (app, state, _worker) = develop_window();
+    install_sheet(&app, &state);
+    let visits = visits_of(&app);
+    assert!(app.invoke_key_rebound("visit-back".into(), "q".into(), false, false, false, false));
+    assert_eq!(app.get_visit_back_key(), "Q");
+    // Works in Develop, outside the grid.
+    assert_eq!(app.get_workspace(), "develop");
+    press(&app, "q");
+    assert_eq!(*visits.borrow(), [true]);
+
+    app.set_side_buttons("Frame".into());
+    app.invoke_keys_reset();
+    assert_eq!(app.get_side_buttons(), "Back and forward");
+    assert_ne!(app.get_visit_back_key(), "Q");
 }
 
 #[test]
@@ -3044,6 +3093,18 @@ fn the_menu_shows_a_chord_with_a_modifier_as_bound_now() {
     assert_eq!(
         menu_keys("Ctrl+Shift+Z", true),
         keys(&["Control", "Shift", "Z"])
+    );
+    // Back and Forward map arrow chord names to Slint's key names.
+    assert_eq!(menu_keys("Alt+Left", true), keys(&["Alt", "LeftArrow"]));
+    assert_eq!(menu_keys("Alt+Right", true), keys(&["Alt", "RightArrow"]));
+    assert_eq!(menu_chord_keys("Alt+Up"), Some(keys(&["Alt", "UpArrow"])));
+    assert_eq!(
+        menu_chord_keys("Alt+Down"),
+        Some(keys(&["Alt", "DownArrow"]))
+    );
+    assert_eq!(
+        menu_chord_keys("Ctrl+Esc"),
+        Some(keys(&["Control", "Escape"]))
     );
     for single in ["P", "1", "Delete", "F7", "\\"] {
         assert_eq!(menu_keys(single, true), slint::Keys::default(), "{single}");

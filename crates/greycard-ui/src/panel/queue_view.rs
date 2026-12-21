@@ -1716,4 +1716,71 @@ mod tests {
         assert_eq!(sidecars_on_disk(&s.dir), before, "no sidecar written");
         teardown(s);
     }
+
+    /// The export queue's list is neither a place nor a screen of its
+    /// own. Opening it from a folder's grid makes no stop, and back
+    /// from it leaves it for the previous screen, Develop on the
+    /// folder. Forward from there goes to the folder's grid, not the
+    /// list.
+    #[test]
+    fn back_from_the_queue_s_list_leaves_it_for_the_folder() {
+        use crate::panel::visited::{Module, Screen, screens};
+        let s = setup("visited", 3);
+        queue(&s, vec![entry(&s, &[0, 1], None, "JPEG")]);
+        let land = |s: &Setup| {
+            crate::roots::land_sent(&s.state, &s.app, &s.worker);
+            crate::testing::settle(&s.app);
+        };
+        crate::panel::browser::open_folder(&s.state, &s.app, &s.worker, &s.dir);
+        land(&s);
+        let grid = Screen::default();
+        let develop = Screen {
+            module: Module::Develop,
+            view: None,
+        };
+        s.app.invoke_select(1);
+        s.app.invoke_workspace_asked("develop".into());
+        crate::testing::settle(&s.app);
+        s.app.invoke_workspace_asked("library".into());
+        crate::testing::settle(&s.app);
+        s.app.invoke_queue_view_picked();
+        land(&s);
+        assert_eq!(s.state.borrow().views.view, View::Queue);
+        assert_eq!(s.app.get_screen(), "library/grid");
+        assert_eq!(
+            screens(&s.state.borrow()),
+            (vec![grid, develop], vec![], grid)
+        );
+        s.app.invoke_visit(true);
+        land(&s);
+        assert_ne!(s.state.borrow().views.view, View::Queue);
+        assert_eq!(s.app.get_screen(), "develop/");
+        assert_eq!(
+            screens(&s.state.borrow()),
+            (vec![grid], vec![grid], develop)
+        );
+        s.app.invoke_visit(false);
+        land(&s);
+        assert_ne!(s.state.borrow().views.view, View::Queue);
+        assert_eq!(s.app.get_screen(), "library/grid");
+        assert_eq!(
+            screens(&s.state.borrow()),
+            (vec![grid, develop], vec![], grid)
+        );
+        // Back to a Library view leaves the list too: this shows the
+        // folder's lightbox, not the list's.
+        s.app.invoke_library_view_to("lightbox".into());
+        crate::testing::settle(&s.app);
+        assert_eq!(s.app.get_screen(), "library/lightbox");
+        s.app.invoke_library_view_to("grid".into());
+        crate::testing::settle(&s.app);
+        s.app.invoke_queue_view_picked();
+        land(&s);
+        assert_eq!(s.state.borrow().views.view, View::Queue);
+        s.app.invoke_visit(true);
+        land(&s);
+        assert_ne!(s.state.borrow().views.view, View::Queue);
+        assert_eq!(s.app.get_screen(), "library/lightbox");
+        teardown(s);
+    }
 }

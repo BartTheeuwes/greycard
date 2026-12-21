@@ -862,7 +862,7 @@ fn a_roots_row_opens_the_root_as_the_switch_says() {
     app.invoke_folder_tree_picked(row as i32);
     land_all(&state, &app, &worker);
     assert_eq!(listed(&state), ["d1.tif", "d2.tif"]);
-    app.invoke_visit_folder(true);
+    app.invoke_visit(true);
     land_all(&state, &app, &worker);
     assert_eq!(state.borrow().views.view, own);
     assert_eq!(listed(&state), ["r.tif"]);

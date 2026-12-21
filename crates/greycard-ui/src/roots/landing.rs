@@ -188,6 +188,7 @@ pub(super) fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, found: Fo
                 let mut st = state.borrow_mut();
                 loading_done(&mut st.views.library, app);
                 st.views.library.awaiting = false;
+                st.views.visited.read_ended();
                 let why = said.unwrap_or_else(|| tr!("nothing to open"));
                 tracing::warn!("{why}");
                 app.set_status(why.into());

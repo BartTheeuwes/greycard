@@ -1,6 +1,8 @@
-// Top bar across the window above the strips and body: the banner for a
-// lost GPU in the middle, and at its right, in this order: the jobs
-// running (what they are doing in words, then the ring of how far they
+// Top bar across the window above the strips and body. On the left are
+// back and forward buttons for screen history (`panel::visited`), with
+// back aligned above the module strip and each dimmed when unavailable.
+// The lost-GPU banner sits in the middle. On the right, in order, are
+// running jobs (what they are doing in words, then the ring of how far they
 // have got), Export with its menu, a rule, a newer release while there
 // is one, and the Help menu. The jobs' list and Export's menu open
 // under the bar on a click.
@@ -139,6 +141,13 @@ export component TopBar inherits Rectangle {
             root.export-show();
         }
     }
+    /// Navigate back (true) or forward through screen history, and whether
+    /// each direction is available.
+    callback visit(bool);
+    in property <bool> back-on;
+    in property <bool> forward-on;
+    in property <string> back-key: "Alt+Left";
+    in property <string> forward-key: "Alt+Right";
     /// Set by Rust (`--sheet jobs`) to show the list; cleared at once.
     in-out property <bool> jobs-shown;
     changed jobs-shown => {
@@ -181,6 +190,44 @@ export component TopBar inherits Rectangle {
         y: parent.height - 1px;
         height: 1px;
         background: Theme.border;
+    }
+    HorizontalLayout {
+        alignment: start;
+        // The first button sits above the module strip's column, as the
+        // last one at the right sits above the tool strip's.
+        padding-left: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        spacing: Theme.space-1;
+        back-button := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "visit-back",
+                // Top bar button that goes back to the previous screen
+                name: @tr("Back"),
+                key: root.back-key,
+                icon: @image-url("../icons/arrow-left.svg"),
+            };
+            checkable: false;
+            card-below: true;
+            card-start: true;
+            enabled: root.back-on;
+            chosen => { root.visit(true); }
+        }
+        forward-button := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "visit-forward",
+                // Top bar button that goes forward again after going
+                // back
+                name: @tr("Forward"),
+                key: root.forward-key,
+                icon: @image-url("../icons/arrow-right.svg"),
+            };
+            checkable: false;
+            card-below: true;
+            card-start: true;
+            enabled: root.forward-on;
+            chosen => { root.visit(false); }
+        }
     }
     right-row := HorizontalLayout {
         alignment: end;

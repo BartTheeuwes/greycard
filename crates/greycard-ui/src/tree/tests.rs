@@ -932,7 +932,7 @@ fn a_tiles_menu_from_a_text_box_holds_the_folder_visit() {
     update_timers_and_animations();
     let visits = Rc::new(RefCell::new(Vec::new()));
     let seen = visits.clone();
-    app.on_visit_folder(move |back| seen.borrow_mut().push(back));
+    app.on_visit(move |back| seen.borrow_mut().push(back));
     let middle = |name: &str| {
         let (x, y) = middle_key(&app, FOLDER_TILE, name);
         slint::LogicalPosition::new(x, y)
@@ -948,13 +948,19 @@ fn a_tiles_menu_from_a_text_box_holds_the_folder_visit() {
                 _ => MouseButton::Right,
             },
         };
-        b.event(&app, &heard(ElementState::Pressed));
-        for event in [
-            WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            app.window().dispatch_event(event);
+        // A press the filter takes goes no further, as in the window.
+        let taken = matches!(
+            b.event(&app, &heard(ElementState::Pressed)),
+            slint::winit_030::EventResult::PreventDefault
+        );
+        if !taken {
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                app.window().dispatch_event(event);
+            }
         }
         b.event(&app, &heard(ElementState::Released));
     };
@@ -1916,17 +1922,17 @@ fn the_open_folders_row_is_brought_into_the_trees_view() {
 
     // Back: the folder before, f55, in view still; again: the
     // root's view, its row at the top brought in.
-    app.invoke_visit_folder(true);
+    app.invoke_visit(true);
     land_sent(&state, &app, &worker);
     assert!(marked(&app, "f55"), "{:?}", rows(&app));
     assert_eq!(row_at(&app, &folder(55)), was, "f55 was in view");
-    app.invoke_visit_folder(true);
+    app.invoke_visit(true);
     land_sent(&state, &app, &worker);
     assert!(rows(&app)[0].3, "the root marked: {:?}", rows(&app));
     assert!(wholly_in_view(&app, &root));
     assert!(!wholly_in_view(&app, &folder(55)));
     // Forward: f55 again, brought in.
-    app.invoke_visit_folder(false);
+    app.invoke_visit(false);
     land_sent(&state, &app, &worker);
     assert!(marked(&app, "f55"), "{:?}", rows(&app));
     assert!(wholly_in_view(&app, &folder(55)));

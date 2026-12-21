@@ -8,7 +8,8 @@ import { ButtonKeys } from "../kit/globals.slint";
 // Hover tooltip beside a strip icon: displays the label and shortcut key
 // after a short hover delay, positioned relative to the icon (`anchor-w`
 // by `anchor-h`) on its right, to its left (`left`), or below it aligned
-// to its right edge (`below`, for the top bar).
+// to its right edge (`below`, for the top bar), or with `start` also
+// set, aligned to its left edge (for the top bar's left end).
 export component StripCard inherits Rectangle {
     in property <string> label;
     in property <string> key;
@@ -16,6 +17,7 @@ export component StripCard inherits Rectangle {
     in property <bool> dismissed;
     in property <bool> left: false;
     in property <bool> below: false;
+    in property <bool> start: false;
     in property <length> anchor-w;
     in property <length> anchor-h;
     x: 0;
@@ -34,7 +36,7 @@ export component StripCard inherits Rectangle {
     animate shown { duration: 140ms; easing: ease-out; }
     if root.shown > 0: card := Rectangle {
         property <length> slide: (1 - root.shown) * 6px;
-        x: root.below ? root.anchor-w - self.width
+        x: root.below ? (root.start ? 0px : root.anchor-w - self.width)
             : root.left ? -self.width - Theme.space-2 + self.slide
             : root.anchor-w + Theme.space-2 - self.slide;
         y: root.below ? root.anchor-h + Theme.space-2 - self.slide
@@ -93,6 +95,9 @@ export component StripIcon inherits Rectangle {
     in property <bool> card-left: false;
     /// Open the hover card below (used on the top bar).
     in property <bool> card-below: false;
+    /// Aligns the below-icon hover card to the icon's left edge instead of
+    /// its right edge, preventing clipping at the left end of the top bar.
+    in property <bool> card-start: false;
     /// Screen-reader label override when different from `entry.name`.
     in property <string> spoken: "";
     /// Show an accent indicator dot on the strip's outer edge (for edited tools),
@@ -171,6 +176,7 @@ export component StripIcon inherits Rectangle {
         dismissed: root.dismissed;
         left: root.card-left;
         below: root.card-below;
+        start: root.card-start;
         anchor-w: root.width;
         anchor-h: root.height;
     }

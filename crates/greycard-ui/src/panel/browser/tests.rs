@@ -1840,7 +1840,7 @@ fn the_mouse_side_buttons_go_back_and_forward_over_the_grid() {
     app.on_grid_step(move |dx, dy, _, extend| seen.borrow_mut().push((dx, dy, extend)));
     let visits = Rc::new(RefCell::new(Vec::new()));
     let asked = visits.clone();
-    app.on_visit_folder(move |back| asked.borrow_mut().push(back));
+    app.on_visit(move |back| asked.borrow_mut().push(back));
     app.set_grid_open(true);
     app.invoke_grid_range(0.0, 773.0, 8, 0.0);
     let press = |at: slint::LogicalPosition, button| {

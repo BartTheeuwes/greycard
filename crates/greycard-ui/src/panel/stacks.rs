@@ -355,6 +355,15 @@ fn compare_set(st: &State, id: &str) -> Option<(Vec<usize>, usize)> {
     Some((all.into_iter().take(COMPARE_MOST).collect(), left))
 }
 
+/// Returns a cell in stack `id` (preferring the stack top), used to
+/// reopen Compare stack when navigating back (`panel::visited`).
+pub(crate) fn first_of(st: &State, id: &str) -> Option<usize> {
+    let l = listed(st).into_iter().find(|l| l.id == id)?;
+    l.members
+        .iter()
+        .find_map(|m| st.cell_of(m.file, m.version.as_deref()))
+}
+
 /// Compare stack: culling with the stack's members side by side, its
 /// top first, two, three or four up by how many there are; a closed
 /// stack is opened for it. The view stays the stack's as the list
@@ -403,6 +412,8 @@ pub(crate) fn compare(st: &mut State, app: &App, worker: &Worker, from_menu: boo
     };
     tracing::info!("{said}");
     app.set_status(said.into());
+    // The history records what Compare shows along with its screen.
+    crate::panel::visited::heard(app);
 }
 
 /// The culling view fitted to stack `id`'s members as the cells are

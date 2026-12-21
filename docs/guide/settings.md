@@ -400,6 +400,20 @@ Every key you can move, under the heading of its group: click an
 action's key, then press the new one. See
 [Keys](../user-guide.md#keys).
 
+### Mouse side buttons
+
+Under **MOVING AROUND**, below the keys for going back and forward,
+**Mouse side buttons in Loupe and Compare views** sets what a mouse's
+back and forward side buttons do there. Everywhere else they go back
+and forward through the screens you have seen, as **Alt+←** and
+**Alt+→** do (see [Back and forward](culling.md#back-and-forward)).
+
+- **Go back or forward**, the default: the same as everywhere else.
+- **Previous or next frame**: they move between frames as ← and → do,
+  and with **Shift** held they add to the selection.
+
+**Reset to defaults** sets it back to **Go back or forward**.
+
 ## About
 
 Under **UPDATES** the version you are running, **Support greycard**,

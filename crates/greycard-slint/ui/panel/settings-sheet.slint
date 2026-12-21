@@ -103,6 +103,12 @@ export component SettingsSheet inherits Rectangle {
     /// Which view Library comes back to: "Last view" or "Grid".
     in-out property <string> library-return;
     callback library-return-changed();
+    /// What a mouse's side buttons do in the Loupe and Compare:
+    /// "Back and forward" or "Frame".
+    in-out property <string> side-buttons;
+    callback side-buttons-changed();
+    in property <string> visit-back-key: "Alt+Left";
+    in property <string> visit-forward-key: "Alt+Right";
     in-out property <string> scroll-bar-size;
     callback scroll-bar-size-changed();
     /// The Language row: "System" and each language a catalog holds,
@@ -1705,6 +1711,38 @@ export component SettingsSheet inherits Rectangle {
                                     font-size: Theme.font-xs;
                                     color: Theme.warn-red;
                                     wrap: word-wrap;
+                                }
+                                // Below the back and forward keys under
+                                // Moving around: what a mouse's side
+                                // buttons do in the Loupe and Compare.
+                                // Everywhere else they go back and
+                                // forward. It is not a key chord to
+                                // listen for, but it belongs with the
+                                // keys for the same actions.
+                                if row.id == "visit-back": HorizontalLayout {
+                                    padding-top: root.row-gap - 2px;
+                                    spacing: Theme.space-2;
+                                    // Keys: what a mouse's back and forward side buttons do in the Loupe and Compare
+                                    side-buttons-words := Text { accessible-role: none; text: @tr("Mouse side buttons in Loupe and Compare views"); color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                                    side-buttons-row := Segmented {
+                                        height: Theme.input-height;
+                                        // At least as wide as the two chips of
+                                        // the row above, while expanding for
+                                        // longer translated labels.
+                                        min-width: 2 * 112px + Theme.space-1;
+                                        name: side-buttons-words.text;
+                                        options: ["Back and forward", "Frame"];
+                                        // Keys: what a mouse's side buttons do
+                                        labels: [@tr("Go back or forward"), @tr("Previous or next frame")];
+                                        tips: [
+                                            root.visit-back-key != "" && root.visit-forward-key != ""
+                                                ? @tr("Goes back or forward as {0} and {1} do, as in the other views", root.visit-back-key, root.visit-forward-key)
+                                                : "",
+                                            @tr("Steps the frames as the arrow keys do, adding to the selection with Shift"),
+                                        ];
+                                        current <=> root.side-buttons;
+                                        selected => { root.side-buttons-changed(); }
+                                    }
                                 }
                             }
                             HorizontalLayout {

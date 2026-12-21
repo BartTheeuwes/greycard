@@ -71,9 +71,11 @@ Loupe and Compare share it, open or closed as you last left it.
 In the grid:
 
 - The arrow keys move the selection, and **Home** and **End** go to
-  the first and last frame. **Alt+←** and **Alt+→**, or a mouse's
-  back and forward buttons, go back to the folder you came from and
-  forward again, as a browser's do, each on the frame you left it on.
+  the first and last frame. **Alt+←** and **Alt+→**, the arrows at
+  the left of the top bar, or a mouse's back and forward buttons go
+  back and forward through the screens you have seen, like a
+  browser's (see [Back and forward](culling.md#back-and-forward)).
+  A folder you go back to opens on the frame you left it on.
 - A **middle click** on a frame syncs its edit onto the other selected
   frames, here and in the filmstrip (see
   [Sync settings](presets-and-history.md#sync-settings)).

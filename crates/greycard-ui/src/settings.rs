@@ -423,6 +423,10 @@ pub struct Settings {
     /// [`LIBRARY_RETURN`], as leniently.
     #[serde(deserialize_with = "library_return_leniently")]
     pub library_return: String,
+    /// What a mouse's back and forward side buttons do in the Loupe
+    /// and Compare, one of [`SIDE_BUTTONS`], read leniently.
+    #[serde(deserialize_with = "side_buttons_leniently")]
+    pub side_buttons: String,
     /// How thick the scroll bars are, one of [`SCROLL_BAR_SIZES`], as
     /// leniently.
     #[serde(deserialize_with = "scroll_bar_size_leniently")]
@@ -492,6 +496,13 @@ pub const DOUBLE_CLICK: [&str; 2] = ["Loupe", "Develop"];
 /// the view it was left in, is the default.
 pub const LIBRARY_RETURN: [&str; 2] = ["Last view", "Grid"];
 
+/// What a mouse's back and forward side buttons do in the Loupe and
+/// Compare, as the Settings sheet names it: go back and forward through
+/// the screens shown, or step to the frame before or after
+/// (`panel::side_buttons`). In every other view they go back and
+/// forward. The first, back and forward, is the default.
+pub(crate) const SIDE_BUTTONS: [&str; 2] = ["Back and forward", "Frame"];
+
 /// The one of `names` that `name` is, or the first for a name that is
 /// none.
 pub fn named<'a>(names: &[&'a str], name: &str) -> &'a str {
@@ -556,6 +567,14 @@ where
     D: serde::Deserializer<'de>,
 {
     one_of(d, &LIBRARY_RETURN, "library_return")
+}
+
+/// The `side_buttons` of a hand-edited file, read leniently.
+fn side_buttons_leniently<'de, D>(d: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    one_of(d, &SIDE_BUTTONS, "side_buttons")
 }
 
 /// The `scroll_bars` of a file edited by hand, as leniently.
@@ -1086,6 +1105,7 @@ impl Default for Settings {
             scroll_bars: SCROLL_BARS[0].into(),
             double_click: DOUBLE_CLICK[0].into(),
             library_return: LIBRARY_RETURN[0].into(),
+            side_buttons: SIDE_BUTTONS[0].into(),
             scroll_bar_size: SCROLL_BAR_SIZES[0].into(),
             language: String::new(),
             windows: Default::default(),
@@ -1845,6 +1865,7 @@ mod tests {
             scroll_bars: "Stay".into(),
             double_click: "Develop".into(),
             library_return: "Grid".into(),
+            side_buttons: "Frame".into(),
             scroll_bar_size: "Wide".into(),
             language: "fr".into(),
             windows: [(

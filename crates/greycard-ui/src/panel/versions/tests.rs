@@ -1482,6 +1482,107 @@ fn compare_versions_is_offered_on_a_file_with_versions_and_its_versions() {
     assert!(!app.get_menu_compare());
 }
 
+/// Leaving Compare versions for Develop and going back shows Compare
+/// versions again, on the same file, whatever frame was opened in
+/// between.
+#[test]
+fn back_to_compare_versions_compares_them_again() {
+    let app = window(4);
+    let (state, worker) = state_for(&app, folder(4));
+    version_of(&state, &app, &worker, 1, "Warm");
+    // Cells: 0, 1, 1 Warm, 2, 3.
+    crate::panel::visited::placed(&mut state.borrow_mut(), "/photos");
+    crate::testing::settle(&app);
+    app.invoke_select(0);
+    app.invoke_frame_menu_asked(1);
+    app.invoke_version_compare_asked();
+    crate::testing::settle(&app);
+    assert_eq!(app.get_screen(), "library/compare");
+    assert_eq!(compared(&state.borrow()), [1, 2]);
+    app.invoke_workspace_asked("develop".into());
+    crate::testing::settle(&app);
+    app.invoke_select(3);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_screen(), "develop/");
+    app.invoke_visit(true);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_screen(), "library/compare");
+    {
+        let st = state.borrow();
+        assert_eq!(compared(&st), [1, 2], "the file and its version");
+        assert!(st.culling.cull.as_ref().unwrap().versions_of.is_some());
+    }
+    app.invoke_visit(false);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_screen(), "develop/");
+}
+
+/// Comparing a file's versions in folder A, opening folder B while still in
+/// Compare, and going back restores Compare versions in A even though the
+/// window's screen remained `library/compare`.
+#[test]
+fn back_to_compare_versions_across_folders_restores_versions() {
+    let dir = crate::testing::Scratch::new("visited-compare-versions-folders");
+    let root = dunce::canonicalize(&dir).unwrap();
+    let a = root.join("a");
+    let b = root.join("b");
+    let shoot = |folder: &std::path::Path, n: usize| -> Vec<PathBuf> {
+        std::fs::create_dir_all(folder).unwrap();
+        (0..n)
+            .map(|i| {
+                let f = folder.join(format!("{i}.tif"));
+                std::fs::write(&f, b"").unwrap();
+                f
+            })
+            .collect()
+    };
+    let files_a = shoot(&a, 3);
+    shoot(&b, 2);
+    let app = window(0);
+    let (state, worker) = state_for(&app, Vec::new());
+    state.borrow_mut().launch.setup_ran = true;
+    state.borrow_mut().window.write_sidecars = true;
+    crate::panel::browser::open_folder(&state, &app, &worker, &a);
+    crate::roots::land_sent(&state, &app, &worker);
+    crate::testing::settle(&app);
+    version_of(&state, &app, &worker, 1, "Warm");
+    state.borrow_mut().sidecars[1].save(&files_a[1]).unwrap();
+    app.invoke_select(0);
+    app.invoke_frame_menu_asked(1);
+    app.invoke_version_compare_asked();
+    crate::testing::settle(&app);
+    assert_eq!(app.get_screen(), "library/compare");
+    assert_eq!(
+        state.borrow().culling.cull.as_ref().unwrap().versions_of,
+        Some(files_a[1].clone())
+    );
+    // Open folder B while staying in Compare.
+    crate::panel::browser::open_folder(&state, &app, &worker, &b);
+    crate::roots::land_sent(&state, &app, &worker);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_screen(), "library/compare");
+    assert!(
+        state
+            .borrow()
+            .culling
+            .cull
+            .as_ref()
+            .unwrap()
+            .versions_of
+            .is_none()
+    );
+    // Back to A must restore versions comparison even though screen stayed library/compare.
+    app.invoke_visit(true);
+    crate::roots::land_sent(&state, &app, &worker);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_screen(), "library/compare");
+    assert_eq!(
+        state.borrow().culling.cull.as_ref().unwrap().versions_of,
+        Some(files_a[1].clone())
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// Compare versions shows the file and its versions and no other
 /// frame: from a file with one version, two up on the two, the file
 /// in focus; from a version of a file with two, the last file of the

@@ -218,14 +218,15 @@ pub(crate) const TABLE: &[Group] = &[
                 "Home, End",
                 marked::tr!("The first or the last frame (with Shift, added)"),
             ),
-            // The mouse's back and forward side buttons over the grid
-            // (`panel::visited`). Not Cmd+[ and Cmd+] on a Mac as well:
-            // Ctrl+[ and Ctrl+] are the brush's opacity.
+            // Back and forward through the screens shown, in every
+            // module (`panel::visited`). Cmd+[ and Cmd+] are not added
+            // on a Mac because Ctrl+[ and Ctrl+] set the brush's
+            // opacity.
             pair(
                 ["visit-back", "visit-forward"],
                 &["Alt+Left", "Alt+Right"],
                 "Alt+← →",
-                marked::tr!("In the grid, back or forward through the folders visited"),
+                marked::tr!("Go back or forward"),
             ),
             act(
                 "select-all",
@@ -1491,8 +1492,15 @@ fn show(app: &App, query: &str) {
 
 /// Put the Settings sheet's Keys rows up, as bound now.
 fn show_bindings(app: &App) {
-    let rows = with_map(|m| binding_rows(m, cfg!(target_os = "macos")));
+    let mac = cfg!(target_os = "macos");
+    let rows = with_map(|m| binding_rows(m, mac));
     app.set_key_bindings(ModelRc::from(Rc::new(VecModel::from(rows))));
+    let key = |id: &str| match bound_now(id) {
+        k if k.is_empty() => String::new(),
+        k => platform(&k, mac),
+    };
+    app.set_visit_back_key(key("visit-back").into());
+    app.set_visit_forward_key(key("visit-forward").into());
 }
 
 /// Each conflict, to the log.
@@ -1585,7 +1593,15 @@ fn menu_chord_keys(chord: &str) -> Option<slint::Keys> {
     {
         return None;
     }
-    parts.push(key);
+    // Map chord names that differ from Slint's `Key` variant names.
+    parts.push(match key {
+        "Esc" => "Escape",
+        "Left" => "LeftArrow",
+        "Right" => "RightArrow",
+        "Up" => "UpArrow",
+        "Down" => "DownArrow",
+        key => key,
+    });
     slint::Keys::from_parts(parts).ok()
 }
 
@@ -1659,6 +1675,12 @@ pub(crate) fn install_sheet(app: &App, state: &Rc<Shared>) {
             KEYMAP.with(|m| m.borrow_mut().reset());
             tracing::info!("keys: every binding back to its default");
             changed(&app, &state);
+            // The mouse side buttons row is on the same page, so it
+            // resets too.
+            if app.get_side_buttons() != crate::settings::SIDE_BUTTONS[0] {
+                app.set_side_buttons(crate::settings::SIDE_BUTTONS[0].into());
+                app.invoke_side_buttons_changed();
+            }
         });
     }
 }
