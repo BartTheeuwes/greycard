@@ -1307,7 +1307,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 });
                 // Said once when a refused turn left the same words.
                 let said = said.filter(|s| Some(s.text()) != read_only.as_deref());
-                let fades = matches!(said, Some(crate::panel::plate::Said::Done(_)));
+                let done = match &said {
+                    Some(crate::panel::plate::Said::Done(word)) => Some(word.clone()),
+                    _ => None,
+                };
                 // The line with the action's words and without: a
                 // finished action's go down on their own (`plate`),
                 // and the line without them stands.
@@ -1329,7 +1332,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 };
                 let status = line(said.as_ref().map(|s| s.text()));
                 let under = line(None);
-                crate::panel::plate::landed(&mut st, app, status, under, fades, settles);
+                crate::panel::plate::landed(&mut st, app, status, under, done);
             } else {
                 show_hint(app, &mut st, &picking_hint(picking.as_str()));
                 crate::panel::plate::unstand(&mut st);
@@ -1841,7 +1844,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.sheets.fetch_failed.retain(|id| *id != model.id);
             crate::panel::mask::show_missing(&st, app);
             let short = model.name.split(',').next().unwrap_or(model.name);
-            app.set_status(tr!("{name} is ready", name = short).into());
+            crate::panel::plate::say_done(&mut st, app, tr!("{name} is ready", name = short));
             if model.id == greycard_ai::SAM3.id {
                 crate::panel::parts::model_answered(&mut st, app, true);
             }
@@ -1985,7 +1988,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         Outcome::LensesFetched => {
             let mut st = state.borrow_mut();
             st.sheets.fetching = false;
-            app.set_status(tr!("the lens profiles are ready").into());
+            crate::panel::plate::say_done(&mut st, app, tr!("the lens profiles are ready"));
             // A fetch of every model held behind it goes on.
             crate::panel::models::pump(&mut st, app);
             // The develop keys in the index were made with the old

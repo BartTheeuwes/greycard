@@ -19,6 +19,7 @@ use crate::panel::edit::{current_turn, edit_to_develop, read_edit, save_edit, sh
 use crate::panel::history::show_history;
 use crate::sidecars::write_sidecar;
 use crate::tags::{self, Tags};
+use crate::toast::{Kind, Slot};
 use crate::worker::{Job, Worker};
 use crate::{
     App, FilterState, GridPlace, STATE, Shared, State, StripPlace, StripSpan, Thumb, WORKER, cells,
@@ -2697,6 +2698,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 deletes_allowed: _,
                 batch: _,
                 app: _,
+                // Words up for a moment, whatever is open.
+                toasts: _,
             },
         sheets:
             Sheets {
@@ -2796,7 +2799,6 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 loupe_cull: _,
                 show_developed: _,
                 developed: _,
-                notice_timer: _,
                 badge_timer: _,
                 tags: _,
                 hold: _,
@@ -3613,13 +3615,12 @@ fn step_to(state: &Rc<Shared>, app: &App, worker: &Worker, row: i32, moves: bool
 /// Culling's undo (`back`) or redo, and the one outside it when a
 /// mark was the last thing done: the session's last rating, flag
 /// or label change taken back or made again, and nothing else, with
-/// the word over the picture saying what it left ("Undo: No stars"). The
-/// row to select after, for the caller to open once the state is
-/// free: the changed frame's, so what changed is on screen, or the
-/// nearest when the filter no longer shows the current one. None
-/// when there was nothing to step, or nothing to move to. With it the
-/// word, for the status line where there is no word over the picture.
-pub(crate) fn step_tags(st: &mut State, app: &App, back: bool) -> (Option<usize>, Option<String>) {
+/// a toast saying what it left ("Undo: No stars"). The row to select
+/// after, for the caller to open once the state is free: the changed
+/// frame's, so what changed is on screen, or the nearest when the
+/// filter no longer shows the current one. None when there was
+/// nothing to step, or nothing to move to.
+pub(crate) fn step_tags(st: &mut State, app: &App, back: bool) -> Option<usize> {
     step_tags_at(st, app, back, None)
 }
 
@@ -3631,15 +3632,13 @@ pub(crate) fn step_tags_at(
     app: &App,
     back: bool,
     at: Option<tags::Reach>,
-) -> (Option<usize>, Option<String>) {
+) -> Option<usize> {
     let step = match (back, at) {
         (true, None) => st.culling.tags.undo(),
         (false, None) => st.culling.tags.redo(),
         (_, Some(at)) => st.culling.tags.take(back, &at),
     };
-    let Some(step) = step else {
-        return (None, None);
-    };
+    let step = step?;
     let landing = tags::landing(
         &step,
         |p| st.file_by_path(p),
@@ -3673,9 +3672,14 @@ pub(crate) fn step_tags_at(
     }
     // The step's word, as a key's: silent only when it found no
     // frame to put back.
-    let said = (!landed.is_empty()).then(|| tags::step_notice(back, &landed));
-    if let Some(word) = &said {
-        say_notice(st, app, word.clone());
+    let slot = landed
+        .iter()
+        .flatten()
+        .next()
+        .map(mark_slot)
+        .unwrap_or(Slot::Mark);
+    if !landed.is_empty() {
+        say_mark(st, app, slot, Kind::Info, tags::step_notice(back, &landed));
     }
     // Over to the frame that changed, if it is not the one on
     // screen and the filter still shows it.
@@ -3685,9 +3689,9 @@ pub(crate) fn step_tags_at(
             .and_then(|&f| st.file_cell(f))
             .and_then(|c| row_of(st, c))
     {
-        return (Some(row), said);
+        return Some(row);
     }
-    (next, said)
+    next
 }
 
 /// A culling key's change over the whole selection, as the key and
@@ -3696,8 +3700,8 @@ pub(crate) fn step_tags_at(
 /// A frame that leaves the filtered list moves the selection on to
 /// the nearest, once the state is free.
 ///
-/// In culling the key's answer goes up over the picture as a word
-/// (`say_notice`), and with the Move on switch on the
+/// The key's answer goes up as a toast (`say_mark`), and in culling
+/// with the Move on switch on the
 /// selection moves on to the next frame, by the arrow's own path
 /// (`step`) so it stops at the end as the arrow does. Not when the
 /// frame left the filtered list, whose nearest is already the next;
@@ -3874,15 +3878,21 @@ fn meta_on(
         .filter(|&(&i, was)| was && !filter_shows(&st, i))
         .map(|(&i, _)| i)
         .collect();
-    if crate::panel::cull::cull_mode(&st) {
-        let word = tags::notice(&settled);
-        let word = if hidden.is_empty() {
-            word
-        } else {
-            tr!("{word}; hidden by the filter", word = word)
-        };
-        say_notice(&mut st, app, word);
-    } else if settled.is_key()
+    // The key's word, in every view. A position's paste and clear say
+    // their own (`position`). Frames the filter hid get the warning
+    // below instead.
+    let position = matches!(settled, meta::Change::Position(_));
+    if hidden.is_empty() && !position {
+        say_mark(
+            &st,
+            app,
+            mark_slot(&settled),
+            Kind::Info,
+            tags::notice(&settled),
+        );
+    }
+    if !crate::panel::cull::cull_mode(&st)
+        && settled.is_key()
         && !app.get_grid_open()
         && !app.get_lightbox()
         && st.current.is_some_and(|c| {
@@ -3914,44 +3924,34 @@ fn meta_on(
             &st.views.filter.describe(),
         )),
     };
-    let generation = st.develop.generation;
+    // Frames gone from the strip and the grid read as lost without a
+    // word: what the key did, that the filter hid them, and the way
+    // back, as a warning.
+    if let Some(said) = said {
+        say_mark(&st, app, mark_slot(&settled), Kind::Warning, said);
+    }
     drop(st);
     // The frame left the filtered list: on to the nearest.
     if let (Some(row), true) = (next, may_select) {
         app.invoke_select(row as i32);
     }
-    // Said after the selection moved on, so the open's own word does
-    // not cover it; and an open that asked for a develop has it put
-    // back when that lands, over its "developing...".
-    if let Some(said) = said {
-        let mut st = state.borrow_mut();
-        if st.develop.generation != generation && st.culling.cull.is_none() {
-            crate::panel::plate::stash(&mut st, crate::panel::plate::Said::Stays(said.clone()));
-        }
-        app.set_status(said.into());
+}
+
+/// The toast slot for a mark's word, so the next press of the same
+/// kind of key takes the last one's word down.
+pub(crate) fn mark_slot(change: &meta::Change) -> Slot {
+    match change {
+        meta::Change::Rating(_) => Slot::Rating,
+        meta::Change::Flag(_) => Slot::Flag,
+        meta::Change::Label(_) => Slot::Label,
+        _ => Slot::Mark,
     }
 }
 
-/// How long the word for a key stays up before it fades: long enough
-/// to read after the arrow that follows the key, short enough that
-/// the next key's word is not waiting behind it.
-const NOTICE_UP: std::time::Duration = std::time::Duration::from_millis(1200);
-
-/// Put `text` up over the picture and start the timer that takes it
-/// down. Only the timer takes it down: an arrow, a develop or the
-/// next key leave it (the next key restarts the timer with its own
-/// word), so what a key did can be read after moving on.
-pub(crate) fn say_notice(st: &mut State, app: &App, text: String) {
-    app.set_notice(text.into());
-    app.set_notice_on(true);
-    let app_weak = app.as_weak();
-    st.culling
-        .notice_timer
-        .start(slint::TimerMode::SingleShot, NOTICE_UP, move || {
-            if let Some(app) = app_weak.upgrade() {
-                app.set_notice_on(false);
-            }
-        });
+/// A mark's word as a toast in `slot`, taking down the slot's last
+/// one, so a culler who presses 1, 2, 3 reads only the last.
+pub(crate) fn say_mark(st: &State, app: &App, slot: Slot, kind: Kind, text: String) {
+    st.window.toasts.push_in(app, Some(slot), kind, text);
 }
 
 /// How long the frame's badge stays over the picture in the develop

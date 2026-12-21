@@ -731,13 +731,8 @@ pub(crate) fn marks_first(st: &State, app: &App, back: bool) -> Option<Option<cr
 
 /// An undo (`back`) or redo out of culling, in its turn: the panel
 /// recorded, then the mark or the edit, whichever [`marks_first`]
-/// says. The row to select and the word, from a mark's step.
-fn step_last(
-    st: &mut State,
-    app: &App,
-    worker: &Worker,
-    back: bool,
-) -> (Option<usize>, Option<String>) {
+/// says. The row to select, from a mark's step.
+fn step_last(st: &mut State, app: &App, worker: &Worker, back: bool) -> Option<usize> {
     if st.current.is_some() {
         record_panel(st, app);
     }
@@ -745,7 +740,7 @@ fn step_last(
         return crate::panel::browser::step_tags_at(st, app, back, at);
     }
     step_edit(st, app, worker, back);
-    (None, None)
+    None
 }
 
 /// The current frame's edit a step back (`back`) or forward.
@@ -780,7 +775,7 @@ fn step_held(state: &Rc<Shared>, app: &App, worker: &Worker, back: bool) {
         if st.current.is_none() {
             return;
         }
-        let (next, _) = crate::panel::browser::step_tags(&mut st, app, back);
+        let next = crate::panel::browser::step_tags(&mut st, app, back);
         drop(st);
         if let Some(row) = next {
             app.invoke_select(row as i32);
@@ -790,25 +785,11 @@ fn step_held(state: &Rc<Shared>, app: &App, worker: &Worker, back: bool) {
     if crate::panel::queue_view::refused(&st, if back { "an undo" } else { "a redo" }) {
         return;
     }
-    let (next, said) = step_last(&mut st, app, worker, back);
+    let next = step_last(&mut st, app, worker, back);
     drop(st);
-    show_marks_step(state, app, next, said);
-}
-
-/// After a mark's step out of culling: over to the frame it put back,
-/// and its word on the status line, there being none over the picture
-/// there; held for the develop the move asked for, as a key's word is.
-fn show_marks_step(state: &Rc<Shared>, app: &App, next: Option<usize>, said: Option<String>) {
-    let generation = state.borrow().develop.generation;
+    // Over to the frame a mark's step put back.
     if let Some(row) = next {
         app.invoke_select(row as i32);
-    }
-    if let Some(said) = said {
-        let mut st = state.borrow_mut();
-        if st.develop.generation != generation {
-            crate::panel::plate::stash(&mut st, crate::panel::plate::Said::Stays(said.clone()));
-        }
-        app.set_status(said.into());
     }
 }
 
@@ -943,7 +924,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         crate::rows::Request::Redo
                     },
                     Box::new(move |state, app, _, _| {
-                        let (next, _) =
+                        let next =
                             crate::panel::browser::step_tags(&mut state.borrow_mut(), app, back);
                         if let Some(row) = next {
                             app.invoke_select(row as i32);
@@ -1235,7 +1216,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // showing the command line's overrides is not: it
                 // takes the snapshot's state all the same.
                 if st.launch.overridden.is_some() {
-                    app.set_status(tr!("{name} restored", name = name).into());
+                    crate::panel::plate::say_done(
+                        &mut st,
+                        &app,
+                        tr!("{name} restored", name = name),
+                    );
                     take_current(&mut st, &app, &worker);
                 } else {
                     let said = tr!("{name} is the current state", name = name);
@@ -1243,7 +1228,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 return;
             }
-            app.set_status(tr!("{name} restored", name = name).into());
+            crate::panel::plate::say_done(&mut st, &app, tr!("{name} restored", name = name));
             take_current(&mut st, &app, &worker);
         });
     }

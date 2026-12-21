@@ -204,42 +204,28 @@ pub(crate) fn copy(st: &mut State, app: &App) {
     copy_of(st, app, cell);
 }
 
-/// The position cell `cell`'s frame shows, copied for Paste position;
-/// said on the status line either way, and in Cull over the picture
-/// too, as a paste and a culling key are.
+/// The position cell `cell`'s frame shows, copied for Paste position,
+/// and said as a toast either way.
 fn copy_of(st: &mut State, app: &App, cell: Option<usize>) {
     let Some(file) = cell.and_then(|c| st.file_at(c)) else {
         return;
     };
     let name = file_name(&st.files[file]);
-    let copied = shown(st, file, Look::Read);
-    let (line, word) = match copied {
+    let said = match shown(st, file, Look::Read) {
         Some(p) => {
             st.sheets.position.copied = Some((p, name.clone()));
-            (
-                // Status line, after the frame menu's Copy position
-                tr!("copied the position of {name}", name = name),
-                // Cull: the word over the picture after Copy position
-                tr!("Position copied"),
-            )
+            // After the frame menu's Copy position
+            tr!("copied the position of {name}", name = name)
         }
-        None => (
-            // Status line: Copy position on a frame that has none
-            tr!("nothing copied: {name} has no position", name = name),
-            // Cull: the word over the picture after Copy position on a
-            // frame that has none
-            tr!("No position to copy"),
-        ),
+        // Copy position on a frame that has none
+        None => tr!("nothing copied: {name} has no position", name = name),
     };
-    app.set_status(line.into());
-    if crate::panel::cull::cull_mode(st) {
-        crate::panel::browser::say_notice(st, app, word);
-    }
+    crate::panel::plate::say_done(st, app, said);
 }
 
 /// Paste position: the position copied, on every frame chosen, over
-/// whatever each had, said on the status line as Copy position is;
-/// false when none is copied.
+/// whatever each had, said as a toast as Copy position is; false
+/// when none is copied.
 pub(crate) fn paste(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) -> bool {
     let (copied, chosen) = {
         let st = state.borrow();
@@ -251,15 +237,15 @@ pub(crate) fn paste(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) -> bool 
     };
     // Said first: a frame the paste takes out of the filtered list is
     // said after it, and that word is the one to read.
-    app.set_status(pasted_words(&from, chosen).into());
+    crate::panel::plate::say_done(&mut state.borrow_mut(), app, pasted_words(&from, chosen));
     meta_on_selection(state, app, worker, Change::Position(Some(p)))
 }
 
-/// What the status line says of a paste of the position copied from
-/// `from` on `n` frames.
+/// The words for a paste of the position copied from `from` on `n`
+/// frames.
 fn pasted_words(from: &str, n: usize) -> String {
     tr!(
-        // Status line, after the frame menu's Paste position
+        // After the frame menu's Paste position
         "pasted the position of {name} onto {n} frame"
             | "pasted the position of {name} onto {n} frames" % n,
         name = from
@@ -269,7 +255,17 @@ fn pasted_words(from: &str, n: usize) -> String {
 /// Clear position: every frame chosen withheld, so none shows or
 /// exports a position, the camera's and an XMP's included.
 pub(crate) fn clear(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) -> bool {
-    meta_on_selection(state, app, worker, Change::Position(None))
+    let change = Change::Position(None);
+    {
+        let mut st = state.borrow_mut();
+        if chosen_keys(&st).is_empty() {
+            return false;
+        }
+        // Said first, as a paste is.
+        let word = crate::tags::notice(&change);
+        crate::panel::plate::say_done(&mut st, app, word);
+    }
+    meta_on_selection(state, app, worker, change)
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
@@ -326,18 +322,15 @@ mod tests {
             state.borrow().sheets.position.copied.as_ref().map(|c| c.0),
             here
         );
-        assert!(app.get_status().contains("copied"), "{}", app.get_status());
-        // In Cull, over the picture too.
-        assert_eq!(app.get_notice(), "Position copied");
-        assert!(app.get_notice_on());
+        let said = crate::testing::toast(&app);
+        assert!(said.starts_with("copied the position of"), "{said}");
 
         // The three chosen, the copy pasted over them.
         state.borrow_mut().views.picked = vec![0, 1, 2];
         assert!(paste(&state, &app, &worker));
         assert_eq!(positions(&state.borrow()), [at, at, at]);
-        assert_eq!(app.get_notice(), "Position set");
         let from = state.borrow().sheets.position.copied.clone().unwrap().1;
-        assert_eq!(app.get_status().as_str(), pasted_words(&from, 3));
+        assert_eq!(crate::testing::toast(&app), pasted_words(&from, 3));
         let said = here.unwrap().to_string();
         assert_eq!(words(&state.borrow()), said);
         assert_eq!(app.get_frame_position(), said.as_str());
@@ -346,7 +339,7 @@ mod tests {
         assert!(clear(&state, &app, &worker));
         let withheld = Some(Place::Withheld);
         assert_eq!(positions(&state.borrow()), [withheld; 3]);
-        assert_eq!(app.get_notice(), "No position");
+        assert_eq!(crate::testing::toast(&app), "No position");
         assert_eq!(words(&state.borrow()), "");
         app.invoke_undo();
         assert_eq!(positions(&state.borrow()), [at, at, at]);
@@ -356,30 +349,24 @@ mod tests {
         assert_eq!(words(&state.borrow()), "Mixed");
     }
 
-    /// Copy is said over the picture in Cull alone; elsewhere the status
-    /// line says it, as every other word there. A frame with nothing to
-    /// copy says so the same ways.
+    /// Copy is said as a toast in every view, and so is a frame with
+    /// nothing to copy.
     #[test]
-    fn copy_is_said_over_the_picture_in_cull_alone() {
+    fn copy_is_said_as_a_toast_in_every_view() {
         let app = window(2);
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
         state.borrow_mut().sidecars[0].meta.position =
             Position::new(50.8, -0.86, None).map(Place::At);
         copy(&mut state.borrow_mut(), &app);
-        assert!(app.get_status().contains("copied"), "{}", app.get_status());
-        assert!(!app.get_notice_on(), "not over the picture outside Cull");
+        let said = crate::testing::toast(&app);
+        assert!(said.starts_with("copied the position of"), "{said}");
 
         enter_cull(&mut state.borrow_mut(), &app, 0);
         state.borrow_mut().sidecars[0].meta.position = None;
         copy(&mut state.borrow_mut(), &app);
-        assert!(
-            app.get_status().contains("no position"),
-            "{}",
-            app.get_status()
-        );
-        assert_eq!(app.get_notice(), "No position to copy");
-        assert!(app.get_notice_on());
+        let said = crate::testing::toast(&app);
+        assert!(said.ends_with("has no position"), "{said}");
     }
 
     /// A frame showing its camera's position offers Clear, and a clear

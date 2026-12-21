@@ -470,10 +470,6 @@ pub(crate) fn leave_cull(st: &mut State, app: &App, worker: &Worker, with: Optio
     cull.cache
         .retain(|f, p| f == c || !p.camera_only || !crate::edited::held_edited(st, f));
     st.culling.hold = Some(cull);
-    // The word for the last key goes with the mode, or coming back
-    // within its second would show it over another frame.
-    st.culling.notice_timer.stop();
-    app.set_notice_on(false);
     // The panel takes the frame's edit here, so it is no stand-in's
     // any more, and the load is not an open of its own.
     st.views.panel_stand_in = None;
@@ -685,9 +681,6 @@ pub(crate) fn leave_developed(st: &mut State, app: &App) -> bool {
     app.set_cull_developed(false);
     app.set_panel_tab(tab);
     set_loupe_cull(st, false);
-    // The word for the last key goes with the mode.
-    st.culling.notice_timer.stop();
-    app.set_notice_on(false);
     tracing::info!("culling: off, developed");
     true
 }

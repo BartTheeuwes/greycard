@@ -44,6 +44,8 @@ pub(crate) struct Window {
     /// The window, for a job's end landing on its thread from a place
     /// that has only the state in hand.
     pub(crate) app: slint::Weak<App>,
+    /// The toasts up over the view (`toast`).
+    pub(crate) toasts: crate::toast::Toasts,
 }
 
 impl Window {

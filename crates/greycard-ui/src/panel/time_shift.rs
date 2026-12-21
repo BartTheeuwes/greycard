@@ -692,12 +692,12 @@ mod tests {
         assert!(!app.get_time_shift_open());
         assert_eq!(shifts(&state.borrow()), [0, 300, 360, 0]);
         assert_eq!(state.borrow().current, Some(1), "no move on for a shift");
-        assert_eq!(app.get_notice(), "Capture time +5:00");
+        assert_eq!(crate::testing::toast(&app), "Capture time +5:00");
 
         // Culling's undo, both frames back; its redo, both again.
         app.invoke_undo();
         assert_eq!(shifts(&state.borrow()), [0, 0, 60, 0]);
-        assert_eq!(app.get_notice(), "Undone");
+        assert_eq!(crate::testing::toast(&app), "Undone");
         app.invoke_redo();
         assert_eq!(shifts(&state.borrow()), [0, 300, 360, 0]);
 
@@ -706,7 +706,10 @@ mod tests {
         app.invoke_time_shift_answered(2);
         assert!(!app.get_time_shift_open());
         assert_eq!(shifts(&state.borrow()), [0, 0, 0, 0]);
-        assert_eq!(app.get_notice(), "Capture time as the camera set it");
+        assert_eq!(
+            crate::testing::toast(&app),
+            "Capture time as the camera set it"
+        );
         // Cancel: nothing.
         app.invoke_time_shift_asked();
         assert!(!app.get_time_shift_can_clear(), "nothing shifted now");

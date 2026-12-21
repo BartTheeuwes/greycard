@@ -1,43 +1,36 @@
-//! The status plate's words for a finished action ("Muted Slide
-//! applied", "export canceled", "copied the settings of IMG_0001")
-//! go down on their own after a few seconds ([`WORD_UP`]), on a timer
-//! as culling's word over the picture does; everything
-//! else the plate says (progress, a warning of what an edit or an
-//! action went without, a failure) stays until something replaces
-//! it, as before.
+//! The status line's words by their kind. A finished action's words
+//! ("Muted Slide applied", "export canceled", "copied the settings of
+//! IMG_0001") go up as a toast (`crate::toast`) and come down on their
+//! own after a few seconds. Everything else the status line says
+//! (progress, a warning of what an edit or an action went without, a
+//! failure) is put on the line and stays until something replaces it.
 //!
 //! What a line is, is said where it is said, by the kind it is put
 //! up as ([`Said`], [`say_done`]); never read off its text. A word
 //! that carries a tail of what was left off, a count of failures, or
 //! a path is a warning, and its call site puts it up to stay.
 //!
-//! Down, the plate goes back to the develop's standing line (what the
+//! A finished action's words never go on the status line. As they go
+//! up, the line goes back to the develop's standing line (what the
 //! frame's last develop said it went without) while that develop is
 //! still the one on screen, and to nothing otherwise: never to an
 //! earlier word, nor to the progress line of the action the word
 //! ends ("choosing a folder to open..."). With the before and after
 //! view on, the line put back is the edit's, under the view's word, as
 //! a landing's is (`beside::edit_said`).
-//!
-//! The timer takes its word down only while the plate still says it:
-//! a later line, put up by any path, is never cleared by it. A later
-//! finished word restarts the timer with its own word and clock.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use slint::{ComponentHandle, SharedString};
+use slint::SharedString;
 
 use crate::{App, State};
 
-/// A line for the status plate, of the kind its call site knows it
-/// to be: one that stays until replaced, or a finished action's word
-/// that goes down on its own.
+/// A line of the kind its call site knows it to be: one for the
+/// status line, which stays until replaced, or a finished action's
+/// word, which is a toast.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Said {
     /// Progress, a warning, or a failure: up until replaced.
     Stays(String),
-    /// A finished action's word: down after a moment.
+    /// A finished action's word: a toast, down after a moment.
     Done(String),
 }
 
@@ -61,18 +54,6 @@ impl Said {
     }
 }
 
-/// How long a finished action's word stays up. Longer than a culling
-/// key's word (`browser::NOTICE_UP`): a key's word answers a press the
-/// eye is already on, while an action's word is read in the corner,
-/// after the fact.
-pub(crate) const WORD_UP: std::time::Duration = std::time::Duration::from_secs(4);
-
-/// The finished word up and what goes back under it.
-struct Up {
-    word: SharedString,
-    under: SharedString,
-}
-
 /// The last develop's own line, without any action's words, and the
 /// develop and frame it is of.
 struct Standing {
@@ -81,16 +62,13 @@ struct Standing {
     current: Option<usize>,
 }
 
-/// The plate's fading word and the line it stands on.
+/// What the status line stands on, and the last finished word's toast.
 #[derive(Default)]
 pub(crate) struct Plate {
-    /// Takes the finished word down, as culling's `notice_timer` does
-    /// its word.
-    timer: slint::Timer,
-    /// What the plate stands on between actions.
+    /// What the line stands on between actions.
     standing: Option<Standing>,
-    /// The word up, shared with the timer's callback.
-    up: Rc<RefCell<Option<Up>>>,
+    /// The last finished word's toast, for [`take_down`].
+    toast: Option<i32>,
 }
 
 /// The standing line, while its develop is the one on screen in the
@@ -119,7 +97,8 @@ fn stand_on(st: &mut State, line: SharedString) {
     });
 }
 
-/// Put `said` up: a finished word to fade, anything else to stay.
+/// Put `said` up: a finished word as a toast, anything else on the
+/// status line to stay.
 pub(crate) fn say(st: &mut State, app: &App, said: Said) {
     match said {
         Said::Stays(s) => app.set_status(s.into()),
@@ -127,42 +106,37 @@ pub(crate) fn say(st: &mut State, app: &App, said: Said) {
     }
 }
 
-/// Put a finished action's word up and start the timer that takes it
-/// down again; a later line of any kind replaces it at once.
+/// Put a finished action's word up as a toast, and the status line
+/// back to what it stands on.
 pub(crate) fn say_done(st: &mut State, app: &App, word: impl Into<String>) {
     let under = standing(st, app);
-    fade(&st.develop.plate, app, word.into().into(), under);
+    app.set_status(under);
+    under_the_view(st, app);
+    toast(st, app, word.into());
 }
 
-/// The develop's landing: `line` up, and the line without the
-/// action's words (`under`) what the plate stands on from now. With a
-/// finished word in it the whole line goes back to `under` on the
-/// timer; `hold` keeps the timer off, for a first round whose settle
-/// lands the words again.
-pub(crate) fn landed(
-    st: &mut State,
-    app: &App,
-    line: String,
-    under: String,
-    fades: bool,
-    hold: bool,
-) {
-    let line: SharedString = line.into();
+fn toast(st: &mut State, app: &App, word: String) {
+    let id = st.window.toasts.push(app, crate::toast::Kind::Info, word);
+    st.develop.plate.toast = (id != 0).then_some(id);
+}
+
+/// The develop's landing: `under`, the line without the action's
+/// words, is what the status line stands on from now. A finished
+/// action's `word` goes up as a toast over it. Any other landing
+/// puts `line` up, which has the action's words in it.
+pub(crate) fn landed(st: &mut State, app: &App, line: String, under: String, word: Option<String>) {
     let under: SharedString = under.into();
     stand_on(st, under.clone());
-    if fades && line != under && !hold {
-        fade(&st.develop.plate, app, line, under);
-    } else {
-        // The landing's line replaces any word still fading, whose
-        // timer must not take down a line that reads the same.
-        let plate = &st.develop.plate;
-        plate.timer.stop();
-        plate.up.borrow_mut().take();
-        app.set_status(line);
+    match word {
+        Some(word) => {
+            app.set_status(under);
+            toast(st, app, word);
+        }
+        None => app.set_status(line.into()),
     }
 }
 
-/// The plate's line after the Original's landing: what it stands on.
+/// The status line after the Original's landing: what it stands on.
 pub(crate) fn stands(st: &mut State, app: &App) {
     stand_on(st, app.get_status());
 }
@@ -174,29 +148,13 @@ pub(crate) fn unstand(st: &mut State) {
     st.develop.plate.standing = None;
 }
 
-/// Any finished word up goes down now, its timer with it, whatever
-/// action it reports: the edit just moved through its history (an
-/// undo, a redo, a row clicked, a reset), and a step that needs no
-/// develop would otherwise leave the word over a state it may no
-/// longer describe. The plate goes back to the standing line as it is
-/// now, never to an earlier word; a line that stays (a warning) is not
-/// a fading word and is left up.
+/// The last finished word's toast goes down now, whatever action it
+/// reports: the edit just moved through its history (an undo, a redo,
+/// a row clicked, a reset), and the word may no longer describe the
+/// state on screen. A line that stays (a warning) is left up.
 pub(crate) fn take_down(st: &mut State, app: &App) {
-    let Some(up) = st.develop.plate.up.borrow_mut().take() else {
-        return;
-    };
-    st.develop.plate.timer.stop();
-    let under = standing(st, app);
-    let down = app.get_status() == up.word;
-    if down {
-        app.set_status(under.clone());
-    }
-    // A history row's preview holding the word gets the line under it.
-    if st.develop.status_kept.as_ref() == Some(&up.word) {
-        st.develop.status_kept = Some(under);
-    }
-    if down {
-        under_the_view(st, app);
+    if let Some(id) = st.develop.plate.toast.take() {
+        st.window.toasts.dismiss(app, id);
     }
 }
 
@@ -207,40 +165,6 @@ fn under_the_view(st: &mut State, app: &App) {
     if st.develop.beside.on {
         crate::panel::beside::edit_said(st, app);
     }
-}
-
-/// `word` up now, `under` back after the culling word's time.
-fn fade(plate: &Plate, app: &App, word: SharedString, under: SharedString) {
-    app.set_status(word.clone());
-    *plate.up.borrow_mut() = Some(Up { word, under });
-    let app_weak = app.as_weak();
-    let up = plate.up.clone();
-    plate
-        .timer
-        .start(slint::TimerMode::SingleShot, WORD_UP, move || {
-            let Some(up) = up.borrow_mut().take() else {
-                return;
-            };
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            let down = app.get_status() == up.word;
-            if down {
-                app.set_status(up.under.clone());
-            }
-            if let Some(state) = crate::STATE.with(|s| s.borrow().clone())
-                && let Ok(mut st) = state.try_borrow_mut()
-            {
-                // A history row's preview holding the word to put back
-                // when the pointer leaves gets the line under it instead.
-                if st.develop.status_kept.as_ref() == Some(&up.word) {
-                    st.develop.status_kept = Some(up.under);
-                }
-                if down {
-                    under_the_view(&mut st, &app);
-                }
-            }
-        });
 }
 
 /// Leave `said` for the develop generation `generation` is to land

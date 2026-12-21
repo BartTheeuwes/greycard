@@ -480,7 +480,7 @@ mod tests {
         }
 
         app.invoke_stack_bursts();
-        assert_eq!(app.get_status(), "3 frames stacked");
+        assert_eq!(crate::testing::toast(&app), "3 frames stacked");
         let stacks = on_disk(&dir);
         assert_eq!(stacks.len(), 2, "{stacks:?}");
         assert_eq!(stacks[1], ["x3.tif", "x4.tif"], "the hand's stack kept");
@@ -508,7 +508,7 @@ mod tests {
 
         // Again: nothing more to stack.
         app.invoke_stack_bursts();
-        assert_eq!(app.get_status(), "0 frames stacked");
+        assert_eq!(crate::testing::toast(&app), "0 frames stacked");
         assert_eq!(on_disk(&dir), stacks);
 
         drop(reader);
@@ -593,7 +593,7 @@ mod tests {
         }
 
         app.invoke_stack_bursts();
-        assert_eq!(app.get_status(), "9 frames stacked");
+        assert_eq!(crate::testing::toast(&app), "9 frames stacked");
         let in_order =
             |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
         let mut want = vec![

@@ -522,7 +522,7 @@ fn a_chooser_canceled_exports_nothing() {
         assert!(st.work.exporting.is_none(), "{row}");
         assert!(!st.work.export_choosing, "{row}");
         assert_eq!(st.work.export_last_folder.as_deref(), Some(out.as_path()));
-        assert_eq!(app.get_status(), "export canceled", "{row}");
+        assert_eq!(crate::testing::toast(&app), "export canceled", "{row}");
         assert!(!app.get_export_open(), "{row}");
     }
     assert_eq!(
@@ -833,7 +833,7 @@ fn the_keys_move_over_the_headings_and_open_more_presets() {
     settle(&app);
     assert!(!app.get_export_open());
     assert_eq!(ASKED.with(|a| a.borrow_mut().take()), Some(out.clone()));
-    assert_eq!(app.get_status(), "export canceled");
+    assert_eq!(crate::testing::toast(&app), "export canceled");
 
     // Up from the top: More presets, the last row. Right opens it,
     // Left shuts it and Esc shuts the menu.

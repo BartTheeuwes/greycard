@@ -1785,40 +1785,43 @@ mod tests {
         assert_eq!(app.get_status(), "Original", "split");
     }
 
-    /// Past the time a finished action's word stays up (`plate`).
+    /// Past the time a finished action's toast stays up (`toast`).
     fn past_the_fade() {
         i_slint_backend_testing::mock_elapsed_time(
-            crate::panel::plate::WORD_UP + std::time::Duration::from_millis(100),
+            crate::toast::UP + std::time::Duration::from_millis(100),
         );
         slint::platform::update_timers_and_animations();
     }
 
-    /// A finished action's word over the split view goes down to the
-    /// word, not to an empty line; side by side, to the edit's line.
+    /// A finished action's word over the split view is a toast, and
+    /// the status line keeps the view's word, not an empty line. Side
+    /// by side, it keeps the edit's line.
     #[test]
-    fn a_finished_word_fades_back_to_the_word() {
+    fn a_finished_word_leaves_the_views_word_up() {
         let (app, state, worker) = developed_frame();
         let Some(_unset) = on_a_device(&state) else {
             return;
         };
         split_and_drawn(&app, &state, &worker);
         crate::panel::plate::say_done(&mut state.borrow_mut(), &app, "preset saved");
-        assert_eq!(app.get_status(), "preset saved");
+        assert_eq!(state.borrow().window.toasts.texts(), ["preset saved"]);
+        assert_eq!(app.get_status(), "Original", "split");
         past_the_fade();
         assert_eq!(app.get_status(), "Original", "split");
         with_modifier(&app, Key::Shift, || press(&app, "Y"));
-        assert_eq!(app.get_status(), "", "side by side, the line it covered");
+        assert_eq!(app.get_status(), "", "side by side, the edit's line");
         crate::panel::plate::say_done(&mut state.borrow_mut(), &app, "preset saved");
+        assert_eq!(app.get_status(), "", "side by side");
         past_the_fade();
         assert_eq!(app.get_status(), "", "side by side");
         crate::STATE.with(|s| *s.borrow_mut() = None);
     }
 
     /// The edit's landing with a finished action's word ("applied"):
-    /// once the word fades, the split view's word is back over the
+    /// the word is a toast, and the split view's word is over the
     /// line the develop left, which says nothing.
     #[test]
-    fn a_landings_finished_word_fades_back_to_the_word() {
+    fn a_landings_finished_word_leaves_the_views_word_up() {
         let (app, state, worker) = developed_frame();
         let Some(_unset) = on_a_device(&state) else {
             return;
@@ -1832,13 +1835,18 @@ mod tests {
             st.develop.generation
         };
         deliver_picture(&app, edits);
-        assert_eq!(app.get_status(), "Muted Slide applied");
+        assert_eq!(
+            state.borrow().window.toasts.texts(),
+            ["Muted Slide applied"]
+        );
+        assert_eq!(app.get_status(), "Original");
         past_the_fade();
         assert_eq!(app.get_status(), "Original");
         crate::STATE.with(|s| *s.borrow_mut() = None);
     }
 
-    /// An undo takes a finished word down to the split view's word.
+    /// An undo takes a finished word's toast down, and the split
+    /// view's word stays.
     #[test]
     fn a_finished_word_taken_down_leaves_the_word() {
         let (app, state, worker) = developed_frame();
@@ -1849,6 +1857,7 @@ mod tests {
         let mut st = state.borrow_mut();
         crate::panel::plate::say_done(&mut st, &app, "preset saved");
         crate::panel::plate::take_down(&mut st, &app);
+        assert!(st.window.toasts.texts().is_empty());
         assert_eq!(app.get_status(), "Original");
         drop(st);
         crate::STATE.with(|s| *s.borrow_mut() = None);

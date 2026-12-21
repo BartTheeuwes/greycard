@@ -5436,8 +5436,8 @@ fn a_rating_that_hides_the_shown_frame_hands_the_selection_on() {
     assert_eq!(app.get_selected(), 1);
 }
 
-/// A key that takes the frame out of the filtered list says so on
-/// the status line, with the filter in its words and the way back,
+/// A key that takes the frame out of the filtered list says so in a
+/// warning toast, with the filter in its words and the way back,
 /// and the selection goes on to the next frame shown. Without the
 /// word a frame rated 0 under a one-star filter was simply gone.
 /// The same key with no filter on says nothing of the kind.
@@ -5462,10 +5462,15 @@ fn a_rating_under_a_hiding_filter_says_where_the_frame_went() {
     assert_eq!(state.borrow().current, Some(2), "on to the next frame");
     assert_eq!(app.get_selected(), 1);
     assert_eq!(
-        app.get_status(),
+        crate::testing::toast(&app),
         "IMG_0001.CR3 rated 0 and hidden by the filter (1 star or more); \
          Clear the filter to see it"
     );
+    assert_eq!(
+        crate::testing::toast_kind(&app),
+        Some(crate::ToastKind::Warning)
+    );
+    assert!(!app.get_status().as_str().contains("filter"), "said once");
 
     // A flag key that hides the frame says it the same way.
     app.invoke_meta_key("p".into());
@@ -5473,26 +5478,62 @@ fn a_rating_under_a_hiding_filter_says_where_the_frame_went() {
     assert_eq!(state.borrow().views.shown, vec![2]);
     app.invoke_meta_key("u".into());
     assert!(state.borrow().views.shown.is_empty());
+    let said = crate::testing::toast(&app);
     assert!(
-        app.get_status()
-            .as_str()
-            .starts_with("IMG_0002.CR3 unflagged and hidden by the filter"),
-        "{}",
-        app.get_status()
+        said.starts_with("IMG_0002.CR3 unflagged and hidden by the filter"),
+        "{said}"
     );
 
     // No filter: the same rating key hides nothing and says
     // nothing of the filter.
     app.global::<FilterState>().invoke_cleared();
     app.invoke_select(0);
-    app.set_status("".into());
     app.invoke_meta_key("0".into());
     assert_eq!(state.borrow().sidecars[0].meta.rating, 0);
     assert_eq!(state.borrow().current, Some(0));
+    let said = crate::testing::toast(&app);
+    assert!(!said.contains("filter"), "{said}");
+    assert_eq!(
+        crate::testing::toast_kind(&app),
+        Some(crate::ToastKind::Info)
+    );
+}
+
+/// A rating, flag, or label key's word is a toast in every view, and
+/// the next key of the same kind takes the last one's down. Its undo
+/// takes the mark's own toast down too. A key that hides the frame
+/// under the filter puts up only the warning.
+#[test]
+fn a_keys_word_is_a_toast_in_every_view() {
+    let app = window(0);
+    let (state, _worker) = state_for(&app, folder(2));
+    app.invoke_select(0);
+    let toasts = |state: &Rc<Shared>| state.borrow().window.toasts.texts();
+
+    app.invoke_meta_key("1".into());
+    app.invoke_meta_key("2".into());
+    app.invoke_meta_key("p".into());
+    assert_eq!(toasts(&state), ["2 stars", "Pick"]);
+    assert_eq!(
+        crate::testing::toast_kind(&app),
+        Some(crate::ToastKind::Info)
+    );
+    app.invoke_undo();
+    assert_eq!(toasts(&state), ["2 stars", "Undo: Unflagged"]);
+
+    enter_cull(&mut state.borrow_mut(), &app, 1);
+    app.invoke_meta_key("3".into());
+    assert_eq!(toasts(&state), ["Undo: Unflagged", "3 stars"]);
+
+    app.global::<FilterState>().invoke_star_picked(1);
+    app.invoke_meta_key("0".into());
+    assert_eq!(
+        crate::testing::toast_kind(&app),
+        Some(crate::ToastKind::Warning)
+    );
     assert!(
-        !app.get_status().as_str().contains("filter"),
-        "{}",
-        app.get_status()
+        !toasts(&state).iter().any(|t| t == "No stars"),
+        "only the warning"
     );
 }
 
@@ -5575,8 +5616,7 @@ fn move_on_advances_after_a_key_stops_at_the_end_and_undo_goes_back() {
     // Off: the key and the arrow are two presses.
     app.invoke_meta_key("2".into());
     assert_eq!(state.borrow().current, Some(0));
-    assert_eq!(app.get_notice(), "2 stars");
-    assert!(app.get_notice_on());
+    assert_eq!(crate::testing::toast(&app), "2 stars");
     assert_eq!(app.get_frame_rating(), 2, "the loupe's badge");
 
     app.set_cull_move_on(true);
@@ -5587,18 +5627,17 @@ fn move_on_advances_after_a_key_stops_at_the_end_and_undo_goes_back() {
     assert_eq!(state.borrow().current, Some(1));
     assert_eq!(app.get_selected(), 1);
     assert_eq!(app.get_frame_rating(), 0, "the next frame's badge");
-    assert_eq!(app.get_notice(), "3 stars");
-    assert!(app.get_notice_on(), "moving on does not take the word down");
+    assert_eq!(crate::testing::toast(&app), "3 stars");
     app.invoke_meta_key("p".into());
     assert_eq!(state.borrow().current, Some(2));
     app.invoke_meta_key("6".into());
     assert_eq!(state.borrow().current, Some(3));
-    assert_eq!(app.get_notice(), "Red");
+    assert_eq!(crate::testing::toast(&app), "Red");
     // At the end: nothing past it, and the key still lands.
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(3));
     assert_eq!(app.get_selected(), 3);
-    assert_eq!(app.get_notice(), "Rejected");
+    assert_eq!(crate::testing::toast(&app), "Rejected");
 
     // Each on the frame it was pressed over, and on no other.
     let tags = |st: &State, i: usize| {
@@ -5620,18 +5659,22 @@ fn move_on_advances_after_a_key_stops_at_the_end_and_undo_goes_back() {
     assert_eq!(tags(&state.borrow(), 3), (0, Flag::None, Label::None));
     assert_eq!(state.borrow().current, Some(3));
     assert_eq!(app.get_frame_flag(), 0);
-    assert_eq!(app.get_notice(), "Undo: Unflagged", "the step's word");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "Undo: Unflagged",
+        "the step's word"
+    );
     app.invoke_undo();
     assert_eq!(tags(&state.borrow(), 2), (0, Flag::None, Label::None));
     assert_eq!(state.borrow().current, Some(2));
     assert_eq!(app.get_frame_label(), 0);
-    assert_eq!(app.get_notice(), "Undo: No label");
+    assert_eq!(crate::testing::toast(&app), "Undo: No label");
     // Redo makes it again and stays: a redo is not a key.
     app.invoke_redo();
     assert_eq!(tags(&state.borrow(), 2), (0, Flag::None, Label::Red));
     assert_eq!(state.borrow().current, Some(2));
     assert_eq!(app.get_frame_label(), Label::Red.code());
-    assert_eq!(app.get_notice(), "Redo: Red");
+    assert_eq!(crate::testing::toast(&app), "Redo: Red");
     // A key after the undo rates this frame and moves on again;
     // the label key on the red frame clears it, and says so.
     app.invoke_meta_key("4".into());
@@ -5640,7 +5683,7 @@ fn move_on_advances_after_a_key_stops_at_the_end_and_undo_goes_back() {
     app.invoke_select(2);
     app.invoke_meta_key("6".into());
     assert_eq!(tags(&state.borrow(), 2), (4, Flag::None, Label::None));
-    assert_eq!(app.get_notice(), "No label");
+    assert_eq!(crate::testing::toast(&app), "No label");
 }
 
 /// The camera and the exposure under the file's name follow the
@@ -5779,7 +5822,7 @@ fn a_held_culling_key_is_one_press_and_one_step() {
     assert_eq!(st.current, Some(1), "one step");
     let ratings: Vec<u8> = st.sidecars.iter().map(|s| s.meta.rating).collect();
     assert_eq!(ratings, vec![3, 0, 0, 0, 0, 0], "one frame rated");
-    assert_eq!(app.get_notice(), "3 stars");
+    assert_eq!(crate::testing::toast(&app), "3 stars");
 }
 
 /// Move-on stays out of two cases: a set of several frames, whose
@@ -7200,8 +7243,7 @@ fn the_developed_switch_inside_cull_shows_the_developed_picture_with_no_edit_pan
     app.invoke_cull_move_on_changed();
     app.invoke_meta_key("4".into());
     assert_eq!(state.borrow().sidecars[3].meta.rating, 4);
-    assert_eq!(app.get_notice(), "4 stars");
-    assert!(app.get_notice_on());
+    assert_eq!(crate::testing::toast(&app), "4 stars");
     assert_eq!(state.borrow().current, Some(4), "moved on");
     // Culling's undo: the rating, and back to its frame; the mode
     // stays.
@@ -7219,7 +7261,6 @@ fn the_developed_switch_inside_cull_shows_the_developed_picture_with_no_edit_pan
     crate::testing::click_workspace_tab(&app, "develop");
     assert_eq!(seen(&app, &state), Seen::Develop);
     assert_eq!(app.get_panel_tab(), "Develop");
-    assert!(!app.get_notice_on(), "the word goes with the mode");
     crate::testing::open_loupe(&app);
     assert_eq!(seen(&app, &state), Seen::CullDeveloped);
     // A tab of the edit is the way out, as it is from Cull on the
@@ -7282,7 +7323,7 @@ fn a_rating_in_the_loupes_cull_moves_on() {
     press(&app, "5");
     assert_eq!(state.borrow().sidecars[2].meta.rating, 5);
     assert_eq!(state.borrow().current, Some(3));
-    assert_eq!(app.get_notice(), "5 stars");
+    assert_eq!(crate::testing::toast(&app), "5 stars");
     // In Develop it does not: the switch is culling's.
     crate::testing::click_workspace_tab(&app, "develop");
     press(&app, "1");

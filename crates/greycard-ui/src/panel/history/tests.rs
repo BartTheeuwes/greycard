@@ -59,7 +59,7 @@ fn undo_in_develop_takes_back_a_mark_and_brings_the_frame_back() {
     assert_eq!(state.borrow().sidecars[0].meta.flag, Flag::None);
     assert_eq!(state.borrow().views.shown, vec![0, 1, 2]);
     assert_eq!(state.borrow().current, Some(0), "back on the frame");
-    assert_eq!(app.get_status(), "Undo: Unflagged");
+    assert_eq!(crate::testing::toast(&app), "Undo: Unflagged");
     for i in 0..3 {
         assert_eq!(state.borrow().sidecars[i].states(), 1, "no edit moved");
     }
@@ -68,7 +68,7 @@ fn undo_in_develop_takes_back_a_mark_and_brings_the_frame_back() {
     assert_eq!(state.borrow().sidecars[0].meta.flag, Flag::Reject);
     assert_eq!(state.borrow().views.shown, vec![1, 2]);
     assert_eq!(state.borrow().current, Some(1));
-    assert_eq!(app.get_status(), "Redo: Rejected");
+    assert_eq!(crate::testing::toast(&app), "Redo: Rejected");
 }
 
 /// Last done first: an edit and then a mark undo the mark and
@@ -1808,11 +1808,11 @@ fn a_click_away_from_a_new_snapshot_s_name_ends_the_naming() {
     );
     past_double_click();
     assert!(
-        app.get_status()
+        crate::testing::toast(&app)
             .as_str()
             .contains("Keep is the current state"),
         "{}",
-        app.get_status()
+        crate::testing::toast(&app)
     );
 }
 
@@ -1914,18 +1914,7 @@ fn a_snapshot_s_icons_restore_and_rename_and_a_double_click_only_renames() {
     assert_eq!(app.get_tip_text(), "", "the press took the hover text down");
     assert_eq!(exposure(&state), 0.0, "restored");
     assert_eq!(app.get_snapshot_editing(), -1, "and not renamed");
-    // The hover's words stand over the status while the pointer
-    // stays on the row; away from it, the restore's are there.
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
-            position: slint::LogicalPosition::new(750.0, 450.0),
-        });
-    slint::platform::update_timers_and_animations();
-    assert!(
-        app.get_status().as_str().contains("Base restored"),
-        "{}",
-        app.get_status()
-    );
+    assert_eq!(testing::toast(&app), "Base restored");
 }
 
 /// The part `part` (its row, its restore or rename icon) of the

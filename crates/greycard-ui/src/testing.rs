@@ -1353,3 +1353,22 @@ pub(crate) fn count_id(app: &App, id: &str) -> usize {
     });
     i_slint_backend_testing::ElementHandle::find_by_element_id(app, id).count()
 }
+
+/// The newest toast's words, empty with none up: where a finished
+/// action's words are said (`panel::plate`).
+pub(crate) fn toast(app: &App) -> String {
+    use slint::Model;
+    let items = app.global::<crate::ToastState>().get_items();
+    let last = items.row_count().checked_sub(1);
+    last.and_then(|row| items.row_data(row))
+        .map(|t| t.text.to_string())
+        .unwrap_or_default()
+}
+
+/// The newest toast's kind, None with none up.
+pub(crate) fn toast_kind(app: &App) -> Option<crate::ToastKind> {
+    use slint::Model;
+    let items = app.global::<crate::ToastState>().get_items();
+    let last = items.row_count().checked_sub(1)?;
+    items.row_data(last).map(|t| t.kind)
+}

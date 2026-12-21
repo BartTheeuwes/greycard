@@ -287,7 +287,7 @@ fn ask_save(st: &mut State, app: &App) {
 pub(crate) fn saved(st: &mut State, app: &App, name: &str, filter: Saved) {
     st.views.filter_saved.add(name, filter);
     tracing::info!("filter saved as {name}");
-    app.set_status(tr!("filter saved as {name}", name = name).into());
+    crate::panel::plate::say_done(st, app, tr!("filter saved as {name}", name = name));
     show(st, app);
 }
 
@@ -297,7 +297,7 @@ pub(crate) fn deleted(st: &mut State, app: &App, id: &str) {
     st.views.filter_saved.remove(id);
     if let Some(name) = name {
         tracing::info!("saved filter {name} deleted");
-        app.set_status(tr!("deleted the saved filter {name}", name = name).into());
+        crate::panel::plate::say_done(st, app, tr!("deleted the saved filter {name}", name = name));
     }
     show(st, app);
 }

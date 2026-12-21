@@ -283,7 +283,7 @@ pub(crate) fn landed(st: &mut State, app: &App, failed: Option<&str>, stopped: b
         None => {
             tracing::info!("film: the data is here");
             st.sheets.film.landed = true;
-            app.set_status(tr!("{name} is ready", name = short()).into());
+            crate::panel::plate::say_done(st, app, tr!("{name} is ready", name = short()));
             arrived(st, app);
             tr!("{} downloaded", short())
         }

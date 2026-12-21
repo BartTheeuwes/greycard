@@ -720,7 +720,7 @@ fn a_preset_is_removed_only_when_confirmed_and_restored_on_asking() {
     assert!(first.path.exists());
     assert_eq!(count(), 3);
     assert_eq!(app.get_presets_missing(), 0);
-    assert_eq!(app.get_status(), "restored Muted Slide");
+    assert_eq!(crate::testing::toast(&app), "restored Muted Slide");
 
     // A preset of the user's own promises nothing when it goes;
     // nor does a shipped name while another preset still has it.
@@ -743,9 +743,9 @@ fn a_preset_is_removed_only_when_confirmed_and_restored_on_asking() {
             .unwrap() as i32
     };
     app.invoke_preset_deleted(at("Mine"));
-    assert_eq!(app.get_status(), "Mine removed");
+    assert_eq!(crate::testing::toast(&app), "Mine removed");
     app.invoke_preset_deleted(at("warm negative"));
-    assert_eq!(app.get_status(), "warm negative removed");
+    assert_eq!(crate::testing::toast(&app), "warm negative removed");
     crate::testing::remove_dir_retry(&d);
 }
 

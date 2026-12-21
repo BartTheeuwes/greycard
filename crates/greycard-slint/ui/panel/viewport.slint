@@ -207,8 +207,6 @@ export component Viewport inherits Rectangle {
     in property <int> frame-flag;
     in property <int> frame-label;
     in property <int> meta-stars: 5;
-    in property <string> notice;
-    in property <bool> notice-on;
     in-out property <bool> crop-mode;
     in-out property <bool> level-mode;
     in-out property <string> guide-mode;
@@ -1114,29 +1112,6 @@ export component Viewport inherits Rectangle {
             flag: t.flag;
             label: t.label;
             stars: root.meta-stars;
-        }
-    }
-    // The word for the key just pressed, low in the middle of the
-    // picture, where the eye is and where it covers the least. It
-    // fades on its own timer and is not cleared by anything else,
-    // so a culler who rates and arrows on still reads what the key
-    // did; the text stays through the fade so the plate does not
-    // shrink as it goes.
-    if root.culling: Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - 56px;
-        width: notice-word.width + 2 * Theme.space-4;
-        height: 40px;
-        border-radius: Theme.radius-md;
-        background: root.canvas-light ? Theme.over-plate-dense : #000000b0;
-        opacity: root.notice-on ? 1 : 0;
-        animate opacity { duration: 250ms; easing: ease-out; }
-        notice-word := Text {
-            text: root.notice;
-            color: Theme.over-text;
-            font-size: 20px;
-            font-weight: 600;
-            vertical-alignment: center;
         }
     }
     // The pinned readouts: a cross at each point, and its card beside

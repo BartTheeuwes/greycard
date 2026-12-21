@@ -30,10 +30,6 @@ pub(crate) struct Culling {
     /// the panel's tab to give back on the way out. Never on while
     /// `cull` is.
     pub(crate) developed: Option<slint::SharedString>,
-    /// Takes the word over the picture for the last culling key down
-    /// again; nothing else does, so an arrow pressed after the key
-    /// leaves the word up for its second.
-    pub(crate) notice_timer: slint::Timer,
     /// Takes the frame's badge over the picture down again in the
     /// develop view, a moment after the key that put it up.
     pub(crate) badge_timer: slint::Timer,

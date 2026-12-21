@@ -30,6 +30,8 @@ export { StripMarks } from "stores/marks.slint";
 export { MaskHandles, MaskPin, MasksState, PinIcon } from "stores/masks.slint";
 export { FilterPresetState, FilterState } from "stores/filters.slint";
 export { ExportMenuState } from "stores/export-menu.slint";
+export { ToastItem, ToastKind, ToastState } from "stores/toast.slint";
+import { ToastHost } from "kit/mod.slint";
 import { ExportMenuState } from "stores/export-menu.slint";
 import { MenuOption } from "kit/dropdown.slint";
 export { MenuOption } from "kit/dropdown.slint";
@@ -1282,13 +1284,6 @@ export component App inherits Window {
     callback keyword-removed(string);
     /// The Keywords field took the focus: its words are read then.
     callback keyword-focused();
-    /// The word over the picture for the culling key just pressed
-    /// ("3 stars", "Rejected"): the text, and whether it is up. Rust
-    /// puts it up and takes it down on a timer of its own; nothing
-    /// else takes it down, so an arrow pressed after the key leaves
-    /// it to be read.
-    in property <string> notice: "";
-    in property <bool> notice-on: false;
     /// Move on to the next frame after a rating, a flag or a label,
     /// in culling: the Settings sheet's switch, kept in the settings.
     in-out property <bool> cull-move-on: false;
@@ -6287,8 +6282,6 @@ export component App inherits Window {
                     frame-flag: root.frame-flag;
                     frame-label: root.frame-label;
                     meta-stars: root.meta-stars;
-                    notice: root.notice;
-                    notice-on: root.notice-on;
                     crop-mode <=> root.crop-mode;
                     level-mode <=> root.level-mode;
                     guide-mode <=> root.guide-mode;
@@ -8984,6 +8977,16 @@ export component App inherits Window {
     function sheet-ring-empty() {
         if (sheet-before.has-focus || sheet-after.has-focus) { keys.focus(); }
     }
+    // Toasts, over the view between the side panels and above the
+    // filmstrip, and under the sheets: a sheet covers them as it covers
+    // the rest of the window, so none takes a click meant for it.
+    ToastHost {
+        x: root.edge-l + root.left-w;
+        y: root.top-h;
+        width: max(0px, root.width - self.x - root.right-w - root.edge-r);
+        height: max(0px, root.height - root.top-h - root.strip-room - root.edge-b);
+    }
+
     sheet-before := FocusScope {
         x: 0;
         y: 0;

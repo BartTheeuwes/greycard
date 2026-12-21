@@ -805,7 +805,7 @@ mod tests {
             st.culling.cull_move_on = true;
         }
         app.invoke_keyword_added("sea".into());
-        assert_eq!(app.get_notice(), "Keyword sea");
+        assert_eq!(crate::testing::toast(&app), "Keyword sea");
         app.invoke_text_edited(0, "Dusk".into());
         assert_eq!(state.borrow().current, Some(0), "not moved on");
         assert_eq!(keywords_of(&state.borrow(), 0), ["sea"]);
@@ -813,7 +813,7 @@ mod tests {
 
         app.invoke_undo();
         assert_eq!(state.borrow().sidecars[0].meta.title, "");
-        assert_eq!(app.get_notice(), "Undo: No title");
+        assert_eq!(crate::testing::toast(&app), "Undo: No title");
         assert_eq!(app.get_frame_texts().title, "");
         app.invoke_undo();
         assert!(keywords_of(&state.borrow(), 0).is_empty());

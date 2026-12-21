@@ -935,7 +935,7 @@ mod tests {
         );
         choose(&s, 1, &[3, 4]);
         with_modifier(app, Key::Control, || press(app, "g"));
-        assert_eq!(app.get_status(), "3 frames stacked under x1.tif");
+        assert_eq!(crate::testing::toast(app), "3 frames stacked under x1.tif");
         assert_eq!(rows(app), ["x0.tif", "x1.tif [3]", "x2.tif"]);
         assert!(app.get_rows_held(), "the strip holds under a stack");
         assert_eq!(on_disk(&s), [["x1.tif", "x3.tif", "x4.tif"]]);
@@ -1016,7 +1016,7 @@ mod tests {
         with_modifier(app, Key::Control, || {
             with_modifier(app, Key::Shift, || press(app, "G"))
         });
-        assert_eq!(app.get_status(), "x2.tif's stack of 2 unstacked");
+        assert_eq!(crate::testing::toast(app), "x2.tif's stack of 2 unstacked");
         assert_eq!(
             rows(app),
             ["x0.tif", "x1.tif", "x2.tif", "x3.tif", "x4.tif"]
@@ -1472,7 +1472,7 @@ mod tests {
         assert!(app.get_menu_can_stack());
         assert_eq!(app.get_menu_stack_holds(), 3);
         app.invoke_stack_make();
-        assert_eq!(app.get_status(), "3 frames stacked under x0.tif");
+        assert_eq!(crate::testing::toast(app), "3 frames stacked under x0.tif");
         // Both gave their frames up and, left with one or none, went.
         assert_eq!(on_disk(&s), [["x0.tif", "x2.tif", "x4.tif"]]);
         assert_eq!(rows(app), ["x0.tif [3]", "x1.tif", "x3.tif"]);

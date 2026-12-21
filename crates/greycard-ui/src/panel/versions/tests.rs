@@ -1672,7 +1672,10 @@ fn delete_under_compare_takes_the_version_and_the_set_closes_up() {
     assert_eq!(st.culling.cull.as_ref().unwrap().compare, 2);
     assert_eq!(compared(&st), [1, 2], "the set closed up, no stranger");
     assert_eq!(app.get_compare(), 2);
-    assert_eq!(app.get_status(), "deleted the version Warm of IMG_0001.CR3");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "deleted the version Warm of IMG_0001.CR3"
+    );
     drop(st);
     // The last version deleted from the menu: one up on the file.
     app.invoke_frame_menu_asked(2);

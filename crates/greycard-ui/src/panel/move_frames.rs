@@ -232,7 +232,7 @@ pub(crate) fn confirm_answered(st: &mut State, app: &App, worker: &Worker, confi
     if confirmed {
         start_move(st, app, worker, pending.frames, pending.dest);
     } else {
-        app.set_status(tr!("move canceled").into());
+        crate::panel::plate::say_done(st, app, tr!("move canceled"));
     }
 }
 
@@ -305,7 +305,7 @@ fn picked(
 ) {
     match chosen {
         Ok(Some(dest)) => begin(st, app, worker, frames, dest),
-        Ok(None) => app.set_status(tr!("move canceled").into()),
+        Ok(None) => crate::panel::plate::say_done(st, app, tr!("move canceled")),
         Err(e) => {
             tracing::warn!("file chooser: {e:#}");
             app.set_status(chooser::chooser_failed(&e).into());
@@ -1628,7 +1628,7 @@ mod tests {
         let (state, worker) = state_for(&app, vec![a.clone()]);
         let mut st = state.borrow_mut();
         picked(&mut st, &app, &worker, vec![a.clone()], Ok(None));
-        assert_eq!(app.get_status(), "move canceled");
+        assert_eq!(crate::testing::toast(&app), "move canceled");
 
         CROSS.with(|c| c.set(Some(true)));
         picked(
@@ -1673,7 +1673,7 @@ mod tests {
             assert!(!app.get_move_confirm_open());
             assert!(st.sheets.move_confirm.is_none());
             assert!(st.sheets.moving.is_none());
-            assert_eq!(app.get_status(), "move canceled");
+            assert_eq!(crate::testing::toast(&app), "move canceled");
 
             // Confirming closes the sheet and starts the move.
             open_confirm(&mut st, &app, vec![a.clone()], dst.clone());

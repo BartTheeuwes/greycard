@@ -1,0 +1,17 @@
+// The toasts up now: words shown at the bottom center of the view for
+// a few seconds. Rust's `toast::Toasts` fills the list and takes each
+// one down.
+
+// What a toast is: a finished action's words, a warning, or a failure.
+export enum ToastKind { info, warning, error }
+
+export struct ToastItem {
+    id: int,
+    kind: ToastKind,
+    text: string,
+}
+
+export global ToastState {
+    in property <[ToastItem]> items: [];
+    callback dismissed(int);
+}

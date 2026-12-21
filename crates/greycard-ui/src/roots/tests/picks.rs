@@ -1237,7 +1237,7 @@ fn a_middle_click_while_the_last_waits_is_dropped() {
     assert!(state.borrow().from_row[1].read);
     let said = match &state.borrow().develop.status_after_develop {
         Some((_, said)) => said.text().to_string(),
-        None => app.get_status().to_string(),
+        None => crate::testing::toast(&app),
     };
     assert!(
         said.starts_with("synced") || said.ends_with("had these already"),
