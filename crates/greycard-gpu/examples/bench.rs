@@ -170,6 +170,7 @@ fn main() -> anyhow::Result<()> {
             texture: 0.5,
             clarity: 0.5,
             structure,
+            ..Default::default()
         };
         println!(
             "local contrast at texture {} clarity {} structure {}:",

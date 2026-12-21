@@ -620,6 +620,7 @@ impl Detail {
             texture: self.texture.clamp(-1.0, 1.0),
             clarity: self.clarity.clamp(-1.0, 1.0),
             structure: self.structure.clamp(-1.0, 1.0),
+            ..Default::default()
         };
         (self.enabled && !options.is_identity()).then_some(options)
     }

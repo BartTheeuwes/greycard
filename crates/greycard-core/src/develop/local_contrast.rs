@@ -168,12 +168,75 @@ pub struct LocalContrastOptions {
     pub texture: f32,
     pub clarity: f32,
     pub structure: f32,
+    /// Stops the file's samples sit under the scene's exposure: a
+    /// merge's headroom, zero for any other file. Shifts Clarity's and
+    /// Structure's shadow fade and the luminance floor down by the
+    /// headroom so a merge's shadows match its reference frame, while
+    /// keeping the highlight fade in file stops under the merge's clip.
+    pub headroom: f32,
 }
 
 impl LocalContrastOptions {
     /// Whether the op would leave the picture as it is.
     pub fn is_identity(&self) -> bool {
         self.texture == 0.0 && self.clarity == 0.0 && self.structure == 0.0
+    }
+
+    /// These options on a file whose samples are `stops` under the
+    /// scene's exposure: a merge's headroom, zero for any other file,
+    /// which keeps the options as they are.
+    pub fn at_headroom(self, stops: f32) -> Self {
+        Self {
+            headroom: clean_headroom(stops),
+            ..self
+        }
+    }
+
+    /// The luminance floor in the picture's own levels: [`FLOOR`] at
+    /// the exposed scale. Shared.
+    pub fn floor(&self) -> f32 {
+        floor_at_headroom(self.headroom)
+    }
+
+    /// Clarity's and Structure's shadow fade in the picture's own
+    /// stops: [`CLARITY_SHADOW_FADE`] shifted down by the headroom.
+    /// Shared.
+    pub fn shadow_fade(&self) -> (f32, f32) {
+        shadow_fade_at_headroom(self.headroom)
+    }
+}
+
+#[inline]
+fn clean_headroom(headroom: f32) -> f32 {
+    if headroom.is_finite() && headroom > 0.0 {
+        headroom
+    } else {
+        0.0
+    }
+}
+
+/// [`FLOOR`] in a file whose samples sit `headroom` stops under the
+/// scene's exposure (`FLOOR` itself at zero headroom). Shared.
+#[inline]
+pub fn floor_at_headroom(headroom: f32) -> f32 {
+    let h = clean_headroom(headroom);
+    if h == 0.0 {
+        FLOOR
+    } else {
+        (FLOOR / h.exp2()).max(f32::MIN_POSITIVE)
+    }
+}
+
+/// [`CLARITY_SHADOW_FADE`] in a file whose samples sit `headroom` stops
+/// under the scene's exposure (`CLARITY_SHADOW_FADE` itself at zero
+/// headroom). Shared.
+#[inline]
+pub fn shadow_fade_at_headroom(headroom: f32) -> (f32, f32) {
+    let h = clean_headroom(headroom);
+    if h == 0.0 {
+        CLARITY_SHADOW_FADE
+    } else {
+        (CLARITY_SHADOW_FADE.0 - h, CLARITY_SHADOW_FADE.1 - h)
     }
 }
 
@@ -255,7 +318,12 @@ impl Wanted {
 /// device's tanh overflows on a far one.
 #[inline]
 pub fn structure_band(top: f32, base: f32) -> f32 {
-    let x = midtone_weight(base) * (top - base);
+    structure_band_with(top, base, CLARITY_SHADOW_FADE)
+}
+
+#[inline]
+fn structure_band_with(top: f32, base: f32, shadow_fade: (f32, f32)) -> f32 {
+    let x = midtone_weight_with(base, shadow_fade) * (top - base);
     STRUCTURE_KNEE * (x / STRUCTURE_KNEE).clamp(-9.0, 9.0).tanh()
 }
 
@@ -342,7 +410,15 @@ pub struct Bands {
 
 /// The bands of `image` that are asked for, and the op left undone.
 pub fn bands(image: &WorkingImage, wanted: Wanted) -> Bands {
-    let log = wanted.any().then(|| log_of(image));
+    bands_at_headroom(image, wanted, 0.0)
+}
+
+/// [`bands`] on a file whose samples sit `headroom` stops under the
+/// scene's exposure: a merge's headroom, zero for any other file.
+pub fn bands_at_headroom(image: &WorkingImage, wanted: Wanted, headroom: f32) -> Bands {
+    let log = wanted
+        .any()
+        .then(|| log_of(image, floor_at_headroom(headroom)));
     run_bands(
         log,
         image.width,
@@ -350,6 +426,7 @@ pub fn bands(image: &WorkingImage, wanted: Wanted) -> Bands {
         None,
         Steps::of(image.width, image.height),
         wanted,
+        headroom,
     )
 }
 
@@ -381,19 +458,27 @@ fn with_bands_at_steps(
         structure_radius: structure_radius(w, h),
     };
     let runs = !options.is_identity() || wanted.any();
-    let log = runs.then(|| log_of(image));
-    let bands = run_bands(log, w, h, Some((image, options, clip_level)), steps, wanted);
+    let log = runs.then(|| log_of(image, options.floor()));
+    let bands = run_bands(
+        log,
+        w,
+        h,
+        Some((image, options, clip_level)),
+        steps,
+        wanted,
+        options.headroom,
+    );
     (stats, bands)
 }
 
 /// Log luminance in stops about mid grey.
-fn log_of(image: &WorkingImage) -> Vec<f32> {
+fn log_of(image: &WorkingImage, floor: f32) -> Vec<f32> {
     let mut log: Vec<f32> = vec![0.0; image.width * image.height];
     log.par_iter_mut()
         .zip(image.data.par_chunks(3))
         .for_each(|(l, px)| {
             let y = LUMA[0] * px[0] + LUMA[1] * px[1] + LUMA[2] * px[2];
-            *l = (y.max(FLOOR) / MID_GREY).log2();
+            *l = (y.max(floor) / MID_GREY).log2();
         });
     log
 }
@@ -408,9 +493,11 @@ fn run_bands(
     mut apply: Option<(&mut WorkingImage, &LocalContrastOptions, f32)>,
     steps: Steps,
     wanted: Wanted,
+    headroom: f32,
 ) -> Bands {
     let mut bands = Bands::default();
     let (texture_radius, clarity_radius) = radii(w, h);
+    let shadow_fade = shadow_fade_at_headroom(headroom);
     let amounts = apply
         .as_ref()
         .map_or(LocalContrastOptions::default(), |(_, o, _)| **o);
@@ -462,14 +549,14 @@ fn run_bands(
         {
             let k = amounts.clarity.clamp(-1.0, 1.0) * CLARITY_GAIN;
             apply_shift(image, &log, &scratch.a, *clip_level, |clip, u, b| {
-                clip * (k * midtone_weight(b)) * (u - b)
+                clip * (k * midtone_weight_with(b, shadow_fade)) * (u - b)
             });
         }
         if wanted.clarity {
             bands.clarity = Some(
                 log.par_iter()
                     .zip(scratch.a.par_iter())
-                    .map(|(&u, &b)| midtone_weight(b) * (u - b))
+                    .map(|(&u, &b)| midtone_weight_with(b, shadow_fade) * (u - b))
                     .collect(),
             );
         }
@@ -488,14 +575,14 @@ fn run_bands(
         {
             let k = amounts.structure.clamp(-1.0, 1.0) * STRUCTURE_GAIN;
             apply_shift(image, &log, &scratch.a, *clip_level, |clip, u, b| {
-                clip * k * structure_band(u, b)
+                clip * k * structure_band_with(u, b, shadow_fade)
             });
         }
         if wanted.structure {
             bands.structure = Some(
                 log.par_iter()
                     .zip(scratch.a.par_iter())
-                    .map(|(&u, &b)| structure_band(u, b))
+                    .map(|(&u, &b)| structure_band_with(u, b, shadow_fade))
                     .collect(),
             );
         }
@@ -544,8 +631,8 @@ fn apply_shift(
 /// through the mid-tones, fading to nothing at the ends of the
 /// scale.
 #[inline]
-fn midtone_weight(stops: f32) -> f32 {
-    smoothstep(CLARITY_SHADOW_FADE.0, CLARITY_SHADOW_FADE.1, stops)
+fn midtone_weight_with(stops: f32, shadow_fade: (f32, f32)) -> f32 {
+    smoothstep(shadow_fade.0, shadow_fade.1, stops)
         * (1.0 - smoothstep(CLARITY_HIGHLIGHT_FADE.0, CLARITY_HIGHLIGHT_FADE.1, stops))
 }
 
@@ -1569,6 +1656,7 @@ mod tests {
                 texture: 0.3,
                 clarity: -0.4,
                 structure: -0.7,
+                ..Default::default()
             },
         ] {
             let mut op = image.clone();
@@ -1918,5 +2006,201 @@ mod tests {
         assert_eq!(radii(4000, 6000), (3, 150));
         assert_eq!(radii(2000, 1333), (2, 50));
         assert_eq!(radii(100, 100), (MIN_TEXTURE_RADIUS, MIN_CLARITY_RADIUS));
+    }
+
+    #[test]
+    fn a_merge_with_headroom_matches_its_reference_in_the_shadows() {
+        // Zero, negative, and non-finite headroom keep the exact
+        // default floor and shadow fade; extreme finite headroom keeps
+        // the floor strictly positive.
+        for h in [0.0, -0.0, -2.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(floor_at_headroom(h).to_bits(), FLOOR.to_bits());
+            assert_eq!(shadow_fade_at_headroom(h), CLARITY_SHADOW_FADE);
+        }
+        assert!(floor_at_headroom(200.0) > 0.0);
+        assert!(floor_at_headroom(200.0).is_finite());
+
+        // Five stops under mid grey: a single frame sits at full
+        // weight (1.0), whereas on a merge with headroom the unshifted
+        // shadow fade starts early (0.62 at 1.55 stops, 0.0 at 3.0).
+        let (w, h) = (128, 64);
+        let period = 16.0;
+        let shadow_ref = grey(w, h, |x, _| {
+            let s = -5.0 + 0.25 * (2.0 * std::f32::consts::PI * x as f32 / period).sin();
+            MID_GREY * s.exp2()
+        });
+        let mid_range = (w / 4, 3 * w / 4);
+        let base_spread = spread(&shadow_ref, h / 2, mid_range.0, mid_range.1);
+
+        for headroom in [1.55f32, 3.0] {
+            let scale = headroom.exp2();
+            let mut merged = shadow_ref.clone();
+            for v in &mut merged.data {
+                *v /= scale;
+            }
+
+            // Clarity: unshifted loses shadow lift; shifted matches the
+            // reference frame.
+            let mut ref_clarity = shadow_ref.clone();
+            local_contrast(&mut ref_clarity, &clarity(1.0), NO_CLIP);
+            let ref_lift = spread(&ref_clarity, h / 2, mid_range.0, mid_range.1) - base_spread;
+
+            let mut unshifted = merged.clone();
+            local_contrast(&mut unshifted, &clarity(1.0), NO_CLIP);
+            let unshifted_lift = spread(&unshifted, h / 2, mid_range.0, mid_range.1) - base_spread;
+
+            let mut shifted = merged.clone();
+            local_contrast(&mut shifted, &clarity(1.0).at_headroom(headroom), NO_CLIP);
+            let shifted_lift = spread(&shifted, h / 2, mid_range.0, mid_range.1) - base_spread;
+
+            assert!(
+                unshifted_lift < ref_lift * 0.7,
+                "headroom {headroom}: expected unshifted shadow lift {unshifted_lift} < 70% of ref {ref_lift}"
+            );
+            assert!(
+                (shifted_lift - ref_lift).abs() < 5e-4,
+                "headroom {headroom}: shifted clarity lift {shifted_lift} vs ref {ref_lift}"
+            );
+
+            // Structure: same shadow fade shift.
+            let mut ref_struct = shadow_ref.clone();
+            local_contrast(&mut ref_struct, &structure(1.0), NO_CLIP);
+            let ref_s_lift = spread(&ref_struct, h / 2, mid_range.0, mid_range.1) - base_spread;
+
+            let mut unshifted_struct = merged.clone();
+            local_contrast(&mut unshifted_struct, &structure(1.0), NO_CLIP);
+            let unshifted_s_lift =
+                spread(&unshifted_struct, h / 2, mid_range.0, mid_range.1) - base_spread;
+
+            let mut shifted_struct = merged.clone();
+            local_contrast(
+                &mut shifted_struct,
+                &structure(1.0).at_headroom(headroom),
+                NO_CLIP,
+            );
+            let shifted_s_lift =
+                spread(&shifted_struct, h / 2, mid_range.0, mid_range.1) - base_spread;
+            assert!(
+                unshifted_s_lift < ref_s_lift * 0.7,
+                "headroom {headroom}: expected unshifted structure lift {unshifted_s_lift} < 70% of ref {ref_s_lift}"
+            );
+            assert!(
+                (shifted_s_lift - ref_s_lift).abs() < 5e-4,
+                "headroom {headroom}: shifted structure lift {shifted_s_lift} vs ref {ref_s_lift}"
+            );
+
+            // Coarse grid path matches the reference frame's coarse
+            // grid in the shadows too.
+            let coarse = Steps {
+                clarity: COARSE_STEP,
+                structure: COARSE_STEP,
+            };
+            let mut ref_coarse = shadow_ref.clone();
+            local_contrast_with_steps(&mut ref_coarse, &clarity(1.0), NO_CLIP, coarse);
+            let mut merged_coarse = merged.clone();
+            local_contrast_with_steps(
+                &mut merged_coarse,
+                &clarity(1.0).at_headroom(headroom),
+                NO_CLIP,
+                coarse,
+            );
+            let ref_c_lift = spread(&ref_coarse, h / 2, mid_range.0, mid_range.1) - base_spread;
+            let merged_c_lift =
+                spread(&merged_coarse, h / 2, mid_range.0, mid_range.1) - base_spread;
+            assert!(
+                (merged_c_lift - ref_c_lift).abs() < 5e-4,
+                "headroom {headroom}: coarse clarity lift {merged_c_lift} vs ref {ref_c_lift}"
+            );
+
+            // Mask bands match the reference frame's bands in the
+            // shadows too.
+            let ref_bands = bands(&shadow_ref, ALL);
+            let merged_bands = bands_at_headroom(&merged, ALL, headroom);
+            for (&a, &b) in ref_bands
+                .clarity
+                .as_ref()
+                .unwrap()
+                .iter()
+                .zip(merged_bands.clarity.as_ref().unwrap())
+            {
+                assert!(
+                    (a - b).abs() < 5e-4,
+                    "headroom {headroom}: clarity band {b} vs ref {a}"
+                );
+            }
+            for (&a, &b) in ref_bands
+                .structure
+                .as_ref()
+                .unwrap()
+                .iter()
+                .zip(merged_bands.structure.as_ref().unwrap())
+            {
+                assert!(
+                    (a - b).abs() < 5e-4,
+                    "headroom {headroom}: structure band {b} vs ref {a}"
+                );
+            }
+        }
+
+        // Recovered HDR highlights (above reference white 1.0, yet
+        // still below the merge's clip at 1.0 in file stops): keep full
+        // weight when CLARITY_HIGHLIGHT_FADE stays in file stops, and
+        // fade out approaching the merge's clip.
+        let headroom = 3.0;
+        let recovered = grey(w, h, |x, _| {
+            // +0.5 file stops = +3.5 stops over reference mid grey
+            // (well above reference white, still 2 stops under the
+            // merge's clip).
+            let s = 0.5 + 0.25 * (2.0 * std::f32::consts::PI * x as f32 / period).sin();
+            MID_GREY * s.exp2()
+        });
+        let rec_base = spread(&recovered, h / 2, mid_range.0, mid_range.1);
+        let mut rec_out = recovered.clone();
+        local_contrast(&mut rec_out, &clarity(1.0).at_headroom(headroom), 1.0);
+        let rec_lift = spread(&rec_out, h / 2, mid_range.0, mid_range.1) - rec_base;
+        assert!(
+            rec_lift > 0.15,
+            "recovered HDR highlights should keep Clarity lift: {rec_lift}"
+        );
+
+        // Deep shadows near FLOOR (around -16 reference stops ≈ 2.75e-6):
+        // at 3 stops of headroom the merge's luminance (~3.4e-7) falls
+        // below FLOOR (1e-6) but stays above FLOOR / 8 (1.25e-7).
+        // Texture has no shadow fade, so unshifted flattens to FLOOR
+        // while at_headroom matches the reference frame.
+        let deep_ref = grey(w, h, |x, _| {
+            let s = -16.0 + 0.5 * (2.0 * std::f32::consts::PI * x as f32 / 6.0).sin();
+            MID_GREY * s.exp2()
+        });
+        let deep_base = spread(&deep_ref, h / 2, mid_range.0, mid_range.1);
+        let mut deep_merged = deep_ref.clone();
+        for v in &mut deep_merged.data {
+            *v /= headroom.exp2();
+        }
+        let mut ref_tex = deep_ref.clone();
+        local_contrast(&mut ref_tex, &texture(1.0), NO_CLIP);
+        let ref_tex_lift = spread(&ref_tex, h / 2, mid_range.0, mid_range.1) - deep_base;
+
+        let mut unshifted_tex = deep_merged.clone();
+        local_contrast(&mut unshifted_tex, &texture(1.0), NO_CLIP);
+        let unshifted_tex_lift =
+            spread(&unshifted_tex, h / 2, mid_range.0, mid_range.1) - deep_base;
+
+        let mut shifted_tex = deep_merged.clone();
+        local_contrast(
+            &mut shifted_tex,
+            &texture(1.0).at_headroom(headroom),
+            NO_CLIP,
+        );
+        let shifted_tex_lift = spread(&shifted_tex, h / 2, mid_range.0, mid_range.1) - deep_base;
+
+        assert!(
+            unshifted_tex_lift < 1e-4,
+            "unshifted deep shadow should flatten against FLOOR: {unshifted_tex_lift}"
+        );
+        assert!(
+            (shifted_tex_lift - ref_tex_lift).abs() < 5e-4,
+            "shifted deep shadow texture lift {shifted_tex_lift} vs ref {ref_tex_lift}"
+        );
     }
 }

@@ -1716,10 +1716,8 @@ impl Context {
             own.insert(Work::new(&self.device, w, h, needs))
         };
 
-        let (shadow, highlight) = (
-            reference::CLARITY_SHADOW_FADE,
-            reference::CLARITY_HIGHLIGHT_FADE,
-        );
+        let shadow = options.shadow_fade();
+        let highlight = reference::CLARITY_HIGHLIGHT_FADE;
         let base = Params {
             size: [w, h],
             clip_level,
@@ -1731,7 +1729,7 @@ impl Context {
                 reference::MID_GREY,
             ],
             fade: [shadow.0, shadow.1, highlight.0, highlight.1],
-            floor: reference::FLOOR,
+            floor: options.floor(),
             clip_fade: reference::CLIP_FADE,
             knee: reference::STRUCTURE_KNEE,
             texture_knee: reference::TEXTURE_KNEE,
@@ -2240,6 +2238,7 @@ mod tests {
             texture: 0.4,
             clarity: 0.35,
             structure: 0.0,
+            ..Default::default()
         };
         let run = || {
             let mut out = image.clone();

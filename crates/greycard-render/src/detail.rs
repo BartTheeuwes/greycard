@@ -125,15 +125,7 @@ impl DetailPlanes {
         clip_level: f32,
         wants: DetailWants,
     ) -> Option<Self> {
-        Self::make_with(
-            patched,
-            global,
-            clip_level,
-            1.0,
-            wants,
-            None,
-            &AtomicBool::new(false),
-        )
+        Self::make_at_scale(patched, global, clip_level, 1.0, wants)
     }
 
     /// [`Self::make`] on a picture whose samples are `level_scale`
@@ -158,10 +150,10 @@ impl DetailPlanes {
     }
 
     /// [`Self::make_at_scale`], taking the texture and clarity bands
-    /// from `reuse` where it holds them (planes of the same picture
-    /// whose haze was read after another global local contrast), and
-    /// giving up, with none, once `cancel` is set: checked between the
-    /// bands and the haze, the two costly halves.
+    /// from `reuse` where it holds them (planes of the same picture at
+    /// the same level scale whose haze was read after another global
+    /// local contrast), and giving up, with none, once `cancel` is set:
+    /// checked between the bands and the haze, the two costly halves.
     pub fn make_with(
         patched: &WorkingImage,
         global: Option<LocalContrastOptions>,
@@ -195,16 +187,28 @@ impl DetailPlanes {
             structure: wants.structure && reused[2].is_none(),
         };
         let global = global.filter(|_| wants.haze);
+        let headroom = if level_scale.is_finite() && level_scale > 1.0 {
+            level_scale.log2()
+        } else {
+            0.0
+        };
         // With the global's local contrast to read the haze after, the
         // bands still to make come off the same filters it runs.
         let (bands, contrasted) = match global {
             Some(options) => {
                 let mut contrasted = patched.clone();
-                let (_, bands) =
-                    local_contrast_with_bands(&mut contrasted, &options, clip_level, wanted);
+                let (_, bands) = local_contrast_with_bands(
+                    &mut contrasted,
+                    &options.at_headroom(headroom),
+                    clip_level,
+                    wanted,
+                );
                 (bands, Some(contrasted))
             }
-            None => (local_contrast::bands(patched, wanted), None),
+            None => (
+                local_contrast::bands_at_headroom(patched, wanted, headroom),
+                None,
+            ),
         };
         if cancel.load(Ordering::Relaxed) {
             return None;
@@ -1213,6 +1217,7 @@ mod tests {
             texture: 0.4,
             clarity: -0.3,
             structure: 0.5,
+            ..Default::default()
         });
         let fresh = DetailPlanes::make(&image, global, CLIP, all).unwrap();
         let again = DetailPlanes::make_with(
@@ -2122,6 +2127,91 @@ mod tests {
                 worst_unscaled > 1e-2,
                 "amount {amount}: unscaled mask dehaze barely differed ({worst_unscaled})"
             );
+        }
+    }
+
+    /// A mask's Clarity and Structure bands on a merge with headroom
+    /// read the merge's shadows at its reference frame's levels instead
+    /// of fading out early.
+    #[test]
+    fn a_merges_mask_clarity_and_structure_read_shadows_at_headroom() {
+        let (w, h) = (128, 64);
+        let headroom = 3.0f32;
+        let scale = headroom.exp2();
+        let mut reference = WorkingImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let s = -5.0 + 0.3 * (2.0 * std::f32::consts::PI * x as f32 / 16.0).sin();
+                let v = greycard_core::develop::local_contrast::MID_GREY * s.exp2();
+                let i = (y * w + x) * 3;
+                reference.data[i] = v;
+                reference.data[i + 1] = v;
+                reference.data[i + 2] = v;
+            }
+        }
+        let mut merged = reference.clone();
+        for v in &mut merged.data {
+            *v /= scale;
+        }
+        let wants = DetailWants {
+            clarity: true,
+            structure: true,
+            ..Default::default()
+        };
+        let ref_planes = DetailPlanes::make(&reference, None, CLIP, wants).unwrap();
+        let merged_planes = DetailPlanes::make_at_scale(&merged, None, CLIP, scale, wants).unwrap();
+        let unshifted = DetailPlanes::make(&merged, None, CLIP, wants).unwrap();
+
+        let (mut max_err, mut max_unshifted) = (0.0f32, 0.0f32);
+        for ((r, m), u) in ref_planes
+            .data
+            .chunks(4)
+            .zip(merged_planes.data.chunks(4))
+            .zip(unshifted.data.chunks(4))
+        {
+            for lane in [1usize, 3] {
+                let (rv, mv, uv) = (r[lane].to_f32(), m[lane].to_f32(), u[lane].to_f32());
+                max_err = max_err.max((mv - rv).abs());
+                max_unshifted = max_unshifted.max((uv - rv).abs());
+            }
+        }
+        assert!(
+            max_err < 1e-3,
+            "mask clarity/structure at headroom should match reference: max_err={max_err}"
+        );
+        assert!(
+            max_unshifted > 0.05,
+            "unshifted merge bands should visibly fade in shadows: max_unshifted={max_unshifted}"
+        );
+
+        // Also cover the `global: Some(options)` + `wants.haze: true`
+        // branch (`local_contrast_with_bands` with headroom).
+        let with_haze = DetailWants {
+            clarity: true,
+            structure: true,
+            haze: true,
+            ..Default::default()
+        };
+        let global = Some(LocalContrastOptions {
+            clarity: 0.6,
+            ..Default::default()
+        });
+        let ref_with_global = DetailPlanes::make(&reference, global, CLIP, with_haze).unwrap();
+        let merged_with_global =
+            DetailPlanes::make_at_scale(&merged, global, CLIP, scale, with_haze).unwrap();
+        for (r, m) in ref_with_global
+            .data
+            .chunks(4)
+            .zip(merged_with_global.data.chunks(4))
+        {
+            for lane in [1usize, 3] {
+                assert!(
+                    (m[lane].to_f32() - r[lane].to_f32()).abs() < 1e-3,
+                    "global+haze lane {lane}: {} vs {}",
+                    m[lane].to_f32(),
+                    r[lane].to_f32()
+                );
+            }
         }
     }
 }

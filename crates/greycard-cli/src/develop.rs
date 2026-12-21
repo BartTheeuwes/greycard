@@ -1393,8 +1393,8 @@ fn run_develop(
         frame.orientation,
         lens,
         db.as_ref(),
-        detail,
         // A merge's levels read as its reference frame's.
+        detail.map(|o| o.at_headroom(headroom)),
         after.dehaze.map(|o| o.at_headroom(headroom)),
         targets.dehaze_map.as_deref(),
         after.sharpen.map(|o| o.at_headroom(headroom)),

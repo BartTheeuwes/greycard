@@ -109,7 +109,10 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// engine's recipes (0x8017 and 0x8018), as at 3: Dehaze is past the
 /// masks' tap. 16: the Negative's channels normalized between their
 /// own points, and its specks taken out, by `negative-convert-1`.
-pub const PROCESS_KEYED: u32 = 16;
+/// 17: Clarity's and Structure's shadow fade and luminance floor at a
+/// merge's exposed scale, by the engine's recipes (0x8019 and 0x801a),
+/// as at 8: the Detail section is past the masks' tap.
+pub const PROCESS_KEYED: u32 = 17;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the

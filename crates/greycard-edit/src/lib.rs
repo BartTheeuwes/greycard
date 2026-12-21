@@ -221,7 +221,14 @@ pub const VERSION: u32 = 10;
 /// median before the log, 2026-12-20. Every converting edit renders
 /// differently, manual points too; an edit with the section off or a
 /// slide renders as at 15.
-pub const PROCESS: u32 = 16;
+///
+/// 17: local contrast shifts Clarity's and Structure's shadow fade and
+/// its luminance floor down by a merge's headroom (keeping the
+/// highlight fade in file stops below the merge's clip), so a merge's
+/// shadows match its reference frame and recovered HDR highlights keep
+/// local contrast, 2026-12-21. A file with no headroom, or an edit with
+/// local contrast at zero globally and in every mask, renders as at 16.
+pub const PROCESS: u32 = 17;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

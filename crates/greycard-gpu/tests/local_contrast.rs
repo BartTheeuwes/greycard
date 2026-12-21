@@ -235,10 +235,12 @@ fn f64_local_contrast(
     let step = reference::clarity_step(clarity_radius);
     let luma = reference::LUMA.map(f64::from);
     let mut px: Vec<f64> = image.data.iter().map(|&v| f64::from(v)).collect();
+    let floor = f64::from(options.floor());
+    let shadow = options.shadow_fade();
     let mut log: Vec<f64> = px
         .chunks(3)
         .map(|p| {
-            ((luma[0] * p[0] + luma[1] * p[1] + luma[2] * p[2]).max(f64::from(reference::FLOOR))
+            ((luma[0] * p[0] + luma[1] * p[1] + luma[2] * p[2]).max(floor)
                 / f64::from(reference::MID_GREY))
             .log2()
         })
@@ -269,7 +271,7 @@ fn f64_local_contrast(
         };
         if options.clarity != 0.0 {
             f64_apply(&mut px, &log, &base, clip_level, |u, b| {
-                k * midtone(b) * (u - b)
+                k * midtone(b, shadow) * (u - b)
             });
         }
         if options.structure != 0.0 {
@@ -284,7 +286,10 @@ fn f64_local_contrast(
             let k = f64::from(options.structure.clamp(-1.0, 1.0) * reference::STRUCTURE_GAIN);
             let knee = f64::from(reference::STRUCTURE_KNEE);
             f64_apply(&mut px, &base, &bottom, clip_level, |u, b| {
-                k * knee * (midtone(b) * (u - b) / knee).clamp(-9.0, 9.0).tanh()
+                k * knee
+                    * (midtone(b, shadow) * (u - b) / knee)
+                        .clamp(-9.0, 9.0)
+                        .tanh()
             });
         }
     }
@@ -292,11 +297,8 @@ fn f64_local_contrast(
 }
 
 /// Clarity's and Structure's mid-tone weight at a base in stops.
-fn midtone(b: f64) -> f64 {
-    let (shadow, highlight) = (
-        reference::CLARITY_SHADOW_FADE,
-        reference::CLARITY_HIGHLIGHT_FADE,
-    );
+fn midtone(b: f64, shadow: (f32, f32)) -> f64 {
+    let highlight = reference::CLARITY_HIGHLIGHT_FADE;
     smoothstep(f64::from(shadow.0), f64::from(shadow.1), b)
         * (1.0 - smoothstep(f64::from(highlight.0), f64::from(highlight.1), b))
 }
@@ -493,6 +495,7 @@ fn all(texture: f32, clarity: f32, structure: f32) -> LocalContrastOptions {
         texture,
         clarity,
         structure,
+        ..Default::default()
     }
 }
 
@@ -1142,6 +1145,11 @@ fn draw(r: &mut Rng) -> Drawn {
         texture: r.signed(-1.0, 1.0),
         clarity: r.signed(-1.0, 1.0),
         structure: r.signed(-1.0, 1.0),
+        headroom: if r.chance(0.25) {
+            r.range(0.5, 4.0)
+        } else {
+            0.0
+        },
     };
     // The clip level is the frame's ceiling's, at least 0.98, or none.
     let clip_level = match r.below(20) {
@@ -1191,6 +1199,7 @@ fn fused_boundary_radii_match_the_reference() {
         texture: 0.4,
         clarity: 0.35,
         structure: -0.3,
+        ..Default::default()
     };
     for (w, h, what) in FUSED_BOUNDARY {
         let image = drawn_scene(Scene::Soft, 42, w, h);
@@ -1221,6 +1230,7 @@ fn specialized_kernels_match_generic_fallback_to_the_bit() {
         texture: 0.4,
         clarity: 0.35,
         structure: -0.3,
+        ..Default::default()
     };
     let sizes = FUSED_BOUNDARY
         .into_iter()
@@ -1286,6 +1296,105 @@ fn banded_dispatches_are_the_whole_to_the_bit() {
     }
     assert!(radii(2601, 301).1 >= COARSE_FROM_RADIUS);
     assert!(structure_radius(3101, 800) >= STRUCTURE_COARSE_FROM_RADIUS);
+}
+
+/// On a merge with headroom, the GPU shifts Clarity's and Structure's
+/// shadow fade and luminance floor by the headroom and matches both the
+/// CPU reference and the reference frame's shadow contrast.
+#[test]
+fn a_merge_with_headroom_matches_the_reference_on_gpu() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (192, 128);
+    let headroom = 3.0f32;
+    let scale = headroom.exp2();
+    let mut reference = WorkingImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let s = -5.0 + 0.3 * (2.0 * std::f32::consts::PI * x as f32 / 16.0).sin();
+            let v = reference::MID_GREY * s.exp2();
+            let i = (y * w + x) * 3;
+            reference.data[i] = v;
+            reference.data[i + 1] = v * 0.95;
+            reference.data[i + 2] = v * 1.05;
+        }
+    }
+    let mut merged = reference.clone();
+    for v in &mut merged.data {
+        *v /= scale;
+    }
+
+    for (what, opts) in [
+        ("clarity +1 at 3 stops", clarity(1.0).at_headroom(headroom)),
+        (
+            "structure +1 at 3 stops",
+            structure(1.0).at_headroom(headroom),
+        ),
+        ("all at 3 stops", all(0.5, 0.8, -0.6).at_headroom(headroom)),
+    ] {
+        compare(&ctx, what, &merged, &opts, NO_CLIP);
+    }
+
+    // Verify GPU merge output scaled back up matches GPU reference output
+    // in the shadows (where unshifted headroom would drop clarity to 0).
+    let mut ref_gpu = reference.clone();
+    ctx.local_contrast_image(&mut ref_gpu, &clarity(1.0), NO_CLIP)
+        .expect("ref runs");
+    let mut merged_gpu = merged.clone();
+    ctx.local_contrast_image(
+        &mut merged_gpu,
+        &clarity(1.0).at_headroom(headroom),
+        NO_CLIP,
+    )
+    .expect("merged runs");
+    let mut unshifted_gpu = merged.clone();
+    ctx.local_contrast_image(&mut unshifted_gpu, &clarity(1.0), NO_CLIP)
+        .expect("unshifted runs");
+
+    let mut max_err = 0.0f32;
+    let mut max_unshifted_diff = 0.0f32;
+    for ((&r, &m), &u) in ref_gpu
+        .data
+        .iter()
+        .zip(&merged_gpu.data)
+        .zip(&unshifted_gpu.data)
+    {
+        max_err = max_err.max((m * scale - r).abs());
+        max_unshifted_diff = max_unshifted_diff.max((u * scale - r).abs());
+    }
+    assert!(
+        max_err < 1e-5,
+        "GPU merge with headroom should match reference: max_err={max_err}"
+    );
+    assert!(
+        max_unshifted_diff > 1e-3,
+        "unshifted merge should visibly differ from reference: {max_unshifted_diff}"
+    );
+
+    // Deep shadows near FLOOR: verify the GPU also uses options.floor().
+    let mut deep_ref = WorkingImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let s = -16.0 + 0.5 * (2.0 * std::f32::consts::PI * x as f32 / 6.0).sin();
+            let v = reference::MID_GREY * s.exp2();
+            let i = (y * w + x) * 3;
+            deep_ref.data[i] = v;
+            deep_ref.data[i + 1] = v;
+            deep_ref.data[i + 2] = v;
+        }
+    }
+    let mut deep_merged = deep_ref.clone();
+    for v in &mut deep_merged.data {
+        *v /= scale;
+    }
+    compare(
+        &ctx,
+        "deep shadow texture at 3 stops",
+        &deep_merged,
+        &texture(1.0).at_headroom(headroom),
+        NO_CLIP,
+    );
 }
 
 /// What pacing costs a fast card: a 6000 by 4000 frame, four times in

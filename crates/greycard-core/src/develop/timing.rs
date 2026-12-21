@@ -424,6 +424,7 @@ fn ops_alone() {
             texture,
             clarity,
             structure,
+            ..Default::default()
         };
         time(name, runs, || {
             let mut im = image.clone();
