@@ -685,6 +685,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A raw's camera JPEG parted into a frame of its own for that pair
       alone, from its +JPEG mark, as unstacking does; and the RAW+JPEG
       switch from the Library, for a folder or all (issue 807)
+- [ ] A pick read from and written to `xmpDM:pick` (and `xmpDM:good`) in
+      an XMP sidecar, beside `greycard:Flag`, so Lap and others see it
+      (issue 824)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -815,6 +818,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Several export presets checked at once in the Export menu, in
       groups that check together, each written as its own set on the
       selection (discussion 774)
+- [ ] The Apple Photos library as a source on a Mac, as Photomator
+      offers Files or Photos (issue 834)
 
 ### Speed and memory
 
@@ -836,6 +841,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The develop's base kept on disk, so a frame left and opened
       again on a small card is quick without its neighbors' bases
       held in memory (discussion 59, 2026-11-04)
+- [ ] Developing from a local reduced copy, as Lightroom's Smart
+      Previews, so a frame on a slow share is read in full only to
+      export (issue 725)
 
 ### Platforms, packaging, and code health
 
