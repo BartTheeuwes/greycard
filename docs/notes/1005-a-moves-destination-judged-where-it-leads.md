@@ -1,4 +1,4 @@
-# A move's destination, judged where it leads
+# §1005. A move's destination, judged where it leads
 
 Move to folder keeps frames in the library: the destination must be
 inside a library root, and never inside an archive root. The check

@@ -1,4 +1,4 @@
-# Picture only: the bars hide with Tab, and every hidden part leaves a handle
+# §1002. Picture only: the bars hide with Tab, and every hidden part leaves a handle
 
 On a 14 inch laptop or a 1080p screen, the top bar and the two side
 strips take room from the picture that the panels already share. Tab

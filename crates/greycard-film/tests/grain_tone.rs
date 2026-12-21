@@ -2,7 +2,7 @@
 //! strongest, and how much of it is left in the shadows and the
 //! highlights. The figures `greycard-render`'s grain quality harness
 //! sets its Tonal band from (`PEAK_TONE`, `END_TONES`, and `ENDS`
-//! there; the note `docs/notes/grain-rendering-quality.md`), and the
+//! there; the note `docs/notes/1006-grain-rendering-quality.md`), and the
 //! check that film printed meets that band.
 //!
 //! The grain is measured as the harness measures it: the standard

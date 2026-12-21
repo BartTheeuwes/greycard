@@ -1,4 +1,4 @@
-# Clarity and Structure on a merge, at its reference frame's shadows
+# §1004. Clarity and Structure on a merge, at its reference frame's shadows
 
 A merge stores its samples divided by its headroom (`2^headroom`), which shifts
 its log luminance down by `headroom` stops (§525, §741). In local contrast, the

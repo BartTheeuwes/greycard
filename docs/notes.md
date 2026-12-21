@@ -1013,3 +1013,8 @@ in its section; the roadmap and the changelog only point at it.
 - [§999. The non-local means faster on the CPU and the GPU](notes/999-the-non-local-means-faster-on-the-cpu-and-the-gpu.md) (2026-12-21)
 - [§1000. A finished action's words are a toast](notes/1000-a-finished-actions-words-are-a-toast.md) (2026-12-21)
 - [§1001. Back and forward through the screens shown](notes/1001-back-and-forward-through-the-screens-shown.md) (2026-12-21)
+- [§1002. Picture only: the bars hide with Tab, and every hidden part leaves a handle](notes/1002-picture-only-the-bars-hide-with-tab.md) (2026-12-21)
+- [§1003. Film DIR coupler presets and Langmuir saturation](notes/1003-film-coupler-presets-and-langmuir-saturation.md) (2026-12-21)
+- [§1004. Clarity and Structure on a merge, at its reference frame's shadows](notes/1004-clarity-and-structure-on-a-merge.md) (2026-12-21)
+- [§1005. A move's destination, judged where it leads](notes/1005-a-moves-destination-judged-where-it-leads.md) (2026-12-21)
+- [§1006. Grain rendering quality](notes/1006-grain-rendering-quality.md) (2026-12-21)

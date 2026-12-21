@@ -672,10 +672,6 @@ What we mean to build, in no order within a theme.
       X-Trans: the hold wants all three at once, about a fifth of a
       blown area, and fires on no X-Trans frame; tell the clip a
       channel at a time (§747)
-- [ ] Clarity on a merge with headroom: its shadow fade reads the
-      file's levels and starts early (weight 0.62 against 1.0 five
-      stops under grey at 1.55 stops); decide where the highlight
-      fade sits with it (§741)
 - [ ] A luminance range mask on a merge with headroom: lightness
       reads under the reference frame's, 0.49 of it at 3 stops (§741)
 - [ ] A bracket finder: a burst whose EXIF exposures step marked as a

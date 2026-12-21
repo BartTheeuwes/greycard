@@ -1,4 +1,4 @@
-# Grain rendering quality
+# §1006. Grain rendering quality
 
 *2026-12-20*
 
