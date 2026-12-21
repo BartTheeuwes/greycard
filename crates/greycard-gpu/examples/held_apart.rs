@@ -158,6 +158,7 @@ fn main() -> anyhow::Result<()> {
                     texture: if s.starts_with("Texture") { 0.5 } else { 0.0 },
                     clarity: if s.starts_with("Clarity") { 0.5 } else { 0.0 },
                     structure: 0.0,
+                    ..Default::default()
                 };
                 local_contrast(p, &half, clip);
             }

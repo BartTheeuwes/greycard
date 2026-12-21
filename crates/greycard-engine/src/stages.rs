@@ -1741,7 +1741,7 @@ pub fn stages(
         ..wants
     };
     let headroom = greycard_edit::baseline::shown(facts.headroom());
-    let global = edit.detail.options();
+    let global = edit.detail.options().map(|o| o.at_headroom(headroom));
     if wants.bands() && *purpose != Purpose::ModelsSee {
         s.tap(Tap::Planes {
             wants,
@@ -2615,6 +2615,71 @@ mod tests {
             .headroom();
         assert_eq!(dehaze_of(&edit, &merge(tag)).level_scale, shown.exp2());
         assert_eq!(planes_scale(&edit, &merge(tag)), shown.exp2());
+    }
+
+    /// Global local contrast and the masks' detail planes carry a
+    /// merge's shown headroom so Clarity's and Structure's shadow fade
+    /// matches the reference frame; any other raw leaves headroom at 0.
+    #[test]
+    fn the_local_contrast_reads_a_merge_at_its_headroom() {
+        let merge = |headroom| Facts {
+            input: InputKind::Raw {
+                pattern: None,
+                crop: (6000, 4000),
+                tag: Orientation::Normal,
+                warp: None,
+                shading: false,
+                merged: true,
+                headroom,
+                makers: None,
+                own_render: false,
+                lens_corrected: false,
+                monochrome: false,
+                white: None,
+                gains: None,
+            },
+            ..raw(0)
+        };
+        let mut edit = Edit::default();
+        edit.detail.clarity = 0.5;
+        let mut mask = greycard_edit::Adjustment::default();
+        mask.mask
+            .components
+            .push(greycard_edit::mask::Component::default());
+        mask.look.detail.clarity = 0.4;
+        edit.adjustments.push(mask);
+
+        let inspect = |facts: &Facts| {
+            let steps = stages(&edit, &Purpose::Viewport, facts, None);
+            let lc = steps
+                .ops()
+                .find_map(|o| match o {
+                    Stage::LocalContrast(o) => Some(*o),
+                    _ => None,
+                })
+                .expect("local contrast");
+            let planes_scale = steps
+                .steps
+                .iter()
+                .find_map(|s| match s {
+                    Step::Tap(Tap::Planes { level_scale, .. }) => Some(*level_scale),
+                    _ => None,
+                })
+                .expect("planes tap");
+            (lc, planes_scale)
+        };
+
+        let (plain_lc, plain_s) = inspect(&raw(0));
+        assert_eq!(plain_lc, edit.detail.options().unwrap());
+        assert_eq!(plain_lc.headroom, 0.0);
+        assert_eq!(plain_s, 1.0);
+
+        let tag = 1.5537f32;
+        let shown = greycard_edit::baseline::shown(tag);
+        assert_eq!(shown, 1.55);
+        let (merge_lc, merge_s) = inspect(&merge(tag));
+        assert_eq!(merge_lc.headroom, shown);
+        assert_eq!(merge_s, shown.exp2());
     }
 
     /// The defringe's radius and a fixed sharpen radius are in the

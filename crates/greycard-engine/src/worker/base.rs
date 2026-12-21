@@ -232,13 +232,14 @@ impl FrameKept {
         edit: &Edit,
     ) -> Option<Arc<greycard_render::detail::DetailPlanes>> {
         let wants = edit.detail_wants();
+        let headroom = greycard_edit::baseline::shown(self.facts.headroom());
         self.kept.planes_for(
             &wants,
-            edit.detail.options().filter(|_| wants.haze),
-            &edit
-                .sharpen
-                .settings()
-                .at_headroom(greycard_edit::baseline::shown(self.facts.headroom())),
+            edit.detail
+                .options()
+                .filter(|_| wants.haze)
+                .map(|o| o.at_headroom(headroom)),
+            &edit.sharpen.settings().at_headroom(headroom),
         )
     }
 
