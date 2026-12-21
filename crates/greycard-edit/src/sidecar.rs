@@ -1103,6 +1103,12 @@ impl Sidecar {
         self.line.clear_history()
     }
 
+    /// [`Line::compress_history`] on version 0.
+    pub fn compress_history(&mut self, held: &[Edit]) -> bool {
+        self.show_if_stale();
+        self.line.compress_history(held)
+    }
+
     /// Version 0's line and every version's, version 0 first.
     /// How many of the file's states could not be read (§724): while
     /// there are any, nothing writes the sidecar, which would hide

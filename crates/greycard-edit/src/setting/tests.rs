@@ -120,6 +120,10 @@ fn a_field_left_out_at_its_default_makes_its_object_one_setting() {
     assert_eq!(exposure.path(), "adjustments/#7/look/light/exposure");
     assert!(mask.holds(exposure) && mask.meets(exposure) && exposure.meets(mask));
     assert!(!exposure.holds(mask));
+    // And the outermost of the two is the mask.
+    let held = outermost([mask.clone(), exposure.clone()]);
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].path(), "adjustments/#7");
 }
 
 #[test]
@@ -144,11 +148,34 @@ fn the_geometry_and_a_white_balances_mode_are_one_setting_each() {
     assert_eq!(paths(&a, &c), ["white_balance"]);
 }
 
+#[test]
+fn put_back_takes_the_settings_from_the_base_and_the_rest_from_the_edit() {
+    let a = populated();
+    let mut b = a.clone();
+    b.light.exposure = 1.5;
+    b.vignette.amount = -0.5;
+    b.adjustments[0].look.light.exposure = 0.25;
+    b.process = a.process + 1;
+    let exposure: Vec<Setting> = moved(&a, &b)
+        .into_iter()
+        .filter(|s| s.path() == "light/exposure")
+        .collect();
+    let put = put_back(&b, &exposure, &a).unwrap();
+    assert_eq!(put.light.exposure, a.light.exposure);
+    assert_eq!(put.vignette.amount, -0.5);
+    assert_eq!(put.adjustments[0].look.light.exposure, 0.25);
+    assert_eq!(put.process, b.process, "the edit's, not the base's");
+    let all = put_back(&b, &moved(&a, &b), &a).unwrap();
+    assert!(moved(&all, &a).is_empty());
+}
+
 /// Every leaf of a populated edit moved in turn: each move is a setting
 /// [`moved`] finds, the same either way, and one whose path leads to
-/// the leaf or holds it. So no field is outside every setting.
+/// the leaf or holds it; and [`put_back`] of what it found makes either
+/// edit of the other, exactly. So no field is outside every setting,
+/// and no path reads or writes the wrong place.
 #[test]
-fn every_leaf_moved_is_found() {
+fn every_leaf_moved_is_found_and_put_back_exactly() {
     let base = populated();
     let tree = crate::sparse::full_value(&base);
     let mut leaves = Vec::new();
@@ -180,6 +207,16 @@ fn every_leaf_moved_is_found() {
             found.iter().any(|s| leads_to(&s.path(), &pointer)),
             "{pointer}: found {:?}",
             found.iter().map(Setting::path).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            put_back(&other, &found, &base).as_ref(),
+            Some(&base),
+            "{pointer}: put back onto the moved edit"
+        );
+        assert_eq!(
+            put_back(&base, &found, &other).as_ref(),
+            Some(&other),
+            "{pointer}: put back onto the base"
         );
         checked += 1;
     }

@@ -326,6 +326,10 @@ export component App inherits Window {
     /// whether it has something to clear.
     in property <bool> menu-can-clear-history: false;
     callback menu-clear-history();
+    /// The frame menu's Compress history, over the open frame only, and
+    /// whether it has something to compress.
+    in property <bool> menu-can-compress-history: false;
+    callback menu-compress-history();
     /// The frame menu's Copy position, when the frame right-clicked
     /// shows one; Paste position, when one is copied; Clear position,
     /// when a frame chosen has one set here.
@@ -9753,6 +9757,8 @@ export component App inherits Window {
         reset => { root.menu-reset(); root.menu-done(); }
         can-clear-history: root.menu-can-clear-history;
         clear-history => { root.menu-clear-history(); root.menu-done(); }
+        can-compress-history: root.menu-can-compress-history;
+        compress-history => { root.menu-compress-history(); root.menu-done(); }
         can-copy-position: root.menu-position-copy;
         can-paste-position: root.menu-position-paste;
         can-clear-position: root.menu-position-clear;

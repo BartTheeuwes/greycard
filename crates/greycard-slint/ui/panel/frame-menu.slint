@@ -126,6 +126,11 @@ export component FrameMenu inherits Rectangle {
     /// something between the Original and the current state.
     in property <bool> can-clear-history;
     callback clear-history();
+    /// Compress history on the open frame's version on screen: offered
+    /// when the menu is over the open frame and its history has a run
+    /// of steps it would make fewer, each setting one step.
+    in property <bool> can-compress-history;
+    callback compress-history();
     /// The frame on screen, which a sync takes its settings from.
     in property <string> current;
     /// Whether the lightbox is on, for its item's words, and the item.
@@ -224,6 +229,11 @@ export component FrameMenu inherits Rectangle {
         if !root.queue: PopItem {
             text: @tr("Reset to original");
             activated => { root.reset(); }
+        }
+        if !root.queue: PopItem {
+            text: @tr("Compress history");
+            enabled: root.can-compress-history;
+            activated => { root.compress-history(); }
         }
         if !root.queue: PopItem {
             text: @tr("Clear history");

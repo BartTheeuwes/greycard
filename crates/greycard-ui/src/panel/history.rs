@@ -829,6 +829,52 @@ pub(crate) fn can_clear_history(st: &State, c: usize) -> bool {
         && st.line(c).is_some_and(|l| l.can_clear_history())
 }
 
+/// Whether the frame menu offers Compress history for the frame `c` it
+/// was opened over: as [`can_clear_history`] asks, with a run of steps
+/// to compress ([`greycard_edit::Line::can_compress_history`]).
+pub(crate) fn can_compress_history(st: &State, c: usize) -> bool {
+    st.current == Some(c)
+        && !crate::panel::queue_view::frozen(st)
+        && crate::rows::not_kept(st, c).is_none()
+        && st
+            .file_at(c)
+            .and_then(|f| st.sidecars.get(f))
+            .is_none_or(|s| !s.read_only())
+        && st
+            .line(c)
+            .is_some_and(|l| l.can_compress_history(&crate::panel::edit::held_edits(st)))
+}
+
+/// Compress history on the open frame's version on screen
+/// ([`greycard_edit::Line::compress_history`]), the sidecar written.
+/// What the panel holds is a state first, so it is compressed with the
+/// rest; the edit, and so the picture, does not change. The edits a job
+/// still to finish holds stay states, so its record has them to land on.
+fn compress_history(st: &mut State, app: &App) {
+    if crate::panel::queue_view::refused(st, "a compress of the history") {
+        return;
+    }
+    let Some(c) = st.current else {
+        return;
+    };
+    // In culling the panel is not the frame's.
+    if st.culling.cull.is_none() {
+        record_panel(st, app);
+    }
+    if !can_compress_history(st, c) {
+        return;
+    }
+    let held = crate::panel::edit::held_edits(st);
+    if !st
+        .line_mut(c)
+        .is_some_and(|mut l| l.compress_history(&held))
+    {
+        return;
+    }
+    write_sidecar(st, c);
+    show_history(st, app);
+}
+
 /// Clear history on the open frame's version on screen
 /// ([`greycard_edit::Line::clear_history`]), the sidecar written. What
 /// the panel holds is a state first, so nothing of it goes; the edit,
@@ -1094,6 +1140,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             clear_history(&mut state.borrow_mut(), &app);
+        });
+    }
+    // The frame menu's Compress history: the open frame's version on
+    // screen, each setting left with one step; one step Undo takes back
+    // this session.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_menu_compress_history(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            compress_history(&mut state.borrow_mut(), &app);
         });
     }
     // The snapshots: taken from the current state, restored as a

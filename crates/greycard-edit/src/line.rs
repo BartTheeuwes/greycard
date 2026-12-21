@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Edit, history, mask, meta, retouch, sync};
+use crate::{Edit, history, mask, meta, retouch, setting, sync};
 
 /// The shape of a frame's developed picture, as something that had it
 /// said: its width over its height under the frame's turn `turn`. What
@@ -568,10 +568,10 @@ pub struct Line {
     /// Undo puts it back ([`Self::undo`]): never written, and gone at a
     /// step, a move, or a join, or with the line.
     pub(crate) clear_undo: Option<Box<Cleared>>,
-    /// When Undo took back a Clear history, if that was the last thing
-    /// it took back, so Redo clears again ([`Self::redo`]). Dropped as
-    /// `clear_undo` is.
-    pub(crate) clear_redo: Option<Order>,
+    /// When Undo took back a Clear history or a Compress history, if
+    /// that was the last thing it took back, so Redo does it again
+    /// ([`Self::redo`]). Dropped as `clear_undo` is.
+    pub(crate) clear_redo: Option<Redo>,
     /// Whether [`Self::current`] is a recorded state. A line nobody
     /// developed holds none (§724): its current is the frame's start,
     /// made by whoever reads the file from the settings and the frame
@@ -604,6 +604,8 @@ pub struct Line {
 
 /// What a Clear history took out of a line, for its Undo: the history
 /// after the first state, what was undone, and the tombstones it laid.
+/// Or what a Compress history replaced: the whole history before it,
+/// and the tombstones it laid.
 #[derive(Debug, Clone)]
 pub(crate) struct Cleared {
     history: Vec<Step>,
@@ -612,6 +614,126 @@ pub(crate) struct Cleared {
     /// When the clear was made: what an undo weighs it by against the
     /// session's other acts ([`Line::undo_order`]).
     order: Order,
+    /// A Compress history's: `history` is the whole history it
+    /// replaced, put back in its place rather than after the first.
+    compressed: bool,
+}
+
+/// What a Redo does again after Undo took back a Clear history or a
+/// Compress history ([`Line::clear_redo`]).
+#[derive(Debug, Clone)]
+pub(crate) struct Redo {
+    /// When the undo was made: what a redo weighs it by
+    /// ([`Line::redo_order`]).
+    order: Order,
+    /// A Compress history's: the compressed history and the tombstones
+    /// it laid, put back as they were. None for a Clear history, which
+    /// clears again.
+    compressed: Option<Box<Cleared>>,
+}
+
+/// A run of the history Compress history makes shorter
+/// ([`Line::compress_history`]): the states after `from` up to `to`,
+/// indices among the history with the current state last, made of one
+/// state for each of `groups` but the last, and the state at `to`.
+struct Compressed {
+    from: usize,
+    to: usize,
+    groups: Vec<Vec<setting::Setting>>,
+}
+
+/// The settings the run from state `from` to state `to` is compressed
+/// to, a group for each step that last moved one of them, oldest first:
+/// one state a group, the settings that step moved last at their last
+/// value and the ones still to move at their first. None when that
+/// comes out no shorter. Worked out from what each step moved alone
+/// (`moved`, the step into state `j` at `j`) and nothing built, so the
+/// frame menu can ask it of every run as it opens; [`build_run`] makes
+/// the states.
+fn plan_run(
+    states: &[(&Edit, Option<&str>, bool)],
+    moved: &[Vec<setting::Setting>],
+    from: usize,
+    to: usize,
+) -> Option<Vec<Vec<setting::Setting>>> {
+    let (base, end) = (states[from].0, states[to].0);
+    let settings = setting::outermost(moved[from + 1..=to].iter().flatten().cloned());
+    // What the run moved and left moved, so a setting brought back
+    // where it started goes.
+    let left = setting::moved(base, end);
+    let mut last: std::collections::BTreeMap<usize, Vec<setting::Setting>> = Default::default();
+    for s in settings {
+        if !left.iter().any(|l| s.meets(l)) {
+            continue;
+        }
+        let at = (from + 1..=to)
+            .rev()
+            .find(|&j| moved[j].iter().any(|m| s.meets(m)))?;
+        last.entry(at).or_default().push(s);
+    }
+    let groups: Vec<Vec<setting::Setting>> = last.into_values().collect();
+    (groups.len() < to - from).then_some(groups)
+}
+
+/// The states a run planned by [`plan_run`] is made of, before the state
+/// at its end, `end`, which ends it as it is; `base` is the state that
+/// starts it. Each is the end with the settings still to move put back
+/// at the start's values ([`setting::put_back`], a round trip of the
+/// whole edit each). None when a state would not be made whole, which
+/// `put_back` never fails at for two states with the same masks and
+/// patches; checked all the same, with all of them put back making the
+/// start again.
+fn build_run(base: &Edit, end: &Edit, groups: &[Vec<setting::Setting>]) -> Option<Vec<Edit>> {
+    let all: Vec<setting::Setting> = groups.iter().flatten().cloned().collect();
+    let start = setting::put_back(end, &all, base)?;
+    if !setting::moved(&start, base).is_empty() {
+        return None;
+    }
+    (1..groups.len())
+        .map(|i| {
+            let later: Vec<setting::Setting> = groups[i..].iter().flatten().cloned().collect();
+            setting::put_back(end, &later, base)
+        })
+        .collect()
+}
+
+/// The export and hand-over records `from`'s states took, onto the
+/// states of `to` with the same ids, each record once: what an Undo or
+/// a Redo of a Compress history does before it puts the other history
+/// in place, so a record that landed while one was in place is not lost
+/// with it. A record lands only on a state both histories hold: a state
+/// with records, or one a job holds, stays where it is with its id
+/// ([`Line::compress_history`]); a step, a move, or a join drops the
+/// compress's Undo and Redo; and an export made meanwhile is made from
+/// the current state, which neither history holds. One that finds no
+/// state all the same is said in the log.
+fn carry_records(from: &[Step], to: &mut [Step]) {
+    for step in from {
+        if step.exports.is_empty() && step.handed.is_empty() {
+            continue;
+        }
+        let Some(target) = step
+            .id
+            .as_ref()
+            .and_then(|id| to.iter_mut().find(|t| t.id.as_ref() == Some(id)))
+        else {
+            log::warn!(
+                "compress history: {} export or hand-over records on a state the other history does not hold are left",
+                step.exports.len() + step.handed.len()
+            );
+            continue;
+        };
+        for e in &step.exports {
+            if !target.exports.contains(e) {
+                target.exports.push(e.clone());
+            }
+        }
+        for h in &step.handed {
+            if !target.handed.contains(h) {
+                target.handed.push(h.clone());
+            }
+        }
+    }
 }
 
 /// The repair sources chosen for a line's patches, by [`source_key`].
@@ -1994,11 +2116,16 @@ impl Line {
     /// current one, the history, what was undone, and the snapshots.
     pub(crate) fn show(&mut self, turn: u8, shape: Option<Measured>) {
         show_state(&mut self.current, &mut self.current_written, turn, shape);
-        // What a Clear history holds for Undo too, so it comes back
-        // shown as the rest.
+        // What a Clear history or a Compress history holds for Undo
+        // or Redo too, so it comes back shown as the rest.
         let held = self
             .clear_undo
             .iter_mut()
+            .chain(
+                self.clear_redo
+                    .iter_mut()
+                    .filter_map(|r| r.compressed.as_mut()),
+            )
             .flat_map(|c| c.history.iter_mut().chain(c.redo.iter_mut()));
         for s in self
             .history
@@ -2141,6 +2268,11 @@ impl Line {
         let held = self
             .clear_undo
             .iter_mut()
+            .chain(
+                self.clear_redo
+                    .iter_mut()
+                    .filter_map(|r| r.compressed.as_mut()),
+            )
             .flat_map(|c| c.history.iter_mut().chain(c.redo.iter_mut()));
         for s in self
             .history
@@ -2762,13 +2894,15 @@ impl Line {
             redo,
             laid,
             order: Order::act(),
+            compressed: false,
         }));
         self.clear_redo = None;
         true
     }
 
-    /// The last Clear history taken back: its states where they were,
-    /// its tombstones lifted. False when there is none to take back.
+    /// The last Clear history or Compress history taken back: its
+    /// states where they were, its tombstones lifted. False when there
+    /// is none to take back.
     fn unclear_history(&mut self) -> bool {
         let Some(cleared) = self.clear_undo.take() else {
             return false;
@@ -2778,13 +2912,33 @@ impl Line {
             redo,
             laid,
             order: _,
+            compressed,
         } = *cleared;
-        self.history.extend(history);
-        self.redo = redo;
         for id in &laid {
             self.cleared.remove(id);
         }
-        self.clear_redo = Some(Order::next());
+        if compressed {
+            let mut history = history;
+            carry_records(&self.history, &mut history);
+            let history = std::mem::replace(&mut self.history, history);
+            self.clear_redo = Some(Redo {
+                order: Order::next(),
+                compressed: Some(Box::new(Cleared {
+                    history,
+                    redo: Vec::new(),
+                    laid,
+                    order: Order::BEFORE,
+                    compressed: true,
+                })),
+            });
+            return true;
+        }
+        self.history.extend(history);
+        self.redo = redo;
+        self.clear_redo = Some(Redo {
+            order: Order::next(),
+            compressed: None,
+        });
         true
     }
 
@@ -2792,6 +2946,233 @@ impl Line {
     fn drop_clear_undo(&mut self) {
         self.clear_undo = None;
         self.clear_redo = None;
+    }
+
+    /// Whether Compress history has anything to take
+    /// ([`Self::compress_history`]): a run of steps it would make
+    /// fewer. `held` as there. Asked as the frame menu opens, so it
+    /// builds no state: the first run found shorter is enough
+    /// ([`plan_run`]).
+    pub fn can_compress_history(&self, held: &[Edit]) -> bool {
+        self.recorded && !self.compressed(held, true).is_empty()
+    }
+
+    /// Compress history: each setting left with one step, its last
+    /// value's, even where its steps stood among other settings' (two
+    /// Exposures, a Contrast, a third Exposure: one Exposure and one
+    /// Contrast). The settings go in the order each last moved, so the
+    /// newest row is still the setting touched last.
+    ///
+    /// Done on the history below the current state, a run at a time
+    /// between the states it leaves where they are: the first one, the
+    /// current one, one an export or a hand-over was made from, one a
+    /// job still to finish holds (`held`, as [`Self::record_rested`]
+    /// has them), one waiting on the frame's shape, and either side of
+    /// a step with words of its own (a preset, a sync, a snapshot
+    /// restored) or of a mask or a repair added, removed or reordered
+    /// ([`setting::Setting::structural`]), each of which is one act on
+    /// many settings or one the others' settings hang on. A run is left
+    /// as it is unless it comes out shorter. A setting a run moves and
+    /// brings back where it started goes with it.
+    ///
+    /// The states a run is compressed to are made anew from the ones at
+    /// its ends ([`setting::put_back`]): each the one before it with
+    /// one more setting at its last value, the last of them the state
+    /// that ends the run, which stays with its id. A new state's id
+    /// hangs off the state before it, as a step's does; no state left
+    /// in place changes its id, so the current edit, the picture, and
+    /// the records on states stay. Each state taken out leaves a
+    /// tombstone ([`Self::cleared`]), as a Clear history's does, so a
+    /// join with a copy that still has it drops it there too. The
+    /// snapshots and what was undone stay.
+    ///
+    /// One step that [`Self::undo`] takes back for this session, and
+    /// [`Self::redo`] does again, held as a Clear history is. False,
+    /// and nothing changed, when there is nothing to compress
+    /// ([`Self::can_compress_history`]).
+    pub fn compress_history(&mut self, held: &[Edit]) -> bool {
+        if !self.recorded {
+            return false;
+        }
+        // Each run's states built now, a run whose states would not be
+        // made left as it is.
+        let runs: Vec<(usize, usize, Vec<Edit>)> = self
+            .compressed(held, false)
+            .into_iter()
+            .filter_map(|r| {
+                let Some(made) = build_run(self.state_at(r.from), self.state_at(r.to), &r.groups)
+                else {
+                    log::warn!(
+                        "compress history: the states from {} to {} would not be made whole; the run is left",
+                        r.from,
+                        r.to
+                    );
+                    return None;
+                };
+                Some((r.from, r.to, made))
+            })
+            .collect();
+        if runs.is_empty() {
+            return false;
+        }
+        // Every state has its id to lay a tombstone with and to hang a
+        // new state off.
+        self.fill_ids();
+        let turn = self.current_written.shown_for();
+        let old = std::mem::take(&mut self.history);
+        let mut history: Vec<Step> = Vec::with_capacity(old.len());
+        let mut runs = runs.into_iter().peekable();
+        let mut i = 0;
+        while i < old.len() {
+            let Some((_, to, made)) = runs.next_if(|r| r.0 == i) else {
+                history.push(old[i].clone());
+                i += 1;
+                continue;
+            };
+            // The state that starts the run stays; the ones after it
+            // up to the one that ends it are made anew.
+            history.push(old[i].clone());
+            for edit in made {
+                let written = Written::at(turn);
+                let mut edit = edit;
+                self.strip_sources(&mut edit, &written);
+                let parent = history.last().and_then(|s| s.id.clone());
+                let id = sync::state_id(
+                    parent.as_deref().unwrap_or(sync::ZERO_ID),
+                    &written.edit(&edit),
+                    None,
+                );
+                let mut step = Step {
+                    edit,
+                    label: None,
+                    exports: Vec::new(),
+                    handed: Vec::new(),
+                    id: Some(id),
+                    parent,
+                    order: Order::BEFORE,
+                    written,
+                };
+                step.written.fill_sources(&mut step.edit, &self.sources);
+                history.push(step);
+            }
+            i = to;
+        }
+        let kept: std::collections::HashSet<&str> = history
+            .iter()
+            .filter_map(|s| s.id.as_deref())
+            .chain(self.current_id.as_deref())
+            .collect();
+        let now = crate::versions::now();
+        let mut laid = Vec::new();
+        for id in old.iter().filter_map(|s| s.id.as_ref()) {
+            if !kept.contains(id.as_str()) && !self.cleared.contains_key(id) {
+                laid.push(id.clone());
+            }
+        }
+        // A state made again as it was (a Redo, or a compress undone
+        // and made anew) is held, and its tombstone goes.
+        let made: Vec<String> = kept.iter().map(|id| id.to_string()).collect();
+        for id in made {
+            self.cleared.remove(&id);
+        }
+        for id in &laid {
+            self.cleared.insert(id.clone(), now);
+        }
+        cap_tombstones(&mut self.cleared);
+        self.history = history;
+        self.clear_undo = Some(Box::new(Cleared {
+            history: old,
+            redo: Vec::new(),
+            laid,
+            order: Order::act(),
+            compressed: true,
+        }));
+        self.clear_redo = None;
+        true
+    }
+
+    /// A Compress history done again by Redo, as Undo took it back: the
+    /// compressed history in place of the one there, its tombstones
+    /// laid again.
+    fn compress_again(&mut self, again: Cleared) -> bool {
+        let now = crate::versions::now();
+        for id in &again.laid {
+            self.cleared.insert(id.clone(), now);
+        }
+        cap_tombstones(&mut self.cleared);
+        let mut history = again.history;
+        carry_records(&self.history, &mut history);
+        let old = std::mem::replace(&mut self.history, history);
+        self.clear_undo = Some(Box::new(Cleared {
+            history: old,
+            redo: Vec::new(),
+            laid: again.laid,
+            order: Order::act(),
+            compressed: true,
+        }));
+        true
+    }
+
+    /// The state at `i` among the history, the current one last, as
+    /// [`Self::compressed`] counts them.
+    fn state_at(&self, i: usize) -> &Edit {
+        self.history.get(i).map_or(&self.current, |s| &s.edit)
+    }
+
+    /// The runs of the history [`Self::compress_history`] would make
+    /// shorter, oldest first, each with the settings it would be made
+    /// of in place of its own ([`plan_run`]); with `first`, the first
+    /// such run alone, for whether there is any.
+    fn compressed(&self, held: &[Edit], first: bool) -> Vec<Compressed> {
+        // The states oldest first, the current one last, each with
+        // whether it stays where it is.
+        let states: Vec<(&Edit, Option<&str>, bool)> = self
+            .history
+            .iter()
+            .map(|s| {
+                let stays =
+                    !s.exports.is_empty() || !s.handed.is_empty() || s.written.waiting(&s.edit);
+                (&s.edit, s.label.as_deref(), stays)
+            })
+            .chain(std::iter::once((
+                &self.current,
+                self.current_label.as_deref(),
+                true,
+            )))
+            .collect();
+        let last = states.len() - 1;
+        if last < 2 {
+            return Vec::new();
+        }
+        let mut stays: Vec<bool> = states
+            .iter()
+            .enumerate()
+            .map(|(i, (edit, _, stays))| i == 0 || *stays || held.contains(edit))
+            .collect();
+        // What each step moved, the step into state `j` at `j`.
+        let mut moved: Vec<Vec<setting::Setting>> = vec![Vec::new()];
+        for j in 1..=last {
+            let m = setting::moved(states[j - 1].0, states[j].0);
+            if states[j].1.is_some() || m.iter().any(setting::Setting::structural) {
+                stays[j - 1] = true;
+                stays[j] = true;
+            }
+            moved.push(m);
+        }
+        let mut runs = Vec::new();
+        let mut from = 0;
+        for to in (1..=last).filter(|&i| stays[i]) {
+            if to - from >= 2
+                && let Some(groups) = plan_run(&states, &moved, from, to)
+            {
+                runs.push(Compressed { from, to, groups });
+                if first {
+                    break;
+                }
+            }
+            from = to;
+        }
+        runs
     }
 
     /// Whether Undo has something to take back: a step, or a Clear
@@ -2822,6 +3203,8 @@ impl Line {
     /// the redo stack's; none when there is nothing to redo.
     pub fn redo_order(&self) -> Option<Order> {
         self.clear_redo
+            .as_ref()
+            .map(|r| r.order)
             .or_else(|| self.redo.last().map(|s| s.order))
     }
 
@@ -2997,9 +3380,11 @@ impl Line {
     /// Forward again; false when nothing was undone. Right after an
     /// undo of a Clear history, the clear is done again.
     pub fn redo(&mut self) -> bool {
-        if self.clear_redo.is_some() {
-            self.clear_redo = None;
-            return self.clear_history();
+        if let Some(again) = self.clear_redo.take() {
+            return match again.compressed {
+                Some(compressed) => self.compress_again(*compressed),
+                None => self.clear_history(),
+            };
         }
         let moved = self.step_forward();
         if moved {

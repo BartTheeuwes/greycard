@@ -267,6 +267,7 @@ fn show_facts(st: &mut State, app: &App, file: usize) {
 /// history, versions, stacks, Go to folder, archives, and Edit in apps.
 fn show_bar_facts(st: &mut State, app: &App, file: usize) {
     app.set_menu_can_clear_history(crate::panel::history::can_clear_history(st, file));
+    app.set_menu_can_compress_history(crate::panel::history::can_compress_history(st, file));
     app.set_menu_compare(
         st.file_at(file)
             .is_some_and(|f| crate::panel::versions::compare_set(st, f).0.len() > 1),

@@ -1,5 +1,7 @@
-//! Which settings a change to an edit moved: what tells one step of the
-//! history from the next (a step is one setting, or one act on several).
+//! Which settings a change to an edit moved, and an edit with some of
+//! them put back: what tells one step of the history from the next
+//! (a step is one setting, or one act on several), and what Compress
+//! history rebuilds its states from ([`crate::Line::compress_history`]).
 //!
 //! A setting is named by where it sits in the edit as JSON, by its
 //! keys, as the sparse writer's rules are ([`crate::sparse`]): the
@@ -245,6 +247,41 @@ fn adjustment(
     }
 }
 
+/// `settings` with any one another of them holds left out, so each
+/// part of the edit is in one of them: a mask's opacity left out at
+/// its default makes the mask one setting, which holds its Exposure.
+pub fn outermost(settings: impl IntoIterator<Item = Setting>) -> Vec<Setting> {
+    let all: BTreeSet<Setting> = settings.into_iter().collect();
+    all.iter()
+        .filter(|s| !all.iter().any(|o| o != *s && o.holds(s)))
+        .cloned()
+        .collect()
+}
+
+/// `edit` with `settings` as `base` has them: each path's value taken
+/// from `base`'s, or left out where `base` has none. Everything else is
+/// `edit`'s, the process and the schema's version with it. None when a
+/// path does not reach into `edit`, or the result does not read as an
+/// edit; neither happens to settings [`moved`] found between two
+/// states with the same masks and patches.
+pub fn put_back(edit: &Edit, settings: &[Setting], base: &Edit) -> Option<Edit> {
+    if settings.is_empty() {
+        return Some(edit.clone());
+    }
+    let mut out = value(edit);
+    let from = value(base);
+    for s in settings {
+        let (last, parents) = s.path.split_last()?;
+        let target = walk_mut(&mut out, parents)?;
+        let source = walk(&from, parents).and_then(|v| step(v, last));
+        set(target, last, source.cloned())?;
+    }
+    let mut put: Edit = serde_json::from_value(out).ok()?;
+    // Not written, so not in the JSON: the edit's own.
+    put.unturned = edit.unturned;
+    Some(put)
+}
+
 /// `t` as JSON, its numbers as the file writes them.
 fn value<T: Serialize>(t: &T) -> Value {
     crate::sparse::full_value(t)
@@ -309,6 +346,59 @@ fn ids(list: &[Value]) -> Option<Vec<String>> {
         .collect::<Option<_>>()?;
     let unique: BTreeSet<&String> = ids.iter().collect();
     (unique.len() == ids.len()).then_some(ids)
+}
+
+/// The value one step of a path down from `v`.
+fn step<'a>(v: &'a Value, seg: &Seg) -> Option<&'a Value> {
+    match seg {
+        Seg::Key(k) => v.as_object()?.get(k),
+        Seg::Id(id) => v.as_array()?.iter().find(|i| is_item(i, id)),
+    }
+}
+
+fn is_item(item: &Value, id: &str) -> bool {
+    match item.get("id") {
+        Some(Value::Number(n)) => n.to_string() == id,
+        Some(Value::String(s)) => s == id,
+        _ => false,
+    }
+}
+
+fn walk<'a>(mut v: &'a Value, path: &[Seg]) -> Option<&'a Value> {
+    for seg in path {
+        v = step(v, seg)?;
+    }
+    Some(v)
+}
+
+fn walk_mut<'a>(mut v: &'a mut Value, path: &[Seg]) -> Option<&'a mut Value> {
+    for seg in path {
+        v = match seg {
+            Seg::Key(k) => v.as_object_mut()?.get_mut(k)?,
+            Seg::Id(id) => v.as_array_mut()?.iter_mut().find(|i| is_item(i, id))?,
+        };
+    }
+    Some(v)
+}
+
+/// The last step of a path set to `to` in `parent`, or taken out for
+/// none. An item of a list is never taken out: one a path names is in
+/// both edits.
+fn set(parent: &mut Value, seg: &Seg, to: Option<Value>) -> Option<()> {
+    match seg {
+        Seg::Key(k) => {
+            let object = parent.as_object_mut()?;
+            match to {
+                Some(v) => object.insert(k.clone(), v),
+                None => object.remove(k),
+            };
+        }
+        Seg::Id(id) => {
+            let item = parent.as_array_mut()?.iter_mut().find(|i| is_item(i, id))?;
+            *item = to?;
+        }
+    }
+    Some(())
 }
 
 #[cfg(test)]

@@ -29,6 +29,8 @@ use crate::{Edit, Exported, HISTORY, HandedOver, Line, Sidecar, Snapshot, Step, 
 
 #[cfg(test)]
 mod clear_tests;
+#[cfg(test)]
+mod compress_tests;
 #[cfg(any(test, feature = "testing"))]
 pub mod join_check;
 #[cfg(test)]
@@ -437,6 +439,14 @@ fn behind(a: &Sidecar, b: &Sidecar) -> bool {
         (Some(al), Some(bl)) => in_order(&state_ids(al), &state_ids(bl)) && lacks_nothing(al, bl),
         _ => false,
     })
+}
+
+/// Whether line `a` stopped where line `b` went on, as [`behind`] asks
+/// of a whole sidecar's lines, and is not the same line: its states in
+/// order among `b`'s, and nothing outside them `b` lacks.
+fn line_behind(a: &Line, b: &Line) -> bool {
+    let (ai, bi) = (state_ids(a), state_ids(b));
+    ai != bi && in_order(&ai, &bi) && lacks_nothing(a, b)
 }
 
 /// Whether every id of `shorter` stands among `longer` in the same
@@ -1133,6 +1143,29 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     // they name, but for its first state and its current one.
     let cleared = crate::line::joined_tombstones(&newer.cleared, &older.cleared, |_| false);
     let (newer, older) = &(newer.without(&cleared), older.without(&cleared));
+    // The newer copy by its save may be the one behind by its line: a
+    // rating given there after the other copy compressed (Compress
+    // history's states hang off the first state, and the current state
+    // still off the steps they replace, so the walk below would read
+    // them as an edit made apart and record the current twice). With
+    // nothing of its own once the tombstones are out, and the same
+    // current state as the other, hung off a state taken out, it is
+    // the older. A newer copy whose current differs keeps its place,
+    // its current on top (§233): it may have gone back to it. So does
+    // one whose current's parent stands, as every copy's does but for
+    // a compress's: what the other has more is then repeats a join
+    // drains, and the newer copy's order is the one that converges.
+    let compressed_under = newer.current_id().is_some()
+        && newer.current_id() == older.current_id()
+        && newer.current == older.current
+        && newer
+            .current_parent()
+            .is_some_and(|p| cleared.contains_key(p));
+    let (newer, older) = if compressed_under && line_behind(newer, older) {
+        (older, newer)
+    } else {
+        (newer, older)
+    };
     // A line nobody developed holds no state (§724): the other copy's
     // line is the join, its start the newer's when neither has one.
     if !newer.recorded || !older.recorded {
