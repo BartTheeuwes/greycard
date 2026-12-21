@@ -69,6 +69,7 @@ design note behind it.
 - The filmstrip keeps a frame in view either side of the selected one, and a setting in Settings › Interface keeps the selected frame centered.
 - The masks list scrolls a row a wheel notch, so every mask can be reached in a short window, and its bottom edge drags to show more rows.
 - A finished action, such as an export canceled, and a rating, flag, or label key show their word for a moment at the bottom of the window. Thanks to @alanqchen (PR 835, [§1000](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1000-a-finished-actions-words-are-a-toast.md))!
+- **Back** and **Forward** step through every screen shown, from the top bar, the View menu, **Alt+←** and **Alt+→**, or the mouse's side buttons. Thanks to @alanqchen (PR 825, [§1001](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1001-back-and-forward-through-the-screens-shown.md))!
 
 ### Develop
 

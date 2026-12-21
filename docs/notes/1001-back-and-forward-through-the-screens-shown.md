@@ -1,4 +1,4 @@
-# Back and forward through the screens shown
+# §1001. Back and forward through the screens shown
 
 Back and forward used to go through the folders visited (§594, §620).
 Alt+Left and Alt+Right worked only in the grid (§624), and a mouse's
