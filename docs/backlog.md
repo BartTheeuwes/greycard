@@ -233,6 +233,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Develop tools and film
 
+- [ ] Reset in Color grading with one wheel enlarged clears that wheel
+      alone, as Lightroom's does (issue 840)
 - [ ] The film data's download says why it failed in English, from the
       engine (film_fetch.rs), on the Settings line: the reason belongs
       in the log
@@ -456,6 +458,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] A Rescan on a root's or folder's right-click menu, for a change
+      the watch missed (discussion 837)
 - [ ] A rating or label changed on a JPEG or TIFF written into the XMP
       inside the file rather than a sidecar beside it, for library tools
       that ignore sidecars (issue 768)
@@ -915,6 +919,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### The interface
 
+- [ ] An open choice list with tighter rows, or more of them before it
+      scrolls: Aspect's eleven or more entries scroll past ten today
+      (issue 770)
 - [ ] The failure messages rewritten so they survive translation, after
       the patterns in issue 792: the rules in ui-words.md first, then
       the pieces glued at run time, then by area, then the German
