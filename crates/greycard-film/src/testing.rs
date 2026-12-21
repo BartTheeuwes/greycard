@@ -117,6 +117,7 @@ pub fn synthetic_pack() -> Pack {
         neutral_filters: NeutralFilters::default(),
         kg3: [1.0; BANDS],
         spectra,
+        couplers: None,
         hashes: BTreeMap::new(),
     }
 }

@@ -41,6 +41,8 @@ struct Params {
     input: [[f32; 4]; 3],
     coupler: [[f32; 4]; 3],
     dmax: [f32; 4],
+    langmuir_k: [f32; 4],
+    langmuir_ref: [f32; 4],
     logs: [f32; 4],
     enl_min: [f32; 4],
     enl_scale: [f32; 4],
@@ -51,12 +53,13 @@ struct Params {
     band: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 320);
+const _: () = assert!(std::mem::size_of::<Params>() == 352);
 
 const COUPLERS: u32 = 1;
 const POSITIVE: u32 = 2;
 const PRINTED: u32 = 4;
 const SHAPED: u32 = 8;
+const LANGMUIR: u32 = 16;
 
 /// The most points a curve may have: the shader's sixteen halvings.
 const MAX_CURVE_POINTS: usize = 1 << 16;
@@ -253,10 +256,17 @@ impl Context {
         let mut flags = 0;
         let mut coupler = [[0f32; 4]; 3];
         let mut dmax = [0f32; 4];
+        let mut langmuir_k = [0f32; 4];
+        let mut langmuir_ref = [0f32; 4];
         if let Some(c) = &b.develop.couplers {
             flags |= COUPLERS;
             if c.positive {
                 flags |= POSITIVE;
+            }
+            if let Some(lm) = &c.langmuir {
+                flags |= LANGMUIR;
+                langmuir_k = row(lm.k);
+                langmuir_ref = row(lm.x_ref);
             }
             coupler = c.matrix.map(row);
             dmax = row(c.dmax);
@@ -284,6 +294,8 @@ impl Context {
             input: b.input.map(row),
             coupler,
             dmax,
+            langmuir_k,
+            langmuir_ref,
             logs: [
                 b.gain.log10() as f32,
                 log_factor as f32,
@@ -521,6 +533,8 @@ mod tests {
             ("input", offset_of!(Params, input)),
             ("coupler", offset_of!(Params, coupler)),
             ("dmax", offset_of!(Params, dmax)),
+            ("langmuir_k", offset_of!(Params, langmuir_k)),
+            ("langmuir_ref", offset_of!(Params, langmuir_ref)),
             ("logs", offset_of!(Params, logs)),
             ("enl_min", offset_of!(Params, enl_min)),
             ("enl_scale", offset_of!(Params, enl_scale)),
@@ -535,6 +549,85 @@ mod tests {
                 .find(|m| m.name.as_deref() == Some(field))
                 .unwrap_or_else(|| panic!("Params.{field}"));
             assert_eq!(member.offset as usize, offset, "Params.{field}");
+        }
+    }
+
+    /// CPU vs GPU parity with `presets/couplers.toml` and Langmuir DIR
+    /// saturation enabled for both a negative (donor saturation) and a
+    /// slide (receiver saturation).
+    #[test]
+    fn langmuir_couplers_match_cpu_on_gpu() {
+        let ctx = match crate::Context::own() {
+            Ok(c) => c,
+            Err(e) => {
+                assert!(
+                    std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                    "the GPU film has nothing to run on ({e}) and GREYCARD_REQUIRE_GPU is set"
+                );
+                eprintln!("skipping GPU film Langmuir test: {e}");
+                return;
+            }
+        };
+        let mut pack = greycard_film::testing::synthetic_pack_for_frames();
+        // Made-up numbers, not from presets/couplers.toml.
+        let toml = br#"
+[defaults.color.positive]
+gamma_samelayer_rgb = [0.3, 0.2, 0.4]
+gamma_interlayer_r_to_gb = [0.2, 0.1]
+gamma_interlayer_g_to_rb = [0.1, 0.2]
+gamma_interlayer_b_to_rg = [0.1, 0.3]
+
+[defaults.color.negative]
+gamma_samelayer_rgb = [0.6, 0.5, 0.4]
+gamma_interlayer_r_to_gb = [0.3, 0.2]
+gamma_interlayer_g_to_rb = [0.2, 0.3]
+gamma_interlayer_b_to_rg = [0.1, 0.2]
+
+[defaults.bw.positive]
+gamma_samelayer_rgb = [0.2, 0.2, 0.2]
+
+[defaults.bw.negative]
+gamma_samelayer_rgb = [0.4, 0.4, 0.4]
+"#;
+        pack.couplers = Some(greycard_film::pack::CouplersPresets::from_toml(toml).unwrap());
+        let samples = [
+            [0.02f32, 0.02, 0.02],
+            [0.18, 0.18, 0.18],
+            [0.8, 0.2, 0.1],
+            [0.1, 0.6, 0.9],
+            [1.4, 0.9, 0.4],
+            [0.3, 0.05, 0.5],
+        ];
+        for (film, scan) in [("test_film", false), ("test_slide", true)] {
+            let params = greycard_film::Params {
+                scan_film: scan,
+                ..greycard_film::Params::new()
+            };
+            let model = greycard_film::Model::new(&pack, film, "test_paper", &params).unwrap();
+            let mut img = greycard_core::WorkingImage::new(samples.len(), 1);
+            for (x, s) in samples.iter().enumerate() {
+                img.data[x * 3] = s[0];
+                img.data[x * 3 + 1] = s[1];
+                img.data[x * 3 + 2] = s[2];
+            }
+            ctx.film_image(&mut img, &model).unwrap();
+            for (x, s) in samples.iter().enumerate() {
+                let cpu = model.render(
+                    [s[0] as f64, s[1] as f64, s[2] as f64],
+                    greycard_film::Path::Folded,
+                );
+                let gpu = [
+                    img.data[x * 3] as f64,
+                    img.data[x * 3 + 1] as f64,
+                    img.data[x * 3 + 2] as f64,
+                ];
+                for c in 0..3 {
+                    assert!(
+                        (cpu[c] - gpu[c]).abs() < 2e-3,
+                        "{film} px {x} ch {c}: cpu={cpu:?} gpu={gpu:?}"
+                    );
+                }
+            }
         }
     }
 }

@@ -32,8 +32,8 @@ use greycard_film::exposure::{self, GreyMatch};
 use greycard_film::frame::pixel_um;
 use greycard_film::spatial::Rect;
 use greycard_film::{
-    EXTRA_PROFILES, Film, Image, LensFilter, Model, ModelCache, Params, Path, SPEKTRAFILM,
-    SpatialParams, Store,
+    COUPLERS, EXTRA_PROFILES, Film, Image, LensFilter, Model, ModelCache, Params, Path,
+    SPEKTRAFILM, SpatialParams, Store,
 };
 
 /// The format the passes' microns are laid on: a 35 mm frame's long
@@ -162,13 +162,17 @@ fn read_pack() -> Option<Arc<Pack>> {
             return None;
         }
     };
-    if !store.have(&SPEKTRAFILM) {
-        tracing::info!("film: no pack in {}", store.root().display());
+    if !store.have(&SPEKTRAFILM) || !store.have(&COUPLERS) {
+        tracing::info!(
+            "film: base pack or couplers missing in {}",
+            store.root().display()
+        );
         return None;
     }
-    // The black and white profiles join it when they are here whole
-    // (`Store::load_with`); without them it is the pack as before.
-    match store.load_with(&SPEKTRAFILM, EXTRA_PROFILES) {
+    // `COUPLERS` is required with `SPEKTRAFILM` so every machine with
+    // film renders the base stocks identically; optional profile packs
+    // join when present whole (`Store::load_with_couplers`).
+    match store.load_with_couplers(&SPEKTRAFILM, &COUPLERS, EXTRA_PROFILES) {
         Ok(p) => {
             tracing::info!(
                 "film: pack {} ({}) read in {:.2} s: {} films, {} papers",

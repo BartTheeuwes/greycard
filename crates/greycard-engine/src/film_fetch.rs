@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock};
 
 use greycard_ai::registry::File;
 use greycard_ai::store::{Error, Progress};
-use greycard_film::{NEGS, Pack, PackEntry, SPEKTRAFILM, SPEKTRAFILM_BW, Store};
+use greycard_film::{COUPLERS, NEGS, Pack, PackEntry, SPEKTRAFILM, SPEKTRAFILM_BW, Store};
 
 /// What a file of the pack may be used under, for the window to say.
 pub use greycard_film::{FileLicense, License};
@@ -25,9 +25,9 @@ pub const NOTE: &str = "LICENSE.txt";
 /// The pack the editor offers, by whose name the download goes.
 pub const ENTRY: PackEntry = SPEKTRAFILM;
 
-/// What the one download fetches, in order: the pack, then the extra
-/// profile packs read into it.
-pub const ENTRIES: [PackEntry; 3] = [SPEKTRAFILM, SPEKTRAFILM_BW, NEGS];
+/// What the one download fetches, in order: the required base pack and
+/// coupler presets, then the extra profile packs read into it.
+pub const ENTRIES: [PackEntry; 4] = [SPEKTRAFILM, COUPLERS, SPEKTRAFILM_BW, NEGS];
 
 /// [`ENTRIES`]' files as the downloader takes them, an entry a list;
 /// none when an entry has nowhere to be fetched from.
@@ -92,7 +92,7 @@ pub fn licenses() -> (Option<FileLicense>, Option<FileLicense>) {
     };
     let has = |e: &PackEntry, profiles: bool| {
         e.files.iter().any(|f| {
-            f.path.starts_with("profiles/") == profiles
+            (f.path.starts_with("profiles/") || f.path.starts_with("presets/")) == profiles
                 && f.path != greycard_film::pack::layout::LICENSE
         })
     };
@@ -148,7 +148,7 @@ pub fn fetch(stop: &Arc<AtomicBool>, mut progress: impl FnMut(Progress)) -> Resu
         .ok_or("the film data has nowhere to be fetched from")?;
     let failed = match fetch_each(&store, &ENTRIES, lists, stop, &mut progress) {
         Ok(()) => None,
-        Err((0, e)) => return Err(e.to_string()),
+        Err((0 | 1, e)) => return Err(e.to_string()),
         Err((_, e)) => Some(e.to_string()),
     };
     let read = crate::film::reload();
@@ -274,11 +274,15 @@ mod tests {
     #[test]
     fn the_pack_is_fetched_from_upstream_at_its_commit() {
         let lists = FILES.as_deref().unwrap();
-        assert_eq!(lists.len(), 3);
+        assert_eq!(lists.len(), 4);
         for (list, (entry, base)) in lists.iter().zip([
             (
                 SPEKTRAFILM,
                 "https://raw.githubusercontent.com/andreavolpato/spektrafilm/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc/src/spektrafilm/data",
+            ),
+            (
+                COUPLERS,
+                "https://raw.githubusercontent.com/noahhaasis/negs/980849c9d5b6ddcde4f85db2f0877c46f1576857/data",
             ),
             (
                 SPEKTRAFILM_BW,
@@ -286,7 +290,7 @@ mod tests {
             ),
             (
                 NEGS,
-                "https://raw.githubusercontent.com/noahhaasis/negs/d3d6a6ea26696e30e3494fb491b8285bb7a37c5f/data",
+                "https://raw.githubusercontent.com/noahhaasis/negs/980849c9d5b6ddcde4f85db2f0877c46f1576857/data",
             ),
         ]) {
             assert_eq!(list.len(), entry.files.len());
@@ -298,9 +302,9 @@ mod tests {
         assert_eq!(host(), Some("raw.githubusercontent.com"));
         assert_eq!(
             bytes(),
-            SPEKTRAFILM.bytes() + SPEKTRAFILM_BW.bytes() + NEGS.bytes()
+            SPEKTRAFILM.bytes() + COUPLERS.bytes() + SPEKTRAFILM_BW.bytes() + NEGS.bytes()
         );
-        assert!((12_000_000..14_000_000).contains(&bytes()));
+        assert!((14_000_000..15_000_000).contains(&bytes()));
         assert!(offerable());
         // One line of licenses for both: the profiles' CC BY-SA 4.0 in
         // each, the rest the spektrafilm repository's.

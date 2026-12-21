@@ -339,7 +339,7 @@ impl Model {
         let input = upsample::input_matrix(params.input, exposing.ref_xy);
         let couplers = params.couplers.then(|| Couplers {
             amount: params.coupler_amount,
-            ..Couplers::for_profile(f)
+            ..pack.couplers_for(f)
         });
         let develop = FilmDevelop::new(
             &f.log_exposure,

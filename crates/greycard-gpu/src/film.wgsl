@@ -22,6 +22,10 @@ struct Params {
     // The plain curves' most density, which a positive's silver counts
     // down from.
     dmax: vec4<f32>,
+    // Amplitude-matched Langmuir saturation knee and reference point
+    // (donor-side for negatives, receiver-side for positives).
+    langmuir_k: vec4<f32>,
+    langmuir_ref: vec4<f32>,
     // log10 of: x the film's gain, y the print's mid-grey factor, z the
     // print exposure.
     logs: vec4<f32>,
@@ -44,6 +48,7 @@ const COUPLERS: u32 = 1u;
 const POSITIVE: u32 = 2u;
 const PRINTED: u32 = 4u;
 const SHAPED: u32 = 8u;
+const LANGMUIR: u32 = 16u;
 
 // log10(1e-10): the log of no light.
 const LOG_FLOOR: f32 = -10.0;
@@ -216,6 +221,15 @@ fn density(group: u32, log_e: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(curve(group, 0u, log_e.x), curve(group, 1u, log_e.y), curve(group, 2u, log_e.z));
 }
 
+fn langmuir_saturate(v: vec3<f32>) -> vec3<f32> {
+    let k = p.langmuir_k.xyz;
+    let r = p.langmuir_ref.xyz;
+    let on = k > vec3<f32>(0.0);
+    let safe_denom = select(vec3<f32>(1.0), k + v, on);
+    let sat = v * (k + r) / safe_denom;
+    return select(v, sat, on);
+}
+
 // The couplers' inhibition of each layer's log exposure
 // (`FilmDevelop::correction`).
 fn coupler_correction(log_e: vec3<f32>) -> vec3<f32> {
@@ -223,7 +237,11 @@ fn coupler_correction(log_e: vec3<f32>) -> vec3<f32> {
         return vec3<f32>(0.0);
     }
     let d = density(0u, log_e);
-    let silver = select(d, p.dmax.xyz - d, (p.shape.y & POSITIVE) != 0u);
+    let positive = (p.shape.y & POSITIVE) != 0u;
+    var silver = select(d, p.dmax.xyz - d, positive);
+    if !positive && (p.shape.y & LANGMUIR) != 0u {
+        silver = langmuir_saturate(silver);
+    }
     return silver.x * p.coupler[0].xyz + silver.y * p.coupler[1].xyz + silver.z * p.coupler[2].xyz;
 }
 
@@ -233,7 +251,11 @@ fn develop_corrected(log_e: vec3<f32>, correction: vec3<f32>) -> vec3<f32> {
     if (p.shape.y & COUPLERS) == 0u {
         return density(0u, log_e);
     }
-    return density(1u, log_e - correction);
+    var corr = correction;
+    if (p.shape.y & POSITIVE) != 0u && (p.shape.y & LANGMUIR) != 0u {
+        corr = langmuir_saturate(corr);
+    }
+    return density(1u, log_e - corr);
 }
 
 fn hermite(y0: vec3<f32>, y1: vec3<f32>, m0: vec3<f32>, m1: vec3<f32>, t: f32) -> vec3<f32> {

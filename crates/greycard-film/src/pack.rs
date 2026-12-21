@@ -8,7 +8,10 @@
 //! `src/spektrafilm/profiles/io.py` (`ProfileInfo`, `ProfileData`,
 //! `DensityCurvesModel`, `profile_from_dict`, `_validate_profile`), and
 //! the neutral filter lookup from `runtime/params_builder.py`
-//! (`apply_database_neutral_print_filters`), copyright 2026 Andrea Volpato,
+//! (`apply_database_neutral_print_filters`), and the DIR-coupler preset
+//! lookup from `experimental` at `28bf883` (`data/presets_loader.py`
+//! `read_coupler_presets`, `runtime/params_builder.py`
+//! `_apply_couplers_preset`), copyright 2026 Andrea Volpato,
 //! GPL-3.0-or-later as the project's CITATION.cff states it. The
 //! files themselves are not ours and are not in this repository: the
 //! profiles are CC BY-SA 4.0, copyright Andrea Volpato.
@@ -48,6 +51,7 @@ pub mod layout {
     pub const KG3: &str = "filters/heat_absorbing/schott/KG3.csv";
     pub const SPECTRA: &str = "luts/spectral_upsampling/irradiance_xy_tc.npy";
     pub const LICENSE: &str = "license/SPEKTRAFILM_LICENSE.txt";
+    pub const COUPLERS_PRESETS: &str = "presets/couplers.toml";
 }
 
 /// The caps on what we read. Upstream's own files are far under each:
@@ -58,6 +62,7 @@ pub mod limits {
     pub const NEUTRAL_BYTES: u64 = 4 << 20;
     pub const NEUTRAL_ENTRIES: usize = 100_000;
     pub const CSV_BYTES: u64 = 1 << 20;
+    pub const PRESETS_BYTES: u64 = 1 << 20;
     pub const SPECTRA_BYTES: u64 = 64 << 20;
     /// The upsampling table's side, at most.
     pub const SPECTRA_SIDE: usize = 1024;
@@ -367,6 +372,103 @@ impl SpectraTable {
     }
 }
 
+/// Per-stock DIR-coupler gamma presets from `presets/couplers.toml`
+/// (upstream `spektrafilm` `experimental` `28bf883`, CC BY-SA 4.0).
+/// Lookup follows `_apply_couplers_preset`:
+/// `defaults.<color|bw>.<positive|negative>`, then
+/// `defaults.color.negative.cine.<tungsten|daylight>` for color cine
+/// negatives, then `[<stock_id>]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CouplersPresets {
+    root: toml::Table,
+}
+
+impl CouplersPresets {
+    pub fn from_toml(bytes: &[u8]) -> Result<Self, Error> {
+        let text = std::str::from_utf8(bytes).map_err(|e| Error::Invalid {
+            file: layout::COUPLERS_PRESETS.into(),
+            why: format!("not UTF-8: {e}"),
+        })?;
+        let root: toml::Table = toml::from_str(text).map_err(|e| Error::Invalid {
+            file: layout::COUPLERS_PRESETS.into(),
+            why: format!("TOML: {e}"),
+        })?;
+        for (ch, pol) in [
+            ("color", "positive"),
+            ("color", "negative"),
+            ("bw", "positive"),
+            ("bw", "negative"),
+        ] {
+            if sub_table(&root, &["defaults", ch, pol]).is_none() {
+                return Err(Error::Invalid {
+                    file: layout::COUPLERS_PRESETS.into(),
+                    why: format!("missing [defaults.{ch}.{pol}]"),
+                });
+            }
+        }
+        Ok(Self { root })
+    }
+
+    /// The DIR-coupler parameters for `p` from this table, with
+    /// upstream `experimental`'s Langmuir saturation enabled.
+    pub fn for_profile(&self, p: &Profile) -> crate::curves::Couplers {
+        let mut out = crate::curves::Couplers::for_profile(p);
+        out.langmuir = true;
+        let ch = if p.is_bw() { "bw" } else { "color" };
+        let pol = if p.is_slide() { "positive" } else { "negative" };
+        let mut apply = |t: Option<&toml::Table>| {
+            let Some(t) = t else { return };
+            if let Some(v) = toml_arr::<3>(t, "gamma_samelayer_rgb") {
+                out.samelayer = v;
+            }
+            if let Some(v) = toml_arr::<2>(t, "gamma_interlayer_r_to_gb") {
+                out.r_to_gb = v;
+            }
+            if let Some(v) = toml_arr::<2>(t, "gamma_interlayer_g_to_rb") {
+                out.g_to_rb = v;
+            }
+            if let Some(v) = toml_arr::<2>(t, "gamma_interlayer_b_to_rg") {
+                out.b_to_rg = v;
+            }
+        };
+        let defaults = sub_table(&self.root, &["defaults", ch, pol]);
+        apply(defaults);
+        if !p.is_bw() && !p.is_slide() && p.use_ == Use::Cine {
+            let branch = match p.reference_illuminant {
+                Illuminant::Incandescent | Illuminant::TungstenKg3 => "tungsten",
+                Illuminant::BlackBody(k) if k < 4000.0 => "tungsten",
+                _ => "daylight",
+            };
+            apply(defaults.and_then(|d| sub_table(d, &["cine", branch])));
+        }
+        apply(sub_table(&self.root, &[p.id.as_str()]));
+        if p.is_bw() {
+            out = out.single_emulsion();
+        }
+        out
+    }
+}
+
+fn sub_table<'a>(root: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Table> {
+    path.iter().try_fold(root, |t, key| t.get(*key)?.as_table())
+}
+
+fn toml_arr<const N: usize>(t: &toml::Table, key: &str) -> Option<[f64; N]> {
+    let arr = t.get(key)?.as_array()?;
+    if arr.len() != N {
+        return None;
+    }
+    let mut out = [0.0; N];
+    for (dst, v) in out.iter_mut().zip(arr) {
+        let x = v.as_float().or_else(|| v.as_integer().map(|i| i as f64))?;
+        if !x.is_finite() {
+            return None;
+        }
+        *dst = x.max(0.0);
+    }
+    Some(out)
+}
+
 /// A pack read whole.
 #[derive(Debug, Clone)]
 pub struct Pack {
@@ -376,6 +478,9 @@ pub struct Pack {
     /// The Schott KG3 heat filter's transmittance on the bands.
     pub kg3: Spectrum,
     pub spectra: SpectraTable,
+    /// Per-stock DIR-coupler presets (`presets/couplers.toml`), when
+    /// shipped by the pack or an overlay entry.
+    pub couplers: Option<CouplersPresets>,
     /// Each file read, by its path in the pack, with its SHA-256.
     pub hashes: BTreeMap<String, String>,
 }
@@ -420,6 +525,10 @@ impl Pack {
         files.push((layout::NEUTRAL_FILTERS.into(), limits::NEUTRAL_BYTES));
         files.push((layout::KG3.into(), limits::CSV_BYTES));
         files.push((layout::SPECTRA.into(), limits::SPECTRA_BYTES));
+        let want_couplers = pin.is_none() && root.join(layout::COUPLERS_PRESETS).is_file();
+        if want_couplers {
+            files.push((layout::COUPLERS_PRESETS.into(), limits::PRESETS_BYTES));
+        }
 
         if let Some(pin) = pin {
             exactly_pinned(&files, pin)?;
@@ -439,11 +548,17 @@ impl Pack {
             why,
         })?;
         let spectra = SpectraTable::from_npy(take(layout::SPECTRA))?;
+        let couplers = if want_couplers {
+            Some(CouplersPresets::from_toml(take(layout::COUPLERS_PRESETS))?)
+        } else {
+            None
+        };
         Ok(Self {
             profiles,
             neutral_filters,
             kg3,
             spectra,
+            couplers,
             hashes,
         })
     }
@@ -498,6 +613,33 @@ impl Pack {
         self.profiles.extend(added);
         self.hashes.extend(hashes);
         Ok(())
+    }
+
+    /// Required `presets/couplers.toml` read into the pack against a
+    /// pin of that single file: hashed before parsing, all or nothing.
+    /// Its hash joins [`Pack::hashes`], so the pack's id moves with it.
+    pub fn add_couplers_pinned(
+        &mut self,
+        root: &Path,
+        pin: &BTreeMap<String, String>,
+    ) -> Result<(), Error> {
+        let files = vec![(layout::COUPLERS_PRESETS.into(), limits::PRESETS_BYTES)];
+        exactly_pinned(&files, pin)?;
+        let (hashes, bytes) = read_hashed(root, files, Some(pin))?;
+        let couplers = CouplersPresets::from_toml(&bytes[layout::COUPLERS_PRESETS])?;
+        self.couplers = Some(couplers);
+        self.hashes.extend(hashes);
+        Ok(())
+    }
+
+    /// The DIR-coupler parameters for `p`: from the pack's
+    /// `presets/couplers.toml` when present, else the hardcoded
+    /// `spektrafilm` `main` defaults.
+    pub fn couplers_for(&self, p: &Profile) -> crate::curves::Couplers {
+        match &self.couplers {
+            Some(presets) => presets.for_profile(p),
+            None => crate::curves::Couplers::for_profile(p),
+        }
     }
 
     pub fn profile(&self, id: &str) -> Option<&Profile> {
@@ -1523,6 +1665,102 @@ pub(crate) mod tests {
         assert!(NeutralFilters::from_json(br#"{"p": {"l": {"f": [1, 2]}}}"#).is_err());
         assert!(NeutralFilters::from_json(br#"{"p": {"l": {"f": [1, 2, null]}}}"#).is_err());
         assert!(NeutralFilters::from_json(br#"[1, 2, 3]"#).is_err());
+    }
+
+    #[test]
+    fn couplers_presets_resolve_defaults_cine_and_stock_tiers() {
+        // Made-up numbers, not from presets/couplers.toml.
+        let toml = br#"
+[defaults.color.negative]
+gamma_samelayer_rgb = [0.7, 0.7, 0.5]
+gamma_interlayer_r_to_gb = [0.6, 0.1]
+gamma_interlayer_g_to_rb = [0.5, 0.4]
+gamma_interlayer_b_to_rg = [0.1, 0.5]
+
+[defaults.color.negative.cine.daylight]
+gamma_samelayer_rgb = [0.85, 0.85, 0.65]
+
+[defaults.color.negative.cine.tungsten]
+gamma_samelayer_rgb = [0.9, 0.8, 0.6]
+
+[defaults.color.positive]
+gamma_samelayer_rgb = [0.4, 0.4, 0.3]
+gamma_interlayer_r_to_gb = [0.3, 0.0]
+gamma_interlayer_g_to_rb = [0.2, 0.2]
+gamma_interlayer_b_to_rg = [0.0, 0.3]
+
+[defaults.bw.negative]
+gamma_samelayer_rgb = [0.5, 0.5, 0.5]
+
+[defaults.bw.positive]
+gamma_samelayer_rgb = [0.25, 0.25, 0.25]
+
+[test_film]
+gamma_samelayer_rgb = [0.95, 0.9, 0.75]
+gamma_interlayer_r_to_gb = [0.8, 0.2]
+
+[neg_clamp]
+gamma_samelayer_rgb = [-0.2, 0.3, -0.5]
+gamma_interlayer_r_to_gb = [-0.1, 0.2]
+"#;
+        let presets = CouplersPresets::from_toml(toml).unwrap();
+
+        // 1. Stock override wins over defaults (inheriting unset keys from defaults).
+        let stock = parse(&synthetic_profile("test_film", true), "test_film").unwrap();
+        let c = presets.for_profile(&stock);
+        assert!(c.langmuir);
+        assert_eq!(c.samelayer, [0.95, 0.9, 0.75]);
+        assert_eq!(c.r_to_gb, [0.8, 0.2]);
+        assert_eq!(c.g_to_rb, [0.5, 0.4]);
+
+        // 2. Color negative fallback to [defaults.color.negative].
+        let other = parse(&synthetic_profile("other_neg", true), "other_neg").unwrap();
+        let c = presets.for_profile(&other);
+        assert_eq!(c.samelayer, [0.7, 0.7, 0.5]);
+
+        // 3. Color cine negative picks daylight vs tungsten branch.
+        let mut cine_v = synthetic_profile("cine_500t", true);
+        cine_v["info"]["use"] = json!("cine");
+        cine_v["info"]["reference_illuminant"] = json!("BB3200");
+        let cine_t = parse(&cine_v, "cine_500t").unwrap();
+        assert_eq!(presets.for_profile(&cine_t).samelayer, [0.9, 0.8, 0.6]);
+
+        let mut cine_d_v = synthetic_profile("cine_250d", true);
+        cine_d_v["info"]["use"] = json!("cine");
+        cine_d_v["info"]["reference_illuminant"] = json!("D55");
+        let cine_d = parse(&cine_d_v, "cine_250d").unwrap();
+        assert_eq!(presets.for_profile(&cine_d).samelayer, [0.85, 0.85, 0.65]);
+
+        // 4. Positive (slide) picks [defaults.color.positive].
+        let mut slide_v = synthetic_profile("some_slide", true);
+        slide_v["info"]["type"] = json!("positive");
+        slide_v["info"]["target_print"] = json!(null);
+        let slide = parse(&slide_v, "some_slide").unwrap();
+        let c = presets.for_profile(&slide);
+        assert_eq!(c.samelayer, [0.4, 0.4, 0.3]);
+        assert_eq!(c.r_to_gb, [0.3, 0.0]);
+
+        // 5. B&W picks [defaults.bw.*] and zeroes interlayer terms.
+        let bw = parse(
+            &synthetic_bw_profile("bw_neg", BwKind::Negative, true),
+            "bw_neg",
+        )
+        .unwrap();
+        let c = presets.for_profile(&bw);
+        assert_eq!(c.samelayer, [0.5, 0.5, 0.5]);
+        assert_eq!(c.r_to_gb, [0.0, 0.0]);
+        assert_eq!(c.g_to_rb, [0.0, 0.0]);
+        assert_eq!(c.b_to_rg, [0.0, 0.0]);
+
+        // 6. Negative gammas clamp to 0 on read.
+        let neg_clamp = parse(&synthetic_profile("neg_clamp", true), "neg_clamp").unwrap();
+        let c = presets.for_profile(&neg_clamp);
+        assert_eq!(c.samelayer, [0.0, 0.3, 0.0]);
+        assert_eq!(c.r_to_gb, [0.0, 0.2]);
+
+        // 7. Missing required defaults or malformed TOML are refused.
+        assert!(CouplersPresets::from_toml(b"[defaults.color.negative]\n").is_err());
+        assert!(CouplersPresets::from_toml(b"[defaults.color.negative\n").is_err());
     }
 
     #[test]

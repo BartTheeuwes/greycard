@@ -299,7 +299,10 @@ pub const LENS_BLUR: &str = "lens-blur-1";
 /// (its files pinned by hash in that crate's store): raised for any
 /// change to either that moves a pixel. Taken in only while the film
 /// acts ([`crate::Film::acts`]), so no key written before it moves.
-pub const FILM: &str = "film-1";
+///
+/// 2: per-stock DIR-coupler presets (`presets/couplers.toml`) and
+/// Langmuir saturation, 2026-12-21.
+pub const FILM: &str = "film-2";
 /// What an acting lens blur's key takes in, in order.
 pub const LENS_BLUR_STAGES: &[&str] = &[LENS_BLUR, DEPTH_VERSION];
 

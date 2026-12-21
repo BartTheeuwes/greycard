@@ -13,7 +13,7 @@
 //! folded scanner's table ([`Baked::scan`]), BT.2020's curve taken
 //! back out where [`Baked::scan_shaped`] says so.
 
-use crate::curves::Curves;
+use crate::curves::{Curves, Langmuir};
 
 #[cfg(doc)]
 use crate::pixel::{Model, Path};
@@ -48,13 +48,16 @@ pub struct Develop {
 /// The couplers as the development applies them: the silver the plain
 /// curves develop (for a positive, its distance from `dmax`), through
 /// `matrix` (rows the donor layer, columns the receiver), taken from
-/// the log exposure, and the density `before` gives there.
+/// the log exposure, and the density `before` gives there. With
+/// `langmuir`, negatives saturate the donor silver before `matrix` and
+/// positives saturate the arrived inhibitor after diffusion.
 #[derive(Debug, Clone)]
 pub struct Couplers {
     pub before: Curves,
     pub matrix: [[f64; 3]; 3],
     pub dmax: [f64; 3],
     pub positive: bool,
+    pub langmuir: Option<Langmuir>,
 }
 
 /// The print half.
