@@ -568,6 +568,122 @@ fn a_stretched_and_sheared_draw_is_the_exports_pixels() {
     }
 }
 
+/// A perspective at part of its strength (§829's slider) is the
+/// export's on the GPU too, to the two levels a stretch and a shear
+/// are held to: at 50 and at an odd 37, under a turn, a mirror, a
+/// straighten, and both tilts. At full the strength changes nothing,
+/// the draw and the export to the byte; at zero the tilts do nothing,
+/// the draw and the export those of the same frame with no tilts.
+#[test]
+fn a_perspective_at_part_strength_is_the_exports_pixels() {
+    use greycard_edit::geometry::{FULL_STRENGTH, Geometry};
+    let Some((device, queue)) = device("a perspective at part strength") else {
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    let (w, h) = (96usize, 64usize);
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data: (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                [
+                    0.05 + 0.9 * x as f32 / w as f32,
+                    0.05 + 0.9 * y as f32 / h as f32,
+                    0.5,
+                ]
+            })
+            .collect(),
+    };
+    let (sw, sh) = (w as f32, h as f32);
+    let whole = Geometry {
+        turns: 1,
+        flip: true,
+        angle: 4.0,
+        vertical: 14.0,
+        horizontal: -9.0,
+        ..Geometry::default()
+    };
+    let at = |strength: f32| Geometry {
+        strength,
+        ..whole.clone()
+    };
+    // The export, and the 1:1 draw of the source through `g` beside it.
+    let mut both = |g: &Geometry| {
+        let frame = g.frame(sw, sh, None);
+        let export = greycard_render::geometry::apply(&image, g).unwrap();
+        let (fw, fh) = (export.width, export.height);
+        assert_eq!((fw as f32, fh as f32), frame.size, "{g:?}");
+        renderer.upload(&Halves::from_image(&export, None));
+        let center = (fw as f32 / 2.0, fh as f32 / 2.0);
+        let at_one = shot(
+            &mut renderer,
+            fw as u32,
+            fh as u32,
+            &view_of(fw, fh, 1.0, center),
+        );
+        renderer.upload(&Halves::from_image(&image, None));
+        let v = View {
+            matrix: g.matrix(),
+            persp: g.perspective(sw, sh),
+            plane: g.plane_size(sw, sh),
+            cubic: g.resamples(),
+            frame_origin: frame.origin,
+            frame_size: frame.size,
+            ..view_of(w, h, 1.0, center)
+        };
+        assert!(v.cubic, "{g:?}");
+        let drawn = shot(&mut renderer, fw as u32, fh as u32, &v);
+        (export, at_one, drawn)
+    };
+
+    for strength in [50.0f32, 37.0] {
+        let g = at(strength);
+        assert!(g.keystoned(), "{g:?}");
+        let (_, at_one, s) = both(&g);
+        let (mut worst, mut span) = (0u8, (255u8, 0u8));
+        for y in 3..s.height() - 3 {
+            for x in 3..s.width() - 3 {
+                let (a, b) = (s.get_pixel(x, y), at_one.get_pixel(x, y));
+                for k in 0..3 {
+                    worst = worst.max(a[k].abs_diff(b[k]));
+                }
+                span = (span.0.min(b[0]), span.1.max(b[0]));
+            }
+        }
+        eprintln!("strength {strength}: {worst} levels from the export");
+        assert!(worst <= 2, "{g:?}: {worst} levels from the export");
+        assert!(span.1 - span.0 > 60, "{g:?}: {span:?}");
+    }
+
+    // At full, the strength is not there at all.
+    let full = at(FULL_STRENGTH);
+    assert_eq!(full, whole);
+    assert_eq!(full.perspective(sw, sh), whole.perspective(sw, sh));
+    let (e_full, _, d_full) = both(&full);
+    let (e_whole, _, d_whole) = both(&whole);
+    assert_eq!(e_full.data, e_whole.data);
+    assert!(d_full == d_whole, "full strength drew otherwise");
+
+    // At zero, the frame with no tilts.
+    let none = at(0.0);
+    let flat = Geometry {
+        vertical: 0.0,
+        horizontal: 0.0,
+        ..whole.clone()
+    };
+    assert!(!none.keystoned(), "{none:?}");
+    assert_eq!(none.perspective(sw, sh), [0.0, 0.0]);
+    let (e_none, _, d_none) = both(&none);
+    let (e_flat, _, d_flat) = both(&flat);
+    assert_eq!((e_none.width, e_none.height), (e_flat.width, e_flat.height));
+    assert_eq!(e_none.data, e_flat.data);
+    assert!(d_none == d_flat, "zero strength drew otherwise");
+    // And that is not the whole correction's.
+    assert!(d_none != d_whole);
+}
+
 /// The loupe's copy half the size of the picture it stands for, at
 /// 200% of the picture: the blocks are the picture's pixels, two
 /// target pixels a side, read from the copy between its texels, not
