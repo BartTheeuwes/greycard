@@ -1009,3 +1009,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§995. The generated UI unoptimized in CI](notes/995-the-generated-ui-unoptimized-in-ci.md) (2026-12-21)
 - [§996. Compress history](notes/996-compress-history.md) (2026-12-21)
 - [§997. Release attestations](notes/997-release-attestations.md) (2026-12-21)
+- [§998. A strength for the perspective](notes/998-a-strength-for-the-perspective.md) (2026-12-21)
+- [§999. The non-local means faster on the CPU and the GPU](notes/999-the-non-local-means-faster-on-the-cpu-and-the-gpu.md) (2026-12-21)

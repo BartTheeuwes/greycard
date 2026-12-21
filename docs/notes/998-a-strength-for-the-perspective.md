@@ -1,4 +1,4 @@
-# A strength for the perspective
+# §998. A strength for the perspective
 
 A keystone taken out whole stands a tall building's sides exactly
 upright, and that often reads as wrong: the eye expects a little

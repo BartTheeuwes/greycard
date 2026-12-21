@@ -1,4 +1,4 @@
-# The non-local means faster on the CPU and the GPU
+# §999. The non-local means faster on the CPU and the GPU
 
 The denoise's non-local means are faster on both sides. On the CPU
 (`develop::nlm`) they take 1.45 s on a 24 MP frame where they took

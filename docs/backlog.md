@@ -1800,7 +1800,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       eight threads (§378, §386); with a GPU it runs there (§591, §606)
 - [ ] An AVX2-and-FMA path for the wavelet chain's taps behind a
       feature check: about as much again on a desktop, nothing on the
-      Mac; the first x86 assumption, declined twice (§128, §164)
+      Mac; declined twice (§128, §164), and the non-local means has
+      an AVX2 path since §999
 - [ ] `stack.rs`'s warp: rows written the way the lens correction's and
       `register.rs`'s (§963) were, with captured models re-read per
       pixel
