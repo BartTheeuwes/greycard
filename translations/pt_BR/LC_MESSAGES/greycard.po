@@ -478,6 +478,16 @@ msgctxt "menu"
 msgid "View"
 msgstr ""
 
+#. Lightroom import sheet: the buttons
+#: crates/greycard-slint/ui/app.slint
+msgid "Back"
+msgstr "Voltar"
+
+#. back
+#: crates/greycard-slint/ui/app.slint
+msgid "Forward"
+msgstr ""
+
 #. Settings: the category names on the sheet's left
 #: crates/greycard-slint/ui/app.slint
 msgid "Library"
@@ -2885,11 +2895,6 @@ msgstr[1] "Sobrescrever as {n} fotos já editadas aqui"
 
 #. Lightroom import sheet: the buttons
 #: crates/greycard-slint/ui/panel/lightroom-sheet.slint
-msgid "Back"
-msgstr "Voltar"
-
-#. Lightroom import sheet: the buttons
-#: crates/greycard-slint/ui/panel/lightroom-sheet.slint
 msgid "Check"
 msgstr "Verificar"
 
@@ -4085,6 +4090,30 @@ msgstr "Mover as rejeitadas?"
 msgid "Leave them"
 msgstr ""
 
+#. Keys: a mouse's side buttons in the Loupe and Compare
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Mouse side buttons in Loupe and Compare views"
+msgstr ""
+
+#. Keys: what a mouse's side buttons do
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Go back or forward"
+msgstr ""
+
+#. Keys: what a mouse's side buttons do
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Previous or next frame"
+msgstr "Foto anterior ou próxima"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Goes back or forward as {0} and {1} do, as in the other views"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid ""
+"Steps the frames as the arrow keys do, adding to the selection with Shift"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset to defaults"
 msgstr "Restaurar padrões"
@@ -5203,10 +5232,6 @@ msgid "Moving around"
 msgstr "Navegação"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Previous or next frame"
-msgstr "Foto anterior ou próxima"
-
-#: crates/greycard-ui/src/keys.rs
 msgid "Previous or next frame, added to the selection"
 msgstr "Foto anterior ou próxima, adicionada à seleção"
 
@@ -5227,10 +5252,6 @@ msgstr ""
 #: crates/greycard-ui/src/keys.rs
 msgid "The first or the last frame (with Shift, added)"
 msgstr "A primeira ou a última foto (com Shift, adicionada)"
-
-#: crates/greycard-ui/src/keys.rs
-msgid "In the grid, back or forward through the folders visited"
-msgstr "Na grade, voltar ou avançar pelas pastas visitadas"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Select every frame shown"
@@ -11144,6 +11165,18 @@ msgstr ""
 "essa cor é quase cinza (croma {chroma}, abaixo do piso {floor}): reduza "
 "Croma para incluí-la"
 
+#: crates/greycard-ui/src/panel/visited.rs
+#, fuzzy
+#| msgid "nothing to sync onto"
+msgid "nothing to go back to"
+msgstr "nada para sincronizar"
+
+#: crates/greycard-ui/src/panel/visited.rs
+#, fuzzy
+#| msgid "nothing to read there"
+msgid "nothing to go forward to"
+msgstr "nada para medir ali"
+
 #: crates/greycard-ui/src/placeholder.rs
 msgid "{word}: {what}, {at}; developing..."
 msgstr "{word}: {what}, {at}; revelando..."
@@ -12049,6 +12082,9 @@ msgstr "Verificando..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "a página da versão está aberta no navegador: {url}"
+
+#~ msgid "In the grid, back or forward through the folders visited"
+#~ msgstr "Na grade, voltar ou avançar pelas pastas visitadas"
 
 #~ msgid "{word}; hidden by the filter"
 #~ msgstr "{word}; oculta pelo filtro"
