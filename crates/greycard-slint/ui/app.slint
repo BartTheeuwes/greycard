@@ -437,6 +437,10 @@ export component App inherits Window {
     /// The most stars a badge draws, set from `meta::STARS` so this
     /// file and that module cannot drift apart.
     in property <int> meta-stars: 5;
+    // The rows the Masks tab's list shows before it scrolls, as its
+    // foot was last dragged, kept between runs; 0 while it fits them to
+    // the window.
+    in-out property <int> mask-rows: 0;
     // The strip's geometry, shared by its layout and its scrolling,
     // set from the Rust side's own constants (`strip.rs`) so the cells
     // drawn here and the arithmetic there cannot drift apart: the
@@ -6440,6 +6444,7 @@ export component App inherits Window {
                         // scope, whose height is the scope's), which
                         // does not read the list.
                         room: root.height - root.top-h - root.strip-room - root.edge-b - head-box.preferred-height;
+                        rows-set <=> root.mask-rows;
                         adjustment-names <=> root.adjustment-names;
                         target <=> root.target;
                         adjustment-on <=> root.adjustment-on;

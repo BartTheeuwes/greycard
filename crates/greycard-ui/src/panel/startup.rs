@@ -2887,6 +2887,7 @@ fn merged(
         left_width: _,
         right_width: _,
         strip_photo: _,
+        mask_rows: _,
         filter: _,
         sync_shift: _,
     } = kept;
@@ -3275,6 +3276,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         left_width: crate::panel::sizes::left(app),
         right_width: crate::panel::sizes::right(app),
         strip_photo: crate::panel::sizes::strip(app),
+        mask_rows: crate::panel::sizes::mask_rows(app),
         // Kept apart, both: culling's switch as it is flipped, and the
         // lens and model offers' answers as they are given. The caller
         // fills them in from disk.

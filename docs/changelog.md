@@ -67,6 +67,7 @@ design note behind it.
 - **M** shows or hides the Masks tab, where it started a mask with a Linear before; Shift+M still starts one with a Radial.
 - A menu bar holds every command: native on macOS and Windows, and shown by **Alt** on Linux (issue 647). Thanks to @alanqchen (PR 729, [§993](https://github.com/jessolmstead/greycard/blob/master/docs/notes/993-the-menu-bar.md))!
 - The filmstrip keeps a frame in view either side of the selected one, and a setting in Settings › Interface keeps the selected frame centered.
+- The masks list scrolls a row a wheel notch, so every mask can be reached in a short window, and its bottom edge drags to show more rows.
 
 ### Develop
 

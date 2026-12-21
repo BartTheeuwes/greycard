@@ -203,7 +203,9 @@ export component ScrollBand inherits TouchArea {
 // list's and a panel's bar look, stay, and size as the grid's does.
 // The thumb stays drawn at rest here: a view whose bar faded would
 // hide that it holds more below. The thumb's arithmetic is the
-// grid's: 4 px from the ends, no shorter than 24 px.
+// grid's: 4 px from the ends, no shorter than 24 px, nor than half
+// the track in a view too short for that (a one-row list), where a
+// thumb as long as its track could not be dragged.
 export component ScrollPane {
     out property <length> visible-width <=> flick.width;
     out property <length> visible-height <=> flick.height;
@@ -252,6 +254,46 @@ export component ScrollPane {
     /// under it gets taller (a sheet's row opening more rows): what
     /// opened is in view, not below the edge.
     in property <bool> follows-foot: false;
+    /// A list's row pitch, or 0 for none: the view moves by whole rows,
+    /// one a notch of the wheel, and a drag or a press on the bar lands
+    /// on a row. Slint's own wheel moves 60 px a notch, two rows of the
+    /// mask list, which in a one-row view would skip the row between.
+    /// The wheel is the owner's to send, through `wheel-by`, from a
+    /// TouchArea inside the view; over the bar it is sent here.
+    in property <length> step: 0px;
+    /// A notch of a mouse wheel, as winit reports it: a touchpad's
+    /// small deltas add up to one before a row moves.
+    property <length> notch: 60px;
+    property <length> wheel-left: 0px;
+    public function wheel-by(dy: length) {
+        // No step: the plain move, as the bar's wheel makes it.
+        if (root.step <= 0px) {
+            if (dy != 0px) {
+                root.user-scrolls += 1;
+                flick.content-y = clamp(flick.content-y + dy, -root.max-y, 0px);
+            }
+            return;
+        }
+        // Nothing to scroll: no move, and nothing kept for later.
+        if (root.max-y <= 0px) {
+            root.wheel-left = 0px;
+            return;
+        }
+        // A turn the other way starts afresh.
+        if ((dy > 0px && root.wheel-left < 0px) || (dy < 0px && root.wheel-left > 0px)) {
+            root.wheel-left = 0px;
+        }
+        root.wheel-left += dy;
+        let rows = root.wheel-left > 0px ? floor(root.wheel-left / root.notch) : ceil(root.wheel-left / root.notch);
+        if (rows == 0) { return; }
+        root.wheel-left -= rows * root.notch;
+        root.user-scrolls += 1;
+        flick.content-y = clamp(round(flick.content-y / root.step) * root.step + rows * root.step, -root.max-y, 0px);
+    }
+    // A scroll the bar asks for, on a whole row where there is a step.
+    pure function on-step(to: length) -> length {
+        return root.step > 0px ? round(to / root.step) * root.step : to;
+    }
     property <length> last-max-y: 0px;
     changed max-y => {
         if (root.follows-foot && self.last-max-y > 0px && self.max-y > self.last-max-y
@@ -259,6 +301,8 @@ export component ScrollPane {
             flick.content-y = -self.max-y;
         }
         self.last-max-y = self.max-y;
+        // A touchpad's leftover belongs to the rows it was turned over.
+        root.wheel-left = 0px;
     }
     property <bool> past-y: flick.content-y < -root.max-y || flick.content-y > 0px;
     property <bool> past-x: flick.content-x < -root.max-x || flick.content-x > 0px;
@@ -288,7 +332,7 @@ export component ScrollPane {
     }
     pure function thumb-length(span: length, far: length) -> length {
         if (far <= 0px || span <= 0px) { return 0px; }
-        return max(root.track(span) * span / (span + far), min(24px, root.track(span)));
+        return max(root.track(span) * span / (span + far), min(24px, root.track(span) / 2));
     }
     pure function room(span: length, far: length) -> length {
         return root.track(span) - root.thumb-length(span, far);
@@ -315,10 +359,12 @@ export component ScrollPane {
         max: root.max-y;
         scroll-to(to) => {
             root.user-scrolls += 1;
-            flick.content-y = -clamp(to, 0px, root.max-y);
+            flick.content-y = -clamp(root.on-step(to), 0px, root.max-y);
         }
         wheel(dx, dy, ctrl) => {
-            if (dy != 0px) {
+            if (dy != 0px && root.step > 0px) {
+                root.wheel-by(dy);
+            } else if (dy != 0px) {
                 root.user-scrolls += 1;
                 flick.content-y = clamp(flick.content-y + dy, -root.max-y, 0px);
             }

@@ -193,6 +193,15 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub strip_photo: Option<f32>,
+    /// How many rows the Masks tab's list shows before it scrolls, as
+    /// its foot was last dragged; none for as many as the window leaves
+    /// room for. Read leniently: a count that is no positive whole
+    /// number reads as none. The window holds it to its range.
+    #[serde(
+        deserialize_with = "rows_leniently",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mask_rows: Option<u32>,
     /// Whether a rating, flag or label key in culling moves the
     /// selection on to the next frame. Off by default: the key and
     /// the arrow are two presses until a culler asks for one.
@@ -701,6 +710,22 @@ where
     Ok(size)
 }
 
+/// A count of rows: a positive whole number, else none, as a size is.
+fn rows_leniently<'de, D>(d: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    let rows = v
+        .as_u64()
+        .filter(|n| *n > 0)
+        .and_then(|n| u32::try_from(n).ok());
+    if rows.is_none() && !v.is_null() {
+        tracing::warn!("settings: {v} is not a count of rows; the default");
+    }
+    Ok(rows)
+}
+
 /// The left pane's weights by name, a weight that is no number read as
 /// one and a `shares` that is no map as none, so a hand edit never sets
 /// the whole file aside.
@@ -1017,6 +1042,7 @@ impl Default for Settings {
             left_width: None,
             right_width: None,
             strip_photo: None,
+            mask_rows: None,
             cull_move_on: false,
             loupe_cull: false,
             cull_developed: false,
@@ -1720,6 +1746,7 @@ mod tests {
             left_width: Some(300.0),
             right_width: Some(420.0),
             strip_photo: Some(150.0),
+            mask_rows: Some(4),
             cull_move_on: true,
             loupe_cull: true,
             cull_developed: true,
@@ -2338,19 +2365,27 @@ mod tests {
     #[test]
     fn the_pane_sizes_are_read_leniently_and_written_when_set() {
         let text = serde_json::to_string(&Settings::default()).unwrap();
-        for key in ["left_width", "right_width", "strip_photo"] {
+        for key in ["left_width", "right_width", "strip_photo", "mask_rows"] {
             assert!(!text.contains(key), "{key} in {text}");
         }
         let read: Settings = serde_json::from_str(
-            r#"{"ui_scale": 150, "left_width": 300, "right_width": "wide", "strip_photo": -4}"#,
+            r#"{"ui_scale": 150, "left_width": 300, "right_width": "wide", "strip_photo": -4,
+                "mask_rows": 2.5}"#,
         )
         .unwrap();
         assert_eq!(read.ui_scale, 150);
         assert_eq!(read.left_width, Some(300.0));
         assert_eq!(read.right_width, None);
         assert_eq!(read.strip_photo, None);
+        assert_eq!(read.mask_rows, None);
         let read: Settings = serde_json::from_str(r#"{"left_width": null}"#).unwrap();
         assert_eq!(read.left_width, None);
+        let read: Settings = serde_json::from_str(r#"{"mask_rows": 3}"#).unwrap();
+        assert_eq!(read.mask_rows, Some(3));
+        for zero in [r#"{"mask_rows": 0}"#, r#"{"mask_rows": -2}"#] {
+            let read: Settings = serde_json::from_str(zero).unwrap();
+            assert_eq!(read.mask_rows, None, "{zero}");
+        }
     }
 
     /// A hand-edited weight that is no number reads as one, and a

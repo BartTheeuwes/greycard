@@ -4233,6 +4233,219 @@ fn the_chosen_row_is_in_sight_when_the_list_comes_back() {
     assert_eq!(head[0].0.y, global.y, "Global at the head");
 }
 
+/// In a window short enough for a one-row list, the wheel moves the
+/// list a row a notch, so every row is in reach: with two masks and the
+/// last chosen, a notch up shows Mask 1, which Slint's 60 px notch
+/// stepped over. With three masks too, each row in turn on the way up
+/// and back down.
+#[test]
+fn a_one_row_list_reaches_every_row_by_the_wheel() {
+    use i_slint_backend_testing::ElementHandle;
+    for masks in [2usize, 3] {
+        let app = window(1);
+        app.window().set_size(slint::LogicalSize::new(
+            1500.0,
+            720.0 + crate::testing::STRIP_BAR,
+        ));
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.set_panel_tab("Masks".into());
+        for _ in 0..masks {
+            app.invoke_new_mask();
+        }
+        settle_layout(&app);
+        let frame = ElementHandle::find_by_element_id(&app, "AdjustmentsList::frame")
+            .next()
+            .expect("the list");
+        assert!(
+            (frame.size().height - 32.0).abs() < 0.5,
+            "{masks} masks: one row, not {}",
+            frame.size().height
+        );
+        let (at, size) = (frame.absolute_position(), frame.size());
+        let shown = |app: &App| {
+            (0..=masks)
+                .filter(|i| !mask_row(app, *i).is_empty())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&app), vec![masks], "the new mask in sight");
+        let notch = |app: &App, dy: f32| {
+            app.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                    position: slint::LogicalPosition::new(
+                        at.x + size.width / 2.0,
+                        at.y + size.height / 2.0,
+                    ),
+                    delta_x: 0.0,
+                    delta_y: dy,
+                });
+            settle_layout(app);
+        };
+        // Up a row a notch to Global, and down again to the last.
+        for row in (0..masks).rev() {
+            notch(&app, 60.0);
+            assert_eq!(shown(&app), vec![row], "{masks} masks: up to row {row}");
+        }
+        for row in 1..=masks {
+            notch(&app, -60.0);
+            assert_eq!(shown(&app), vec![row], "{masks} masks: down to row {row}");
+        }
+        // A touchpad's small deltas add up to a notch before a row
+        // moves, and it lands on the row.
+        for _ in 0..3 {
+            notch(&app, 20.0);
+        }
+        assert_eq!(
+            shown(&app),
+            vec![masks - 1],
+            "{masks} masks: a touchpad's notch"
+        );
+    }
+}
+
+/// The bar's thumb in a one-row list is half its track, so it can be
+/// dragged, and a drag lands the list on a whole row.
+#[test]
+fn a_one_row_lists_thumb_drags_a_row_at_a_time() {
+    use crate::testing::drag;
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(1);
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        720.0 + crate::testing::STRIP_BAR,
+    ));
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    for _ in 0..3 {
+        app.invoke_new_mask();
+    }
+    app.invoke_target_changed(0);
+    settle_layout(&app);
+    let frame = ElementHandle::find_by_element_id(&app, "AdjustmentsList::frame")
+        .next()
+        .expect("the list");
+    let (at, size) = (frame.absolute_position(), frame.size());
+    assert!((size.height - 32.0).abs() < 0.5, "one row");
+    let shown = |app: &App| {
+        (0..=3)
+            .filter(|i| !mask_row(app, *i).is_empty())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&app), vec![0]);
+    // Four rows over a 30 px view: a track of 22 px, a thumb of 11 from
+    // 4 px down, 11 px of travel for 90 px of scroll.
+    let x = at.x + size.width - 4.0;
+    let thumb = at.y + 1.0 + 4.0 + 5.5;
+    drag(&app, &[(x, thumb), (x, thumb + 2.0), (x, thumb + 4.0)]);
+    settle_layout(&app);
+    assert_eq!(shown(&app), vec![1], "4 px of thumb, 33 px: row 1");
+    // From row 1's place, 30 px of 90 along: on to the foot.
+    let thumb = at.y + 1.0 + 4.0 + 11.0 * 30.0 / 90.0 + 5.5;
+    drag(&app, &[(x, thumb), (x, thumb + 10.0), (x, thumb + 20.0)]);
+    settle_layout(&app);
+    assert_eq!(shown(&app), vec![3], "the thumb to the end: the last row");
+}
+
+/// A drag on the list's foot sets how many rows show, a row at a time,
+/// and the count is kept for the next start; a click's wobble sets
+/// nothing, a drag brought back leaves the count as it was, a drag far
+/// down stops short of squeezing the sections, and a double-click on
+/// the foot hands the count back to the window. The foot takes presses
+/// below the list's bottom line as well as above it.
+#[test]
+fn the_lists_foot_sets_its_rows_and_they_are_kept() {
+    use crate::testing::drag;
+    use i_slint_backend_testing::ElementHandle;
+    let short = |app: &App| {
+        app.window().set_size(slint::LogicalSize::new(
+            1500.0,
+            800.0 + crate::testing::STRIP_BAR,
+        ));
+        app.set_panel_tab("Masks".into());
+        for _ in 0..5 {
+            app.invoke_new_mask();
+        }
+        settle_layout(app);
+    };
+    let rows = |app: &App| {
+        let frame = ElementHandle::find_by_element_id(app, "AdjustmentsList::frame")
+            .next()
+            .expect("the list");
+        ((frame.size().height - 2.0) / 30.0).round() as i32
+    };
+    // Where on the foot: 0 its top, 1 its bottom, inside it.
+    let foot = |app: &App, at: f32| {
+        let e = ElementHandle::find_by_element_id(app, "AdjustmentsList::foot-edge")
+            .next()
+            .expect("the list's foot");
+        let (p, s) = (e.absolute_position(), e.size());
+        (p.x + s.width / 2.0, p.y + 0.5 + (s.height - 1.0) * at)
+    };
+    let frame_foot = |app: &App| {
+        let e = ElementHandle::find_by_element_id(app, "AdjustmentsList::frame")
+            .next()
+            .expect("the list");
+        e.absolute_position().y + e.size().height
+    };
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    short(&app);
+    assert_eq!(rows(&app), 1, "one row in a short window");
+    assert_eq!(crate::panel::sizes::mask_rows(&app), None);
+    // A click that wobbles a pixel sets nothing.
+    let (x, y) = foot(&app, 0.5);
+    drag(&app, &[(x, y), (x, y + 1.0), (x, y + 1.0)]);
+    settle_layout(&app);
+    assert_eq!(rows(&app), 1, "a wobble: still the window's row");
+    assert_eq!(app.get_mask_rows(), 0);
+    assert_eq!(crate::panel::startup::remember(&app).mask_rows, None);
+    // Pressed below the list's bottom line.
+    let (x, y) = foot(&app, 1.0);
+    assert!(y > frame_foot(&app), "{y} under the list's foot");
+    drag(&app, &[(x, y), (x, y + 30.0), (x, y + 62.0)]);
+    settle_layout(&app);
+    assert_eq!(rows(&app), 3, "two rows more");
+    assert!(
+        mask_row(&app, 5).len() == 1,
+        "the chosen row still in sight"
+    );
+    let kept = crate::panel::startup::remember(&app);
+    assert_eq!(kept.mask_rows, Some(3));
+    let text = serde_json::to_string(&kept).unwrap();
+    let read_back: crate::settings::Settings = serde_json::from_str(&text).unwrap();
+    let next = window(1);
+    let (_state, _worker) = crate::testing::state_for(&next, Vec::new());
+    crate::panel::sizes::show(&next, &read_back);
+    short(&next);
+    assert_eq!(rows(&next), 3, "three rows at the next start");
+
+    // Up a row and back in one drag: the count kept as it was.
+    let (x, y) = foot(&next, 0.5);
+    drag(&next, &[(x, y), (x, y - 30.0), (x, y - 2.0)]);
+    settle_layout(&next);
+    assert_eq!(rows(&next), 3, "a drag brought back");
+    assert_eq!(crate::panel::startup::remember(&next).mask_rows, Some(3));
+
+    // Far down: the sections keep a view of 120 px.
+    let (x, y) = foot(&next, 0.5);
+    drag(&next, &[(x, y), (x, y + 300.0), (x, y + 900.0)]);
+    settle_layout(&next);
+    let view = ElementHandle::find_by_element_id(&next, "App::panel-view")
+        .next()
+        .expect("the sections' view")
+        .size()
+        .height;
+    assert!(rows(&next) > 3, "more rows");
+    assert!(view >= 119.5, "a view of {view} under {} rows", rows(&next));
+
+    // A double-click: the window's count again, and none kept.
+    let (x, y) = foot(&next, 1.0);
+    click(&next, x, y);
+    click(&next, x, y);
+    settle_layout(&next);
+    assert_eq!(rows(&next), 1, "the window's one row");
+    assert_eq!(crate::panel::sizes::mask_rows(&next), None);
+}
+
 /// A mask's bin, a picture and no text, says "Remove" at the
 /// pointer once the pointer has rested on it, and the word goes
 /// when the pointer leaves and
