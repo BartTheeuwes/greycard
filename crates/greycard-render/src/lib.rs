@@ -24,5 +24,10 @@ pub mod reduce;
 pub mod refine;
 pub mod watermark;
 
+/// What an organic grain is, as tests (a prototype for the grain's
+/// rebuild).
+#[cfg(test)]
+mod grain_quality;
+
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
