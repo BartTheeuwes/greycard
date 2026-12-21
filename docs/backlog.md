@@ -1147,6 +1147,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       does (issue 770)
 - [ ] Text crisp at a Scale other than 100% on a 1x display, as a
       Mac on a 1440p monitor runs (issue 809)
+- [ ] One held key stepping through a chosen, ordered list of sliders
+      (A and D to move, the slider's name shown over the picture),
+      beside a key a slider (issue 375)
 
 ## Leftovers
 
