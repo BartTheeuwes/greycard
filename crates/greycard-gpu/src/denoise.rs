@@ -80,8 +80,9 @@ const _: () = assert!(std::mem::size_of::<Params>() == 160);
 /// the search radius and the patch radius together.
 const MEANS_TILE: u32 = 16;
 const HALO: usize = 8;
-/// The squared differences' map of a tile and its patch margin.
-const DMAP: usize = 576;
+/// The squared differences' map of an offset pair: the tile and the
+/// tile moved back by the offset, with their patch margin.
+const DMAP: usize = 1024;
 /// The other kernels' workgroup side.
 const SIDE: u32 = 16;
 /// The most submissions a pass is cut into under a budget shorter than
@@ -439,7 +440,8 @@ fn means_fit(plan: &Plan) -> std::result::Result<(), String> {
     };
     let stats = kernel.stats;
     let reach = stats.max_shift + stats.patch_radius;
-    let side = MEANS_TILE as usize + 2 * stats.patch_radius;
+    // The widest pair's map: the tile, the offset, and the patch margin.
+    let side = MEANS_TILE as usize + stats.max_shift + 2 * stats.patch_radius;
     if stats.scattering > 0.0 {
         return Err(format!(
             "the means scattered at {}, a window wider than the tile",

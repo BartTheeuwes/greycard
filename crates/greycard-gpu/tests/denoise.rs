@@ -593,3 +593,85 @@ fn a_run_gives_way_between_its_submissions() {
     }
     ctx.denoise_rows_a_submission(None);
 }
+
+/// The means alone on the device, timed: a measurement, not a test.
+///
+/// ```text
+/// GREYCARD_RAW=path/to/frame.NEF GREYCARD_RUNS=7 \
+///     cargo test --release -p greycard-gpu --test denoise -- --ignored --nocapture means_timed
+/// ```
+///
+/// The frame is prepared and demosaicked as the develop does, then run
+/// through the device's means `GREYCARD_RUNS` times after one run that
+/// builds the pipelines and is not counted. Each run's time covers the
+/// upload and the read back, which do not change with the kernel; each
+/// prints a digest of the answer's bits, so two kernels can be seen to
+/// agree or not.
+#[test]
+#[ignore = "a measurement, not a test"]
+fn means_timed() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let path = std::env::var("GREYCARD_RAW").expect("GREYCARD_RAW names the frame to time on");
+    let runs: usize = std::env::var("GREYCARD_RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(7);
+    let frame = greycard_core::decode::decode_path(&path).expect("the frame decodes");
+    let settings = greycard_core::develop::DevelopSettings {
+        denoise: None,
+        ..Default::default()
+    };
+    let prepared = greycard_core::develop::prepare(&frame, &settings, true).expect("prepares");
+    let model = prepared.noise_model().expect("a noise model");
+    let (rgb, _, _) =
+        greycard_core::develop::demosaic_prepared(&prepared, &settings).expect("demosaics");
+    let (w, h) = (prepared.width, prepared.height);
+    // `GREYCARD_SEARCH`, a search radius other than the default: at 1
+    // the kernel's share is small, and the time is mostly what does not
+    // change with it.
+    let mut o = options(DenoiseMethod::Nlm);
+    if let Some(s) = std::env::var("GREYCARD_SEARCH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        o.nlm.search_radius = s;
+    }
+    let digest = |v: &[f32]| {
+        v.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| {
+            (h ^ u64::from(x.to_bits())).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    let mut cpu = rgb.clone();
+    denoise_profiled(&mut cpu, w, h, &model, &o).unwrap();
+    let scale = cpu.iter().copied().fold(0f32, f32::max).max(1e-6);
+    let info = ctx.device().adapter_info();
+    println!(
+        "frame {w}x{h}, search {} on {} ({:?})",
+        o.nlm.search_radius, info.name, info.backend
+    );
+    let mut times = Vec::new();
+    for i in 0..=runs {
+        let mut gpu = rgb.clone();
+        let started = std::time::Instant::now();
+        ctx.denoise_profiled(&mut gpu, w, h, &model, &o, &DenoiseTerms::default())
+            .expect("the device runs the means");
+        let t = started.elapsed().as_secs_f64();
+        let (worst, _) = apart(&cpu, &gpu, 1e-4 * scale);
+        println!(
+            "run {i}: {t:.4} s  bits {:016x}  from the CPU's {:.2e} of the scale",
+            digest(&gpu),
+            worst / scale
+        );
+        if i > 0 {
+            times.push(t);
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    println!(
+        "means on the device: min {:.4} s  median {:.4} s  over {runs}",
+        times[0],
+        times[runs / 2]
+    );
+}
