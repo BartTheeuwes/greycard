@@ -441,6 +441,16 @@ pub(crate) fn open_row(st: &mut State, app: &App, worker: &Worker, row: i32, ext
     open_frame(st, app, worker, i);
 }
 
+/// Info's lines on how the frame was shot, emptied as another frame
+/// is chosen: the last one's are not this one's.
+fn clear_shot(app: &App) {
+    app.set_shot_camera("".into());
+    app.set_shot_exposure("".into());
+    app.set_shot_size("".into());
+    app.set_shot_time("".into());
+    app.set_shot_when("".into());
+}
+
 /// Frame `i` picked while its sidecar stands in from its row: it is
 /// the current frame from now, the panel shows the default edit that
 /// stands in, read-only, the status says the sidecar is being read,
@@ -494,6 +504,13 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
     }
     app.set_selected(row);
     show_file_name(st, app, Some(&path));
+    clear_shot(app);
+    if st.culling.cull.is_some() {
+        // Culling has its lines from the index, so a step never
+        // blinks them.
+        crate::panel::cull::show_shot(st, app);
+        crate::panel::time_shift::show_shot_time(st, app);
+    }
     app.set_busy(true);
     let line = tr!("reading {}'s sidecar...", file_name(&path));
     app.set_status(line.as_str().into());
@@ -664,6 +681,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
         st.develop.generation += 1;
         app.set_selected(row);
         show_file_name(st, app, Some(&file));
+        // Nothing opens to say how it was shot: the index has its time.
+        clear_shot(app);
+        crate::panel::time_shift::show_shot_time(st, app);
         app.set_busy(false);
         show_history(st, app);
         crate::rows::say_offline_for(
@@ -794,12 +814,8 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     st.views.selected_at = Some(std::time::Instant::now());
     app.set_selected(row);
     show_file_name(st, app, Some(&file));
-    // The last file's shot is not this one's; the open says
-    // what this one was.
-    app.set_shot_camera("".into());
-    app.set_shot_exposure("".into());
-    app.set_shot_size("".into());
-    app.set_shot_time("".into());
+    // The open says what this one was.
+    clear_shot(app);
     // A frame standing in under an unreadable sidecar keeps its
     // warning on the status line, and its panel the stand-in's, so
     // nothing the panel does is recorded for it.

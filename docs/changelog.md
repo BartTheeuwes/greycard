@@ -90,6 +90,7 @@ Questions and chat are welcome on
 - Masks and Retouch dots no longer show another frame's state after Loupe visits or undo.
 - Closing greycard on Windows no longer crashes in an Intel driver when no learned model was opened (issue 844).
 - A settings file that fails to read for a moment is no longer replaced by the defaults at the next change.
+- A frame on a drive that is offline no longer shows the last frame's camera, exposure, size, and time in Info.
 
 ### Develop
 

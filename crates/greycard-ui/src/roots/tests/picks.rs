@@ -2836,6 +2836,82 @@ fn an_offline_frame_asks_no_develop() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Info's shot lines: camera, exposure, size, time, and short time.
+fn shot_lines(app: &App) -> [String; 5] {
+    [
+        app.get_shot_camera(),
+        app.get_shot_exposure(),
+        app.get_shot_size(),
+        app.get_shot_time(),
+        app.get_shot_when(),
+    ]
+    .map(Into::into)
+}
+
+/// Info's shot lines as an open left them for some other frame.
+fn say_another_shot(app: &App) {
+    app.set_shot_camera("Another body".into());
+    app.set_shot_exposure("1/3 s".into());
+    app.set_shot_size("6000 x 4000".into());
+    app.set_shot_time("2020-02-02 02:02:02".into());
+    app.set_shot_when("Feb 2, 02:02".into());
+}
+
+/// An offline frame opened after another shows none of that one's shot
+/// in Info: its own time, which the index has, and nothing else.
+#[test]
+fn an_offline_frame_does_not_keep_the_last_ones_shot() {
+    let (dir, _away, _files, writer, app, state, worker) = offline_view("offline-shot");
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
+    crate::rows::land_pending(&state, &app, &worker);
+    say_another_shot(&app);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
+    assert_eq!(state.borrow().current, Some(1));
+    let time = crate::panel::time_shift::time_words(&mut state.borrow_mut(), 1);
+    assert!(!time.is_empty(), "the index has its time");
+    let short = crate::panel::time_shift::short_when(&time, false);
+    assert_eq!(
+        shot_lines(&app),
+        [String::new(), String::new(), String::new(), time, short]
+    );
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A pick shows none of the last frame's shot in Info while its sidecar
+/// is read, nor from its open until the worker says its own. In culling
+/// the index's lines are up from the pick.
+#[test]
+fn a_pick_does_not_keep_the_last_ones_shot() {
+    let (dir, _files, writer, app, state, worker) = rated_under_a_root("pick-shot");
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    let none: [String; 5] = Default::default();
+    say_another_shot(&app);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
+    assert!(state.borrow().views.pick_pending.is_some());
+    assert_eq!(shot_lines(&app), none, "while its sidecar is read");
+    say_another_shot(&app);
+    crate::rows::land_pending(&state, &app, &worker);
+    assert!(state.borrow().views.pick_pending.is_none());
+    assert_eq!(shot_lines(&app), none, "once it opens");
+
+    crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
+    say_another_shot(&app);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 2, false);
+    assert!(state.borrow().views.pick_pending.is_some());
+    let picked = shot_lines(&app);
+    assert!(!picked[0].is_empty() && !picked[3].is_empty(), "{picked:?}");
+    crate::rows::land_pending(&state, &app, &worker);
+    assert_eq!(shot_lines(&app), picked, "the same once it is read");
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A pick still reading its sidecar asks no develop either: its open
 /// goes out when the read lands.
 #[test]
