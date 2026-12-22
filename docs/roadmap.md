@@ -1014,6 +1014,11 @@ What we mean to build, in no order within a theme.
       label is cut short (issue 127; §642: three French labels are cut
       at the default panel width); the labels' one width, with a cap,
       landed in §672
+- [ ] A color and a weight for the crop's guide lines, thin and white
+      today and hard to see on a bright picture, the perspective
+      guide's and the level's with them, thin on a dense screen (a
+      tester, 2026-12-02; issue 307; asked again on reddit,
+      2026-12-21)
 
 ## Waiting
 

@@ -1011,11 +1011,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       100, 2026-11-13; issue 339)
 - [ ] The crop's overlays: the grid's line count and spacing chosen
       so a line can sit near a horizon; the golden spiral's squares
-      drawn, and a turn of its own for the spiral and the triangles;
-      a color and a weight for the lines, thin and white today and
-      hard to see on a bright picture (a tester, 2026-12-02), the
-      perspective guide's and the level's with them, thin on a dense
-      screen (issue 307)
+      drawn, and a turn of its own for the spiral and the triangles
+      (a tester, 2026-12-02)
 - [ ] The metering mode and the exposure compensation beside a
       frame's other capture data, in the panel and in the tooltip
       over a frame (§842; a tester, 2026-12-02)
