@@ -461,6 +461,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       ones, for the session (issue 726)
 - [ ] A preset renamed from its right-click menu, and a save under a
       name already in use asks before writing over it (issue 811)
+- [ ] A Heal's or Clone's source judged by what is inside it too, not
+      only its surroundings, so a strand of hair is not copied onto
+      skin (issue 861)
 
 ### Library, sidecars, culling, and search
 
@@ -1189,6 +1192,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] One held key stepping through a chosen, ordered list of sliders
       (A and D to move, the slider's name shown over the picture),
       beside a key a slider (issue 375)
+- [ ] One key doing two things, as in Capture One: a short press its
+      own action, a hold with the wheel, a drag, or the arrows a
+      slider, so sliders need no keys of their own (issue 375)
 
 ## Leftovers
 
@@ -2013,6 +2019,13 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] Fixed-name temporary files two editors could cross, in
       `panel/filter_presets.rs`, `ai/rasters.rs`, `ai/depth.rs`, and
       `greycard-ai/src/cache.rs`; the export queue's is per process
+- [ ] The settings file's other ways to be written over (a review,
+      2026-12-21): one missing for a moment at the start reads as a
+      first run; one that will not parse and cannot be moved aside;
+      and on Windows a read held by a scanner or a sync client stops
+      the session's saves, where a short retry would do. The files
+      beside it (roots, filter presets, the export queue) are
+      unchecked for the same
 
 ### The interface
 
