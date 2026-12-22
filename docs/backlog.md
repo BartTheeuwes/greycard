@@ -1733,6 +1733,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       edit without asking whether the pack is there. All are guesses
       only for a frame whose sidecar is out of reach (a review,
       2026-12-21)
+- [ ] A move back from rejects, for a frame not opened: an XMP made
+      there has no orientation and no shifted dates until the next
+      full save, and a frame with no sidecar whose reject is only in
+      its XMP gets nothing written (a review, 2026-12-21)
 
 ### Merge: HDR, panorama, and focus stacks
 
