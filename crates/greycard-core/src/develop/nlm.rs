@@ -312,10 +312,44 @@ fn denoise_stabilized_by<const C: usize>(
 /// in texture they leave more, which errs toward keeping it. `C` is
 /// the channels the means compared: what one channel's means leave is
 /// more than three independent channels' do.
+///
+/// The measurement is a means run over a 512 by 512 field, tens of
+/// milliseconds, and its answer depends on the settings alone: the
+/// last few are kept, so a frame's plan made again (every preview, and
+/// the GPU's run beside the CPU's) does not measure it again.
 pub(crate) fn residual_band_ratios<const C: usize>(
     stats: &NlmStats,
     search_radius: usize,
 ) -> [f32; MAX_BANDS] {
+    type Key = (usize, usize, u32, u32, u32, usize);
+    const KEPT: usize = 8;
+    static MEASURED: std::sync::Mutex<Vec<(Key, [f32; MAX_BANDS])>> =
+        std::sync::Mutex::new(Vec::new());
+    let key = (
+        C,
+        stats.patch_radius,
+        stats.scattering.to_bits(),
+        stats.center_weight.to_bits(),
+        stats.strength.to_bits(),
+        search_radius,
+    );
+    let kept = |m: &[(Key, [f32; MAX_BANDS])]| m.iter().find(|(k, _)| *k == key).map(|e| e.1);
+    if let Some(ratios) = kept(&MEASURED.lock().unwrap_or_else(|e| e.into_inner())) {
+        return ratios;
+    }
+    let ratios = measure_band_ratios::<C>(stats, search_radius);
+    let mut measured = MEASURED.lock().unwrap_or_else(|e| e.into_inner());
+    if kept(&measured).is_none() {
+        if measured.len() == KEPT {
+            measured.remove(0);
+        }
+        measured.push((key, ratios));
+    }
+    ratios
+}
+
+/// [`residual_band_ratios`] measured.
+fn measure_band_ratios<const C: usize>(stats: &NlmStats, search_radius: usize) -> [f32; MAX_BANDS] {
     const SIDE: usize = 512;
     let mut rgb = unit_noise(SIDE * SIDE * C, 0x9E37_79B9_7F4A_7C15);
     let options = NlmOptions {

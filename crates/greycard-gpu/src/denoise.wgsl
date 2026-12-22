@@ -174,6 +174,9 @@ var<workgroup> dmap: array<f32, 1024>;
 // wide: its sum taken column by column, as the reference sums it, its
 // center's difference added at the center weight.
 fn pair_weight(at: u32, mw: u32, span: i32, r: i32) -> f32 {
+    if r == 1 {
+        return pair_weight_3(at, mw);
+    }
     var hs = 0.0;
     for (var i = 0; i < span; i++) {
         var v = 0.0;
@@ -183,6 +186,21 @@ fn pair_weight(at: u32, mw: u32, span: i32, r: i32) -> f32 {
         hs += v;
     }
     let dc0 = dmap[at + u32(r) * mw + u32(r)];
+    return weight((hs + p.center * dc0) * p.norm - 2.0);
+}
+
+// The automatic patch, radius one, unrolled: the loop's sums written in
+// its order, each column's from the top and the columns from the left.
+// The compiler may still round them otherwise, so the answer's last
+// bits can differ from the loop's.
+fn pair_weight_3(at: u32, mw: u32) -> f32 {
+    let a1 = at + mw;
+    let a2 = a1 + mw;
+    let v0 = dmap[at] + dmap[a1] + dmap[a2];
+    let dc0 = dmap[a1 + 1u];
+    let v1 = dmap[at + 1u] + dc0 + dmap[a2 + 1u];
+    let v2 = dmap[at + 2u] + dmap[a1 + 2u] + dmap[a2 + 2u];
+    let hs = v0 + v1 + v2;
     return weight((hs + p.center * dc0) * p.norm - 2.0);
 }
 
@@ -238,28 +256,29 @@ fn means(
             let mh = u32(16 + abs(dr) + 2 * r);
             // Squared differences where both pixels of a pair are in the
             // picture; zero elsewhere, as the reference's sums take the
-            // outside. A thread a column and a row, 16 apart, so no
-            // index is divided.
-            for (var j = l.y; j < mh; j += 16u) {
-                for (var i = l.x; i < mw; i += 16u) {
-                    let tx = HALO + mx + i32(i);
-                    let ty = HALO + my + i32(j);
-                    let qx = ox + tx;
-                    let qy = oy + ty;
-                    var d = 0.0;
-                    if qx >= 0 && qx < w && qy >= 0 && qy < h && qx + dc >= 0 && qx + dc < w
-                        && qy + dr >= 0 && qy + dr < h {
-                        let a = u32(ty) * SIDE + u32(tx);
-                        let b = u32(ty + dr) * SIDE + u32(tx + dc);
-                        let e0 = stab[a] - stab[b];
-                        d = e0 * e0;
-                        let e1 = stab[PLANE + a] - stab[PLANE + b];
-                        d += e1 * e1;
-                        let e2 = stab[2u * PLANE + a] - stab[2u * PLANE + b];
-                        d += e2 * e2;
-                    }
-                    dmap[j * mw + i] = d;
+            // outside. The map's entries in order, 256 at a time: walked a
+            // column and a row 16 apart, a map a few wider than 16 each
+            // way left more than half the threads idle.
+            for (var k = li; k < mw * mh; k += 256u) {
+                let j = k / mw;
+                let i = k - j * mw;
+                let tx = HALO + mx + i32(i);
+                let ty = HALO + my + i32(j);
+                let qx = ox + tx;
+                let qy = oy + ty;
+                var d = 0.0;
+                if qx >= 0 && qx < w && qy >= 0 && qy < h && qx + dc >= 0 && qx + dc < w
+                    && qy + dr >= 0 && qy + dr < h {
+                    let a = u32(ty) * SIDE + u32(tx);
+                    let b = u32(ty + dr) * SIDE + u32(tx + dc);
+                    let e0 = stab[a] - stab[b];
+                    d = e0 * e0;
+                    let e1 = stab[PLANE + a] - stab[PLANE + b];
+                    d += e1 * e1;
+                    let e2 = stab[2u * PLANE + a] - stab[2u * PLANE + b];
+                    d += e2 * e2;
                 }
+                dmap[k] = d;
             }
             workgroupBarrier();
             if inside {
