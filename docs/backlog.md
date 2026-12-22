@@ -83,6 +83,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
       2026-12-16)
 - [ ] A tick all and an untick all in Fit this camera's look's list of
       groups (issue 706)
+- [ ] Fit this camera's look from a JPEG beside the raw (a maker's
+      desktop render such as X RAW Studio, Digital Photo Professional,
+      or NX Studio) as well as the embedded one, checked against an
+      embedded JPEG first (pixls 61420, 2026-12-20)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -1195,6 +1199,12 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] One key doing two things, as in Capture One: a short press its
       own action, a hold with the wheel, a drag, or the arrows a
       slider, so sliders need no keys of their own (issue 375)
+- [ ] The grading wheels' harmony drawn on the vectorscope, as
+      darktable's color harmonizer shows its guides there
+      (discussion 769, 2026-12-20)
+- [ ] Holding Alt (Option on a Mac) while dragging Whites, Blacks,
+      Highlights, or Shadows shows only the clipped areas over a grey
+      picture (discussion 859)
 
 ## Leftovers
 
