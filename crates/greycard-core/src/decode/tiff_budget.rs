@@ -264,6 +264,13 @@ const STRIP_COUNTS: u16 = 0x0117;
 const TILE_OFFSETS: u16 = 0x0144;
 const TILE_COUNTS: u16 = 0x0145;
 
+/// Where an RW2's raw data starts, which rawler reads it from before
+/// its StripOffsets; in any other TIFF this tag is MinSampleValue.
+const RW2_RAW_DATA_OFFSET: u16 = 0x0118;
+
+/// What an RW2 opens with: a little-endian TIFF of magic 85.
+const RW2_MAGIC: &[u8] = b"IIU\0";
+
 /// Where the main raw data of the TIFF-based file of `len` bytes lies:
 /// of the images its directories name with a NewSubfileType of 0 (or
 /// none), the one of the most bytes, as a NEF's raw, a CR2's fourth
@@ -369,6 +376,7 @@ fn walk(
     } else {
         return held;
     };
+    let rw2 = head.starts_with(RW2_MAGIC);
     let mut queue = Vec::new();
     for base in bases {
         let Some(header) = piece(base, 8) else {
@@ -414,6 +422,7 @@ fn walk(
             continue;
         };
         let (mut subfile, mut offsets, mut counts) = (0, None, None);
+        let mut rw2_offset = None;
         for (i, entry) in entries.as_chunks::<12>().0.iter().enumerate() {
             let tag = u16_of(&entry[0..2], dir.little);
             if let Some(images) = images.as_deref_mut()
@@ -430,6 +439,9 @@ fn walk(
                     }
                     STRIP_COUNTS | TILE_COUNTS => {
                         counts = numbers_of(&dir, entry, &mut piece, images)
+                    }
+                    RW2_RAW_DATA_OFFSET if rw2 && dir.kind == Kind::Chain => {
+                        rw2_offset = numbers_of(&dir, entry, &mut piece, images)
                     }
                     _ => {}
                 }
@@ -506,8 +518,10 @@ fn walk(
                 queue.extend(note_dirs(&dir, value_at, &mut piece));
             }
         }
+        // A Panasonic DC-S1R's StripOffsets is 0xFFFFFFFF, beside a real
+        // StripByteCounts: the raw data is where its RawDataOffset says.
         if let (Some(images), Some(offsets), Some(counts)) =
-            (images.as_deref_mut(), offsets, counts)
+            (images.as_deref_mut(), rw2_offset.or(offsets), counts)
             && offsets.len() == counts.len()
         {
             // A piece of no length names nothing (a Panasonic RW2's

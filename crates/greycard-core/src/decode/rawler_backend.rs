@@ -3849,6 +3849,63 @@ mod tests {
         }
     }
 
+    /// An RW2-shaped file as a Panasonic DC-S1R writes one: one
+    /// directory, its StripOffsets the placeholder 0xFFFFFFFF, its
+    /// StripByteCounts the raw data's length, and its RawDataOffset
+    /// where the data starts, then `raw` to the end of the file.
+    /// `magic` is the header's: 85 for an RW2. No real raw's bytes: the
+    /// shape alone.
+    fn an_s1r_raw(raw: &[u8], magic: u16) -> Vec<u8> {
+        // Header 8, the directory 42, and the data at a round place.
+        let data = 64u32;
+        let mut f = b"II".to_vec();
+        f.extend_from_slice(&magic.to_le_bytes());
+        f.extend_from_slice(&8u32.to_le_bytes());
+        f.extend_from_slice(&3u16.to_le_bytes());
+        for (tag, value) in [
+            (0x0111u16, u32::MAX),
+            (0x0117, raw.len() as u32),
+            (0x0118, data),
+        ] {
+            f.extend_from_slice(&tag.to_le_bytes());
+            f.extend_from_slice(&4u16.to_le_bytes());
+            f.extend_from_slice(&1u32.to_le_bytes());
+            f.extend_from_slice(&value.to_le_bytes());
+        }
+        f.resize(data as usize, 0);
+        f.extend_from_slice(raw);
+        f
+    }
+
+    /// An RW2's raw data starts at its RawDataOffset, whatever its
+    /// StripOffsets says: a DC-S1R's file, whose StripOffsets is a
+    /// placeholder, is whole (issue 865); cut short, or ending in
+    /// zeros, it is still refused. In a TIFF that is no RW2 the tag is
+    /// MinSampleValue, and names no place.
+    #[test]
+    fn an_rw2_is_judged_from_its_raw_data_offset() {
+        const RW2: u16 = 85;
+        let dir = Scratch::new("rw2-raw-data-offset");
+        let data = raw_bytes(3 * TAIL);
+        let whole = an_s1r_raw(&data, RW2);
+        assert_eq!(raw_end(&whole), Some(whole.len() as u64));
+        assert_eq!(judged_in(&dir, &whole), None);
+
+        let cut = &whole[..whole.len() - PAST_END_SLACK as usize - 1];
+        assert_eq!(judged_in(&dir, cut), Some(RAF_HALF_COPIED));
+
+        let mut zero_tail = data.clone();
+        zero_tail[2 * TAIL..].fill(0);
+        let preallocated = an_s1r_raw(&zero_tail, RW2);
+        assert_eq!(judged_in(&dir, &preallocated), Some(HALF_COPIED));
+
+        let no_rw2 = an_s1r_raw(&data, 42);
+        assert_eq!(
+            raw_end(&no_rw2),
+            Some(u64::from(u32::MAX) + data.len() as u64)
+        );
+    }
+
     /// A strip list longer than the walk reads gives no raw data, and
     /// the file's tail decides, without reading it.
     #[test]
