@@ -1,4 +1,4 @@
-# An RW2's raw data starts at its RawDataOffset
+# §1016. An RW2's raw data starts at its RawDataOffset
 
 Every raw of a Panasonic DC-S1R was refused as half-copied (issue 865).
 The half-copy check finds where a TIFF-based raw's data ends from its
