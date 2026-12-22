@@ -13,8 +13,10 @@
 // `apply`, given the threshold that mean sets, replaces the chroma of
 // each pixel past it and inside a window with its neighborhood's
 // average, weighted by one over each neighbor's deviation plus the
-// mean, and writes a band of rows of the picture. Each workgroup sums
-// what the stats count. The planes it reads are the band's and the
+// mean, and writes a band of rows of the picture. A workgroup with a
+// pixel to replace makes its windows' chroma once, into workgroup
+// memory, for all of them to read. Each workgroup sums what the stats
+// count. The planes it reads are the band's and the
 // window's reach around it, made again by `deviation` for each band,
 // so no plane is the frame's.
 //
@@ -78,6 +80,9 @@ const COUNT: u32 = 4u;
 // frame of one pixel a photosite. A merge's wider blur is the CPU's.
 const MAX_TAPS: u32 = 15u;
 const SPAN: u32 = TILE + 2u * MAX_TAPS;
+// The widest averaging window's half-width, at the same radius; the
+// apply's tile is that window's reach around a tile.
+const MAX_REACH: u32 = 11u;
 const FULL_CIRCLE: f32 = 360.0;
 const TO_DEGREES: f32 = 57.29577951308232;
 
@@ -87,6 +92,15 @@ const TO_DEGREES: f32 = 57.29577951308232;
 var<workgroup> tile: array<f32, 2116>;
 var<workgroup> rows: array<f32, 736>;
 var<workgroup> totals: array<vec4<f32>, 256>;
+// `apply`'s: the chroma of its tile with the averaging window's reach
+// around it, 36 by 36 at the widest (`MAX_REACH`, which the host
+// holds to), made once for the workgroup's windows to share, and
+// whether any pixel of the workgroup is replaced. With `totals` that
+// is 14.1 KB of the 16 KB every device gives.
+var<workgroup> near_a: array<f32, 1296>;
+var<workgroup> near_b: array<f32, 1296>;
+var<workgroup> wanted: atomic<u32>;
+var<workgroup> any_wanted: u32;
 
 fn kernel_at(i: u32) -> f32 {
     return p.kernel[i / 4u][i % 4u];
@@ -265,46 +279,80 @@ fn apply(
     let x = id.x;
     let y = p.y0 + id.y;
     let inside = x < p.size.x && y < p.size.y && y - p.band_y0 < textureDimensions(dst).y;
+    if li == 0u {
+        atomicStore(&wanted, 0u);
+    }
+    workgroupBarrier();
     // Past the threshold, moved, and the chroma before and after.
     var counted = vec4<f32>(0.0);
+    var px = vec3<f32>(0.0);
+    // The windows' weight of a pixel past the threshold, 0 otherwise.
+    var g = 0.0;
     if inside {
-        let px = pixel(i32(x), i32(y));
-        var out = px;
+        px = pixel(i32(x), i32(y));
         let d = textureLoad(dev, vec2<u32>(x, y - p.plane_y0), 0, 0).x;
         if d > p.threshold {
             counted.x = 1.0;
-            let g = textureLoad(dev, vec2<u32>(x, y - p.plane_y0), 1, 0).x;
+            g = textureLoad(dev, vec2<u32>(x, y - p.plane_y0), 1, 0).x;
             if g > 0.0 {
-                let top = y - min(y, p.reach - 1u);
-                let bottom = min(y + p.reach, p.size.y);
-                let left = x - min(x, p.reach - 1u);
-                let right = min(x + p.reach, p.size.x);
-                var atot = 0.0;
-                var btot = 0.0;
-                var norm = 0.0;
-                for (var y1 = top; y1 < bottom; y1++) {
-                    for (var x1 = left; x1 < right; x1++) {
-                        let w = 1.0 / (textureLoad(dev, vec2<u32>(x1, y1 - p.plane_y0), 0, 0).x + p.mean);
-                        let lab = oklab(pixel(i32(x1), i32(y1)));
-                        atot += w * lab.y;
-                        btot += w * lab.z;
-                        norm += w;
-                    }
-                }
-                let lab = oklab(px);
-                var na = atot / norm;
-                var nb = btot / norm;
-                if g < 1.0 {
-                    na = lab.y + g * (na - lab.y);
-                    nb = lab.z + g * (nb - lab.z);
-                }
-                out = to_rgb(vec3<f32>(lab.x, na, nb));
-                counted.y = 1.0;
-                counted.z = sqrt(lab.y * lab.y + lab.z * lab.z);
-                counted.w = sqrt(na * na + nb * nb);
+                atomicStore(&wanted, 1u);
             }
         }
-        textureStore(dst, vec2<u32>(x, y - p.band_y0), vec4<f32>(out, 0.0));
+    }
+    workgroupBarrier();
+    if li == 0u {
+        any_wanted = atomicLoad(&wanted);
+    }
+    // The windows' chroma, made once for the workgroup where any pixel
+    // of it is replaced, rather than a tap at a time by each replaced
+    // pixel (441 at radius 5) while the rest of the workgroup waits.
+    // Only what lies on the picture: the windows are held to it.
+    let apron = p.reach - 1u;
+    let span = TILE + 2u * apron;
+    let corner = vec2<i32>(i32(wg.x * TILE), i32(p.y0 + wg.y * TILE)) - i32(apron);
+    if workgroupUniformLoad(&any_wanted) != 0u {
+        for (var k = li; k < span * span; k += 256u) {
+            let at = corner + vec2<i32>(i32(k % span), i32(k / span));
+            if all(at >= vec2<i32>(0)) && all(vec2<u32>(at) < p.size) {
+                let lab = oklab(pixel(at.x, at.y));
+                near_a[k] = lab.y;
+                near_b[k] = lab.z;
+            }
+        }
+        workgroupBarrier();
+    }
+    if inside && g > 0.0 {
+        let top = y - min(y, apron);
+        let bottom = min(y + p.reach, p.size.y);
+        let left = x - min(x, apron);
+        let right = min(x + p.reach, p.size.x);
+        var atot = 0.0;
+        var btot = 0.0;
+        var norm = 0.0;
+        for (var y1 = top; y1 < bottom; y1++) {
+            let row = u32(i32(y1) - corner.y) * span;
+            for (var x1 = left; x1 < right; x1++) {
+                let w = 1.0 / (textureLoad(dev, vec2<u32>(x1, y1 - p.plane_y0), 0, 0).x + p.mean);
+                let k = row + u32(i32(x1) - corner.x);
+                atot += w * near_a[k];
+                btot += w * near_b[k];
+                norm += w;
+            }
+        }
+        let lab = oklab(px);
+        var na = atot / norm;
+        var nb = btot / norm;
+        if g < 1.0 {
+            na = lab.y + g * (na - lab.y);
+            nb = lab.z + g * (nb - lab.z);
+        }
+        counted.y = 1.0;
+        counted.z = sqrt(lab.y * lab.y + lab.z * lab.z);
+        counted.w = sqrt(na * na + nb * nb);
+        px = to_rgb(vec3<f32>(lab.x, na, nb));
+    }
+    if inside {
+        textureStore(dst, vec2<u32>(x, y - p.band_y0), vec4<f32>(px, 0.0));
     }
     totals[li] = counted;
     workgroupBarrier();

@@ -100,6 +100,10 @@ const TILE: u32 = 16;
 /// the slider's widest radius, 5, on a frame of one pixel a photosite.
 /// A merge's widest is more ([`Context::defringe`] declines it).
 const MAX_TAPS: usize = 15;
+/// The widest averaging window's half-width the apply's tile holds:
+/// the window at the slider's widest radius, on a frame of one pixel a
+/// photosite.
+const MAX_REACH: usize = 11;
 
 /// The op's pipelines, built once per device, on the first run
 /// (`Context::defringe_pipelines`).
@@ -331,9 +335,9 @@ impl Context {
         // A merge's radius is in the sensor's pixels (§796), so its
         // widest blur reaches past the tile; the walk runs that one on
         // the CPU, before anything is sent up.
-        if taps.len() > MAX_TAPS + 1 {
+        if taps.len() > MAX_TAPS + 1 || reach > MAX_REACH {
             return Err(Error::Unsupported(format!(
-                "a defringe radius of {sigma} pixels, a blur wider than the tile"
+                "a defringe radius of {sigma} pixels, a blur or window wider than the tile"
             )));
         }
         let pipelines = self.defringe_pipelines()?;
@@ -796,5 +800,21 @@ mod tests {
         use greycard_core::develop::defringe::MAX_RADIUS;
         let taps = greycard_core::develop::dual::blur_kernel(MAX_RADIUS).len();
         assert_eq!(taps, super::MAX_TAPS + 1);
+    }
+
+    /// The widest radius's averaging window fits the apply's tile, and
+    /// the shader's tile is the size of that window around a tile.
+    #[test]
+    fn the_widest_window_fits_the_apply_tile() {
+        use greycard_core::develop::defringe::{DefringeOptions, MAX_RADIUS};
+        let options = DefringeOptions {
+            radius: MAX_RADIUS,
+            ..Default::default()
+        };
+        assert_eq!(options.window(), super::MAX_REACH);
+        let side = super::TILE as usize + 2 * (super::MAX_REACH - 1);
+        let source = include_str!("defringe.wgsl");
+        assert!(source.contains(&format!("const MAX_REACH: u32 = {}u;", super::MAX_REACH)));
+        assert!(source.contains(&format!("near_a: array<f32, {}>", side * side)));
     }
 }
