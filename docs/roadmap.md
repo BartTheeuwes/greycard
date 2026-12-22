@@ -119,6 +119,12 @@ and Diffusion, and a Lens blur by the picture's depth.
       the XMP since we last read it, the unreject's write included:
       today our rating, title, and keywords go over it (an outside
       review, 2026-12-21)
+- [ ] A sidecar that could not follow its moved frame is tried again:
+      today the row takes the new path either way, the edit stays at
+      the old place, and no later pass moves it; a destination that
+      never takes a write must not keep the frame out of the index.
+      An aside left behind the same way, and a copy cut by a crash
+      (a temporary name, then a rename that replaces nothing)
 
 ## Planned
 
