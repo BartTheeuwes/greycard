@@ -662,6 +662,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] `--import` flags for the kinds and days an import takes (§923)
 - [ ] A collection that holds other collections as well as frames of
       its own, a tree as folders are (discussion 598)
+- [ ] Frames dragged from the grid or the filmstrip onto a collection
+      to add them (discussion 862)
 - [ ] The window opened before the startup folder is read, and a
       sleeping drive waited for in the background with a banner
       (issue 565; the launch's look is bounded since issue 641)
