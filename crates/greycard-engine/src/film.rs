@@ -35,7 +35,10 @@ use greycard_film::{
     COUPLERS, EXTRA_PROFILES, Film, Image, LensFilter, Model, ModelCache, Params, Path,
     SPEKTRAFILM, SpatialParams, Store,
 };
+use greycard_render::finish::FilmPrint;
 
+/// Mid grey, linear.
+const MID_GREY: f64 = 0.18;
 /// The format the passes' microns are laid on: a 35 mm frame's long
 /// edge, millimeters.
 pub const FORMAT_MM: f64 = 35.0;
@@ -748,6 +751,22 @@ fn printed_on(stage: &FilmStage) -> String {
     }
 }
 
+/// What the finish reads of `stage`'s film ([`FilmPrint`]): the stops it
+/// was exposed at, and where its print has each neutral grey, on the
+/// `model` it is printed by, its spatial passes, which leave a flat
+/// field as it is, left out.
+fn read_print(model: &Model, stage: &FilmStage) -> FilmPrint {
+    let luma = stage_params(stage).output.to_xyz()[1];
+    let greys = FilmPrint::GREYS.map(|stops| {
+        // As the scene has it before the film's exposure.
+        let grey = MID_GREY * 2f64.powf(f64::from(stops - stage.scene_stops));
+        let o = model.render([grey; 3], PATH);
+        let y = luma[0] * o[0] + luma[1] * o[1] + luma[2] * o[2];
+        (y.max(1e-6) / MID_GREY).log2() as f32
+    });
+    FilmPrint::of(stage.scene_stops, greys)
+}
+
 /// The film with its passes for a frame `w` by `h` under `stage`.
 fn film_for(pack: &Arc<Pack>, stage: &FilmStage, w: usize, h: usize) -> Result<Film, String> {
     let p = stage_params(stage);
@@ -813,7 +832,8 @@ pub fn quick(w: usize, h: usize, zoom: f32) -> Option<(usize, usize)> {
 
 /// What [`apply`] hands back: the print, or the walk's give-way.
 pub enum Applied {
-    Printed(WorkingImage),
+    /// The print, and what the finish reads of its film.
+    Printed(WorkingImage, FilmPrint),
     GaveWay,
 }
 
@@ -933,7 +953,7 @@ pub fn apply_with(
         },
         started.elapsed().as_secs_f64()
     );
-    Ok(Applied::Printed(out))
+    Ok(Applied::Printed(out, read_print(film.model(), stage)))
 }
 
 /// The decline of a print of `pixels` for the card's room: said as it
@@ -1103,7 +1123,7 @@ pub fn apply_on_device(
         },
         started.elapsed().as_secs_f64()
     );
-    Ok(Applied::Printed(out))
+    Ok(Applied::Printed(out, read_print(film.model(), stage)))
 }
 
 /// `image` taken down to `(w, h)`: each pixel the mean of the source's

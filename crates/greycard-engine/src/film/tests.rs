@@ -114,6 +114,78 @@ fn film(pack: &Pack) -> greycard_edit::Film {
     }
 }
 
+/// What the finish should be handed of `stage`'s film, on a model of its
+/// own.
+pub(crate) fn print_with(pack: &Arc<Pack>, stage: &FilmStage) -> FilmPrint {
+    let p = stage_params(stage);
+    read_print(
+        &model(pack, &stage.negative, &stage.paper, &p).unwrap(),
+        stage,
+    )
+}
+
+/// What the finish reads of a print's greys is where the stage prints a
+/// flat field of each, for a negative, one with an Exposure of its own,
+/// one behind a filter, and a slide; and [`apply_with`] hands it over
+/// with the print.
+#[test]
+fn the_greys_read_are_the_greys_printed() {
+    let pack = Arc::new(greycard_film::testing::synthetic_pack_bw_plausible());
+    let mut plain = film(&pack);
+    plain.negative = "test_film".into();
+    plain.paper = "test_paper".into();
+    plain.grain = false;
+    plain.halation = false;
+    let with = |change: &dyn Fn(&mut greycard_edit::Film)| {
+        let mut f = plain.clone();
+        change(&mut f);
+        f
+    };
+    let mut seen = Vec::new();
+    for (what, f) in [
+        ("a negative", plain.clone()),
+        ("an exposure", with(&|f| f.exposure = 0.75)),
+        (
+            "a filter",
+            with(&|f| {
+                f.negative = "test_bw".into();
+                f.filter = greycard_edit::LensFilter::Red;
+            }),
+        ),
+        ("a slide", with(&|f| f.negative = "test_slide".into())),
+        (
+            "a slide's exposure",
+            with(&|f| {
+                f.negative = "test_slide".into();
+                f.exposure = 0.75;
+            }),
+        ),
+    ] {
+        let stage = stage_with(&pack, &f, 1.25).unwrap();
+        assert_eq!(stage.scan, what.starts_with("a slide"));
+        let greys = FilmPrint::GREYS.map(|stops| {
+            let mut flat = WorkingImage::new(16, 16);
+            flat.data.fill(0.18 * (stops - 1.25).exp2());
+            let Applied::Printed(out, read) = apply_with(&pack, flat, &stage, &|| false).unwrap()
+            else {
+                panic!("gave way unasked")
+            };
+            assert_eq!(read, print_with(&pack, &stage), "{what}");
+            let px = &out.data[(8 * 16 + 8) * 3..][..3];
+            let y = 0.2627 * px[0] + 0.6780 * px[1] + 0.0593 * px[2];
+            (y / 0.18).log2()
+        });
+        let read = print_with(&pack, &stage);
+        let printed = FilmPrint::of(1.25, greys);
+        assert!(
+            read.near(&printed, 0.01),
+            "{what}: {read:?} against {printed:?}"
+        );
+        assert!(!seen.contains(&read), "{what} reads as another");
+        seen.push(read);
+    }
+}
+
 /// The stage's print is greycard-film's own render of the frame for
 /// the same settings, to the bit: the CPU reference the stage is held
 /// to.
@@ -125,7 +197,8 @@ fn the_stage_prints_as_greycard_film_renders() {
     let stage = stage_with(&pack, &f, 1.25).unwrap();
     // Tall enough for several bands at its coarse pitch.
     let img = frame(40, 700);
-    let Applied::Printed(out) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap() else {
+    let Applied::Printed(out, _) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+    else {
         panic!("gave way unasked")
     };
     // Directly: the model built afresh with the same settings.
@@ -170,7 +243,7 @@ fn the_filter_prints_as_greycard_film_renders_it() {
     assert_eq!(stage.print_stops, plain.print_stops, "the same grey match");
     let img = frame(40, 30);
     let print = |s: &FilmStage| match apply_with(&pack, img.clone(), s, &|| false).unwrap() {
-        Applied::Printed(out) => out,
+        Applied::Printed(out, _) => out,
         Applied::GaveWay => panic!("gave way unasked"),
     };
     let out = print(&stage);
@@ -215,7 +288,7 @@ fn a_grey_prints_at_our_display_grey() {
     let stage = stage_with(&pack, &f, 0.0).unwrap();
     let mut img = WorkingImage::new(16, 16);
     img.data.fill(0.18);
-    let Applied::Printed(out) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
+    let Applied::Printed(out, _) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
         panic!()
     };
     let px = &out.data[(8 * 16 + 8) * 3..][..3];
@@ -407,11 +480,12 @@ fn the_stage_prints_on_a_device_as_on_the_cpu() {
             assert_eq!(stage.scan, slide);
             stage.size = size;
             let img = frame(160, 120);
-            let Applied::Printed(cpu) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+            let Applied::Printed(cpu, _) =
+                apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
             else {
                 panic!("gave way unasked")
             };
-            let Applied::Printed(dev) = apply_on_device(&ctx, &img, &stage, &|| false).unwrap()
+            let Applied::Printed(dev, _) = apply_on_device(&ctx, &img, &stage, &|| false).unwrap()
             else {
                 panic!("gave way unasked")
             };
@@ -436,11 +510,12 @@ fn a_filtered_stage_prints_on_a_device_as_on_the_cpu() {
         f.filter = filter;
         let stage = stage_with(&pack, &f, 0.5).unwrap();
         let img = frame(160, 120);
-        let Applied::Printed(cpu) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+        let Applied::Printed(cpu, _) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
         else {
             panic!("gave way unasked")
         };
-        let Applied::Printed(dev) = apply_on_device(&ctx, &img, &stage, &|| false).unwrap() else {
+        let Applied::Printed(dev, _) = apply_on_device(&ctx, &img, &stage, &|| false).unwrap()
+        else {
             panic!("gave way unasked")
         };
         print!("{filter:?}: ");
@@ -542,14 +617,14 @@ fn only_a_whole_print_landed_notes_its_rate() {
     );
     stage.size = Some((32, 24));
     let r = apply_on_device(&ctx, &img, &stage, &|| false).unwrap();
-    assert!(matches!(r, Applied::Printed(_)));
+    assert!(matches!(r, Applied::Printed(_, _)));
     assert!(
         ctx.film_seconds_per_megapixel().is_none(),
         "none from a quick print"
     );
     stage.size = None;
     let r = apply_on_device(&ctx, &img, &stage, &|| false).unwrap();
-    assert!(matches!(r, Applied::Printed(_)));
+    assert!(matches!(r, Applied::Printed(_, _)));
     let rate = ctx.film_seconds_per_megapixel().expect("the whole print's");
     assert!(rate > 0.0);
     // The latest stands, slower or not; and the drag's budget reads it.
@@ -617,7 +692,7 @@ fn every_film_prints_mid_grey_at_our_display_grey() {
             ..Default::default()
         };
         let stage = stage_with(&pack, &f, 0.0).unwrap();
-        let Applied::Printed(out) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+        let Applied::Printed(out, _) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
         else {
             panic!()
         };
@@ -703,7 +778,8 @@ fn a_slide_is_scanned_and_its_paper_stands_down() {
         let mut img = WorkingImage::new(16, 16);
         img.data.fill(0.18);
         let grey = |stage: &FilmStage| {
-            let Applied::Printed(out) = apply_with(&pack, img.clone(), stage, &|| false).unwrap()
+            let Applied::Printed(out, _) =
+                apply_with(&pack, img.clone(), stage, &|| false).unwrap()
             else {
                 panic!()
             };
@@ -726,7 +802,7 @@ fn a_slide_is_scanned_and_its_paper_stands_down() {
         f.halation = true;
         let stage = stage_with(&pack, &f, 0.5).unwrap();
         let img = frame(40, 60);
-        let Applied::Printed(out) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+        let Applied::Printed(out, _) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
         else {
             panic!()
         };
@@ -776,7 +852,7 @@ fn a_print_stops_part_way_when_asked() {
     let stage = stage_with(&pack, &film(&pack), 0.0).unwrap();
     let img = frame(300, 450);
     let whole = match apply_with(&pack, img.clone(), &stage, &|| false).unwrap() {
-        Applied::Printed(p) => p,
+        Applied::Printed(p, _) => p,
         Applied::GaveWay => panic!("gave way unasked"),
     };
     // Yes from the third ask on: the first is before it starts.
@@ -798,7 +874,7 @@ fn a_print_stops_part_way_when_asked() {
         "{stopped:?} after the yes"
     );
     // And a print after it is the print, to the bit.
-    let Applied::Printed(again) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
+    let Applied::Printed(again, _) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
         panic!()
     };
     assert_eq!(again.data, whole.data);
@@ -907,11 +983,12 @@ fn a_quick_print_comes_back_at_the_frames_size() {
     let mut stage = stage_with(&pack, &f, 0.0).unwrap();
     let mut img = WorkingImage::new(120, 80);
     img.data.fill(0.18);
-    let Applied::Printed(full) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap() else {
+    let Applied::Printed(full, _) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+    else {
         panic!()
     };
     stage.size = Some((30, 20));
-    let Applied::Printed(small) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
+    let Applied::Printed(small, _) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
         panic!()
     };
     assert_eq!((small.width, small.height), (120, 80));
@@ -1007,7 +1084,7 @@ fn prints_on_a_pool_run_one_at_a_time() {
                     false
                 };
                 let r = apply_with(&pack, frame(300, 450), &stage, &give_way);
-                assert!(matches!(r, Ok(Applied::Printed(_))));
+                assert!(matches!(r, Ok(Applied::Printed(_, _))));
             });
         }
     });
@@ -1063,14 +1140,14 @@ fn time_the_print() {
     let t = Instant::now();
     assert!(matches!(
         apply_with(&pack, img.clone(), &stage, &|| false).unwrap(),
-        Applied::Printed(_)
+        Applied::Printed(_, _)
     ));
     let full = t.elapsed();
     stage.size = quick(6000, 4000, 0.25);
     let t = Instant::now();
     assert!(matches!(
         apply_with(&pack, img.clone(), &stage, &|| false).unwrap(),
-        Applied::Printed(_)
+        Applied::Printed(_, _)
     ));
     let quick_round = t.elapsed();
     stage.size = None;
@@ -1126,7 +1203,8 @@ fn a_color_negative_prints_on_a_black_and_white_print_film() {
     });
     assert!(!stage.scan);
     let img = frame(40, 60);
-    let Applied::Printed(out) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap() else {
+    let Applied::Printed(out, _) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+    else {
         panic!("printed")
     };
     assert!(out.data.iter().all(|v| v.is_finite()));
@@ -1149,7 +1227,7 @@ fn a_color_negative_prints_on_a_black_and_white_print_film() {
     let grey = |level: f32| {
         let mut img = WorkingImage::new(8, 8);
         img.data.fill(level);
-        let Applied::Printed(out) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
+        let Applied::Printed(out, _) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
             panic!("printed")
         };
         luma(&out.data[(4 * 8 + 4) * 3..][..3])
@@ -1269,4 +1347,178 @@ fn every_stock_is_listed_in_some_group_in_its_order() {
 
 fn ids_of(g: &[Stock]) -> Vec<String> {
     g.iter().map(|s| s.id.clone()).collect()
+}
+
+/// Midtones over a film's print moves the regions it moves without the
+/// film: its bell and the region readings are both the scene's, so the
+/// baseline and the Exposure the film has spent are missing from the
+/// two alike. A region as bright as the face in this dark room is past
+/// the bell's reach with the film and without.
+#[test]
+fn midtones_moves_a_print_where_it_moves_the_scene() {
+    use greycard_render::finish::{Baked, FRAME_TYPICAL, Source, finish_pixel_with, guide_plane};
+    let pack = test_pack();
+    // Stops over mid grey before any exposure, and each band's width:
+    // dark walls, a lit one, a face, and a lamp.
+    let bands = [
+        (-5.0f32, 100),
+        (-3.6, 160),
+        (-2.0, 60),
+        (-0.3, 110),
+        (1.1, 20),
+    ];
+    let (w, h) = (bands.iter().map(|b| b.1).sum::<usize>(), 120);
+    let row: Vec<f32> = bands
+        .iter()
+        .flat_map(|&(stops, n)| std::iter::repeat_n(0.18 * 2f32.powf(stops), n * 3))
+        .collect();
+    let scene = WorkingImage {
+        width: w,
+        height: h,
+        data: row.repeat(h),
+    };
+    let guide = guide_plane(&scene);
+    assert!(guide.range[0] < FRAME_TYPICAL[0], "a low-key frame");
+    let mut f = film(&pack);
+    f.grain = false;
+    let linear = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for exposure in [0.0f32, 1.0] {
+        let mut edit = greycard_edit::Edit::default();
+        edit.light.exposure = exposure;
+        let stops = Source::SCENE.baseline(&edit.light) + exposure;
+        let stage = stage_with(&pack, &f, stops).unwrap();
+        let Applied::Printed(print, _) =
+            apply_with(&pack, scene.clone(), &stage, &|| false).unwrap()
+        else {
+            panic!("gave way unasked")
+        };
+        let read = print_with(&pack, &stage);
+        let mut x = 0;
+        let moved: Vec<bool> = bands
+            .iter()
+            .map(|&(_, n)| {
+                let at = x + n / 2;
+                x += n;
+                let k = (h / 2 * w + at) * 3;
+                let g = guide.at(at as f32 + 0.5, h as f32 / 2.0 + 0.5);
+                let moves = |picture: &WorkingImage, source: Source| {
+                    let px = [0, 1, 2].map(|c| picture.data[k + c]);
+                    let shown = |midtones: f32| {
+                        let mut e = edit.clone();
+                        e.light.tone.midtones = midtones;
+                        finish_pixel_with(
+                            px,
+                            &Baked::global(&e, source),
+                            &[],
+                            0.0,
+                            None,
+                            None,
+                            Some((g, guide.range)),
+                            None,
+                            None,
+                            &linear,
+                        )[1]
+                    };
+                    1.0 - shown(-2.0) / shown(0.0)
+                };
+                let (off, on) = (
+                    moves(&scene, Source::SCENE),
+                    moves(&print, Source::Film(read)),
+                );
+                assert_eq!(
+                    off > 0.01,
+                    on > 0.01,
+                    "at {at}, exposure {exposure}: {off} {on}"
+                );
+                on > 0.01
+            })
+            .collect();
+        assert_eq!(
+            moved,
+            [true, true, true, false, false],
+            "exposure {exposure}"
+        );
+    }
+}
+
+/// Shadows and Whites over the made film's print move the regions of a
+/// dark room they move with no film: Shadows leaves the lit wall alone
+/// at an Exposure that takes it out of the shadows, and Whites leaves
+/// the darkest wall alone, under the frame's median. Whites is held
+/// only there: the made film prints all the frame within a quarter of a
+/// stop, where the white point hardly eases in over its pivot.
+#[test]
+fn shadows_and_whites_keep_to_the_scenes_regions_on_a_print() {
+    use greycard_render::finish::{Baked, FilmPrint, Source, finish_pixel_with};
+    let pack = test_pack();
+    let (range, linear) = (
+        [-3.18, 0.7],
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    );
+    let mut f = film(&pack);
+    f.grain = false;
+    f.halation = false;
+    for exposure in [0.0f32, 1.0] {
+        let mut edit = greycard_edit::Edit::default();
+        edit.light.exposure = exposure;
+        let stops = Source::SCENE.baseline(&edit.light) + exposure;
+        let stage = stage_with(&pack, &f, stops).unwrap();
+        let read = print_with(&pack, &stage);
+        for region in [-5.0f32, -3.6, -2.0, -0.9, -0.3, 1.1] {
+            let mut flat = WorkingImage::new(16, 16);
+            flat.data.fill(0.18 * region.exp2());
+            let Applied::Printed(print, _) =
+                apply_with(&pack, flat.clone(), &stage, &|| false).unwrap()
+            else {
+                panic!("gave way unasked")
+            };
+            let moves = |picture: &WorkingImage, source: Source, slider: usize| {
+                let k = (8 * 16 + 8) * 3;
+                let px = [0, 1, 2].map(|c| picture.data[k + c]);
+                let shown = |v: f32| {
+                    let mut e = edit.clone();
+                    let t = &mut e.light.tone;
+                    *[&mut t.shadows, &mut t.whites, &mut t.highlights][slider] = v;
+                    let guide = Some((region, range));
+                    let global = Baked::global(&e, source);
+                    finish_pixel_with(
+                        px,
+                        &global,
+                        &[],
+                        0.0,
+                        None,
+                        None,
+                        guide,
+                        None,
+                        None,
+                        &linear,
+                    )[1]
+                };
+                (shown(2.0) - shown(0.0)) * 255.0
+            };
+            let row = [0, 1, 2].map(|s| {
+                [
+                    moves(&flat, Source::SCENE, s),
+                    moves(&print, Source::Film(FilmPrint::default()), s),
+                    moves(&print, Source::Film(read), s),
+                ]
+            });
+            let [shadows, whites, highlights] = row;
+            if region <= -3.6 || region == -2.0 {
+                assert_eq!(
+                    shadows[0] > 2.0,
+                    shadows[2] > 2.0,
+                    "at {region}: {shadows:?}"
+                );
+            }
+            if region == -5.0 {
+                assert!(whites[0].abs() < 1.0 && whites[2].abs() < 1.0, "{whites:?}");
+            }
+            // The highlights' span and its regions move together.
+            assert!(
+                (highlights[1] - highlights[2]).abs() < 0.1,
+                "at {region}: {highlights:?}"
+            );
+        }
+    }
 }

@@ -868,10 +868,7 @@ pub(super) fn develop_with(
     // window is sent is the one a save's pictures are made of
     // (`FrameKept::printed`). A drag's quick print is not the edit's.
     let printed = match &image {
-        Developed::Halves(halves)
-            if walked.meta.source == greycard_render::finish::Source::Film
-                && round.quick.is_none() =>
-        {
+        Developed::Halves(halves) if walked.meta.source.is_film() && round.quick.is_none() => {
             Some(halves.clone())
         }
         _ => None,

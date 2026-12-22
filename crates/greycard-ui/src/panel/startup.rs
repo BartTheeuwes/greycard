@@ -3875,7 +3875,7 @@ mod tests {
             "a picture"
         );
         assert!(
-            look_shown(fitted, None, Source::Film).is_none(),
+            look_shown(fitted, None, Source::Film(Default::default())).is_none(),
             "a film's print"
         );
     }

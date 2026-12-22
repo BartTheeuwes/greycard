@@ -93,7 +93,8 @@ struct Params {
     /// mid grey (`Guide::range`), in x and y: where the highlights ramp
     /// sits (`finish::highlights_span`). A typical frame's when there
     /// is no plane, as the CPU has it. In z a merge's headroom
-    /// (`finish::Kept`).
+    /// (`finish::Kept`). In w the stops a film took of the scene, which
+    /// the regions are read at (`Source::region_stops`).
     frame_range: [f32; 4],
     /// The target pixel this view's top left corner sits at, for a
     /// view drawn into part of the target (the compare view's tiles);
@@ -146,7 +147,8 @@ struct Params {
     /// In x the midtones (`Tone::midtones`): stops of shift by the
     /// guide plane's region, as the highlights and shadows are. In y
     /// the picture's acting grain Amount, which the masks' Amounts add
-    /// to (`Grain::drawn`).
+    /// to (`Grain::drawn`). Over a film's print, 1 in w and in z
+    /// where the white point pivots (`Source::whites_pivot`).
     tone: [f32; 4],
     /// The output sharpen: the picture's amount in x, and the draw's
     /// part in it in w (0 none, 1 the luminance, 2 the sharpened
@@ -538,7 +540,7 @@ impl Renderer {
             curve: match (v.source, v.display_curve) {
                 (Source::Scene(_), _) if profile.is_some() => 3.0,
                 (Source::Scene(_), greycard_edit::DisplayCurve::Channels) => 0.0,
-                (Source::Display | Source::Film, _) => 1.0,
+                (Source::Display | Source::Film(_), _) => 1.0,
                 (Source::Scene(_), greycard_edit::DisplayCurve::Agx) => 2.0,
             },
             contrast: v.light.tone.contrast,
@@ -610,7 +612,7 @@ impl Renderer {
                 self.frame_range[0],
                 self.frame_range[1],
                 v.source.headroom(),
-                0.0,
+                v.source.region_stops(),
             ],
             tile: [
                 ox as f32,
@@ -659,7 +661,22 @@ impl Renderer {
                     0.0
                 },
             ],
-            tone: [v.light.tone.midtones, grain_base, 0.0, 0.0],
+            // The whites' pivot, on a film's print where the print has it.
+            tone: {
+                let exposure = v.source.baseline(&v.light) + v.light.exposure;
+                let span = greycard_render::finish::highlights_span(
+                    [self.frame_range[0], self.frame_range[1]],
+                    exposure + v.source.region_stops(),
+                    v.light.tone.contrast,
+                );
+                let pivot = v.source.whites_pivot(span, v.light.tone.contrast);
+                [
+                    v.light.tone.midtones,
+                    grain_base,
+                    pivot,
+                    f32::from(v.source.is_film()),
+                ]
+            },
             osharp: [0.0; 4],
             osharp_taps: [0.0; 4],
             osharp_sigma: [0.0; 4],

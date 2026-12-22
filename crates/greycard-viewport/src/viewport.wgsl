@@ -152,7 +152,9 @@ struct Params {
     // mid grey, in xy (`Guide::range`): where the highlights ramp sits,
     // as `highlights_span` in `finish.rs` places it. A typical frame's
     // when there is no plane. In z a merge's headroom, the stops it
-    // keeps over display white (`Kept` in `finish.rs`); none otherwise.
+    // keeps over display white (`Kept` in `finish.rs`); none otherwise. In
+    // w the stops a film took of the scene, which the regions are read
+    // at (`Source::region_stops`); none otherwise.
     frame_range: vec4<f32>,
     // The target pixel this view's top left corner sits at: nonzero
     // for a view drawn into a part of the target, the compare view's
@@ -222,6 +224,8 @@ struct Params {
     // luminance as the highlights and shadows are; `finish.rs` says
     // where it acts. In y the picture's acting grain Amount, 0 to 2,
     // which the masks' Amounts add to (`Grain::drawn`, `grain_share`).
+    // Over a film's print, w is 1 and z is where the white point
+    // pivots, as `Source::whites_pivot` in `finish.rs` places it.
     tone: vec4<f32>,
     // The output sharpen (`output_sharpen.rs`): the picture's amount
     // (none while its section is off and a mask's share runs it) in x,
@@ -897,12 +901,12 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var g = 0.0;
     let has_guide = p.guide.z > 0.5;
     if (has_guide) {
-        g = look.contrast * (guide_at(full_at) + look.exposure);
+        g = look.contrast * (guide_at(full_at) + look.exposure + p.frame_range.w);
     }
     // The frame's range at the picture's own exposure and contrast,
     // not this pixel's, as `finish_pixel_with` has it.
-    let span = highlights_span(p.frame_range.xy, p.exposure, p.contrast);
-    let kept = kept_of(p.frame_range.xy, p.exposure, p.contrast, p.frame_range.z);
+    let span = highlights_span(p.frame_range.xy, p.exposure + p.frame_range.w, p.contrast);
+    let kept = kept_of(p.frame_range.xy, p.exposure + p.frame_range.w, p.contrast, p.frame_range.z);
     let shaped = shape(c, look, g, has_guide, span, kept);
     // 1: a picture already rendered for a display, which takes the
     // shape and a clip at white, not a second curve.
@@ -1886,7 +1890,7 @@ fn shape(x: vec3<f32>, look: Look, g: f32, has_guide: bool, span: vec2<f32>, kep
         ramp_span = vec2<f32>(top - width, width);
     }
     let shifted = read + highlights * highlights_weight(read, ramp_span);
-    let pivot = clamp(span.x, WHITES_PIVOT.x, WHITES_PIVOT.y);
+    let pivot = select(clamp(span.x, WHITES_PIVOT.x, WHITES_PIVOT.y), p.tone.z, p.tone.w > 0.5);
     return black_point(whites_roll(white_point(c * exp2(shifted - l), look.whites, pivot), look.whites), look.blacks);
 }
 

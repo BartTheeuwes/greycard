@@ -1824,6 +1824,20 @@ fn a_fitted_table_is_off_under_another_curve_on_both_sides() {
 /// under one mask and under two overlapping, either sign.
 #[test]
 fn midtones_on_the_gpu_is_the_cpus() {
+    midtones_parity(Source::SCENE);
+}
+
+/// The same over a film's print, which takes no baseline, no Exposure,
+/// and no curve in the finish.
+#[test]
+fn midtones_over_a_films_print_on_the_gpu_is_the_cpus() {
+    use greycard_render::finish::FilmPrint;
+    // Exposed over a stop up, its blacks lifted and its greys bright.
+    let print = FilmPrint::of(1.3, FilmPrint::GREYS.map(|g| 0.8 * g + 0.55));
+    midtones_parity(Source::Film(print));
+}
+
+fn midtones_parity(source: Source) {
     use greycard_render::finish::{finish_with, guide_plane};
     let Some((device, queue)) = device("the midtones check") else {
         return;
@@ -1843,7 +1857,6 @@ fn midtones_on_the_gpu_is_the_cpus() {
     for v in &mut guide.data {
         *v = half::f16::from_f32(*v).to_f32();
     }
-    let source = Source::SCENE;
     let mut renderer = Renderer::new(&device, &queue);
     renderer.upload(&Halves::from_image(&image, None));
     renderer.set_guide(&guide);
@@ -1895,8 +1908,14 @@ fn midtones_on_the_gpu_is_the_cpus() {
         1.0,
         vec![[0.5, -1.5, 1.5], [1.0, -1.0, 1.0]],
     ));
-    for (exposure, contrast, midtones, shadows, highlights, local) in cases {
+    let cases = cases.into_iter().map(|c| (0.0f32, c)).chain([
+        (2.0, (0.0f32, 1.0f32, 0.0f32, 0.0f32, 0.0f32, vec![])),
+        (-2.0, (1.0, 1.3, 0.0, 0.0, 0.0, vec![])),
+        (1.0, (0.5, 0.7, 0.5, 1.0, -1.0, vec![[0.5, 0.5, 0.5]])),
+    ]);
+    for (whites, (exposure, contrast, midtones, shadows, highlights, local)) in cases {
         let mut edit = greycard_edit::Edit::default();
+        edit.light.tone.whites = whites;
         edit.light.exposure = exposure;
         edit.light.tone.contrast = contrast;
         edit.light.tone.midtones = midtones;
@@ -1972,7 +1991,7 @@ fn midtones_on_the_gpu_is_the_cpus() {
             }
         }
         eprintln!(
-            "exposure {exposure}, contrast {contrast}, midtones {midtones}, shadows {shadows}, highlights {highlights}, mask {local:?}: {worst:?}"
+            "whites {whites}, exposure {exposure}, contrast {contrast}, midtones {midtones}, shadows {shadows}, highlights {highlights}, mask {local:?}: {worst:?}"
         );
         assert!(moved > 0, "the case moves the picture");
         assert!(

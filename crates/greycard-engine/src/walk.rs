@@ -3594,9 +3594,9 @@ fn cpu_op(
             };
             let stage = quick.as_ref().unwrap_or(stage);
             match crate::film::apply(image, stage, &give_way).map_err(failed)? {
-                crate::film::Applied::Printed(print) => {
+                crate::film::Applied::Printed(print, read) => {
                     st.buf = Buf::Working(Arc::new(print));
-                    st.meta.source = Source::Film;
+                    st.meta.source = Source::Film(read);
                 }
                 crate::film::Applied::GaveWay => {
                     return Err(Retry::Stop(Stopped::GaveWay("film")));
@@ -3892,9 +3892,9 @@ fn device_run(
             };
             let give_way = || hold.give_way_inside(asked);
             match crate::film::apply_on_device(ctx, input, stage, &give_way)? {
-                crate::film::Applied::Printed(print) => {
+                crate::film::Applied::Printed(print, read) => {
                     st.buf = Buf::Working(Arc::new(print));
-                    st.meta.source = Source::Film;
+                    st.meta.source = Source::Film(read);
                 }
                 crate::film::Applied::GaveWay => return Err(greycard_gpu::Error::GaveWay),
             }
@@ -6062,14 +6062,19 @@ mod tests {
                 _ => None,
             })
             .expect("the film is a step");
-        let crate::film::Applied::Printed(print) =
+        let crate::film::Applied::Printed(print, read) =
             crate::film::apply((*picture(&before)).clone(), &stage, &|| false).unwrap()
         else {
             panic!("gave way unasked")
         };
         assert_eq!(picture(&after).data, print.data);
-        assert_eq!(after.meta.source, Source::Film);
+        assert_eq!(read, crate::film::tests::print_with(&pack, &stage));
+        assert_ne!(read, Default::default());
+        assert_eq!(after.meta.source, Source::Film(read));
         assert!(before.meta.source.is_scene());
+        // The regions the finish's shifts read stay the scene's.
+        let guide = before.taps.guide.clone().expect("a guide plane");
+        assert_eq!(after.taps.guide.as_ref(), Some(&guide));
 
         let Some(mut gpu) = device() else {
             return;
@@ -6088,7 +6093,7 @@ mod tests {
         )
         .expect("the viewport walks");
         assert!(matches!(walked.buf, Buf::Working(_)));
-        assert_eq!(walked.meta.source, Source::Film);
+        assert_eq!(walked.meta.source, Source::Film(read));
         let mut warmer = on.clone();
         warmer.film.exposure = 0.5;
         let again = stages::stages(&warmer, &Purpose::Viewport, &input.facts(0), None);
@@ -6100,6 +6105,21 @@ mod tests {
         let aplan = plan(&again, &Purpose::Viewport, true);
         assert!(kept.picture(Keep::Developed).is_some());
         assert!(kept.starts_past(&again, &aplan, developed - 1));
+        let walked = walk(
+            &again,
+            &aplan,
+            &input,
+            &mut kept,
+            &mut NoModels,
+            &mut gpu,
+            &NoHold,
+        )
+        .expect("the film's move walks");
+        assert_eq!(walked.from, Some(Keep::Developed));
+        assert!(
+            walked.taps.guide.is_some(),
+            "the guide comes with the kept point"
+        );
     }
 
     /// The film runs on a device where the walk has one: the export's
@@ -6142,10 +6162,12 @@ mod tests {
         )
         .expect("the export walks");
         assert_eq!(walked.places[at], Place::Gpu);
-        assert_eq!(walked.meta.source, Source::Film);
         let Step::Op(Stage::Film(stage)) = &steps.steps[at] else {
             unreachable!()
         };
+        let read = crate::film::tests::print_with(&pack, stage);
+        assert_ne!(read, Default::default());
+        assert_eq!(walked.meta.source, Source::Film(read));
         let mut plain = on.clone();
         plain.film.enabled = false;
         let developed = walk_cpu(&plain, &purpose, &input, 0, &mut Kept::new());

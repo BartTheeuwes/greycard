@@ -278,7 +278,7 @@ pub(super) fn keep_open(
 /// print, there so a move of the film walks again from it, and never
 /// the edit's picture.
 fn developed_picture(base: &FrameKept) -> Option<crate::edited_pictures::Developed> {
-    if base.meta.source == greycard_render::finish::Source::Film {
+    if base.meta.source.is_film() {
         return base
             .printed
             .clone()

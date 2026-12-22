@@ -1516,6 +1516,15 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Develop tools and film
 
+- [ ] The Light sliders over a film's print, leftovers (§1013):
+      Midtones does not reach a face well over a dark frame's median,
+      with Film or without (a fixed middle for a print, or §661's bell
+      for every picture, which would move existing edits); Blacks'
+      ramp reads the print's own luminance; Whites' target over a
+      print is a rendered picture's, 3.27 stops over grey where a
+      print's white is 2.47; the droppers read the print's pixel;
+      the Whites pivot has no floor on a very dense slide; Whites
+      tried on a real film's print
 - [ ] A closed frame's thumbnail lays a film's grain at the reduced
       size, about 2.4 times rougher than the open frame's print
       reduced, so a tile changes look when the frame is left (§1009,
