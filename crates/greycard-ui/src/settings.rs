@@ -10,7 +10,8 @@
 //! never closes cleanly. Trouble either way is ignored: a
 //! preference is not worth an error, and the defaults are good. A file
 //! that will not parse is set aside as `settings.json.bad` rather than
-//! written over, and only a change writes the file again.
+//! written over, and only a change writes the file again. One that will
+//! not read is left as it is.
 
 use std::path::{Path, PathBuf};
 
@@ -1313,9 +1314,19 @@ impl Settings {
 
     /// The start's read: the settings, and whether the file would not
     /// parse and was set aside, so the close knows the defaults it
-    /// holds are no one's choice.
+    /// holds are no one's choice. After one that would not read,
+    /// `change_at` writes nothing to it for the whole run.
     pub fn load_at_start() -> (Self, bool) {
-        path().map(|p| Self::read(&p, true)).unwrap_or_default()
+        let Some(path) = path() else {
+            return Default::default();
+        };
+        let (settings, found) = Self::read(&path, true);
+        if found == Found::Unread
+            && let Ok(mut u) = UNREAD.lock()
+        {
+            u.insert(path);
+        }
+        (settings, found == Found::SetAside)
     }
 
     /// The file as a run that writes none reads it (a headless import
@@ -1357,35 +1368,61 @@ impl Settings {
     /// Read the file at `path`, change it, and write it back when the
     /// change changed something. A file that will not parse was set
     /// aside by the read, so what is written is the defaults and the
-    /// change, never over what the user had.
+    /// change, never over what the user had. One that would not read
+    /// may be whole, so nothing is written: not now, nor in a run whose
+    /// start could not read it, since the window's lists and choices
+    /// are then the defaults even once the file reads again.
     pub fn change_at(path: &std::path::Path, change: impl FnOnce(&mut Self)) -> Self {
-        let read = Self::load_from(path);
+        let (read, found) = Self::read(path, true);
         let mut changed = read.clone();
         change(&mut changed);
-        if changed != read {
-            changed.save_to(path);
+        if changed == read {
+            return changed;
         }
+        if found == Found::Unread || UNREAD.lock().is_ok_and(|u| u.contains(path)) {
+            let why = if found == Found::Unread {
+                "would not read"
+            } else {
+                "would not read at the start"
+            };
+            let said = format!(
+                "settings {}: a change not saved, the file {why}",
+                path.display()
+            );
+            // Every landed develop comes here: warned of once.
+            if first(&SKIPPED, path) {
+                tracing::warn!("{said}");
+            } else {
+                tracing::debug!("{said}");
+            }
+            return changed;
+        }
+        changed.save_to(path);
         changed
     }
 
-    /// The file, and whether it was set aside. None there is the
+    /// The file, and how it was found. None there is the
     /// defaults; one that will not read is the defaults, with a
     /// warning, since they then appear from nowhere. One that will not
     /// parse is moved aside as `.json.bad` (`aside`), over an older
     /// one, so no write of this run's can put a typo out of reach.
-    fn read(path: &std::path::Path, aside: bool) -> (Self, bool) {
+    fn read(path: &std::path::Path, aside: bool) -> (Self, Found) {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Default::default(),
             Err(e) => {
-                tracing::warn!("settings {}: {e}; defaults", path.display());
-                return Default::default();
+                if first(&FAILED, path) {
+                    tracing::warn!("settings {}: {e}; defaults", path.display());
+                } else {
+                    tracing::debug!("settings {}: {e}; defaults", path.display());
+                }
+                return (Self::default(), Found::Unread);
             }
         };
         let e = match serde_json::from_slice::<Self>(&bytes) {
             Ok(mut settings) => {
                 settings.carry_start_view();
-                return (settings, false);
+                return (settings, Found::AsIs);
             }
             Err(e) => e,
         };
@@ -1413,7 +1450,7 @@ impl Settings {
                 aside.display()
             ),
         }
-        (Self::default(), true)
+        (Self::default(), Found::SetAside)
     }
 
     /// An earlier build's `start_view` carried over: "Library" opens the
@@ -1478,6 +1515,34 @@ impl Settings {
     }
 }
 
+/// How `Settings::read` found the file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Found {
+    /// Read, not there, or broken and left where it is.
+    #[default]
+    AsIs,
+    /// It would not parse and was moved aside.
+    SetAside,
+    /// It is there, or may be, and would not read.
+    Unread,
+}
+
+/// The settings files the start could not read (`Settings::change_at`).
+static UNREAD: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// The settings files a change was not saved to, and those a read
+/// failed on, each warned of once (`first`).
+static SKIPPED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+static FAILED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether `path` is new to `said`, and in it from now on.
+fn first(said: &std::sync::Mutex<std::collections::BTreeSet<PathBuf>>, path: &Path) -> bool {
+    said.lock().is_ok_and(|mut s| s.insert(path.to_path_buf()))
+}
+
 /// The settings files this process has written (`Settings::written`).
 static WRITTEN: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
@@ -1531,6 +1596,68 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{ not json");
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A file that is there and will not read is left as it is by a
+    /// change, which comes back made over the defaults.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_will_not_read_is_never_written_over() {
+        let dir = crate::testing::scratch_dir("settings-unread");
+        let file = dir.join("settings.json");
+        let kept = deny(&file);
+        let changed = Settings::change_at(&file, |s| s.ui_scale = 125);
+        assert_eq!(changed.ui_scale, 125);
+        allow(&file);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), kept);
+        // It reads again: the next change is written over it.
+        Settings::change_at(&file, |s| s.ui_scale = 125);
+        let read = Settings::load_from(&file);
+        assert_eq!((read.ui_scale, read.language.as_str()), (125, "fr"));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A file the start could not read is not written by that run, even
+    /// once it reads: what the window holds is the defaults.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_unread_at_the_start_is_left_for_the_run() {
+        let dir = crate::testing::scratch_dir("settings-unread-start");
+        let file = dir.join("settings.json");
+        let kept = deny(&file);
+        use_file(Some(file.clone()));
+        assert_eq!(Settings::load_at_start(), (Settings::default(), false));
+        allow(&file);
+        let changed = Settings::change(|s| s.ui_scale = 125);
+        assert_eq!((changed.ui_scale, changed.language.as_str()), (125, "fr"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), kept);
+        // The read and the skipped save have each been warned of.
+        assert!(!first(&FAILED, &file) && !first(&SKIPPED, &file));
+        use_file(None);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A settings file with French chosen, then a link to itself put in
+    /// its place, which no read follows, root's included: what it held.
+    #[cfg(unix)]
+    fn deny(file: &Path) -> String {
+        let mine = Settings {
+            language: "fr".into(),
+            ..Settings::default()
+        };
+        mine.save_to(file);
+        std::fs::rename(file, file.with_extension("held")).unwrap();
+        std::os::unix::fs::symlink(file, file).unwrap();
+        let e = std::fs::read(file).unwrap_err();
+        assert_ne!(e.kind(), std::io::ErrorKind::NotFound);
+        std::fs::read_to_string(file.with_extension("held")).unwrap()
+    }
+
+    /// The file put back as `deny` found it, if nothing took its place.
+    #[cfg(unix)]
+    fn allow(file: &Path) {
+        assert!(file.is_symlink(), "the unread file was written over");
+        std::fs::rename(file.with_extension("held"), file).unwrap();
     }
 
     /// The install id is made once, at random, kept beside the settings
@@ -2553,8 +2680,8 @@ mod tests {
             r#"{"ui_scale": 150, "section_orders": {"develop": "look"}}"#,
         )
         .unwrap();
-        let (read, set_aside) = Settings::read(&path, true);
-        assert!(!set_aside);
+        let (read, found) = Settings::read(&path, true);
+        assert_eq!(found, Found::AsIs);
         assert_eq!(read.ui_scale, 150);
         assert!(!dir.join("settings.json.bad").exists());
         crate::testing::remove_dir_retry(&dir);

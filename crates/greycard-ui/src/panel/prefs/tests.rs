@@ -1696,6 +1696,38 @@ fn a_broken_file_is_kept_aside_and_written_only_after_a_change() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A file the start could not read, read again by the time a choice
+/// changes and the window closes, is written by neither: every other
+/// choice on show is a default.
+#[cfg(unix)]
+#[test]
+fn a_file_unread_at_the_start_is_not_written_at_the_close() {
+    let dir = crate::testing::scratch_dir("choices-unread");
+    let file = dir.join("settings.json");
+    // A link to itself, which no read follows.
+    std::os::unix::fs::symlink(&file, &file).unwrap();
+    crate::settings::use_file(Some(file.clone()));
+    let (_, set_aside) = crate::settings::Settings::load_at_start();
+    let (app, state, _worker) = develop_window();
+    let choices = crate::panel::startup::Choices::new(&app, &state.borrow(), set_aside, false);
+    let _timer = crate::panel::startup::keep_choices(&app, &state, &choices);
+    std::fs::remove_file(&file).unwrap();
+    let text = serde_json::to_string(&crate::settings::Settings {
+        canvas_color: crate::render::CANVAS_NAMES[1].into(),
+        ..Default::default()
+    })
+    .unwrap();
+    std::fs::write(&file, &text).unwrap();
+    open_interface(&app);
+    click_row(&app, "monitor-row", "Adobe RGB");
+    file_after_a_tick();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    choices.write(&app, &state.borrow(), true);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    crate::settings::use_file(None);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// Once anything writes a set-aside file again (the update check,
 /// a Settings switch), the close writes the panel's fields over it,
 /// no choice changed.
