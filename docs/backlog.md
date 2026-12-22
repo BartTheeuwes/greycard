@@ -1472,6 +1472,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Develop tools and film
 
+- [ ] A closed frame's thumbnail lays a film's grain at the reduced
+      size, about 2.4 times rougher than the open frame's print
+      reduced, so a tile changes look when the frame is left (§1009,
+      2026-12-21)
 - [ ] The film data's download (§915): the Settings line, if open
       while the start's read of the pack is under way, keeps
       Download off until it is shown again

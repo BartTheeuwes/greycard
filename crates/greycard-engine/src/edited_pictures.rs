@@ -2054,6 +2054,44 @@ pub enum Developed {
     Full(Arc<WorkingImage>),
     /// Already reduced, read back from the viewport's texture.
     Reduced(WorkingImage),
+    /// The half floats sent to the window, at full size: a film's
+    /// print (`FrameKept::printed`), reduced here as a texture read
+    /// back is.
+    Halves(Arc<greycard_render::halves::Halves>),
+}
+
+impl Developed {
+    /// The picture's size, before any reduction made here.
+    pub fn size(&self) -> (u32, u32) {
+        match self {
+            Developed::Full(image) => (image.width as u32, image.height as u32),
+            Developed::Reduced(image) => (image.width as u32, image.height as u32),
+            Developed::Halves(halves) => (halves.width, halves.height),
+        }
+    }
+}
+
+/// `halves` box-averaged by `factor` each way, its alpha dropped: what
+/// [`read_back_reduced_on_cpu`] makes of a texture holding them, and
+/// refused as it refuses a factor that leaves nothing.
+pub fn reduce_halves_by(
+    halves: &greycard_render::halves::Halves,
+    factor: usize,
+) -> Result<WorkingImage, String> {
+    let factor = factor.max(1);
+    let (width, height) = (halves.width as usize, halves.height as usize);
+    let (w, h) = (width / factor, height / factor);
+    if w == 0 || h == 0 {
+        return Err(format!("a {width}x{height} picture reduced by {factor}"));
+    }
+    let mut data = Vec::with_capacity(w * h * 3);
+    let rows = &halves.pixels[..h * factor * width * 4];
+    reduce_halves(bytemuck::cast_slice(rows), width, factor, &mut data);
+    Ok(WorkingImage {
+        width: w,
+        height: h,
+        data,
+    })
 }
 
 /// One keeping: the frame, its content hash and key, the picture and
@@ -2087,6 +2125,16 @@ pub fn keep(edited: &Edited, job: Keeping, done: impl FnOnce(Key)) {
         }
         Developed::Full(full) => &**full,
         Developed::Reduced(r) => r,
+        Developed::Halves(halves) => match reduce_halves_by(halves, job.factor) {
+            Ok(r) => {
+                reduced = r;
+                &reduced
+            }
+            Err(e) => {
+                tracing::warn!("the edit's pictures of {}: not made: {e}", job.frame.said());
+                return;
+            }
+        },
     };
     let (rw, rh) = (image.width, image.height);
     let reducing = started.elapsed().as_secs_f64();

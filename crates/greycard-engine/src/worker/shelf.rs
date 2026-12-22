@@ -682,6 +682,7 @@ impl Shelf {
         }
         held.kept.shelve();
         held.planes = None;
+        held.printed = None;
         held.from_shelf = false;
         let decoded = decoded.filter(|d| matches!(d.input, Input::Raw(_)) && file.frame.is_some());
         let mut put = Shelved::new(file, held, decoded);

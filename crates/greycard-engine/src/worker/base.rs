@@ -94,6 +94,18 @@ pub(super) struct FrameKept {
     /// the frame makes its pictures from that develop when it is of the
     /// edit saved, and says nothing kept when it went without.
     pub developed_as: Option<(Edit, u8)>,
+    /// The last develop's picture where it ended at a film's whole
+    /// print: the half floats sent to the window, which a save's
+    /// pictures are made of (`keep::developed_picture`). The developed
+    /// picture kept before the film is the scene it had yet to print,
+    /// and on a device there is no texture of the print. The window
+    /// lets its copy go once the picture is up, so this is a picture
+    /// of the frame's size held here alone, eight bytes a pixel,
+    /// charged to the open frame by the memory policy
+    /// (`memory::Cost::printed`); let go as the next develop starts (a
+    /// fill round's at its end, when it replaces it), on the shelf, and
+    /// with the frame. None with no film acting.
+    pub printed: Option<Arc<greycard_render::halves::Halves>>,
     pub left_out: Vec<String>,
     /// The last develop left fills for the worker to make after it: its
     /// picture is not yet the edit's.
@@ -139,6 +151,7 @@ impl FrameKept {
             on_gpu: false,
             mask_picture: None,
             developed_as: None,
+            printed: None,
             left_out: Vec::new(),
             filling: false,
         }
@@ -167,6 +180,7 @@ impl FrameKept {
                 picture: k.picture.clone(),
             }),
             developed_as: None,
+            printed: None,
             left_out: Vec::new(),
             filling: false,
         }
@@ -180,8 +194,11 @@ impl FrameKept {
             .map_or_else(|| self.image.clone(), |p| p.image.clone())
     }
 
-    /// The bytes of the guide plane and the refined masks' picture,
-    /// unless that is the one the walk's own count has.
+    /// The bytes of the guide plane, the refined masks' picture unless
+    /// that is the one the walk's own count has, and a film's print
+    /// ([`FrameKept::printed`]): none on the shelf, which lets it go,
+    /// and the open frame's counted by the memory policy's figures
+    /// (`memory::Cost::printed`).
     fn beside_bytes(&self) -> u64 {
         let picture = self
             .mask_picture
@@ -193,7 +210,10 @@ impl FrameKept {
                     .is_some_and(|p| Arc::ptr_eq(p, &k.picture))
             })
             .map_or(0, |k| k.picture.bytes());
-        (self.guide.data.len() * std::mem::size_of::<f32>()) as u64 + picture
+        let printed = self.printed.as_ref().map_or(0, |p| {
+            (p.pixels.len() * std::mem::size_of::<half::f16>()) as u64
+        });
+        (self.guide.data.len() * std::mem::size_of::<f32>()) as u64 + picture + printed
     }
 
     /// The frame's facts at `turn`.

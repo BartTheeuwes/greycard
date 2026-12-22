@@ -157,12 +157,13 @@ pub(super) fn keep_open(
             && crate::stages::same_develop(edit, &keep.edit, &base.facts_at(turn), lenses)
     };
     // On the CPU the window's walk keeps its developed picture; on the
-    // device it is the texture on screen.
+    // device it is the texture on screen. Under a film, on either, it
+    // is the print sent to the window ([`developed_picture`]).
     let cpu = base
         .developed_as
         .as_ref()
         .filter(|(edit, turn)| of_keep(edit, *turn))
-        .and_then(|_| base.kept.picture(crate::stages::Keep::Developed).cloned())
+        .and_then(|_| developed_picture(base))
         .map(|image| (image, base.left_out.clone()));
     // A texture sharpened only as far as the window showed it is not
     // the edit's picture: the save waits for the settle.
@@ -204,14 +205,9 @@ pub(super) fn keep_open(
         crate::edited_pictures::factor_for(source, &keep.edit.geometry, camera)
     };
     let (developed, source, factor, read_back) = match (cpu, gpu) {
-        (Some((image, _)), _) => {
-            let source = (image.width as u32, image.height as u32);
-            (
-                crate::edited_pictures::Developed::Full(image),
-                source,
-                factor(source),
-                None,
-            )
+        (Some((developed, _)), _) => {
+            let source = developed.size();
+            (developed, source, factor(source), None)
         }
         (None, Some((s, ctx))) => {
             let source = (s.texture.width(), s.texture.height());
@@ -272,6 +268,26 @@ pub(super) fn keep_open(
         crate::edited_pictures::keep(&on, job, |frame| deliver(Outcome::EditedKept { frame }))
     }));
     None
+}
+
+/// The picture of the last develop in memory that a save's pictures
+/// are made of: the film's print where the develop ended at one
+/// ([`FrameKept::printed`]), and none where it printed and that is not
+/// held (a drag's quick print); else the developed picture a walk on
+/// the CPU keeps. Under a film that keep is the scene before the
+/// print, there so a move of the film walks again from it, and never
+/// the edit's picture.
+fn developed_picture(base: &FrameKept) -> Option<crate::edited_pictures::Developed> {
+    if base.meta.source == greycard_render::finish::Source::Film {
+        return base
+            .printed
+            .clone()
+            .map(crate::edited_pictures::Developed::Halves);
+    }
+    base.kept
+        .picture(crate::stages::Keep::Developed)
+        .cloned()
+        .map(crate::edited_pictures::Developed::Full)
 }
 
 /// What the tile of a frame whose keep left `left_out` out says: a

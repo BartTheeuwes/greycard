@@ -513,6 +513,7 @@ pub(super) fn develop_with(
     if !fill_round {
         h.from_shelf = false;
         h.developed_as = None;
+        h.printed = None;
         // The developed picture the last walk kept is the export's and
         // the save's to start from, not the window's: a walk from it
         // would not run the sharpen, whose blend and measure the
@@ -863,6 +864,18 @@ pub(super) fn develop_with(
             );
         }
     };
+    // A develop that ended at the film's whole print: the picture the
+    // window is sent is the one a save's pictures are made of
+    // (`FrameKept::printed`). A drag's quick print is not the edit's.
+    let printed = match &image {
+        Developed::Halves(halves)
+            if walked.meta.source == greycard_render::finish::Source::Film
+                && round.quick.is_none() =>
+        {
+            Some(halves.clone())
+        }
+        _ => None,
+    };
     let (width, height) = match &image {
         Developed::Texture(t) => (t.width(), t.height()),
         Developed::Halves(h) => (h.width, h.height),
@@ -908,6 +921,7 @@ pub(super) fn develop_with(
         settles: round.quick.is_some(),
     };
     h.developed_as = Some((edit.clone(), turn));
+    h.printed = printed;
     h.left_out = left_out_of(&outcome, Some(h));
     (outcome, picture)
 }

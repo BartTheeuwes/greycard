@@ -28,6 +28,8 @@ mod engine;
 mod export;
 #[cfg(test)]
 mod film_drag_tests;
+#[cfg(test)]
+mod film_keep_tests;
 mod handle;
 mod held;
 #[cfg(test)]
