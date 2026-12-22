@@ -752,3 +752,55 @@ fn pressure_at_one_round_does_not_cap_the_next() {
     fill(&mut ai, &remove_patch(3));
     assert_eq!(ai.ways_by_test.last(), Some(&Way::LADDER[0]));
 }
+
+/// Before a film's print the removals' sessions go where it does not
+/// fit beside them, by the machine's allowance or by what the system can
+/// give: the 102 MP frame on a 24 GB Mac that reached 23 GB. A drag's
+/// quick print keeps them, as does a machine with room for both.
+#[test]
+fn a_films_print_lets_the_remove_go_where_both_do_not_fit() {
+    let px = 8736 * 11648;
+    let whole = greycard_gpu::Context::film_print_bytes(8736, 11648);
+    let quick = greycard_gpu::Context::film_print_bytes(1089, 1452);
+    let open = || {
+        let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu]);
+        ai.unet_by_test = Some((1024, 5 * GIB));
+        // Another model's session, which would keep the context.
+        ai.freed_by_test = GIB;
+        ai.set_removes_ran_by_test(true);
+        ai
+    };
+    for (ram, available, need, goes) in [
+        // The system's own figure alone said there was room.
+        (24 * GIB, Some(14 * GIB), whole, true),
+        (24 * GIB, None, whole, true),
+        (64 * GIB, Some(32 * GIB), whole, false),
+        (64 * GIB, None, whole, false),
+        // Room by the allowance, but other programs hold it.
+        (64 * GIB, Some(6 * GIB), whole, true),
+        (32 * GIB, Some(14 * GIB), quick, false),
+    ] {
+        let what = format!("{ram} {available:?} {need}");
+        let mut ai = open();
+        assert_eq!(
+            ai.give_back_for_film(ram, available, px, need),
+            goes,
+            "{what}"
+        );
+        assert_eq!(ai.unet_by_test.is_none(), goes, "{what}");
+        assert_eq!(ai.holds_other_webgpu_sessions(), !goes, "{what}");
+        assert_eq!(ai.removes_ran(), !goes, "{what}");
+        // Nothing of a removal's left: nothing more to let go.
+        if goes {
+            assert!(!ai.give_back_for_film(ram, available, px, need), "{what}");
+        }
+    }
+    // Never while a merge runs, nor where no removal ran.
+    let mut ai = open();
+    let merge = MergeRunning::new();
+    assert!(!ai.give_back_for_film(24 * GIB, None, px, whole));
+    drop(merge);
+    ai.set_removes_ran_by_test(false);
+    assert!(!ai.give_back_for_film(24 * GIB, None, px, whole));
+    assert!(ai.unet_by_test.is_some());
+}

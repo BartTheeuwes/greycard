@@ -991,6 +991,13 @@ pub(super) fn run(
         {
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut round = Round::settle();
+                // Lent as for a round of fills: a film's print may need what
+                // their sessions keep ([`Ai::give_back_for_film`]).
+                ai.lend_others(unified::lend_others([
+                    &mut masks_ai,
+                    &mut people_ai,
+                    &mut set_ai,
+                ]));
                 let (outcome, _) = develop_round(
                     f,
                     &due.edit,
@@ -1003,6 +1010,10 @@ pub(super) fn run(
                     &deliver,
                     &mut round,
                     &crate::walk::NoHold,
+                );
+                unified::take_others(
+                    ai.take_others(),
+                    [&mut masks_ai, &mut people_ai, &mut set_ai],
                 );
                 ShownTexture::of(&due.edit, due.turn, &outcome, base.as_ref())
             }));
@@ -1924,6 +1935,11 @@ pub(super) fn run(
                             lenses.as_deref(),
                             gpu.is_some(),
                         );
+                        ai.lend_others(unified::lend_others([
+                            &mut masks_ai,
+                            &mut people_ai,
+                            &mut set_ai,
+                        ]));
                         let (mut outcome, _) = develop_round(
                             opened,
                             &edit,
@@ -1936,6 +1952,10 @@ pub(super) fn run(
                             &deliver,
                             &mut round,
                             &superseded,
+                        );
+                        unified::take_others(
+                            ai.take_others(),
+                            [&mut masks_ai, &mut people_ai, &mut set_ai],
                         );
                         ai.set_card_release(None);
                         // Nothing of it is delivered: the window shows
@@ -2070,6 +2090,11 @@ pub(super) fn run(
                         lenses.as_deref(),
                         gpu.is_some(),
                     );
+                    ai.lend_others(unified::lend_others([
+                        &mut masks_ai,
+                        &mut people_ai,
+                        &mut set_ai,
+                    ]));
                     let (mut outcome, _) = develop_round(
                         f,
                         &edit,
@@ -2082,6 +2107,10 @@ pub(super) fn run(
                         &deliver,
                         &mut round,
                         &superseded,
+                    );
+                    unified::take_others(
+                        ai.take_others(),
+                        [&mut masks_ai, &mut people_ai, &mut set_ai],
                     );
                     ai.set_card_release(None);
                     // Nothing of it is delivered, and the newer request
@@ -2168,6 +2197,11 @@ pub(super) fn run(
                             quick: None,
                             held_for_save: settle_for_save,
                         };
+                        ai.lend_others(unified::lend_others([
+                            &mut masks_ai,
+                            &mut people_ai,
+                            &mut set_ai,
+                        ]));
                         let (outcome, _) = develop_round(
                             f,
                             &due.edit,
@@ -2180,6 +2214,10 @@ pub(super) fn run(
                             &deliver,
                             &mut round,
                             &zooming,
+                        );
+                        unified::take_others(
+                            ai.take_others(),
+                            [&mut masks_ai, &mut people_ai, &mut set_ai],
                         );
                         if matches!(outcome, Outcome::Failed { .. }) && round.gave_way {
                             whole_due = Some(due);
@@ -2246,6 +2284,11 @@ pub(super) fn run(
                     };
                     #[cfg(not(test))]
                     let fails = false;
+                    ai.lend_others(unified::lend_others([
+                        &mut masks_ai,
+                        &mut people_ai,
+                        &mut set_ai,
+                    ]));
                     let (outcome, _) = if fails {
                         (
                             Outcome::Failed {
@@ -2269,6 +2312,10 @@ pub(super) fn run(
                             hold,
                         )
                     };
+                    unified::take_others(
+                        ai.take_others(),
+                        [&mut masks_ai, &mut people_ai, &mut set_ai],
+                    );
                     // Given way: to a newer develop, which takes its
                     // place, or to a view that needs more iterations,
                     // which the settle's next go sharpens first.

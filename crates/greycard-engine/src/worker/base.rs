@@ -730,6 +730,14 @@ impl crate::walk::Models for WorkerModels<'_> {
         self.film_quick
     }
 
+    fn film_ahead(&mut self, pixels: u64, need: u64) {
+        let Some(ram) = super::unified::Here::of(None).fitted_ram() else {
+            return;
+        };
+        let available = super::unified::available_now(None);
+        self.ai.give_back_for_film(ram, available, pixels, need);
+    }
+
     // Only for a fill still to come: one failed or refused is said so,
     // and the patch is left as it was.
     fn stand_in(

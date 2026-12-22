@@ -1039,6 +1039,16 @@ fn megapixels(w: usize, h: usize) -> f64 {
     (w * h) as f64 / 1e6
 }
 
+/// The size [`apply_on_device`] prints a `w` by `h` picture at under
+/// `stage`: a quick print's where it names one smaller than the picture,
+/// else the picture's own.
+pub(crate) fn device_size(stage: &FilmStage, (w, h): (usize, usize)) -> (usize, usize) {
+    stage
+        .size
+        .filter(|&(qw, qh)| qw > 0 && qh > 0 && qw < w && qh < h)
+        .unwrap_or((w, h))
+}
+
 /// [`apply`] on a device: the same print of the same picture under
 /// the same stage, greycard-gpu's twin of the CPU's render (within its
 /// tests' tolerance: the per-pixel model's f32 against f64, and a
@@ -1063,10 +1073,8 @@ pub fn apply_on_device(
     // as the whole frame's print is, before anything is made for it.
     ctx.film_fits(w, h)?;
     let pack = pack().ok_or_else(|| Error::Unsupported("no film data".into()))?;
-    let at = stage
-        .size
-        .filter(|&(qw, qh)| qw > 0 && qh > 0 && qw < w && qh < h);
-    let (pw, ph) = at.unwrap_or((w, h));
+    let (pw, ph) = device_size(stage, (w, h));
+    let at = ((pw, ph) != (w, h)).then_some((pw, ph));
     #[cfg(test)]
     tests::note_print(tests::Print::AskedOfDevice, (pw, ph));
     let film = film_for(&pack, stage, pw, ph).map_err(Error::Unsupported)?;

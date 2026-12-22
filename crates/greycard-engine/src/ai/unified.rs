@@ -125,6 +125,19 @@ pub fn unified_release(
     }
 }
 
+/// Whether the WebGPU sessions go before a film's print of `need` bytes
+/// at its peak on unified memory: where the machine's allowance has not
+/// the `room` for it beside the open frame and what the removals hold
+/// (`held`), or the system can give less than it and the margin
+/// ([`PRESSURE_MARGIN`]; `available`, read with the sessions held).
+/// The allowance is asked as well as the system because a Mac counts
+/// what it could compress as free: on a 24 GB one with a 102 MP frame it
+/// said 9.6 GiB and more, and the print took the process to 23 GB.
+pub fn lets_go_for_film(need: u64, room: u64, held: u64, available: Option<u64>) -> bool {
+    room.saturating_sub(held) < need
+        || available.is_some_and(|a| a < need.saturating_add(PRESSURE_MARGIN))
+}
+
 /// A holder of WebGPU sessions on another thread, behind a lock of its
 /// own (the thumbnails' reducer's models): read and let go from the
 /// worker's thread without waiting on it, so a run in flight there is
@@ -511,6 +524,57 @@ impl Ai {
             r.forget_ran();
         }
         busy
+    }
+
+    /// Before a film's print of `need` bytes at its peak, of a picture
+    /// of `pixels`, on a unified machine of `ram` bytes the system could
+    /// give `available` of now: what the removals hold let go, with every
+    /// other WebGPU session, whose context would keep its buffers, where
+    /// the print does not fit beside it ([`lets_go_for_film`]). Only
+    /// where a removal ran since they last went, and never while a merge
+    /// runs. The next removal loads its models again. The frame is
+    /// counted at rest under a film alone: what else its edit keeps is
+    /// not known here. True when they went.
+    pub fn give_back_for_film(
+        &mut self,
+        ram: u64,
+        available: Option<u64>,
+        pixels: u64,
+        need: u64,
+    ) -> bool {
+        use crate::memory::{Beside, Gpu, Uses};
+        if !self.removes_ran {
+            return false;
+        }
+        let held = self.remove.as_ref().map_or(
+            greycard_ai::remove::Way::FRUGAL.peak(greycard_ai::remove::MAX),
+            Remove::held,
+        );
+        let uses = Uses {
+            film: true,
+            ..Uses::NONE
+        };
+        let room = Beside::of(ram, pixels, Gpu::Unified, uses, 0, 0).room;
+        if !lets_go_for_film(need, room, held, available) {
+            return false;
+        }
+        let Some(_hold) = give_back_lock() else {
+            return false;
+        };
+        let busy = self.let_go_context();
+        self.removes_ran = busy;
+        tracing::info!(
+            "unified memory, a film's print ahead: {} GiB wanted, {} GiB free beside the open frame, about {} GiB of it held by the removals: every WebGPU session let go{}",
+            gib_said(need),
+            gib_said(room),
+            gib_said(held),
+            if busy {
+                ", but another thread's, whose model is running and keeps the memory until it is done"
+            } else {
+                "; the next removal loads its models again"
+            }
+        );
+        true
     }
 
     /// After a removal: where nothing kept ONNX Runtime's WebGPU context

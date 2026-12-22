@@ -552,6 +552,13 @@ pub trait Models {
         None
     }
 
+    /// The device is about to print the film of a picture of `pixels`,
+    /// holding `need` bytes at its peak: a chance to let go of model
+    /// sessions the print would not fit beside. On unified memory the
+    /// device has no free figure for the print to ask
+    /// ([`crate::ai::op_room`]).
+    fn film_ahead(&mut self, _pixels: u64, _need: u64) {}
+
     /// The retouch is about to ask for its fills, over `picture`: a
     /// chance to count what is ahead before the first is asked.
     fn fills_ahead(&mut self, _retouch: &Retouch, _picture: &WorkingImage) {}
@@ -2557,6 +2564,16 @@ fn attempt(
                     )
                 );
                 let size = buf_size(&st.buf);
+                if let Stage::Film(film) = stage
+                    && let Buf::Working(picture) = &st.buf
+                {
+                    let (w, h) = (picture.width, picture.height);
+                    let (pw, ph) = crate::film::device_size(film, (w, h));
+                    models.film_ahead(
+                        (w * h) as u64,
+                        greycard_gpu::Context::film_print_bytes(pw, ph),
+                    );
+                }
                 let (timed, placed, started) = (seconds.len(), places.len(), Instant::now());
                 let run = device_run(
                     steps,
@@ -6309,6 +6326,78 @@ mod tests {
         assert!(picture(&short).data == picture(&reference).data);
         assert_eq!(gpu.as_ref().unwrap().memory_failures(), 0);
         assert_eq!(roomy.places[at], Place::Gpu, "the next frame's on the card");
+    }
+
+    /// The models are told of a print on the device before it, with the
+    /// picture's pixels and what the print holds, and of none on the CPU.
+    #[test]
+    fn the_models_are_told_before_the_device_prints_a_film() {
+        struct Told(Vec<(u64, u64)>);
+        impl Models for Told {
+            fn can_denoise(&mut self, m: &'static greycard_ai::Model) -> Result<(), NoLearned> {
+                NoModels.can_denoise(m)
+            }
+            fn denoise(
+                &mut self,
+                m: &'static greycard_ai::Model,
+                f: &RawFrame,
+                p: &Prepared,
+            ) -> Result<Vec<f32>, NoLearned> {
+                NoModels.denoise(m, f, p)
+            }
+            fn film_ahead(&mut self, pixels: u64, need: u64) {
+                self.0.push((pixels, need));
+            }
+            fn fill(
+                &mut self,
+                _: &Patch,
+                _: &Region,
+                _: &WorkingImage,
+            ) -> Option<crate::ai::FillValues> {
+                None
+            }
+            fn could_fill_more(&mut self, _: &Retouch, _: &WorkingImage) -> bool {
+                false
+            }
+            fn rasters(
+                &mut self,
+                how: Masks,
+                base: &Arc<WorkingImage>,
+                patched: Option<Patched<'_>>,
+                meta: &Meta,
+            ) -> Rasters {
+                NoModels.rasters(how, base, patched, meta)
+            }
+        }
+        let e = film_edit();
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let input = Input::Raw(frame());
+        let (steps, at, alone) = film_alone(&e, &input);
+        for place in [Place::Gpu, Place::Cpu] {
+            let mut plan = alone.clone();
+            plan[at] = place;
+            let mut told = Told(Vec::new());
+            let walked = walk(
+                &steps,
+                &plan,
+                &input,
+                &mut Kept::new(),
+                &mut told,
+                &mut gpu,
+                &NoHold,
+            )
+            .expect("the export walks");
+            assert_eq!(walked.places[at], place);
+            let print = picture(&walked);
+            let need = greycard_gpu::Context::film_print_bytes(print.width, print.height);
+            let expected = match place {
+                Place::Gpu => vec![((print.width * print.height) as u64, need)],
+                Place::Cpu => Vec::new(),
+            };
+            assert_eq!(told.0, expected, "{place:?}");
+        }
     }
 
     /// A hold that loses the device part way through the film's print:
