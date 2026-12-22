@@ -2867,6 +2867,24 @@ fn the_wheel_on_a_linears_middle_handle_bends_it_with_the_slider() {
     near(0.12);
     wheel(&app, middle, (60.0, 0.0), true);
     near(0.14);
+    // With Alt held too, which steps the frames over the picture.
+    let steps = Rc::new(Cell::new(0));
+    let counted = steps.clone();
+    app.on_step(move |by, _| counted.set(counted.get() + by));
+    let alt: slint::SharedString = slint::platform::Key::Alt.into();
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: alt.clone() });
+    wheel(&app, middle, (0.0, 60.0), false);
+    near(0.24);
+    wheel(&app, middle, (0.0, -60.0), false);
+    near(0.14);
+    assert_eq!(steps.get(), 0, "Alt over the handle steps no frame");
+    let beside = shown_at(&app, &state, base, 0.25, 0.7);
+    wheel(&app, beside, (0.0, -60.0), false);
+    assert_eq!(steps.get(), 1, "and beside it does");
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text: alt });
+    near(0.14);
     wheel(&app, middle, (0.0, -15.0), false);
     wheel(&app, middle, (0.0, -15.0), false);
     near(0.14);

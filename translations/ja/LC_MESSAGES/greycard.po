@@ -5211,7 +5211,9 @@ msgstr "開いている写真からこの写真までをすべて選択（Ctrl�
 #: crates/greycard-ui/src/keys.rs
 #, fuzzy
 #| msgid "The first or the last frame (with Shift, added)"
-msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgid ""
+"In the Loupe, Compare, and Develop, previous or next frame (with Shift, "
+"added)"
 msgstr "最初または最後の写真（Shiftで選択に追加）"
 
 #. Keys sheet: a heading

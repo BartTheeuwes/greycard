@@ -5263,7 +5263,9 @@ msgstr "Selecionar todas as fotos da aberta até esta (com Ctrl, adicionadas)"
 #: crates/greycard-ui/src/keys.rs
 #, fuzzy
 #| msgid "The first or the last frame (with Shift, added)"
-msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgid ""
+"In the Loupe, Compare, and Develop, previous or next frame (with Shift, "
+"added)"
 msgstr "A primeira ou a última foto (com Shift, adicionada)"
 
 #. Keys sheet: a heading

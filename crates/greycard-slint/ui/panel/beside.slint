@@ -19,6 +19,9 @@ export component BesidePane inherits Rectangle {
     callback pan(length, length);
     callback zoom(float, length, length);
     callback wheel-pan(length, length);
+    // Alt and the wheel, with whether a button is held here: the
+    // viewport's, which steps the frames; false where it does not.
+    callback alt-wheel(PointerScrollEvent, bool) -> bool;
     callback toggle-zoom(length, length);
     callback focus-keys();
     // The frame menu, as the viewport opens it: on the right button, or
@@ -45,7 +48,7 @@ export component BesidePane inherits Rectangle {
         image-fit: fill;
         source: root.source;
     }
-    TouchArea {
+    picture-area := TouchArea {
         property <length> last-x;
         property <length> last-y;
         property <length> down-x;
@@ -114,12 +117,13 @@ export component BesidePane inherits Rectangle {
             }
         }
         // As the viewport's wheel: Ctrl or a wheel's whole click zooms
-        // about the pointer, anything else pans.
+        // about the pointer, Alt steps the frames, anything else pans.
         scroll-event(e) => {
             if (e.modifiers.control) {
                 root.zoom(pow(1.25, e.delta-y / 60px), self.mouse-x, self.mouse-y);
                 return accept;
             }
+            if (root.alt-wheel(e, self.pressed)) { return accept; }
             if (e.delta-x == 0 && e.delta-y != 0
                     && mod(abs(e.delta-y) / 1px, 60) == 0
                     && animation-tick() - self.pan-at > 250ms) {

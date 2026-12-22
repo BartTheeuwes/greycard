@@ -96,9 +96,10 @@ and Diffusion, and a Lens blur by the picture's depth.
       the status line for lines that need more turn or shear
 - [ ] The LOOK section's line under a running fit signed off (PR 708):
       "Fitting look..."
-- [ ] Alt's frame step's words signed off (§1007): "In the Loupe and
-      Compare, previous or next frame (with Shift, added)", "wheel",
-      and "side buttons"; and whether it steps in Develop too
+- [ ] Alt's frame step's words signed off (§1007, §1012): "In the
+      Loupe, Compare, and Develop, previous or next frame (with Shift,
+      added)" (0.15.0 ships it without "and Develop"), "wheel", and
+      "side buttons"
 - [ ] Shortcuts under the Korean input: a table from the 2-set letters
       to the keys under them (issue 720)
 - [ ] Mimizan stays on the processor where the GPU is the slower of the

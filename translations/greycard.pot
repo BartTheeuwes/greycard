@@ -4972,7 +4972,9 @@ msgid "Select every frame from the open one to this one (with Ctrl, added)"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgid ""
+"In the Loupe, Compare, and Develop, previous or next frame (with Shift, "
+"added)"
 msgstr ""
 
 #. Keys sheet: a heading

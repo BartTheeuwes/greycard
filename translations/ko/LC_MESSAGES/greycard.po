@@ -5202,7 +5202,9 @@ msgstr "열린 사진부터 이 사진까지 모두 선택 (Ctrl을 누르면 �
 #: crates/greycard-ui/src/keys.rs
 #, fuzzy
 #| msgid "The first or the last frame (with Shift, added)"
-msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgid ""
+"In the Loupe, Compare, and Develop, previous or next frame (with Shift, "
+"added)"
 msgstr "첫 번째 또는 마지막 사진 (Shift를 누르면 추가)"
 
 #. Keys sheet: a heading

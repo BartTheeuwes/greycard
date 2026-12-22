@@ -170,12 +170,16 @@ const POINTER: &[Binding] = &[
         &[],
         "Alt+wheel",
         // Keys sheet: Alt and the wheel, or Alt and the side buttons
-        marked::tr!("In the Loupe and Compare, previous or next frame (with Shift, added)"),
+        marked::tr!(
+            "In the Loupe, Compare, and Develop, previous or next frame (with Shift, added)"
+        ),
     ),
     shown(
         &[],
         "Alt+side buttons",
-        marked::tr!("In the Loupe and Compare, previous or next frame (with Shift, added)"),
+        marked::tr!(
+            "In the Loupe, Compare, and Develop, previous or next frame (with Shift, added)"
+        ),
     ),
 ];
 

@@ -2157,6 +2157,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       beside it: the viewport's menu takes the open frame, so its
       Export and Edit in go to a frame that was not clicked, as its
       rating and Reset already did (a review, 2026-12-21)
+- [ ] Alt's step in Develop, leftovers (§1012): an arrow key pressed
+      in the middle of a Heal stroke opens the next frame with the
+      stroke live, and its points go into that frame's repair
+      (`patch_stroke` is not cleared at an open; before §1012); a test
+      for the right button held; `can-visit` written from
+      `can-mouse-step`; a try with a real mouse
 - [ ] The Info lines' leftovers (a review, 2026-12-21): a develop
       delivered and not yet drawn writes the last frame's size back
       over an offline frame's; a pick on a slow share whose read is

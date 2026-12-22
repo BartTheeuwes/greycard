@@ -71,6 +71,12 @@ pan and zoom straight away.
   ends that drag where the pointer is.
 - A **mouse wheel** zooms a step in or out about the pointer with each
   click. A tilted wheel moves the picture sideways.
+- **Alt** (**Option** on a Mac) with the wheel moves to the previous
+  or next frame, and so does **Alt** with a mouse's back and forward
+  side buttons, even while a slider has the arrow keys. Add **Shift**
+  to add each frame to the selection. With a brush or a repair tool in
+  hand, the wheel changes its size instead, and over the middle handle
+  of a linear mask it bends the gradient.
 - A **two-finger scroll** on a touchpad moves the picture, in the
   direction your system scrolls.
 - **Ctrl** with any scroll (⌘ on a Mac) zooms smoothly about the

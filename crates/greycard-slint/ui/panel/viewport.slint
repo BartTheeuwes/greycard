@@ -167,14 +167,51 @@ export component Viewport inherits Rectangle {
     /// at its edges, and still where it fits the view.
     callback wheel-pan(length, length);
     callback toggle-zoom(length, length);
-    /// Whether Alt and the wheel step the frames here: the Loupe and
-    /// Compare (`frame-steps-here`).
+    /// Whether Alt and the wheel step the frames here: the Loupe,
+    /// Compare, and Develop (`frame-steps-here`).
     in property <bool> alt-steps: false;
-    // A part of a click left from another view steps nothing here.
-    changed alt-steps => { ta.step-acc = 0; }
+    // A part of a click left from another view steps nothing here,
+    // nor does one left from the Loupe in Develop.
+    changed alt-steps => { root.step-acc = 0; }
+    changed culling => { root.step-acc = 0; }
     /// Alt and a wheel's click over the picture: the previous frame
     /// (true) or the next, with Shift added to the selection.
     callback alt-step(bool, bool);
+    // The wheel's delta toward Alt's next frame, in px, and when the
+    // last of it came.
+    property <float> step-acc: 0;
+    property <duration> step-at: -1s;
+    // Alt and the wheel over the picture, or over the Original beside
+    // it, `held` with a button down there: true when it was ours.
+    // A frame a click: up the previous, down the next, as a list
+    // scrolls, so natural scrolling is not turned back as a value's is.
+    // A touchpad's small deltas add up to a click, and a turn starts
+    // over. One event steps one frame at most, so Shift adds each frame
+    // it passes, and the clicks past the first are dropped. A Mac sends
+    // Shift and the wheel sideways, so with Shift the larger delta
+    // counts. What is left of a click is forgotten after a pause, so a
+    // nudge long after a touchpad's swipe does not step. While the
+    // picture is dragged, with either button, the wheel steps nothing.
+    public function alt-wheel(e: PointerScrollEvent, held: bool) -> bool {
+        if (!e.modifiers.alt || !root.alt-steps) { return false; }
+        if (held || root.mid-down) {
+            root.step-acc = 0;
+            return true;
+        }
+        let d = e.modifiers.shift && abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : e.delta-y;
+        let dy = d / 1px;
+        if (root.step-acc * dy < 0 || animation-tick() - root.step-at > 300ms) {
+            root.step-acc = 0;
+        }
+        root.step-at = animation-tick();
+        root.step-acc += dy;
+        if (abs(root.step-acc) >= 60) {
+            let back = root.step-acc > 0;
+            root.step-acc -= (back ? 60 : -60) * floor(abs(root.step-acc) / 60);
+            root.alt-step(back, e.modifiers.shift);
+        }
+        return true;
+    }
     /// A middle click on the picture: 200% there, or back to the zoom
     /// it came from.
     callback toggle-zoom-200(length, length);
@@ -547,10 +584,6 @@ export component Viewport inherits Rectangle {
         property <float> size-acc: 0;
         // The same toward the next step of the brush's feather.
         property <float> feather-acc: 0;
-        // The same toward Alt's next frame, and when the last of
-        // its deltas came; started over as the view changes.
-        property <float> step-acc: 0;
-        property <duration> step-at: -1s;
         // Where the press was, and whether it has become a drag.
         property <length> down-x;
         property <length> down-y;
@@ -935,38 +968,9 @@ export component Viewport inherits Rectangle {
                 }
                 return accept;
             }
-            // In the Loupe and Compare, Alt and the wheel step the
-            // frames, a frame a click: up the previous, down the next,
-            // as a list scrolls, so natural scrolling is not turned
-            // back as a value's is. A touchpad's small deltas add up to a
-            // click, and a turn starts over. One event steps one frame
-            // at most, so Shift adds each frame it passes, and the
-            // clicks past the first are dropped. A Mac sends
-            // Shift and the wheel sideways, so with Shift the larger
-            // delta counts. Ctrl and a tool in hand keep the wheel.
-            // What is left of a click is forgotten after a pause, so a
-            // nudge long after a touchpad's swipe does not step. While
-            // the picture is dragged, with either button, the wheel
-            // steps nothing.
-            if (e.modifiers.alt && root.alt-steps) {
-                if (self.pressed || root.mid-down) {
-                    self.step-acc = 0;
-                    return accept;
-                }
-                let d = e.modifiers.shift && abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : e.delta-y;
-                let dy = d / 1px;
-                if (self.step-acc * dy < 0 || animation-tick() - self.step-at > 300ms) {
-                    self.step-acc = 0;
-                }
-                self.step-at = animation-tick();
-                self.step-acc += dy;
-                if (abs(self.step-acc) >= 60) {
-                    let back = self.step-acc > 0;
-                    self.step-acc -= (back ? 60 : -60) * floor(abs(self.step-acc) / 60);
-                    root.alt-step(back, e.modifiers.shift);
-                }
-                return accept;
-            }
+            // Alt and the wheel step the frames. Ctrl and a tool in
+            // hand keep the wheel.
+            if (root.alt-wheel(e, self.pressed)) { return accept; }
             // A mouse wheel's click is a single vertical delta of whole
             // clicks (Slint makes a line 60 px) and zooms a step.
             // Anything else, or with a sideways part, is a touchpad's,

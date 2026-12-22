@@ -1038,6 +1038,18 @@ export component App inherits Window {
             && SliderKeys.holder == 0
             && !SectionDrag.active && !FrameDrag.active;
     }
+    /// The left, middle, or right button is down over the window, as
+    /// its own events tell it (`panel::side_buttons`), whatever
+    /// element has the press.
+    in property <bool> mouse-held;
+    /// Whether Alt's step of the frames may be asked now: as
+    /// `can-visit`, but that a slider only left with the keys after its
+    /// use holds nothing (`mouse-step` takes them back).
+    pure function can-mouse-step() -> bool {
+        return !root.sheet-open() && !root.menu-shown()
+            && !Typing.editing && Typing.boxes == 0
+            && !SectionDrag.active && !FrameDrag.active;
+    }
     changed screen => { root.screen-changed(); }
     changed screen-tick => { root.screen-changed(); }
     /// Switches to a screen by module and view for back/forward navigation:
@@ -4368,11 +4380,20 @@ export component App inherits Window {
             || root.lr-open || root.rt-open || root.keys-open;
     }
 
-    /// Whether a frame is open in Library's Loupe or Compare, where
-    /// the side buttons may step the frames and Alt with the wheel or
-    /// the side buttons does.
+    /// Whether the picture is what the window shows: Library's Loupe
+    /// or Compare, or Develop, where Alt with the wheel or the side
+    /// buttons steps the frames.
     pure function frame-steps-here() -> bool {
-        return root.cull-mode && !root.grid-open && !root.lightbox;
+        return !root.grid-open && !root.lightbox;
+    }
+    /// The frames stepped by the mouse, as an arrow key steps them: the
+    /// Original turned back to the edit first, as any key does. A
+    /// slider that kept the keys gives them back.
+    function mouse-step(back: bool, shift: bool) {
+        if (SliderKeys.holder != 0) { keys.focus(); }
+        root.tip-text = "";
+        if (root.original-on) { root.original-off(); }
+        root.step(back ? -1 : 1, shift);
     }
     /// A mouse's back (true) or forward button pressed anywhere over
     /// the window, heard from the window's own events before any
@@ -4380,37 +4401,45 @@ export component App inherits Window {
     /// to the topmost TouchArea under the pointer whatever the button,
     /// so no element of ours sees every one.
     /// In the Loupe and Compare with `side-buttons` (Settings) on
-    /// "Frame", or with Alt held whatever the setting, it steps the
-    /// frames as the arrow keys do, and Shift extends the selection.
+    /// "Frame", or there and in Develop with Alt held whatever the
+    /// setting, it steps the frames as the arrow keys do, and Shift
+    /// extends the selection.
     /// Everywhere else it goes back or forward through the screens
     /// shown.
     /// Returns true if the press was handled. Returns false under a sheet,
     /// menu, text field, focused slider, or active drag so the event passes
-    /// through.
+    /// through. With Alt a focused slider does not count, and a press
+    /// made while another button is held (a stroke, a handle, a slider,
+    /// or a curve's point in hand) is taken and does nothing.
     public function side-button(back: bool, shift: bool, alt: bool) -> bool {
+        if (alt && root.frame-steps-here()) {
+            if (!root.can-mouse-step()) { return false; }
+            if (!root.mouse-held && !SliderHold.held) { root.mouse-step(back, shift); }
+            return true;
+        }
         if (!root.can-visit()) {
             return false;
         }
-        root.tip-text = "";
-        if (root.frame-steps-here() && (alt || root.side-buttons == "Frame")) {
-            root.step(back ? -1 : 1, shift);
+        if (root.frame-steps-here() && root.cull-mode && root.side-buttons == "Frame") {
+            root.mouse-step(back, shift);
         } else {
+            root.tip-text = "";
             root.visit(back);
         }
         return true;
     }
-    /// Alt and a wheel's click over the picture in the Loupe or
-    /// Compare (`Viewport.alt-steps`): the previous frame (true) or
+    /// Alt and a wheel's click over the picture in the Loupe, Compare,
+    /// or Develop (`Viewport.alt-steps`): the previous frame (true) or
     /// the next, as the arrow keys step, Shift adding. Under what
-    /// stops the side buttons it does nothing. Alt held for it is no
+    /// stops Alt's side buttons it does nothing. Alt held for it is no
     /// tap of Alt, so the drawn menu bar does not peek at its release.
     public function alt-step(back: bool, shift: bool) {
         root.alt-peek-cancel(false);
-        if (!root.can-visit() || !root.frame-steps-here()) {
+        if (!root.can-mouse-step() || !root.frame-steps-here()
+                || root.mouse-held || SliderHold.held) {
             return;
         }
-        root.tip-text = "";
-        root.step(back ? -1 : 1, shift);
+        root.mouse-step(back, shift);
     }
 
     // A value typed into a field, set or let go: the keys are the
@@ -6458,6 +6487,7 @@ export component App inherits Window {
                     pan(a, b) => { root.pan(a, b); }
                     zoom(a, b, c) => { root.zoom(a, b, c); }
                     wheel-pan(a, b) => { root.wheel-pan(a, b); }
+                    alt-wheel(e, held) => { return view.alt-wheel(e, held); }
                     toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
                     focus-keys => { if (!root.menu-shown()) { keys.focus(); } }
                     // As over the edit: the frame menu, and the middle

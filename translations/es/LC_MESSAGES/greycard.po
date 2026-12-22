@@ -5274,7 +5274,9 @@ msgstr ""
 #: crates/greycard-ui/src/keys.rs
 #, fuzzy
 #| msgid "The first or the last frame (with Shift, added)"
-msgid "In the Loupe and Compare, previous or next frame (with Shift, added)"
+msgid ""
+"In the Loupe, Compare, and Develop, previous or next frame (with Shift, "
+"added)"
 msgstr "La primera o la última foto (con Mayús, se añade)"
 
 #. Keys sheet: a heading

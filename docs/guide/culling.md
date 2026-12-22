@@ -250,7 +250,8 @@ greycard has indexed the folder.
   **Previous or next frame**. With **Alt** (Option on a Mac) held,
   they do it whatever that is set to, and so does the wheel over the
   picture, a frame a click: up for the previous, down for the next.
-  Add **Shift** to add each frame to the selection.
+  Add **Shift** to add each frame to the selection. **Alt** does the
+  same in Develop.
 - **Space** zooms to 1:1 to check focus, and back. On a CR3, CR2,
   NEF, ARW, RAF, RW2, ORF, or ORI raw it
   zooms where the camera focused, when the file says where; **Z**
@@ -596,3 +597,4 @@ A mouse's back and forward side buttons do the same, in every module
 and view. To have them move between frames in the Loupe and Compare
 instead, set [Mouse side buttons](settings.md#mouse-side-buttons) to
 **Previous or next frame**, or hold **Alt** as you press them.
+**Alt** makes them move between frames in Develop too.
