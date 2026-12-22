@@ -230,14 +230,25 @@ pub(crate) fn forget_original(st: &mut State) {
 /// it is not asked for again for the same frame, turn, and lens drawing
 /// until Y is pressed again, so the loan keeps what it freed.
 pub(crate) fn card_took(st: &mut State) {
+    let up = st.develop.beside.up.take();
+    let_renderer_go(st);
     let b = &mut st.develop.beside;
-    b.renderer = None;
-    if let Some(of) = b.up.take() {
+    if let Some(of) = up {
         b.let_go = Some(of);
     }
-    b.shown = false;
     b.look = None;
     b.matrix = None;
+}
+
+/// The view's renderer let go, and what was up on it. The window's
+/// rendering teardown lets it go with the viewport's: left for the
+/// state's own drop, as the thread's storage is torn down at exit, its
+/// queue drops after wgpu's storage has, and the process aborts.
+pub(crate) fn let_renderer_go(st: &mut State) {
+    let b = &mut st.develop.beside;
+    b.renderer = None;
+    b.up = None;
+    b.shown = false;
     b.lut_for = None;
     b.encoded_lut_for = None;
 }
@@ -282,11 +293,7 @@ pub(crate) fn left_frame(st: &mut State) {
     b.look = None;
     b.matrix = None;
     if !b.on {
-        b.renderer = None;
-        b.up = None;
-        b.shown = false;
-        b.lut_for = None;
-        b.encoded_lut_for = None;
+        let_renderer_go(st);
     }
 }
 
@@ -1641,6 +1648,22 @@ mod tests {
             }
         }
         Some(Unset(state.clone()))
+    }
+
+    /// The window's rendering teardown lets both renderers go, the
+    /// view's with the viewport's: one left in the state is dropped with
+    /// the thread's storage, and the process aborts at exit.
+    #[test]
+    fn the_rendering_teardown_lets_both_renderers_go() {
+        let (_app, state, _worker) = developed_frame();
+        let Some(_unset) = on_a_device(&state) else {
+            return;
+        };
+        let mut st = state.borrow_mut();
+        assert!(renderer(&mut st).is_some(), "the view's renderer is made");
+        crate::panel::startup::rendering_torn_down(&mut st);
+        assert!(st.develop.renderer.is_none(), "the viewport's");
+        assert!(st.develop.beside.renderer.is_none(), "the view's");
     }
 
     /// An edit of the light alone develops the Original's very picture:

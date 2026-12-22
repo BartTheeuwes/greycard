@@ -1996,7 +1996,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     }
                 }
                 slint::RenderingState::RenderingTeardown => {
-                    state.borrow_mut().develop.renderer = None;
+                    rendering_torn_down(&mut state.borrow_mut());
                 }
                 _ => {}
             })
@@ -2250,6 +2250,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     } else {
         std::process::ExitCode::SUCCESS
     })
+}
+
+/// The window's rendering is torn down: every renderer of ours goes
+/// now, while wgpu's own thread storage is there for its drop.
+pub(crate) fn rendering_torn_down(st: &mut State) {
+    crate::panel::beside::let_renderer_go(st);
+    st.develop.renderer = None;
 }
 
 /// Whether the window's quit ends by `headless::leave` rather than by
