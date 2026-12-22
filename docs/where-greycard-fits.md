@@ -3,8 +3,8 @@
 A raw editor for professional work, with accurate, natural color and
 rendering, that keeps your folders in charge and runs on Linux, macOS,
 and Windows. This page says what it is built on, how it sits beside
-the other editors, and what is built so far. Updated for 0.14.0,
-November 2026.
+the other editors, and what is built so far. Updated for 0.15.0,
+December 2026.
 
 ## The tenets
 
@@ -87,7 +87,7 @@ is in `roadmap.md`; nothing planned is counted as done.
 | Working space | ProPhoto | proprietary | DxO wide | Rec.2020 | ProPhoto | linear Rec.2020 |
 | Color managed to the monitor | yes | yes | yes | yes | yes | yes, with soft proofing |
 | Camera color | Adobe's | in-house, the best | DxO's | matrix | matrix, DCP | matrix, DCP, and a look fitted from the camera's own JPEG |
-| Demosaic | Adobe's | proprietary | proprietary | RCD, AMaZE | AMaZE, RCD, dual | AMaZE, RCD, dual; Markesteijn for X-Trans |
+| Demosaic | Adobe's | proprietary | proprietary | RCD, AMaZE | AMaZE, RCD, dual | AMaZE, RCD, dual; Markesteijn and Mimizan for X-Trans |
 | Denoise | AI, local | AI, local | DeepPRIME | profiled | profiled | profiled, and a raw-domain network that runs locally |
 | Masks | AI people, sky, objects | layers | limited | parametric, drawn | local adjustments | gradient, radial, brush, by lightness and color; subject, object, sky, landscape, depth, and people's parts by model |
 | Retouch | remove, generative | heal, clone | limited | retouch | spot removal | heal, clone, learned fill |
@@ -117,47 +117,49 @@ computers share edits through a drive or NAS of your own.
 
 ## Where it stands
 
-Built, as of 0.14.0:
+Built, as of 0.15.0:
 
-- **Pipeline.** rawler decoding. Linear Rec.2020 from the camera
-  matrix to the monitor profile, soft proofing, AgX as a second
-  display curve. RCD, AMaZE, and dual demosaic, on the GPU where
-  there is one, Markesteijn for X-Trans with the profiled denoise,
-  hot pixel repair, and chromatic aberration correction on it too.
-  Highlight reconstruction, chromatic aberration and defringe, DCP
-  profiles, a profiled denoiser, on the GPU too, and a learned one,
-  for Bayer and X-Trans, on Core ML on Apple silicon, deconvolution
-  sharpening, lensfun corrections with a lens picker that takes Adobe
-  LCP profiles, and a DNG's own corrections read. Every operation has
-  a CPU reference and a test.
-- **Editing.** Exposure, tone, curves, a color mixer, grading, black
-  and white, a live white balance on a JPEG or TIFF too, texture, clarity, structure, dehaze, grain, bloom, halation, diffusion, vignette, and
-  an Auto for the tones. Crop, rotation, an auto level, guided and automatic perspective.
-  Heal, clone, learned fill, and a generative remove that puts the
-  frame's grain back. Scopes.
+- **Pipeline.** rawler decoding. Linear Rec.2020 from the camera matrix
+  to the monitor profile, soft proofing, AgX as a second display curve.
+  RCD, AMaZE, and dual demosaic, on the GPU where there is one,
+  Markesteijn and Mimizan for X-Trans with the profiled denoise, hot
+  pixel repair, and chromatic aberration correction on it too. Highlight
+  reconstruction, chromatic aberration and defringe, DCP profiles, a
+  profiled denoiser, on the GPU too, and a learned one, for Bayer and
+  X-Trans, on Core ML on Apple silicon, deconvolution sharpening,
+  lensfun corrections with a lens picker that takes Adobe LCP profiles,
+  and a DNG's own corrections read. Every operation has a CPU reference
+  and a test.
+- **Editing.** Exposure, tone, curves, a color mixer, grading, black and
+  white, a live white balance on a JPEG or TIFF too, texture, clarity,
+  structure, dehaze, grain, bloom, halation, diffusion, a blur by depth,
+  vignette, and an Auto for the tones. A film and paper simulation, and
+  a camera scan of a negative turned positive. Crop, rotation, an auto
+  level, guided and automatic perspective. Heal, clone, learned fill,
+  and a generative remove that puts the frame's grain back. Scopes.
   Presets with favorites and groups, including Lightroom's, 3D LUT
-  looks, and a look fitted from the camera's own JPEG. A named history, snapshots, and
-  versions of a frame in one sidecar.
+  looks, and a look fitted from the camera's own JPEG. A named history,
+  snapshots, and versions of a frame in one sidecar.
 - **Masks.** Gradient, radial, brush, by lightness and by color, each
   with its own light, color, white balance, detail, and grain, and an edge
   refined to the picture's. Subject,
   background, sky, landscape (water, foliage, mountain, building),
   object, people's parts, and depth by model, on your machine.
-- **Library.** Folders watched as roots, a tree, an index that fills
-  the filter with chips and takes a filter language. Ratings, flags,
-  and labels in the sidecar and in XMP, so they travel to Lightroom
-  and darktable. A share that stops answering never holds the window.
-  Archives backed up by hash, each save written to the archive's
-  copy, and a shoot edited on two computers joined with both
-  histories kept, collections and stacks too. Collections that follow
-  a picture through a move. Import from a card with
-  renaming and a verified backup, or a folder added where it is. A
-  Lightroom Classic catalog brought across whole, and a Lightroom
-  XMP's edit opened beside its raw. A focus score for every frame.
-  Edit in another app and back. RawTherapee's
-  profiles offered when a folder opens. Keywords and a title typed in
-  the window, a capture time shifted for a second body, a sort order
-  for the grid, and a camera's JPEG beside its raw kept as one frame.
+- **Library.** Folders watched as roots, a tree, an index that fills the
+  filter's columns, counts beside each value, and takes a filter
+  language. Ratings, flags, and labels in the sidecar and in XMP, so
+  they travel to Lightroom and darktable. A share that stops answering
+  never holds the window. Archives backed up by hash, each save written
+  to the archive's copy, and a shoot edited on two computers joined with
+  both histories kept, collections and stacks too. Collections that
+  follow a picture through a move. Import from a card with renaming and
+  a verified backup, or a folder added where it is. A Lightroom Classic
+  catalog brought across whole, and a Lightroom XMP's edit opened beside
+  its raw. A focus score for every frame. Edit in another app and back.
+  RawTherapee's profiles offered when a folder opens. Keywords, nested
+  ones too, and a title typed in the window, frames geotagged from a GPX
+  track, a capture time shifted for a second body, a sort order for the
+  grid, and a camera's JPEG beside its raw kept as one frame.
 - **Culling.** In Library's Loupe and Compare beside its grid, under
   one toolbar; strip, grid, and lightbox, each frame shown as edited.
   From the camera's JPEG, embedded or beside the raw, or a local
@@ -172,13 +174,12 @@ Built, as of 0.14.0:
 - **Merge.** A bracket to HDR, on a tripod or by hand, frames shot
   turning to a panorama, and a focus stack, each to a linear DNG that edits as a
   raw, with the frames denoised first if asked.
-- **Around it.** Packages for Linux, macOS on Apple silicon and
-  Intel, and Windows, with a Windows on ARM build that is new and
-  tentative. A Report a
-  problem button that fills in the version, OS, and GPU. A release
-  check that can be turned off. Every word of the window in a
-  translator's catalog: English, French, and Dutch, and drafts in nine more
-  languages.
+- **Around it.** Packages for Linux, macOS on Apple silicon and Intel,
+  and Windows, with a Windows on ARM build that is new and tentative. A
+  Report a problem button that fills in the version, OS, and GPU. A
+  release check that can be turned off. A menu bar, native on macOS and
+  Windows. Every word of the window in a translator's catalog: English,
+  French, and Dutch, and drafts in nine more languages.
 
 Planned: tethering.
 

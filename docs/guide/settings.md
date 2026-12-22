@@ -1,19 +1,20 @@
 # Settings
 
-The Settings sheet holds the choices that belong to your computer
+**Settings** holds the choices that belong to your computer
 rather than to a picture, in seven categories down its left side:
 Interface, Library, Editing, Export, Models, Keys, and About. Click
 one, or press the up and down arrows or Ctrl+Tab, to show it; Tab goes
 on into its rows. Each category is a few groups, each under a heading
-in capitals. The sheet opens at the category you left it at. It also
+in capitals. It opens at the category you left it at. It also
 lists the lasting choices you make elsewhere: the canvas, the monitor and
 soft proof profiles, and the export's format and color space. A
 change in either place shows in both. This chapter lists each choice
-in the order the sheet shows it, then where greycard keeps its files.
+in the order Settings shows it, then where greycard keeps its files.
 
-Open it with **Settings** at the bottom of the left strip, or press
+Open it with **Settings** at the bottom of the left strip or on the
+menu bar's **Edit** menu (on a Mac, the **greycard** menu), or press
 **Ctrl+,**. Close it with **Done**, Esc, or a click outside. A number
-you typed is taken when you press Enter or close the sheet; anything
+you typed is taken when you press Enter or close the menu; anything
 but a whole number puts the field back as it was.
 
 ## Interface
@@ -24,14 +25,14 @@ How large greycard draws its type and controls, as a percentage of
 the scaling your system already applies: 100 (the default) is the
 size your system's own display scaling gives, 150 is half again as
 large, and 75 is smaller. Type a whole number from 50 to 300; it is
-taken on Enter or when the sheet closes, and anything else puts the
+taken on Enter or when the menu closes, and anything else puts the
 field back.
 
-The change applies the next time greycard starts, and the sheet says
-so until then. The whole window scales, panels, sheets, and menus alike;
+The change applies the next time greycard starts, and the menu says
+so until then. The whole window scales, panels and menus alike;
 a picture at 1:1 still shows one pixel of the image on one pixel of the
 screen. With the `SLINT_SCALE_FACTOR` environment variable set,
-greycard draws at that factor instead, and the sheet says so. A
+greycard draws at that factor instead, and the menu says so. A
 capture taken with `--snapshot` or `--screenshot` is drawn at the
 system's scale whatever the setting, so it looks the same on every
 machine; set `SLINT_SCALE_FACTOR` for one at another size.
@@ -79,7 +80,7 @@ as boxes.
 
 The surround behind the picture, **Black**, **Dark grey**, **Mid
 grey**, **Light grey**, or **White**: the same choice as the swatches
-beside **Canvas** in the Develop tab's **MONITOR** section, and as
+beside **Canvas** in the Edit tab's **MONITOR** section, and as
 **Shift+L**, **Ctrl+B** and **Ctrl+Shift+B** set it.
 
 #### Show actual pixels at 200% and above
@@ -90,31 +91,43 @@ export writes it. See [Develop](develop.md).
 
 #### Keep the zoom between frames
 
-Off by default: in Develop each frame you move to opens fitted, and
-Cull's loupe on the camera's JPEGs keeps the zoom, centering a frame of
-another size. On, moving to another frame keeps the zoom in Develop and
-in Cull, on either picture: fit stays fit, and 1:1 stays 1:1. The view
-lands on the same spot of the next frame, say 30% across and 60% down,
-so a burst shows the same detail, and a frame where you zoomed or
-panned yourself earlier in the session comes back where you left it.
-Cull's compare of 2 or 4 frames is not affected. See
+Off by default: in Develop each frame you move to opens at fit or fill,
+whichever you chose last, and the Loupe on the camera's JPEGs keeps the
+zoom, centering a frame of another size. On, moving to another frame
+keeps the zoom in Develop and in the Loupe, on either picture: fit stays
+fit, and 1:1 stays 1:1. The view lands on the same spot of the next
+frame, say 30% across and 60% down, so a burst shows the same detail,
+and a frame where you zoomed or panned yourself earlier in the session
+comes back where you left it. Compare is not affected. See
 [Develop](develop.md) and [Culling](culling.md).
 
 #### One section open at a time
 
-Off by default. On, opening a section of the develop panel folds every
+Off by default. On, opening a section of the right panel folds every
 other section of its tab, so the one you are working in has the room.
-The Develop, Crop, Masks, Retouch, and Effects tabs and Library's right
-panel each fold their own, but a section on both Develop and Masks
+The Edit, Crop, Masks, Retouch, Effects, and Film tabs and Library's
+right panel each fold their own, but a section on both Edit and Masks
 (Light, Color, Curves, Mixer, Grading, Tint, and Detail), or on both
 Effects and Masks (Grain), is folded or open on both at once. The left
-pane's sections are not touched. Turning it on folds nothing until the
-next section opens. A section you open by its title is scrolled into
+panel's sections are not touched. Turning it on folds all but the
+section you opened last. A section you open by its title is scrolled into
 view as the others fold: all of it if it fits, else from its title.
+
+#### Show the menu bar
+
+Linux only, and off by default: whether the menu bar stays drawn at
+the top of the window. Off, a tap of **Alt** shows it for one pick.
+**Ctrl+M** and **View** › **Menu bar** turn the same switch.
+
+#### Keep the selected frame centered in the filmstrip
+
+Off by default: the filmstrip scrolls only far enough to show the
+selected frame and one either side. On, the selected frame stays in
+the middle and the others move past it.
 
 #### Reset section order
 
-Puts the sections of every tab and of the left pane back in their first
+Puts the sections of every tab and of the left panel back in their first
 order, after you have dragged them around. It can be pressed once
 something has moved.
 
@@ -156,20 +169,19 @@ or Develop. A file you open greycard with opens in Develop.
 
 ### Show the filter bar
 
-On by default. Turn it off and the filter bar leaves Library's
-toolbar, and the grid or the frame takes its room. A filter you set stays
-on, so the grid may show fewer frames than the folder holds; turn the
-bar back on to see or clear it. **Sort** moves into the toolbar's row
-while the bar is off.
+On by default. Turn it off and the filter leaves Library's toolbar, and
+the grid or the frame takes the room of its sections. A filter you set
+stays on, so the grid may show fewer frames than the folder holds; turn
+the bar back on, or use the filmstrip's filter, to see or clear it.
 
 ### Cell size
 
 The grid's cell, in pixels, from 96 to 512; 176 by default. Type a
-size and press Enter, or close the sheet. The grid header's **Tile
+size and press Enter, or close the menu. The toolbar's **Tile
 size** slider, **Ctrl+wheel**, **+**, and **−** change it too, and the
 row shows where they left it. On a window too narrow for two frames
-across at this size, the grid lays them out smaller and its header
-shows that size; the row keeps the one you set.
+across at this size, the grid lays them out smaller; the row keeps the one
+you set.
 
 ### Resize with the wheel
 
@@ -221,7 +233,7 @@ work through it.
 
 #### Move the open frames' sidecars
 
-Shown when frames are open. The sheet says how many of their edit
+Shown when frames are open. It says how many of their edit
 files are in the other place. Click the button, then **Move 12
 sidecars** to confirm, and they all move at once.
 
@@ -324,19 +336,21 @@ missing from your list. **Restore** puts back the ones you removed.
 #### Format
 
 The format an export is written in, the same choice as the Export
-sheet's **Format** row.
+menu's **Format** row.
 
 #### Color
 
 The color space an export is written in, the same choice as the Export
-sheet's **Color** row.
+menu's **Color profile** row.
 
 ### Edit in
 
 The apps the frame menu's **Edit in** opens a frame in, one a row by
-name, in the order you added them. **Add...** picks another; **×**
-takes one off. See
-[Edit in another app](export.md#edit-in-another-app).
+name, in the order you added them. **Add...** picks another; **×** takes
+one off. Each can have a name of its own, **TIFF** or **Raw** for what
+it is handed, and the arguments it starts with. For a **Raw** app, **The
+app corrects the lens** says whether its files come back with the lens
+corrected. See [Edit in another app](export.md#edit-in-another-app).
 
 ### Metadata
 
@@ -344,7 +358,7 @@ takes one off. See
 
 Your name and your copyright notice, written into every export: EXIF
 Artist and Copyright, and the XMP's `dc:creator` and `dc:rights`.
-Separate several authors with `;`. Taken on Enter or as the sheet
+Separate several authors with `;`. Taken on Enter or as the menu
 closes; the next export carries them. Empty is none, and the camera's
 own stand. **Metadata: None** writes neither. See [From the command
 line](export.md#from-the-command-line).
@@ -397,6 +411,10 @@ cannot be stopped once it has started. On a Mac, Download all also
 prepares Core ML for Sky and the denoiser, so their first use is as
 quick as the next, and brings the Depth model's Core ML file.
 
+**FILM**, below the models, is the film and paper stocks of Develop's
+[Film section](develop.md#film), about 14 MB, with their licenses and a
+**Download** of their own. **Download all** does not bring them.
+
 ## Keys
 
 Every key you can move, under the heading of its group: click an
@@ -434,8 +452,9 @@ files in (see
 
 On by default. At most once a day, greycard asks GitHub whether a newer
 release is out, sending only its version number. If there is one, a
-button in the left pane says so and opens the release page. Nothing is
-downloaded or installed.
+button with an arrow shows in the top bar: click it, then the version's
+row to open the release page, or the row's **×** (**Not now**) to put
+that version away. Nothing is downloaded or installed.
 
 Turn the switch off to stop the check. **Check now** checks at once,
 whether the switch is on or off.
@@ -445,14 +464,14 @@ whether the switch is on or off.
 Beside the version, **Support greycard** opens greycard's Ko-fi page
 in your browser, where you can leave a tip.
 
-## Not on this sheet
+## Not in Settings
 
 Some choices live where you use them, and are remembered from one
 session to the next:
 
-- **With subfolders**, in the left pane's folder tree
+- **With subfolders**, in the left panel's folder tree
   ([Library](library.md))
-- the Export sheet's other choices and export presets, and the folder
+- the Export menu's other choices and export presets, and the folder
   exports go to ([Exporting](export.md))
 - how many frames go across the lightbox
   ([Culling](culling.md#the-lightbox))

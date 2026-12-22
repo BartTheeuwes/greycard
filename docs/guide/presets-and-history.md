@@ -6,14 +6,14 @@ to give one edit to many frames at once.
 
 ## The navigator
 
-**NAVIGATOR** shows the whole frame, in Develop and in Cull. When you
-are zoomed in, a rectangle marks the part in view. Click or drag in it
-to move the view, and double-click to go back to fit (or fill). At fit or
-fill, a click zooms to your own zoom about that spot. While a raw
-develops, it shows the camera's preview, as the view does. While you
-crop, it shows the picture cut to the crop as you drag, and a click
-lands where it falls inside the crop. It stays at the top of the left
-pane, in sight however far the lists under it scroll.
+**NAVIGATOR** shows the whole frame, in Develop and in Library's Loupe.
+When you are zoomed in, a rectangle marks the part in view. Click or
+drag in it to move the view, and double-click to go back to fit (or
+fill). At fit or fill, a click zooms to your own zoom about that spot.
+While a raw develops, it shows the camera's preview, as the view does.
+While you crop, it shows the picture cut to the crop as you drag, and a
+click lands where it falls inside the crop. It stays at the top of the
+left panel, in sight however far the lists under it scroll.
 
 The row under its heading holds the zooms: **FIT** or **FILL**,
 **100%**, and your own zoom, with the one the view is at lit. See
@@ -51,7 +51,7 @@ everything they set.
    settings as preset...**.
 3. Give the preset a name.
 4. Check what it should carry. The sections are listed in the
-   Develop tab's order, each a heading with its parts under it
+   Edit tab's order, each a heading with its parts under it
    (Detail: Texture, Clarity, Structure, and Dehaze), each part with its
    own check.
    The heading's check takes or leaves the whole section, and shows a
@@ -63,9 +63,9 @@ everything they set.
 
 Saving under a name that is already in the list replaces that preset.
 
-The sheet works from the keyboard too: **Tab** moves from check to
+The menu works from the keyboard too: **Tab** moves from check to
 check, **Space** or **Return** turns the one with the focus ring, and
-**Esc** closes the sheet without saving.
+**Esc** closes the menu without saving.
 
 The parts are each section's sliders, or the few settings that make
 one control: a curve's channel, one band of the color mixer, one
@@ -132,10 +132,10 @@ preset of Lightroom's 2010 or 2003 process, Brightness, Contrast,
 Recovery, Fill Light, and Blacks (named as Lightroom's file names them,
 Shadows). Once the
 import is done, greycard names any of them the file set, so you can do
-them by hand: on the status line for one short preset, or on a small
-sheet when you chose several or the list is long.
+them by hand: on the status line for one short preset, or in a small
+list when you chose several or the list is long.
 
-A file is left out, and the sheet says why, when it is not a preset,
+A file is left out, and greycard says why, when it is not a preset,
 when it cannot be read, or when the list already has a preset of that
 name. To bring in a new copy of a preset you have, remove the old one
 first.
@@ -444,14 +444,14 @@ Sync copies the open frame's edit onto the other selected frames.
 
 1. Edit one frame.
 2. Ctrl+click or Shift+click the others.
-3. Press **Sync 4 frames to this one...** at the top of the develop
+3. Press **Sync 4 frames to this one...** at the top of the right
    panel (it says how many), **Sync...** on the **+** menu of the
    **PRESETS** header, or
    **Ctrl+Shift+S**.
 4. Check the sections to copy, and press **Apply**.
 
-A **middle click** on the Sync button at the top of the develop panel
-syncs straight away, without the sheet, on the sections your last sync
+A **middle click** on the Sync button at the top of the right panel
+syncs straight away, without asking, on the sections your last sync
 or paste took (every section but Masks and Crop before there was
 one). It
 always sets, never shifts (see [Set or shift](#set-or-shift)), so a
@@ -465,7 +465,7 @@ frames stay selected.
 
 Every section starts checked except **Masks**, because masks are drawn
 around one picture's subject, and **Crop**, because a crop is usually
-one frame's own. The sheet lists what a preset's does, and Crop: a
+one frame's own. The menu lists what a preset's does, and Crop: a
 heading a section, its parts under it, the open frame's masks by
 name, **Check all** and **Uncheck all**, and the same keys. Uncheck a
 slider and only the rest of its section goes; check a single mask and
@@ -480,7 +480,7 @@ own picture.
   against landscape) the crop turns with it, and a fixed aspect stays
   that aspect on a frame of another shape. A frame with a perspective
   correction keeps its own straighten and takes the crop alone.
-  **Crop** starts unchecked every time the sheet opens.
+  **Crop** starts unchecked every time the menu opens.
 - The turns, the flips, the perspective and the retouch are never
   copied.
 - A camera profile goes only to frames from the same camera. The status
@@ -490,13 +490,13 @@ own picture.
 - Each frame gets one history step, "Sync from" the open frame, so
   Ctrl+Z on that frame undoes it.
 
-While the sheet is open, the arrow keys and undo do nothing, so the
+While the menu is open, the arrow keys and undo do nothing, so the
 frames it names are the frames it syncs.
 
 #### Set or shift
 
 **Temperature**, **Tint** and **Exposure** each have **Set** and
-**Shift** at the top of the sheet:
+**Shift** at the top of the menu:
 
 - **Set** (the default) gives every frame the open frame's value, as
   above.
@@ -511,7 +511,7 @@ Temperature shifts by the same step in mired (a million over the
 kelvin), which is how far a change looks alike at any light. A step is
 fewer kelvin on a warm frame than on a cool one: the open frame warmed
 300 K from 4800 K moves a frame at 3000 K about 115 K and one at
-6500 K about 560 K. The sheet says the step and what it comes to at a
+6500 K about 560 K. The menu says the step and what it comes to at a
 few lights.
 
 A frame at **As shot** that is shifted becomes a custom white balance
@@ -519,14 +519,14 @@ at its own as-shot light, moved. If the open frame is at As shot, it
 has moved nowhere, so with either of Temperature and Tint on Shift
 every frame's white balance stays as it is. If the open frame isn't a
 raw, or its raw doesn't record its white balance, Temperature and Tint
-are set instead, and the sheet says so. The choices are greyed while
+are set instead, and the menu says so. The choices are greyed while
 their section is unchecked, and greycard remembers them. A paste and
 a middle click have no shift: they set.
 
 ### Copy and paste settings
 
 - **Ctrl+C** copies the open frame's whole edit.
-- **Ctrl+V** opens the same sheet, titled **Paste settings from** the
+- **Ctrl+V** opens the same menu, titled **Paste settings from** the
   copied frame, over the selected frames. Check what to paste and
   press **Paste**.
 
@@ -546,6 +546,10 @@ system clipboard, so Ctrl+C in a text field still copies text.
 Right-click a frame in the filmstrip, the grid or the picture for a
 menu. On a Mac, Control+click does the same.
 
+In this order, each shown where it applies:
+
+- **Add RGB readout**, on the picture in Develop (see [Pinned RGB
+  readouts](scopes-and-color.md#pinned-rgb-readouts))
 - **Copy settings of** the frame you right-clicked
 - **Paste settings from** the copied frame **onto** the selected
   frames (greyed until you have copied something)
@@ -553,15 +557,24 @@ menu. On a Mac, Control+click does the same.
   selected
 - **Reset to original**, every selected frame's edit back to the
   Original, one step on each (see [History](#history))
+- **Compress history** and **Clear history** (see
+  [History](#history)); **Clear history** is greyed unless the history
+  has a step between the Original and the current state
 - **New version** and **New version from the original**, and on a
-  version **Rename version...**, **Swap with the original** and
+  version **Rename version...**, **Swap with the original**, and
   **Delete version...**; **Compare versions** on a frame that has
   versions (see [Versions of a frame](#versions-of-a-frame))
+- **Stack 3 frames**, and the other stack items (see
+  [Stacks](culling.md#stacks))
+- **Merge to HDR**, **Merge to panorama**, and **Merge to focus
+  stack** (see [Merging frames](merge.md))
 - **Lightbox**, or **Close lightbox** (see
   [the lightbox](culling.md#the-lightbox))
 - **Rating**, **Pick**, **Reject**, **Unflag**, **Label**
-- **Clear history**, greyed unless the history has a step between the
-  Original and the current state (see [History](#history))
+- **Shift capture time...**, **Geotag from GPX...**, and **Copy**,
+  **Paste**, and **Clear position** (see
+  [Culling](culling.md#shift-capture-time))
+- **Turn left** and **Turn right**
 - **Add to collection**, and **Remove from** each collection the frame
   is in, in any view (see [Collections](library.md#collections))
 - **Go to folder**, which shows the frame in its own folder, selected,
@@ -570,12 +583,17 @@ menu. On a Mac, Control+click does the same.
 - **Reveal in file manager** (on Linux it opens the folder without
   selecting the file)
 - **Export...**, or **Export N frames...** over a selection
-- **Delete...**, last, which opens the delete sheet as the Delete key
-  does
+- **Edit in...** (see [Edit in another
+  app](export.md#edit-in-another-app))
 - **Move back to** a folder, for frames in a rejects folder (see
   [Culling](culling.md))
+- **Move to folder...**
 - **Back up to** or **Bring back to**, for library roots with an
   archive (see [Archives](archives.md))
+- **Delete...**, last, which asks first as the Delete key does
+
+The menu bar's **Frame**, **Edit**, and **File** menus have most of
+these too, for the selected frames.
 
 On a selected frame, the menu acts on the whole selection. On a frame
 that is not selected, that frame is opened first and the menu acts on

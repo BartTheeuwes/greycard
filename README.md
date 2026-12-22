@@ -22,9 +22,12 @@ complete, battle-tested editor.
   camera and it learns the camera's own JPEG look, such as Canon
   Standard or Fujifilm Provia, as a look you can pick.
   [How well it fits](docs/camera-match.md).
+- **Film, both ways.** Print a raw on simulated film stock and paper,
+  from Portra to Tri-X, or turn a camera scan of a negative into a
+  positive.
 - **Masks that do more.** Absolute white balance on a mask makes mixed
   light easy, and the color mixer works inside a mask.
-- **Scopes for the mask:** parade, waveform and vectorscope, which you
+- **Scopes for the mask:** parade, waveform, and vectorscope, which you
   can limit to the masked area to get skin tones right.
 - **AI denoising on the raw sensor data.** I trained the model myself,
   and it works a treat on Canon, Fujifilm GFX and X-Trans, Nikon,
@@ -36,11 +39,11 @@ complete, battle-tested editor.
   previews, and edit it on a laptop and a desktop: each save goes to
   the NAS's copy, and edits made on both are joined, neither lost
   ([how](docs/guide/archives.md#working-on-two-computers)).
-- **Local AI masks** for subjects, objects, skies and people, down to
-  eyes, lips, hair and clothing. All on your machine, and nothing
-  phones home: the network is used to fetch a model or the lens
-  database when you first ask for one, and for the update check you
-  can turn off.
+- **Local AI masks** for subjects, objects, skies, and people, down to
+  eyes, lips, hair, and clothing. All on your machine, and nothing
+  phones home: the network is used to fetch a model, the lens database,
+  or the film data when you first ask for one, and for the update check
+  you can turn off.
 - **Quick culling** from the camera's embedded previews, so getting
   through a shoot is smooth.
 - **Merges in the editor.** A bracket to HDR, frames to a panorama, a
@@ -52,9 +55,11 @@ complete, battle-tested editor.
   set, and a preset or a long edge as flags
   ([the guide](docs/guide/export.md#from-the-command-line)).
 - **Fast and familiar.** Native Rust, Slint and the GPU, demosaic
-  included, so frames open quickly and sliders update as you drag. The layout will feel at home if you're coming
-  from Lightroom Classic. Lightroom presets load, and a Lightroom
-  catalog comes across with its ratings, edits and collections.
+  included, so frames open quickly and sliders update as you drag. The
+  layout will feel at home if you're coming from Lightroom Classic, and
+  every panel and bar tucks away to leave the picture alone. Lightroom
+  presets load, and a Lightroom catalog comes across with its ratings,
+  edits, and collections.
 - **The best open source algorithms.** greycard is GPL, so parts of the
   pipeline come straight from darktable and RawTherapee, credited in
   each file.
@@ -124,11 +129,11 @@ Committer, reviewer, and approver:
 work comes in as a pull request, and I review each one before it's
 merged.
 
-Privacy: greycard has no accounts, telemetry, or analytics. On its
-own it does one thing over the network: once a day at launch it asks
-GitHub whether there's a newer release, and you can turn that off in
-Settings. Everything else it downloads (AI models, the lens database,
-a CPU runtime) it asks about first. **Report a problem** opens a
+Privacy: greycard has no accounts, telemetry, or analytics. On its own
+it does one thing over the network: once a day at launch it asks GitHub
+whether there's a newer release, and you can turn that off in Settings.
+Everything else it downloads (AI models, the lens database, the film
+data, a CPU runtime) it asks about first. **Report a problem** opens a
 prefilled GitHub issue in your browser and sends nothing itself.
 
 ## Feedback

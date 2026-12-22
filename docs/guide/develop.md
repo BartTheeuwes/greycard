@@ -1,28 +1,16 @@
-# The Develop tab
+# The Edit, Effects, and Film tabs
 
-The **Develop** tab holds the edits for the whole picture. This
-chapter goes through it top to bottom, then the **Effects** tab under
-it in the right tool strip, which holds the vignette, the grain, and
-the ways light spreads (see [The Effects tab](#the-effects-tab)). After
-Effects, the **Film** tab (**Shift+F**) holds **NEGATIVE**, which turns
-a camera scan of a film negative into a positive (see
-[The Film tab](#the-film-tab)), and on a raw **FILM**: a film negative
-printed on a paper, or a slide film scanned, where the **Paper** menu
-stands down. Its **Filter** menu puts a yellow, orange, red, green,
-or blue filter in front of the lens, as for black and white film: it
-changes how the film sees the scene's colors (a red filter darkens a
-blue sky), metered so a neutral grey keeps its exposure, and on a
-color film it tints the picture. Its film and paper stocks are a 12 MB download;
-until it is here, the tab's **FILM** section names the data, its
-source, and its licenses, with a **Download** (the same one as in
-Settings, Models). The section's controls take its place when it
-lands. The **Film stock** menu groups its stocks under COLOR
-NEGATIVE, SLIDE, and BLACK AND WHITE; the **Paper** menu under PAPER,
-PRINT FILM, and BLACK AND WHITE. The black and white ones are
-Double-X 5222, Tri-X Reversal 7266 (scanned, as a slide is), and
-print film 2302. For
-edits to part of the picture, see [Masks](masks.md). For presets and undo, see
-[Presets, history and several frames](presets-and-history.md).
+These three of Develop's tabs, on the strip at the right, hold the
+edits for the whole picture. **Edit** (**E**) has the look, the white
+balance, the light, the color, and the detail; this chapter goes
+through it top to bottom. [Effects](#the-effects-tab) (**Shift+E**)
+has the vignette, the grain, and the ways light spreads.
+[Film](#the-film-tab) (**Shift+F**) turns a scanned negative into a
+positive, and prints a raw as if shot on film.
+
+The strip's other tabs have chapters of their own: see [Crop and
+retouch](crop-and-retouch.md) and [Masks](masks.md). For presets and
+undo, see [Presets, history and several frames](presets-and-history.md).
 
 ## Working with the panel
 
@@ -96,15 +84,15 @@ pan and zoom straight away.
   again takes it away. Zoomed in, the picture fills the view as
   before. The mat is remembered.
 
-A scroll over an open sheet stays with the sheet and never zooms the
+A scroll over an open menu stays with the menu and never zooms the
 picture behind it.
 
 ### Icon buttons
 
 A button that shows only an icon, such as undo and redo at the top of
-the panel, a bin, or the arrows that put a panel away, says its name
+the panel, a bin, or the one that puts a panel away, says its name
 in a word when you rest the pointer on it: "Undo", "Remove", "Hide
-panel". The word goes when you click, press a key or scroll.
+panel". The word goes when you click, press a key, or scroll.
 
 ### Sliders
 
@@ -124,18 +112,17 @@ panel". The word goes when you click, press a key or scroll.
 
 - Click a section's title to fold it away or open it again.
 - Drag a section's title up or down to move the section; a line shows
-  where it will land, and Esc while dragging puts it back. Develop and
-  Masks share one order, the Effects and Film tabs keep their own, and the left
-  pane's lists move the same way.
-  **Reset section order**, in Settings under Interface, puts every
-  section back where it started.
+  where it will land, and Esc while dragging puts it back. Edit and
+  Masks share one order, the Effects and Film tabs keep their own, and
+  the left panel's lists move the same way. **Reset section order**, in
+  Settings under Interface, puts every section back where it started.
 - Most sections have a **switch** at the right of the title. Off, the
   picture is as if the section were not there. Its settings stay, dimmed,
   for when you turn it back on. Use it to compare before and after.
-- The **reset** arrow at the right of a header puts the whole section,
-  its switch too, back to what a new edit has, as one step. It shows only
-  while the section is off its defaults. On the Masks tab it resets the
-  chosen mask's section, never the mask itself.
+- The **reset** arrow at the right of a section's title puts the whole
+  section, its switch too, back to what a new edit has, as one step. It
+  shows only while the section is off its defaults. On the Masks tab it
+  resets the chosen mask's section, never the mask itself.
 - Some sections also have a **Reset** button in their body.
 - A section marked "raw only" does nothing on a JPEG, PNG, or TIFF.
 
@@ -153,14 +140,14 @@ fitted to your camera's JPEGs.
   click to keep the one under the pointer. Nothing is saved until you
   click.
 - **Strength** blends the look in, from 0 to 100% (the default).
-- **Fit this camera's look…** opens the camera match. See
+- **Fit this camera's look...** opens the camera match. See
   [Fitting your camera's look](camera-match.md).
-- **Rename…** renames the chosen look. Every picture in the open
+- **Rename...** renames the chosen look. Every picture in the open
   folder, every preset and every snapshot that uses it takes the new
   name. Edits in other folders aren't reached: they show the old name
   as missing, and the old name's files stay until nothing in reach
   still needs them.
-- **Delete this look…** moves the chosen look's files to the trash,
+- **Delete this look...** moves the chosen look's files to the trash,
   after you confirm.
 - The switch at the title turns the look off and on, keeping the look
   you chose and its strength. While it is off, the section is dimmed
@@ -173,7 +160,7 @@ Looks fitted by the camera match are grouped by camera, with the
 open frame's camera first and marked "this camera". Each fitted look
 is made for one display curve. If it has no version for this picture's
 curve, the section says so and offers a button such as **Refit under
-AgX…**.
+AgX...**.
 
 To add your own, put `.cube` files or HaldCLUT `.png` files in the
 `greycard/looks` folder in your data directory, at the top or in
@@ -182,8 +169,8 @@ tree, folded until you open them; the folder of the chosen look is
 always open. If you have no looks yet, the section names the folder.
 
 A look is known by its place: moving its file to another folder makes
-edits that use it show it as missing until it is moved back. **Rename…**
-and **Delete this look…** work in a folder as they do at the top, but
+edits that use it show it as missing until it is moved back. **Rename...**
+and **Delete this look...** work in a folder as they do at the top, but
 not in a folder that is a link to somewhere else.
 
 ## White balance
@@ -330,10 +317,10 @@ always brings its look table.
 | **Whites** | −2 to +2 EV | Moves the white point: where the brightest tones reach white. Down, it also brings lights over white back under it. |
 | **Blacks** | −30% to +30% | Moves the black point. |
 
-**Auto** sets Exposure, Highlights, Shadows, Whites, and Blacks from
-the picture's own histogram, as one step in the history. It leaves
-Contrast and Midtones as they are. It never
-clips more than the default develop does, and it keeps a night
+**Auto**, in the section's header on a raw, sets Exposure, Highlights,
+Shadows, Whites, and Blacks from the picture's own histogram, as one
+step in the history. It leaves Contrast and Midtones as they are. It
+never clips more than the default develop does, and it keeps a night
 frame's lights under white. Press it again and nothing changes.
 
 **Highlights**, **Midtones**, and **Shadows** work on areas, not
@@ -570,9 +557,9 @@ no effect.
 
 ### The profiled denoiser
 
-**Profiled** shows **Strength** alone, from 0.1 to 3, with 1.5 as the
-default. It is quicker than the learned
-denoiser.
+**Profiled** shows **Strength** alone, from 0.1 to 3. A new edit starts
+at 1; one made before 0.15.0 keeps the Strength it had. It is quicker
+than the learned denoiser.
 
 ## Lens
 
@@ -727,7 +714,7 @@ already been sharpened once.
   it means the same on a High Res Shot as on a single frame. With it on,
   the reading shows the measured value.
 - **Iterations** (5 to 50, default 10): more passes sharpen harder. A
-  photo developed before 0.14.0 keeps the 20 it was developed with.
+  frame developed before 0.14.0 keeps the 20 it was developed with.
 - **Auto threshold** keeps flat areas, like sky and skin, from being
   sharpened. Turn it off to set **Threshold** (0 to 200%) yourself:
   higher leaves more alone, and past about 100% only strong edges
@@ -763,7 +750,7 @@ picture's until you move it, and a double-click gives the picture's
 back; they act above zero and are off below it.
 Below zero it takes the picture's sharpening away under the mask
 (−100 is none); above zero it adds, and works with the picture's own
-at zero. An export made smaller skips the export sheet's **Sharpen**
+at zero. An export made smaller skips the Export menu's **Sharpen**
 for a frame with an Output sharpen, the picture's or a mask's, so the
 two do not stack.
 
@@ -812,7 +799,7 @@ for when it is carried to another frame.
 
 Fujifilm's X-series cameras (other than the GFX) use an X-Trans
 sensor, whose colors are laid out differently. On an X-Trans raw the
-menu lists only the methods made for it:
+section lists only the methods made for it:
 
 - **markesteijn-3-bilinear**, the default, uses markesteijn-3 where
   the picture has detail and a soft fill where it is flat, so a sky or
@@ -840,15 +827,16 @@ says so; the same goes the other way round.
 **Auto radius** in **SHARPEN** measures its radius on an X-Trans raw as
 on any other. Both denoisers and the hot pixel repair work as on any
 raw, and the **Hot pixels** row offers the same choices. The
-chromatic aberration correction runs too, but takes out less of a fringe than on other
-raws for now, and little of a blue one.
+chromatic aberration correction runs too, fitted across the frame as a
+lens's fault is, and clears most purple and green fringes toward the
+corners.
 
 ## The Effects tab
 
 **Effects**, under Retouch in the right tool strip (**Shift+E**), holds
 what is laid over a developed picture: **VIGNETTE**, **GRAIN**,
 **BLOOM**, **HALATION**, **DIFFUSION**, and **LENS BLUR**. They work as
-the Develop tab's sections do: each folds, moves, has its switch and
+the Edit tab's sections do: each folds, moves, has its switch and
 its reset, and the tab keeps its own order. A dot beside the tool says
 one of them is off its defaults. Bloom, Halation, and Diffusion follow
 the crop and look the same at any export size.
@@ -978,9 +966,40 @@ BALANCE** acts on the positive too.
   Crop to the picture first for the best start. Turn it off to set
   **Points** by hand.
 - **Use this base for the roll**: frames of one roll share a base.
-  Select the roll's other frames, then press it: the sync sheet opens
+  Select the roll's other frames, then press it: the sync menu opens
   with only **Film base** ticked, and the sync gives those frames this
   base, without the rest of the section.
+
+### Film
+
+Raw only. Develops the picture as a film would record it: a color or
+black and white negative printed on a paper, or a slide scanned as it
+is. The print takes the place of the display curve and the look.
+
+Its stocks are a download of about 14 MB, taken once. Until it is here
+the section names the data, its source, and its licenses, with a
+**Download**, the same one as in Settings, Models. When a newer greycard
+adds stocks, press **Download** in Settings, Models again; it brings the
+new ones alone.
+
+Turn on the switch at the title, then choose:
+
+- **Film stock**, in three groups. COLOR NEGATIVE has the Portra, Gold,
+  Ektar, and Vision3 films and others; SLIDE has Velvia, Provia,
+  Ektachrome, and Kodachrome in several speeds, with Astia, Sensia, and
+  Agfachrome; BLACK AND WHITE has Double-X, Tri-X, T-MAX, HP5 Plus, FP4
+  Plus, Delta 3200, and Acros.
+- **Paper**, what a negative is printed on: PAPER, PRINT FILM, and
+  BLACK AND WHITE. A slide has no paper, so with one chosen the menu is
+  dimmed and keeps your choice for the next negative.
+- **Filter**, a yellow, orange, red, green, or blue filter in front of
+  the lens. It changes how the film sees the scene, so a red one darkens
+  a blue sky on black and white film, and a neutral grey keeps its
+  exposure. On a color film it tints the picture.
+- **Exposure**, −3 to +3 EV: a brighter or a darker print.
+- **Halation**, the film's red glow around bright light, and **Grain**,
+  each on or off. They are the film's own, apart from the **HALATION**
+  and **GRAIN** sections on the Effects tab.
 
 ## What happens without a control
 

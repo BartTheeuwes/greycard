@@ -44,8 +44,9 @@ toolbar:
   [the lightbox](culling.md#the-lightbox).
 
 The toolbar is over all four: the filter, the status line, the
-archive's button, the **Rejects** menu, **Sort**, the **Tile size**
-slider over the grid and the lightbox, and the view switch. The
+archive's button (a cloud), the **Rejects** menu, **Sort**, the
+**Tile size** slider over the grid and the lightbox, and the view
+switch. Rest the pointer on a button for its words. The
 **filmstrip** along the bottom holds the rest of the folder. See
 [Culling mode](culling.md#culling-mode) for the Loupe and Compare.
 
@@ -62,7 +63,7 @@ frame in Develop instead, and
 plain double-click's.
 
 **G** switches between the grid and the Loupe. **E** opens the Loupe
-from the grid and from Compare (or selects the Edit tool in Develop). **D** opens
+from the grid and from Compare (or the Edit tab in Develop). **D** opens
 Develop from anywhere, and **I** opens and closes Library's right
 panel (or Develop's Info tab). Beside the grid the right panel starts
 closed, and the first Loupe opens it; from then on the grid, the
@@ -84,10 +85,10 @@ In the grid:
   its track to page.
 - The **Tile size** slider in the toolbar, beside the size in pixels,
   sets the cell size anywhere from 96 to 512 px. **Ctrl+wheel**, or
-  **+** and **−**, step it through six sizes, and the slider follows.
-  On a narrow window the largest size is held to two frames across.
-  greycard remembers the size. To type one, or to stop the wheel
-  resizing, see [Settings](settings.md#cell-size).
+  **+** and **−**, step it through six sizes, and the slider follows. On
+  a narrow window the slider steps aside, and the largest size is held
+  to two frames across. greycard remembers the size. To type one, or to
+  stop the wheel resizing, see [Settings](settings.md#cell-size).
 - A color label tints the whole cell, in the grid and in the
   filmstrip.
 - Every row of the grid is the same height. A picture sits in the
@@ -98,20 +99,42 @@ In the grid:
   with its name on a tag at the top left. See
   [Versions of a frame](presets-and-history.md#versions-of-a-frame).
 
-Drag the left pane's right edge or the right panel's left edge to
+Drag the left panel's right edge or the right panel's left edge to
 set its width, and the filmstrip's top edge to set the size of its
 pictures; double-click an edge to put it back. The sizes are kept
-between sessions. **F7** puts the left pane away, **F6** the
-filmstrip, and **F8** the right panel. **Hide panel**, the last button
-in the left panel's head, puts the left pane away too. While it is
-away, a narrow strip runs down the window's left edge, beside the
-module strip. Click it to bring the pane back. **Tab** hides all of them and brings back the ones it hid, or all
-three when it hid none, in the grid as in the Loupe. **Tab** also hides the module strip, the tool strip and the top bar so the frame
-fills the window, just as in the lightbox. The strips that bring back
-the left pane and the filmstrip stay while **Tab** has them away, and
-the lightbox hides them. **F11** takes the window
-full screen and back, in any view; on a Mac the window's green button
-does.
+between sessions.
+
+### Making room for the picture
+
+Each part around the picture can be hidden, by its key or from the
+**View** menu:
+
+| Key | Hides, and brings back |
+|---|---|
+| **F5** | The top bar |
+| **F6** | The filmstrip and its bar |
+| **F7** | The left panel |
+| **F8** | The right panel |
+| **F9** | The module strip at the left and the tool strip at the right |
+| **Tab** | All of them; again, the ones it hid |
+
+**Hide panel**, the last button in the left panel's head, and **Hide
+filmstrip**, at the end of the filmstrip's bar, do the same with the
+mouse.
+
+What you hide leaves a narrow handle on its edge. Click it to bring back
+what was there; its words say what that is, such as **Show panel** or
+**Show top bar**. The right panel alone leaves none, as the tool strip
+is still there: click a tool to open it. While the top bar is hidden,
+its handle carries a small bar that fills as a job runs.
+
+Library and Develop each remember which panels and bars you hid, the
+next time greycard starts too. The filmstrip is remembered once for the
+grid, and once for the Loupe, Compare, and Develop together. The
+lightbox hides the bars and shows no handles.
+
+**F11** takes the window full screen and back, in any view; on a Mac
+the window's green button does.
 
 ### Thumbnails show the edit
 
@@ -190,9 +213,9 @@ A camera set to RAW+JPEG writes two files for each press, such as
 `IMG_0001.CR3` and `IMG_0001.JPG`. greycard lists them as one frame,
 the raw, its kind reading **CR3 + JPG**. Under the frame's name the
 panel says "With the camera's JPEG, IMG_0001.JPG". The pair has one
-rating, flag, label and set of keywords, kept in the raw's `.gcd`.
+rating, flag, label, and set of keywords, kept in the raw's `.gcd`.
 Moving rejects, Move back and deleting take the JPEG with its raw, and
-the delete sheet counts the JPEGs. An export writes the raw's develop.
+the delete menu counts the JPEGs. An export writes the raw's develop.
 
 Culling shows the camera's JPEG when it is at least as large as the
 preview inside the raw, and the status line says "the camera's JPEG
@@ -201,9 +224,9 @@ of its own. An Olympus or OM System High Res Shot saves its merge as
 `.ORF` and one single frame as `.ORI`: both are frames, and the
 camera's JPEG goes with the `.ORF`.
 
-To list the JPEGs as frames of their own, with their own ratings, turn
-on **Treat a JPEG beside its raw as a separate frame** under
-**RAW+JPEG** in [Settings](settings.md#rawjpeg).
+To list the JPEGs as frames of their own, with their own ratings, set
+**JPEG beside a raw** to **Separate frames** under **RAW+JPEG** in
+[Settings](settings.md#rawjpeg).
 
 ## Roots: your library
 
@@ -212,7 +235,7 @@ folder or a share on a NAS. greycard keeps an index of every frame
 under its roots, so it can list and filter them without reading each
 file again.
 
-The roots are in the left pane while the grid is up, under **ROOTS**:
+The roots are in Library's left panel, under **ROOTS**:
 
 - **All roots** lists every frame in the library, with the total.
 - Below it is a row for each root, with the count of every frame
@@ -224,13 +247,12 @@ The roots are in the left pane while the grid is up, under **ROOTS**:
 the frames waiting to be exported; click it to see them (see
 [The queue in the grid](export.md#the-queue-in-the-grid)).
 
-To add a root, click **+** on the **ROOTS** header, choose
-**Add a root...**, and choose a folder. When the open folder is in no
-root, the menu also has **Add this folder**, which adds it in one
-click. While the library has no roots, **Add a root...** is also a
-link under the header. The Import sheet's **Add
-in place** does the same and opens the folder (see
-[Adding a folder in place](import.md#adding-a-folder-in-place)).
+To add a root, click **+** on the **ROOTS** header, choose **Add a
+root...**, and choose a folder. When the open folder is in no root, the
+menu also has **Add this folder**, which adds it in one click. While the
+library has no roots, **Add a root...** is also a link under the header.
+The Import menu's **Add in place** does the same and opens the folder
+(see [Adding a folder in place](import.md#adding-a-folder-in-place)).
 
 Right-click a root's row (Control+click on a Mac) for its menu. The
 first line is the root's full path.
@@ -245,14 +267,15 @@ first line is the root's full path.
 
 ## The folder tree
 
-When you are looking at a root, or a folder inside one, the left pane
+When you are looking at a root, or a folder inside one, the left panel
 shows its folders under **FOLDERS** in Library, beside the grid and in
-the Loupe. Develop's left pane does not show the tree. To change
+the Loupe. Develop's left panel does not show the tree. To change
 folders there, use the filmstrip bar's source menu or go back to
 Library.
 
 - Click a folder to open its frames. Click its triangle to fold or
   unfold it without opening it.
+- Right-click a folder for **Make local previews...**, below.
 - The count beside a folder is its own frames when it is unfolded, and
   everything under it when it is folded.
 - **With subfolders** off (the default) opens a folder's own frames
@@ -263,8 +286,21 @@ Library.
 A folder or root with no frames of its own opens empty, and the
 status line suggests **With subfolders**.
 
-The left pane's lists, Folders, Collections, Presets, Snapshots, and
-History, share the pane's height. A list that has little to show
+### Previews for a whole folder
+
+To cull a shoot on a network share or an external drive once it is
+away, make its [local previews](#thumbnails-and-local-previews) first.
+Right-click the folder under **FOLDERS** and choose **Make local
+previews...**. The menu counts the folder's frames, how many have a
+preview already, how many it would make, and the room they take; turn
+on **With subfolders** to take in the folders under it. **Make
+previews** starts a job on the jobs list, and you can work on
+meanwhile. A second run makes only what is missing.
+
+### Room for the lists
+
+The left panel's lists, Folders, Collections, Presets, Snapshots, and
+History, share the panel's height. A list that has little to show
 gives its room to the others, and folding one does the same. Drag the
 gap between two open lists to move room from one to the other; the
 split is remembered. Double-click the gap to even the two.
@@ -304,7 +340,7 @@ reading in the background on a share. It happens once.
 ### The loading bar
 
 A view that takes a moment to read shows a bar with what it is doing,
-such as "Reading sidecars… 3,400 of 11,711". When it is held up by a
+such as "Reading sidecars... 3,400 of 11,711". When it is held up by a
 slow share, it says "Waiting on" and names the root. You can keep
 working while it reads.
 
@@ -313,10 +349,10 @@ working while it reads.
 When a root's drive is unplugged or its share is away, its row is
 dimmed and says "offline" in place of the count. You can still:
 
-- open it and browse its folder tree, its grid and its thumbnails,
+- open it and browse its folder tree, its grid, and its thumbnails,
   an edited frame showing the last picture of its edit greycard made
-- filter it and read the ratings, flags and labels it had
-- cull it in the loupe and the compare view, from the local previews
+- filter it and read the ratings, flags, and labels it had
+- cull it in the Loupe and Compare, from the local previews
   made while it was there (below)
 
 Developing or exporting a frame needs the raw itself, so wait until
@@ -325,25 +361,29 @@ the drive is back.
 ## The filter
 
 The filter narrows what the grid and the filmstrip show. It sits in
-Library's toolbar, over the grid, the Loupe, Compare, and the
-lightbox. Its header shows **Text**, **Attribute**, and **Metadata**,
-the saved filters, **Clear**, and **Sort**. Press **Ctrl+F** or **/**
-to type in it; from the Loupe, Compare, or Develop that opens the grid.
+Library's toolbar, over the grid, the Loupe, Compare, and the lightbox.
+Its row shows **Text**, **Attribute**, and **Metadata**, the saved
+filters, an **×** that clears the filter while one is on, and **Sort**.
+Press **Ctrl+F** or **/** to type in it; from the Loupe, Compare, or
+Develop that opens the grid.
 
 - Click a name to turn its section on, and again to turn it off. Each
   is on or off by itself; on together, they lie top to bottom: the
   text field, the Attribute row, and the Metadata columns. greycard
   remembers which are on.
+- The sections stay open separately over the grid and over the Loupe
+  and Compare.
 - A section turned off keeps filtering. Its name shows a dot while it
   does, so a filter never hides behind one turned off.
 
-The count says how many frames are shown, for example "120 of 640".
-**Clear** shows the whole folder again.
+The filmstrip's bar says how many frames are shown, for example "120
+of 640 frames". The **×** (**Clear the filter**) shows the whole
+folder again.
 
 When a rating, flag, or label key makes the frame fall outside the
-filter, it leaves the view and the status line says why, such as
-"IMG_0001.CR3 rated 0 and hidden by the filter (1 star or more);
-Clear the filter to see it".
+filter, it leaves the view and a message at the bottom of the window
+says why, such as "IMG_0001.CR3 rated 0 and hidden by the filter (1 star
+or more); Clear the filter to see it".
 
 ### Saved filters
 
@@ -352,9 +392,10 @@ dropdown next to it names the filter on show: **No filter**, a saved
 filter's name, or **Custom filter** once you change anything. Pick a
 saved filter from it to put it back on, or **No filter** to clear.
 
-The dropdown's menu also deletes the saved filter on show, and offers
-**Save as smart collection...**, which keeps the filter as a
-[smart collection](#smart-collections) instead.
+The dropdown's menu also has **Save current filter...** and **Delete**
+the saved filter on show, and offers **Save as smart collection...**,
+which keeps the filter as a [smart collection](#smart-collections)
+instead.
 
 ### Attribute
 
@@ -393,7 +434,7 @@ Metadata shows columns read from the cameras' data. At first they are
 
 **Date** lists years, newest first. Click the triangle beside a year
 to show its months, and beside a month to show its days. A year or a
-month picked shows every photo taken in it.
+month picked shows every frame taken in it.
 
 A column's counts are the frames the rest of the filter leaves, so
 they change as you tick values elsewhere.
@@ -428,23 +469,52 @@ range is on.
 
 ### The filmstrip bar
 
-A bar runs along the top of the filmstrip. On the left, the source menu shows what the filmstrip and grid are displaying. Click it to switch to **All frames**, a collection, or a recent folder, or choose **Clear recent folders** to empty that list. Next to it are the photo count, the number of selected photos, and the active photo's name (or the name of the thumbnail under the pointer).
+A bar runs along the top of the filmstrip. On the left, the source
+menu shows what the filmstrip and the grid hold. Click it to switch to
+**All frames**, a collection, or a recent folder, or choose **Clear
+recent folders** to empty that list. Next to it are the count of
+frames, how many are selected, and the open frame's name (or the name
+of the thumbnail under the pointer).
 
-Scroll the filmstrip with the wheel, the trackpad, or its scrollbar. Dragging along it with the mouse does not scroll it, so a press on a thumbnail always selects that photo.
+Scroll the filmstrip with the wheel, the trackpad, or its scroll bar.
+Dragging along it with the mouse does not scroll it, so a press on a
+thumbnail always selects that frame. As you step along, the filmstrip
+keeps a frame in view either side of the selected one; to keep the
+selected one in the middle, see
+[Settings](settings.md#keep-the-selected-frame-centered-in-the-filmstrip).
 
-While the pointer is over the filmstrip, the center of the bar shows the flags, stars, and color labels shared by the selected photos. Shared marks are highlighted, and mixed values appear unset. Click a flag, star, or label to apply it to every selected photo, just like the keyboard shortcuts. Clicking the current rating clears it, and clicking a shared label removes it from all selected photos.
+While the pointer is over the filmstrip, the center of the bar shows
+the flags, stars, and color labels the selected frames share. Shared
+marks are highlighted, and mixed ones appear unset. Click a flag, star,
+or label to set it on every selected frame, as the keys do. Clicking
+the current rating clears it, and clicking a shared label takes it off
+all of them.
 
-On a narrow bar, a single **Marks** button replaces the inline controls and shows the shared marks (with a dash or empty box where values are unset or mixed). Click it to open a popover with the same flag, rating, and label controls (including **No label**). The popover stays open so you can apply several marks in a row.
+On a narrow bar, one **Marks** button takes their place and shows the
+shared marks (a dash or an empty box where they are unset or mixed).
+Click it for a menu with the same flags, stars, and labels, **No
+label** too. The menu stays open so you can set several marks in a
+row.
 
-**Hide filmstrip**, at the right end of the bar, hides the filmstrip and its bar together. Click the strip handle along the bottom edge or press **F6** to bring them back.
+**Hide filmstrip**, at the right end of the bar, hides the filmstrip
+and its bar together. Click the handle along the bottom edge or press
+**F6** to bring them back.
 
 ### The filmstrip filter
 
-The filter button at the right end of the filmstrip bar opens a popover with **Rating** (**≥** or **=**), **Flag**, **Label**, saved filters, and **Clear**.
+The filter button at the right end of the filmstrip bar opens a menu
+with **Rating** (**≥** or **=**), **Flag**, **Label**, the saved
+filters, and **Clear**.
 
-When a filter is active, the button becomes a pill showing the active criteria as icons: flags, star rating, color swatches (with an empty box for No label), a magnifying glass for text, and columns for Metadata facets. When a saved filter matches exactly, the pill shows its name instead. On a narrow bar, the pill shows the number of active criteria groups. Click the pill to adjust the filter, or click **×** to clear it.
+While a filter is on, the button shows what it asks for as icons:
+flags, stars, color swatches (an empty box for No label), a magnifying
+glass for text, and columns for Metadata. When it is a saved filter,
+the button shows its name instead, and on a narrow bar, how many
+groups are in use. Click it to change the filter, or its **×** to
+clear it.
 
-This is the same filter as the grid's, so changes in either place stay in sync.
+This is the same filter as the toolbar's: a change in either place
+shows in both.
 
 ### Typing
 
@@ -494,10 +564,9 @@ next time.
 ## Sort order
 
 **Sort**, the arrows at the end of the filter's row, sets the order of
-the grid, the filmstrip, culling and the lightbox. The arrows point
-the way the order runs, and the toolbar says what by beside the frame
-count ("8 frames · by capture time"). Rest the pointer on the arrows for the whole
-of it, as "Sort: Capture time, oldest first". The menu offers:
+the grid, the filmstrip, culling, and the lightbox. The arrows point
+the way the order runs. Rest the pointer on them for the whole of it,
+as "Sort: Capture time, oldest first". The menu offers:
 
 - **Capture time**, from each frame's own date in its EXIF, moved by
   its [shift](culling.md#shift-capture-time) when a camera's clock was
@@ -552,7 +621,7 @@ any root and any folder, into one list in an order you choose: a
 portfolio, a set for a client, the frames for a print sale. The frames
 stay where they are; a collection only points at them.
 
-The collections are in the left pane while the grid is up, under
+The collections are in Library's left panel, under
 **COLLECTIONS**, below **ROOTS** and **FOLDERS** until you drag them
 elsewhere. Each row shows the
 collection's name and how many frames it holds. Click a row to open
@@ -630,10 +699,10 @@ earlier, which leaves it alone rather than change it.
 ### Smart collections
 
 A **smart collection** is a filter kept as a collection. Set up the
-grid's filter, choose **Save as smart collection...** from the saved
+toolbar's filter, choose **Save as smart collection...** from the saved
 filters' dropdown and give it a name. It covers what
 you were looking at: a root, a folder with the folders inside it, or
-every root, and the sheet says which before you save.
+every root, and the menu says which before you save.
 
 A smart collection shows in the list with a sparkles mark and no
 count. Click it to put its filter back on the bar and open the place
@@ -690,12 +759,12 @@ shoot the same way.
 greycard reads a sidecar in either place. Changing the setting moves
 nothing by itself: each frame's sidecar moves the next time it is
 saved. To tidy the open frames at once, use **Move the open frames'
-sidecars** in the same sheet. It says how many are in the other place
+sidecars** in Settings. It says how many are in the other place
 and moves them when you confirm.
 
 ### XMP for other programs
 
-To share ratings, labels and keywords with Lightroom or darktable,
+To share ratings, labels, and keywords with Lightroom or darktable,
 turn on **Write XMP sidecars** in Settings. greycard then also writes
 a standard `.xmp` beside each raw. An `.xmp` that is already there is
 read either way. Picks and rejects have no XMP field, so they stay in
@@ -730,11 +799,11 @@ the import.
 ### Profiles from RawTherapee
 
 RawTherapee keeps each frame's edit in a `.pp3` beside it. When you
-open a folder that holds them, a line in the left pane says how
+open a folder that holds them, a line in the left panel says how
 many frames have one ("RawTherapee profiles found beside 24 frames"),
 counting the frames an import would change and would not hold back
 (below). It is offered once a folder: **Not now** puts it away
-for good, and so does importing any of the frames. Opening the sheet
+for good, and so does importing any of the frames. Opening the menu
 with **Import...** and canceling it leaves the offer for the next time
 you open the folder. Your answer is kept in greycard's settings, not
 in the folder. A run started with `--no-sidecars` offers nothing.
@@ -749,7 +818,7 @@ differently (its black level, its saturation, and a white balance set
 as multipliers), are listed as having no place here. When a frame has
 both, the `.arp` is read and the report names the `.pp3` beside it.
 
-**Import...** opens a sheet with what the import would do, a few lines
+**Import...** opens a menu with what the import would do, a few lines
 a frame: the profile and the RawTherapee or ART version that wrote it, what
 comes across exactly (the stars, the color label, the trash mark as a
 reject, the lens profile's switches, the angle and turns), what comes
@@ -785,7 +854,7 @@ developed or rated here).
 ### A raw moved by hand
 
 Under a library root, a raw you move or rename in your file manager
-keeps its edit, rating and flag: greycard recognizes the file and
+keeps its edit, rating, and flag: greycard recognizes the file and
 moves its `.gcd` along with it. An `.xmp` is not moved; move it
 yourself.
 

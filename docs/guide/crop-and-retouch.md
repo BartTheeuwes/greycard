@@ -4,7 +4,7 @@ The **Crop** tab frames the picture: crop, straighten, turn and
 correct perspective. The **Retouch** tab removes dust, blemishes and
 small distractions. Both work on one frame at a time. Sync and paste
 copy the crop and the straighten to other frames only when **Crop** is
-checked on their sheet, and never the turns, the perspective, or the
+checked on their menu, and never the turns, the perspective, or the
 retouch.
 
 ## The Crop tab
@@ -58,27 +58,29 @@ from one session to the next, and **Free** at any shape. A frame you
 have cropped keeps its own crop and aspect, and **Reset all** puts a
 frame back to no crop.
 
-**Portrait** means the crop is tall: on, 3:2 becomes 2:3. It reads
-the same way under **Original**, a ratio and **Custom**, so on a photo
-shot on end it is on for the frame's own shape. The row shows the ratio the
-crop holds, and the switch's hint says what a click makes it, such as
-"Stands 3:2 up as 2:3". Under **Free** the crop can be any shape, so
-the switch is greyed and does nothing.
-A square is the same either way up, so picking **1:1** turns the
-switch off and greys it too.
+The button beside **Aspect** turns the crop on end or lays it down: 3:2
+becomes 2:3, and back. Its icon is drawn in the shape the crop holds,
+and its words say what a click makes it, such as "Stands 3:2 up as
+2:3". It works the same way under **Original**, a ratio, and
+**Custom**. Under **Free** the crop can be any shape, and a square is
+the same either way up, so there the button is greyed.
 
 A ratio picked when the aspect was **Free** or **Original** starts the
-way the photo is: tall on a photo shot on end, wide otherwise. A ratio
-picked over another keeps the switch as you left it.
+way the frame is: tall on a frame shot on end, wide otherwise. A ratio
+picked over another stays the way up you left it.
 
-When you pick another ratio or turn **Portrait**, the crop takes the
-new shape around the same center and keeps about the same area, so
-turning **Portrait** twice gives back the crop you had. When you change
-the angle, the crop stays where it is if it still fits; if not, it
-shrinks to fit around the same center. While the **Angle** slider or
-one under **Perspective** moves, by drag, wheel, or key, a grid lies
-over the picture so a horizon or an edge can be brought level or
-upright against its lines; it goes when the slider rests.
+When you pick another ratio or turn the crop, it takes the new shape
+around the same center and keeps about the same area, so turning it
+twice gives back the crop you had. When you change the angle, the crop
+stays where it is if it still fits; if not, it shrinks to fit around the
+same center. While the **Angle** slider or one under **Perspective**
+moves, by drag, wheel, or key, a grid lies over the picture so a horizon
+or an edge can be brought level or upright against its lines; it goes
+when the slider rests.
+
+**Past the edge** lets the crop reach past the picture after a rotation
+or a perspective correction. What the picture does not cover is
+exported black.
 
 ### Straightening
 
@@ -307,8 +309,8 @@ the list say what makes it:
   rougher on large areas. It is a further 390 MB beside the remove.
 - **Best** runs the generative remove in full, 25 steps.
 
-The choice changes the Fill chosen and is kept for the next one, and the
-Settings sheet's Editing category has it too. Before you choose, it is
+The choice changes the Fill chosen and is kept for the next one, and
+**Settings** has it too, under **Editing**. Before you choose, it is
 Best, or Fast on a machine whose GPU shares its memory, where Best takes
 a minute on a recent Mac and up to four on an M1, and Fast a quarter of
 that; the first fill after a launch adds the model's load, a minute or
@@ -339,7 +341,7 @@ Open RAIL++-M license, offered once the first time you choose **Fill**
 with LaMa in hand. **Not now** keeps LaMa. A fill it made opens on a
 machine without it, or without a GPU, left as it was.
 
-Every fill takes on the photo's grain, measured around the area, so
+Every fill takes on the picture's grain, measured around the area, so
 it does not stand out as a smooth patch.
 
 A frame with several generative fills to make shows its picture as

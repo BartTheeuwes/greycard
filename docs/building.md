@@ -257,7 +257,7 @@ depend on, are in [architecture.md](architecture.md).
 `greycard develop` is the bare develop for other editors: flags into
 the engine, a linear DNG or TIFF out. `greycard export` is the
 editor's export with no window: each frame under its saved edit, with
-the export sheet and presets the editor keeps.
+the Export menu and presets the editor keeps.
 
 Or from the workspace, which is what you want while changing things:
 

@@ -49,7 +49,7 @@ stitched into one wide frame.
 
 - Select the frames, two or more, of one camera, one size, and one
   focal length, in the order you shot them, and choose **Merge to
-  Panorama** on the frame menu. The status line says each frame as it
+  panorama** on the frame menu. The status line says each frame as it
   is read, then as it is blended in.
 - The frames' lens is corrected first, from its profile, as the
   develop would correct it, and the develop does not correct the

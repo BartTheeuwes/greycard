@@ -1,28 +1,30 @@
 # Exporting
 
 An export writes a frame as a JPEG, PNG, TIFF, or WebP under its edit. This
-chapter covers the Export sheet, export presets, exporting several
+chapter covers the Export menu, export presets, exporting several
 frames, the export queue and exporting from the command line.
 
 greycard never changes the raw. The export is a new file.
 
-## Opening the Export sheet
+## Opening the Export menu
 
 - Click the **Export** button at the right of the top bar, and choose
   **Export...**.
 - Press **Ctrl+Shift+E**.
 - Right-click a frame and choose **Export...**.
 
-Export is not available while culling. With two or more frames
-selected, the sheet's title says **Export 3 frames**, and each frame is
-written under its own edit.
+Export is greyed while you cull on the **Camera JPEG**, in Compare on
+either picture, and in the grid if you go back to it from there. Switch
+the Loupe to **Developed**, or press **D** for Develop, to export. With
+two or more frames selected, the menu's title says **Export 3 frames**,
+and each frame is written under its own edit.
 
-### Export again, with no sheet
+### Export again at once
 
-**Ctrl+E** exports the selected frames with the sheet's choices as they
-stand, into the **Folder** row's folder (or **Subfolder**), at once:
-the sheet does not open. The first time, before any export has gone
-out from the sheet, **Ctrl+E** opens the sheet instead, as
+**Ctrl+E** exports the selected frames with the menu's choices as they
+stand, into the **Output folder** (or **Subfolder**), at once:
+the menu does not open. The first time, before any export has gone
+out from the menu, **Ctrl+E** opens the menu instead, as
 **Ctrl+Shift+E** does.
 
 Enter presses **Export** unless a field or a control has the focus.
@@ -31,61 +33,63 @@ clear in hand.
 
 ### The Export button
 
-The **Export** button at the right of the top bar opens a menu from any module.
-Its title shows how many frames are selected. The button is dimmed when no
-export can start (no frame selected, culling, the Export sheet open, a frame
-developing, or an export already running).
+The **Export** button at the right of the top bar opens a menu from any
+module. Its title shows how many frames are selected. The button is
+dimmed when no export can start (no frame selected, culling as above,
+the Export menu open, a frame developing, or an export already running).
 
 | Row | What it does |
 |---|---|
-| **Export...** | Opens the Export sheet (same as **Ctrl+Shift+E**). |
-| **Export with the last settings** | Exports immediately using the Export sheet's current settings (same as **Ctrl+E**). Shown once you have exported from the sheet at least once. |
+| **Export...** | Opens the Export menu (same as **Ctrl+Shift+E**). |
+| **Export with the last settings** | Exports immediately using the Export menu's current settings (same as **Ctrl+E**). Shown once you have exported from the menu at least once. |
 | **Small JPEG** | Exports a JPEG at quality 92 with a 2048 px long edge. |
 | **Full-size JPEG** | Exports a JPEG at quality 92 at the original resolution. |
 | A preset | Exports with that preset. Up to three are shown (most recently used first), with the rest under **More presets**. |
 
-**Small JPEG**, **Full-size JPEG**, and presets without a **Subfolder** open
-the folder chooser first (starting at the last export folder). Picking a folder
-starts the export and updates the Export sheet's **Folder**; canceling exports
-nothing. Presets with a **Subfolder** export immediately next to each original.
+**Small JPEG**, **Full-size JPEG**, and presets without a **Subfolder**
+open the folder chooser first (starting at the last export folder).
+Picking a folder starts the export and updates the Export menu's
+**Output folder**; canceling exports nothing. Presets with a
+**Subfolder** export immediately next to each original.
 
-Quick exports and preset exports from this menu do not change the Export sheet's
-settings, so **Ctrl+E** continues using whatever you configured there. All other
-options on the two quick exports use the sheet's defaults.
+Quick exports and preset exports from this menu do not change the Export
+menu's settings, so **Ctrl+E** continues using whatever you configured
+there. All other options on the two quick exports use the menu's
+defaults.
 
-If a menu export fails validation (such as an empty watermark or a missing
-folder), nothing is written and the Export sheet opens on those settings with
-the error message.
+If a menu export fails validation (such as an empty watermark or a
+missing folder), nothing is written and the Export menu opens on those
+settings with the error message.
 
 Use the arrow keys to navigate the menu, Enter to activate a row, Right to open
 **More presets**, and Esc to close it.
 
-## The sheet, row by row
+## The menu, row by row
 
 | Row | Choices | Default | What it does |
 |---|---|---|---|
 | **Format** | **JPEG**, **PNG**, **TIFF 8-bit**, **TIFF 16-bit**, **WebP** | JPEG | JPEG for sharing. PNG is lossless. TIFF 16-bit keeps the most tonal detail, for printing or further work in another editor. TIFF 8-bit is the same file with 8-bit samples, dithered as a PNG is. WebP is lossless too, and smaller than a PNG; it takes no side longer than 16383 px. |
 | **Quality** | 50 to 100 | 92 | JPEG only. Higher is a larger file with fewer artifacts. |
 | **Long edge** | **Full**, **4096**, **2048**, **1024**, **Custom** | Full | The size of the picture's longer side, in pixels. An export is never made larger than the picture. |
-| **Pixels** | a number | 1600 | Shown with **Custom**. The sheet shows the size that comes out, such as 1600 × 1067. |
-| **Sharpen** | **Off**, **Low**, **Standard**, **High** | Standard | Sharpens the picture after it is made smaller, since shrinking softens it. It does nothing at **Full** size, and the label is dimmed then. A frame whose edit has an [Output sharpen](develop.md#output-sharpen) takes that instead, and the sheet says so. |
-| **Color** | **sRGB**, **Display P3**, **Rec.2020**, **Adobe RGB**, **ProPhoto RGB**, **Gray Gamma 2.2**, or a profile from **From a file...** | sRGB | sRGB for the web and most screens. Display P3 for recent phones and Macs. Rec.2020 for the widest color. Adobe RGB for a print lab or a workflow that asks for it; it has its own gamma, and the file's profile says so. ProPhoto RGB for a workflow that works in it. **From a file...** exports to an RGB matrix ICC profile you load; see [A profile from a file](#a-profile-from-a-file). Gray Gamma 2.2 writes one grey channel; see [Grey](#grey). |
+| **Pixels** | a number | 1600 | Shown with **Custom**. The menu shows the size that comes out, such as 1600 × 1067. |
+| **Sharpen** | **Off**, **Low**, **Standard**, **High** | Standard | Sharpens the picture after it is made smaller, since shrinking softens it. It does nothing at **Full** size, and the label is dimmed then. A frame whose edit has an [Output sharpen](develop.md#output-sharpen) takes that instead, and the menu says so. |
+| **Color profile** | **sRGB**, **Display P3**, **Rec.2020**, **Adobe RGB**, **ProPhoto RGB**, **Gray Gamma 2.2**, or a profile from **Add color profile from a file...** | sRGB | sRGB for the web and most screens. Display P3 for recent phones and Macs. Rec.2020 for the widest color. Adobe RGB for a print lab or a workflow that asks for it; it has its own gamma, and the file's profile says so. ProPhoto RGB for a workflow that works in it. **Add color profile from a file...** exports to an RGB matrix ICC profile you load; see [A profile from a file](#a-profile-from-a-file). Gray Gamma 2.2 writes one grey channel; see [Grey](#grey). |
 | **Embed profile** | on or off | on | Writes the color profile into the file, so other programs show its colors correctly. Leave it on. Outside sRGB the profile is always written, and the switch shows on and greyed. |
 | **Metadata** | **All**, **No edit**, **None** | All | What the file says about where it came from. See below. |
 | **Subfolder** | a folder name | empty | Where the file goes. See [Where the files go](#where-the-files-go). |
 | **Name** | a pattern | `{name}` | What each file is called. See [The file's name](#the-files-name). |
 | **If it exists** | **Increment**, **Overwrite**, **Overwrite if changed**, **Skip** | Increment | What happens when a file of that name is already there. See [When a file is already there](#when-a-file-is-already-there). |
 | **Watermark** | **Off**, **Text**, **PNG** | Off | A mark laid over the picture. See [Watermark](#watermark). |
-| **Border** | **Off**, four colors, **Match** | Off | A band of color around the picture. See [Border](#border). |
-| **Folder** | **Choose...** | the last folder chosen | Where **Export** writes, at the foot of the sheet. See [Where the files go](#where-the-files-go). |
+| **Border** | **Off**, four colors, **Picture average** | Off | A band of color around the picture. See [Border](#border). |
+| **Output folder** | **Choose...** | the last folder chosen | Where **Export** writes, at the foot of the menu. See [Where the files go](#where-the-files-go). |
 
 ### A profile from a file
 
-**From a file...**, under the color spaces, opens a chooser for an ICC
-profile, and the export is made in it. Each profile you load stays on
-the list as a row of its own, by its description, and the last five
-are kept. A profile that is not an RGB matrix profile is refused, and
-the status line says "not loaded" and names the file.
+**Add color profile from a file...**, under the color spaces, opens a
+chooser for an ICC profile, and the export is made in it. Each profile
+you load stays on the list as a row of its own, by its description, and
+the last five are kept. A profile that is not an RGB matrix profile is
+refused, and the status line says "not loaded" and names the file.
 
 ### Eight bits
 
@@ -159,9 +163,9 @@ Text is set in the system's sans-serif font.
 ### Border
 
 A border frames the picture in a band of one color, as a mat does a
-print. Click a swatch to turn it on: **White**, light grey, dark grey,
-**Black**, or **Match**, which takes the picture's own average color.
-**Off** takes it away.
+print. Click a swatch to turn it on: **White**, **Light grey**, **Dark
+grey**, **Black**, or **Picture average**, which takes the picture's own
+average color. **Off** takes it away.
 
 **Width** is a share of the picture's long side, 0.5 to 25 % (5 % by
 default), so a preset frames a 2048 px export and a full-size one
@@ -179,15 +183,15 @@ The border is not shown in the viewport. An export preset keeps it.
 
 ## Export presets
 
-A preset keeps every choice on the sheet under a name, such as "Web
+A preset keeps every choice on the menu under a name, such as "Web
 2048" or "Print".
 
-- **Save as...** at the top of the sheet asks for a name. Press
+- **Save as...** at the top of the menu asks for a name. Press
   **Save**. If a preset of that name is there, the button reads
   **Replace**.
 - **Preset** picks a saved one. **None** is no preset.
 - **Delete** removes the preset shown.
-- "(edited)" beside the name means the sheet no longer matches the
+- "(edited)" beside the name means the menu no longer matches the
   saved preset. Save it again to keep the change.
 
 A preset keeps its **Subfolder** too, so a Web preset can write into
@@ -196,14 +200,14 @@ file.
 
 ## Where the files go
 
-### The Folder row
+### The output folder
 
-At the foot of the sheet, above its buttons, **Folder** names the
+At the foot of the menu, above its buttons, **Output folder** names the
 folder **Export** will write to, with **Choose...** beside it.
-**Export** writes there at once, with no dialog, for one frame or a
-set. The folder is the last one you chose, after a restart too, so a
-day's exports land in one place. Before you have chosen one, it is
-the frame's own folder.
+**Export** writes there at once, without asking, for one frame or a set.
+The folder is the last one you chose, after a restart too, so a day's
+exports land in one place. Before you have chosen one, it is the frame's
+own folder.
 
 **Choose...** opens on the folder shown. If that folder is gone, as on
 an unplugged drive, it opens on the nearest folder above it that is
@@ -297,7 +301,7 @@ chosen, so a preset with its own subfolder always writes there.
 Tokens such as `{yyyy}` go in **Name**, not **Subfolder**; a subfolder
 name with `{` or `}` is refused.
 
-The **Folder** row says so, such as "edited beside each original",
+The **Output folder** row says so, such as "edited beside each original",
 and so does a line under the field: "Saved in edited beside each
 original." Both show the name as it will be used, so `./export//web/`
 shows as `export/web`: spaces around the name, a leading `./` and
@@ -317,7 +321,7 @@ The name must go down from the raw's folder. A full path, or one with
 - **Overwrite if changed** passes over a file that is already what
   this export would write, and writes over a file greycard made that
   is out of date, such as after you edited the frame, without asking.
-  A file greycard did not make is asked about on the sheet below,
+  A file greycard did not make is asked about on the menu below,
   where **Keep both** writes beside it. A frame whose last export was
   made without something its edit names, such as a model that was not
   downloaded, is never passed over.
@@ -325,7 +329,7 @@ The name must go down from the raw's folder. A full path, or one with
 
 Under **Overwrite**, greycard first checks for files it would replace;
 under **Overwrite if changed**, for files it did not make.
-If any are there, a sheet lists every one by its full path and asks:
+If any are there, a menu lists every one by its full path and asks:
 
 - **Keep both** (the default, and what Enter does) writes each new
   file beside the old one under the next free name.
@@ -352,21 +356,20 @@ without it, and the status line says so.
 The queue keeps exports to run later, such as a day's picks to send
 once you are done editing.
 
-1. Set up the sheet as for an export.
-2. Click **Add to queue**. The set goes to the **Folder** row's
-   folder, or to **Subfolder** when it has a name. Nothing is exported
-   yet.
+1. Set up the menu as for an export.
+2. Click **Add to queue**. The set goes to the **Output folder**, or to
+   **Subfolder** when it has a name. Nothing is exported yet.
 3. Repeat for other frames or other presets.
-4. When ready, open the Export sheet and click **Export the queue**.
+4. When ready, open the Export menu and click **Export the queue**.
 
 What is kept for each set:
 
 - the frames, each under its edit as it was when queued (later changes
   to a frame are not used)
-- the sheet's choices and the preset's name
+- the menu's choices and the preset's name
 - the destination
 
-The foot of the sheet lists the sets, one row each with its preset
+The foot of the menu lists the sets, one row each with its preset
 (or format), its frame count, and its folder, above a count such as
 "2 sets, 3 frames queued". The bin at a row's end removes that set at
 once, without asking, except the set being exported. The queue
@@ -393,15 +396,14 @@ frame it sent.
 
 ### The queue in the grid
 
-Click **EXPORT QUEUE** in the grid's left pane to see
-every queued frame as a tile. The tiles are grouped under a heading
-for each destination, such as "JPEG quality 92, long edge 2048, sRGB,
-to edited beside each original", with how many frames go there. Sets
-whose choices and folder read the same share a heading. A frame
-queued twice shows twice.
+Click **EXPORT QUEUE** in Library's left panel to see every queued frame
+as a tile. The tiles are grouped under a heading for each destination,
+such as "JPEG quality 92, long edge 2048, sRGB, to edited beside each
+original", with how many frames go there. Sets whose choices and folder
+read the same share a heading. A frame queued twice shows twice.
 
 - **Delete**, or **Remove from queue...** in the frame menu, takes
-  the chosen frames out of the queue after asking. Their files are
+  the selected frames out of the queue after asking. Their files are
   not touched. A set left with no frames goes. The frames of the set
   being exported stay.
 - While the queue runs, the frame being written shows a running bar.
@@ -414,12 +416,12 @@ queued twice shows twice.
   queue's view, back to what you had open before it, on the same frame,
   with its tools.
 - Editing is off in the queue's view, in the grid and the Loupe alike.
-  The develop tabs, the presets, the history, and the snapshots are
+  Develop's tabs, the presets, the history, and the snapshots are
   hidden. Undo, paste, sync, versions, turns, and presets do nothing,
   and the frame menu dims them. Zoom, Fit, the scopes, soft
   proof, and the rating, flag, and label keys still work, as does
   Library's Loupe. **Export** is for the queue's run here: an export of the
-  chosen frames does nothing.
+  selected frames does nothing.
 
 ## Edit in another app
 
@@ -433,7 +435,7 @@ until you take it off with **×**.
 
 **Edit in...**, or an app in the submenu, exports the frame
 right-clicked, with its edit (a version as itself), as a 16-bit TIFF
-at full size in the color space the Export sheet holds. The file goes
+at full size in the color space the Export menu holds. The file goes
 beside the raw, named after it with `-edit`, such as
 `IMG_0001-edit.greycard.tif`, or `IMG_0001-edit.greycard-1.tif` when
 that is taken. greycard then opens it in the app.
@@ -454,13 +456,14 @@ it is written and joins the stack at the app's first save.
 
 ### A raw-first tool
 
-A tool that develops raws itself, such as DxO PureRAW, wants the raw
-and not a TIFF. On its row under **Settings > Export > Edit in**,
-choose **Raw** in place of **TIFF**. **Edit in** then exports
-nothing: it starts the app with the raw's own path, and the frame's
-**HISTORY** gets a line, "Sent to" and the app's name, once the app
-has started. A raw app is greyed in the menu for a JPEG, a TIFF, or a
-DNG that is no camera raw.
+A tool that develops raws itself, such as DxO PureRAW, wants the raw and
+not a TIFF. On its row under **Settings > Export > Edit in**, choose
+**Raw** in place of **TIFF**. **Edit in** then exports nothing: it
+starts the app with the raw's own path, and the frame's **HISTORY** gets
+a line, "Sent to" and the app's name, once the app has started. **The
+app corrects the lens**, on its row, says whether the files it hands
+back have the lens corrected already. A raw app is greyed in the menu
+for a JPEG, a TIFF, or a DNG that is no camera raw.
 
 Each row also takes a name, shown in the menu in place of the
 program's own, and arguments to start it with. Arguments are words as
@@ -507,7 +510,7 @@ where they go.
 | Several frames | Writes each into the folder. A folder among them needs `--all`. |
 | `--also 2,5,7` | With a folder: adds more frames from the opened folder, counted from 0 in the folder's order. |
 | `--all` | With a folder: writes every frame of the opened folder, in the folder's order. Give the folder's path; not with `--also` or `--preset`. |
-| `--export-preset NAME` | Uses a saved export preset. Without it, the sheet as you last left it. |
+| `--export-preset NAME` | Uses a saved export preset. Without it, the menu as you last left it. |
 | `--long-edge N` | Long side in pixels. Never enlarges. |
 | `--on-exists WHAT` | `increment`, `overwrite`, `overwrite-if-changed`, or `skip`. |
 | `--version-name NAME` | Exports each frame's version of that name instead of the frame's own edit, recorded in the version's history. Into a folder, the file is named `IMG_0001-NAME.jpg`. A file you give without that version stops the run. With `--all`, a folder's frames without it are left out, each named on the terminal, and the run exits 2; it stops only when none of them has it, or when a frame's sidecar can't be read. It can't be used with `--no-sidecars`. |
@@ -525,7 +528,7 @@ notice: EXIF Artist and Copyright, and in the XMP `dc:creator` and
 `dc:rights`, in JPEG, PNG, TIFF, and WebP. Set them once, for the
 window's exports and the command line's alike, in **Settings**,
 **Export**: **Author** and **Copyright**, taken on Enter or as the
-sheet closes, and written into the next export. Or for one run with
+menu closes, and written into the next export. Or for one run with
 the two flags. Separate several authors with `;`. Yours replace what
 the camera wrote; with neither set, the camera's stay as they were.
 Under **Metadata: None** nothing is written, yours included, even

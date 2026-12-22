@@ -14,7 +14,7 @@ are covered in [Folders and the library](library.md).
 
 ## Marking a root as an archive
 
-With the grid up, right-click the root's row under **ROOTS** (Control+
+In Library, right-click the root's row under **ROOTS** (Control+
 click on a Mac) and choose **Use as an archive**. A small cloud
 appears beside its count.
 
@@ -31,15 +31,15 @@ their sidecars.
 1. Open the folder, or select the frames, you want to back up. This
    works from a root, a folder in it, or a folder outside the library,
    but not from **All roots**.
-2. Click the cloud button in the grid's header, or right-click a frame
+2. Click the cloud button in Library's toolbar, or right-click a frame
    and choose **Back up to Archive...** (your archive's name). With
    two archives, pick one from the menu.
-3. The sheet looks at what is already there, then says what it will
+3. The menu looks at what is already there, then says what it will
    copy and how big it is.
 4. Check the folder under **To this folder:** and press the button,
    such as **Back up 120 frames**.
 
-The header acts on the open folder and every folder under it, or on
+The button acts on the open folder and every folder under it, or on
 the selection when more than one frame is selected. The menu acts on
 the selection.
 
@@ -52,7 +52,7 @@ the selection.
   updated, on whichever side it is. If both copies were edited, the
   edits are joined (see [One frame in two places](#one-frame-in-two-places)).
 - A file of the same name that is a different picture is left alone,
-  and the sheet names it.
+  and the menu names it.
 - `rejects` folders are left out. Tick **Include the rejects folder**
   to copy them too.
 
@@ -68,16 +68,16 @@ the copy stops after its current frame and the status line says so.
 Run **Back up** again
 later; it skips what already arrived.
 
-### The header's count
+### The cloud's count
 
-Once a folder has been backed up, the header's button shows what has
-changed since, such as "3 frames not on Archive" or "All on Archive".
-Click it to back up the rest.
+Once a folder has been backed up, the cloud button's words say what has
+changed since (rest the pointer on it), such as "3 frames not on
+Archive" or "All on Archive". Click it to back up the rest.
 
 "Not known" in the count means greycard could not tell without
-reading the whole file. The **Back up** sheet checks those fully.
+reading the whole file. The **Back up** menu checks those fully.
 
-The **Delete** sheet also says whether the frames you are about to
+The **Delete** menu also says whether the frames you are about to
 delete are on an archive: "All 340 are on Archive", or "3 of these
 are on no archive".
 
@@ -101,12 +101,12 @@ the laptop.
 
 1. Open the shoot in the archive's view (its row under **ROOTS**, then
    the folder in the tree), or select frames there.
-2. Click **Bring back...** in the header, or right-click and choose
-   **Bring back to** and a local root.
+2. Click the cloud button (**Bring back...**) in the toolbar, or
+   right-click and choose **Bring back to** and a local root.
 3. Check the folder and confirm.
 
 If the shoot was backed up from this computer, the folder is the one
-it came from, and the sheet says "Where it was backed up from". If
+it came from, and the menu says "Where it was backed up from". If
 not, greycard suggests a folder under the root and asks you to check
 it.
 
@@ -206,11 +206,10 @@ A shoot is often backed up before it is culled, so the archive keeps
 frames you later rejected. **Remove rejects from Archive...** finds
 the copies of the open folder's rejects on the archive.
 
-It is in the grid's header under the **Rejects** menu, and in the
-**CULLING** section. It works on one folder at a time: pick one in
-the tree, with **With subfolders** off.
+It is on the **Rejects** menu in Library's toolbar. It works on one
+folder at a time: pick one in the tree, with **With subfolders** off.
 
-The sheet lists each reject beside its copy on the archive, then
+The menu lists each reject beside its copy on the archive, then
 offers:
 
 - **Move to rejects on Archive**: moves the copies into a `rejects`
@@ -224,7 +223,7 @@ offers:
 Copies greycard can't be sure of are listed as unverified and left
 alone.
 
-If the archive is offline, the sheet works from what greycard last
+If the archive is offline, the menu works from what greycard last
 saw. A move is queued and runs when the archive answers again. A
 delete is never queued: ask again when the archive is back.
 
