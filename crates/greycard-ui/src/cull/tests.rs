@@ -1431,6 +1431,83 @@ fn culling_keeps_its_pace_behind_a_busy_pass() {
     greycard_render::testing::remove_dir_retry(&dir);
 }
 
+/// A neighbor read ahead that becomes a tile of Compare on Developed
+/// while its file is read comes as the developed picture kept, not the
+/// camera's: no develop ends to bring it later.
+#[test]
+fn a_neighbor_made_a_tile_while_its_file_is_read_comes_developed() {
+    use crate::edited_pictures::{BIG, Edited};
+    let dir = greycard_engine::testing::scratch_dir("cull-tile-meanwhile");
+    let path = dir.join("plain.png");
+    image::RgbImage::from_pixel(300, 200, image::Rgb([90, 110, 50]))
+        .save(&path)
+        .unwrap();
+    let cache: crate::worker::ThumbCache = Arc::new(Mutex::new(Some(
+        greycard_library::thumbs::Thumbs::at(
+            dir.join("thumbs"),
+            greycard_library::thumbs::DEFAULT_CAP,
+        )
+        .with_previews(BIG, greycard_library::thumbs::DEFAULT_PREVIEW_CAP),
+    )));
+    let edited = Arc::new(Edited::new(cache.clone()));
+    let previews = Arc::new(crate::previews::Previews::new(cache).with_edited(edited.clone()));
+    let frame = crate::version_key::Key::file(&path);
+    let fresh = greycard_edit_io::on_disk::Fresh::default();
+    edited.note_all([(frame.clone(), false, None, None)]);
+    edited.set_tiles([(frame.clone(), fresh)]);
+    let made = greycard_engine::reduced::Reducer::new().make(&edited, &frame);
+    assert!(matches!(made, Ok(true)), "its developed picture kept");
+    let read = || {
+        let got = std::cell::RefCell::new(Vec::new());
+        fetch(
+            &Want::for_loupe(0, path.clone(), 1024),
+            Some(&previews),
+            &|l| got.borrow_mut().push(l),
+        );
+        match &got.into_inner()[..] {
+            [Loaded::Ok { preview, .. }] => (preview.edited, preview.before_tile),
+            _ => panic!("one picture"),
+        }
+    };
+    edited.set_tiles([]);
+    assert_eq!(read(), (false, true), "a neighbor: the camera's");
+    let to = edited.clone();
+    MEANWHILE.set(Some(Box::new(move || to.set_tiles([(frame, fresh)]))));
+    assert_eq!(read(), (true, false), "a tile by the time it was read");
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
+/// A picture wanted again as it lands, its thread still on it (`fetch`
+/// goes on to the focus point), is read once that thread is done, and no
+/// more than once however often it is asked.
+#[test]
+fn a_picture_wanted_again_as_it_lands_is_read_once_more() {
+    let dir = greycard_engine::testing::scratch_dir("cull-again");
+    let path = dir.join("plain.png");
+    image::RgbImage::new(30, 20).save(&path).unwrap();
+    let want = Want::for_loupe(0, path, 1024);
+    let itself: Arc<std::sync::OnceLock<std::sync::Weak<Prefetcher>>> = Arc::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (to, again) = (itself.clone(), want.clone().read_again(true));
+    let prefetch = Arc::new(Prefetcher::new(move |_| {
+        // Bounded, so a loop fails the count and not the machine.
+        static LANDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if LANDED.fetch_add(1, Ordering::Relaxed) < 5 {
+            let prefetch = to.wait().upgrade();
+            prefetch.expect("held").want(vec![again.clone()]);
+        }
+        let _ = tx.send(());
+    }));
+    assert!(itself.set(Arc::downgrade(&prefetch)).is_ok());
+    prefetch.want(vec![want]);
+    let second = std::time::Duration::from_secs(5);
+    assert!(rx.recv_timeout(second).is_ok(), "read");
+    assert!(rx.recv_timeout(second).is_ok(), "read again");
+    let third = rx.recv_timeout(std::time::Duration::from_millis(500));
+    assert!(third.is_err(), "read a third time");
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
 /// A want with the camera's JPEG beside the raw decodes that file,
 /// whole, and says so: the loupe's line names it.
 #[test]

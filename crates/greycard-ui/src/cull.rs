@@ -144,6 +144,9 @@ pub struct Preview {
     /// Cut to the camera's frame (`cut_to_camera`): not the picture of
     /// the whole sensor a frame with a crop of its own stands in with.
     pub cut: bool,
+    /// The camera's picture, read while its frame was no tile of Compare
+    /// on Developed, whose developed picture is looked for first.
+    pub before_tile: bool,
     /// How long the decode took, for the log.
     pub seconds: f64,
 }
@@ -165,6 +168,7 @@ impl Preview {
             camera_only: false,
             developed: false,
             cut: false,
+            before_tile: false,
             seconds: 0.0,
         }
     }
@@ -579,6 +583,10 @@ pub struct Want {
     /// wait at the gate on the buffers a file's length
     /// ([`Want::on_screen`]). The loupe's farther reads ahead are not.
     pub shown: bool,
+    /// Wanted though a thread may be on the same picture: that read began
+    /// before its frame was a tile of Compare on Developed. Once it ends
+    /// this one is begun; beside another wanted again, it is not.
+    pub again: bool,
 }
 
 impl Want {
@@ -597,6 +605,7 @@ impl Want {
             develop: false,
             whole: false,
             shown: false,
+            again: false,
         }
     }
 
@@ -620,6 +629,11 @@ impl Want {
     /// The same want, of a frame on screen now when `shown`.
     pub fn shown(self, shown: bool) -> Self {
         Self { shown, ..self }
+    }
+
+    /// The same want, wanted again when `again` ([`Want::again`]).
+    pub fn read_again(self, again: bool) -> Self {
+        Self { again, ..self }
     }
 
     /// Whether the want is of the frame the user is looking at: the
@@ -740,8 +754,22 @@ struct Queue {
     /// The decodes a thread has taken and not yet delivered: a list
     /// that names one again does not start it twice.
     in_flight: Vec<Want>,
+    /// Those of the list wanted again ([`Want::again`]) once the thread
+    /// on the same picture is done.
+    held: Vec<Want>,
     /// The prefetcher was dropped: the threads end at their next look.
     closed: bool,
+}
+
+impl Queue {
+    /// The thread on `want` is done with it: one held for that is next.
+    fn done(&mut self, want: &Want) {
+        self.in_flight.retain(|w| !w.same(want));
+        if let Some(at) = self.held.iter().position(|w| w.covered_by(want)) {
+            let held = self.held.remove(at);
+            self.wanted.push_front(held);
+        }
+    }
 }
 
 type Deliver = Arc<dyn Fn(Loaded) + Send + Sync>;
@@ -846,9 +874,13 @@ impl Prefetcher {
         }
         let (lock, cv) = &*self.queue;
         let mut q = lock.lock().expect("cull queue");
-        q.wanted = list
+        let (going, wanted): (Vec<Want>, _) = list
             .into_iter()
-            .filter(|w| !q.in_flight.iter().any(|f| w.covered_by(f)))
+            .partition(|w| q.in_flight.iter().any(|f| w.covered_by(f)));
+        q.wanted = wanted.into();
+        q.held = going
+            .into_iter()
+            .filter(|w| w.again && !q.in_flight.iter().any(|f| f.again && w.covered_by(f)))
             .collect();
         q.list += 1;
         cv.notify_all();
@@ -940,7 +972,7 @@ fn run(queue: Arc<(Mutex<Queue>, Condvar)>, deliver: Deliver, previews: Previewe
         // moment has passed, the thread free for a frame on screen.
         let Some(_place) = place_for(&want) else {
             let mut q = lock.lock().expect("cull queue");
-            q.in_flight.retain(|w| !w.same(&want));
+            q.done(&want);
             if q.list == list && !q.wanted.iter().any(|w| w.same(&want)) {
                 q.wanted.push_front(want);
             }
@@ -955,10 +987,7 @@ fn run(queue: Arc<(Mutex<Queue>, Condvar)>, deliver: Deliver, previews: Previewe
                 deliver(loaded)
             })
         }));
-        lock.lock()
-            .expect("cull queue")
-            .in_flight
-            .retain(|w| !w.same(&want));
+        lock.lock().expect("cull queue").done(&want);
         // A panic after a picture was delivered leaves that picture up.
         if fetched.is_err() && !delivered.get() {
             deliver(Loaded::Failed {
@@ -1019,6 +1048,13 @@ fn keeps_as_preview(companion: bool, path: &Path) -> bool {
     !(companion && crate::edited_pictures::camera_known(path).is_some())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What a test has happen while the next [`fetch`] here decodes.
+    static MEANWHILE: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// One picture wanted, from where it says, handed to `deliver`: the
 /// local preview from the cache, which reads nothing of the file, or
 /// the file's. A picture decoded from the file for the loupe makes the
@@ -1033,6 +1069,8 @@ pub fn fetch(
         return lightbox::fetch(want, previews, deliver);
     }
     let edited = previews.and_then(|p| p.edited()).filter(|_| !want.camera);
+    let tile = || edited.is_some_and(|e| e.tile_fresh(&want.frame()).is_some());
+    let was_tile = tile();
     if let Source::Preview { hash, stamp } = &want.from {
         // An edited frame out of reach shows the last picture of its
         // edit kept for its content, ahead of the camera's.
@@ -1081,18 +1119,23 @@ pub fn fetch(
     // and a tile of Compare on Developed with none on that of the edit
     // the one-frame view opens it with; 1:1 is the camera's JPEG all
     // the same, for focus.
-    if want.size > 0
-        && let Some(edited) = edited
-        && let shows @ crate::edited_pictures::Shows::Edit(_) = edited.shows_tile(&want.frame())
-        && let Ok(hash) = greycard_library::hash_file(&want.path)
-        && let Some(thumb) = edited.lookup(&hash, crate::edited_pictures::BIG, shows)
-    {
-        deliver(Loaded::Ok {
+    let from_edit = || {
+        let edited = edited.filter(|_| want.size > 0)?;
+        let shows @ crate::edited_pictures::Shows::Edit(_) = edited.shows_tile(&want.frame())
+        else {
+            return None;
+        };
+        let hash = greycard_library::hash_file(&want.path).ok()?;
+        let thumb = edited.lookup(&hash, crate::edited_pictures::BIG, shows)?;
+        Some(Loaded::Ok {
             file: want.file,
             frame: want.frame(),
             size: want.size,
             preview: Arc::new(Preview::edited(thumb)),
-        });
+        })
+    };
+    if let Some(loaded) = from_edit() {
+        deliver(loaded);
         return;
     }
     let fallback = if want.develop {
@@ -1104,10 +1147,26 @@ pub fn fetch(
         Some(jpeg) => decode_paired(&want.path, jpeg, want.size, fallback),
         None => decode_keeping(&want.path, want.size, fallback).map(|d| (d, false)),
     };
+    #[cfg(test)]
+    if let Some(meanwhile) = MEANWHILE.take() {
+        meanwhile();
+    }
+    // The frame became a tile of Compare on Developed while its file was
+    // read: its developed picture, when it is kept, or the camera's
+    // would stay, since no develop ends to bring it.
+    let is_tile = tile();
+    if !was_tile
+        && is_tile
+        && let Some(loaded) = from_edit()
+    {
+        deliver(loaded);
+        return;
+    }
     match decoded {
         Ok(((mut preview, picture, orientation), companion)) => {
             preview.companion = companion;
             preview.camera_only = want.camera;
+            preview.before_tile = edited.is_some() && !is_tile;
             deliver(Loaded::Ok {
                 file: want.file,
                 frame: want.frame(),

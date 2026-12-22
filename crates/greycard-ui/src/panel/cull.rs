@@ -128,6 +128,14 @@ pub(crate) struct Cull {
     /// Compare on Developed's tiles as last told to the worker
     /// (`ask_tile_edits`).
     pub(crate) edit_tiles: Vec<usize>,
+    /// Compare on Developed's tiles whose picture here was read before
+    /// they were tiles: read again (`cull_refresh`), since a developed
+    /// one may be kept already. Cleared as the new one lands.
+    pub(crate) read_before_tile: std::collections::HashSet<usize>,
+    /// The tiles whose landing has had them read again, once for each
+    /// time a frame becomes a tile, so no order of things reads one
+    /// without end.
+    pub(crate) reread: std::collections::HashSet<usize>,
     /// The open frame's view at the last draw, its center as a fraction
     /// of its frame: what a move since is measured from.
     pub(crate) drawn_view: Option<(usize, f32, (f32, f32))>,
@@ -256,6 +264,20 @@ impl Cull {
         self.file_failed.clear();
         self.full_asked.clear();
         self.full_said = None;
+        self.edit_tiles.clear();
+        self.read_before_tile.clear();
+        self.reread.clear();
+    }
+
+    /// Cell `cell`'s copy is out of date. A tile's of the camera's
+    /// picture stays up while it is read again; any other is let go.
+    pub(crate) fn outdated(&mut self, cell: usize) {
+        let camera = |p: &cull::Preview| !p.edited && !p.local;
+        if self.edit_tiles.contains(&cell) && self.cache.get(cell).is_some_and(|p| camera(p)) {
+            self.read_before_tile.insert(cell);
+        } else {
+            self.cache.forget(cell);
+        }
     }
 
     /// The view is no longer a versions compare: its note and its file
@@ -323,6 +345,8 @@ impl Cull {
             others: Vec::new(),
             held_views: HashMap::new(),
             edit_tiles: Vec::new(),
+            read_before_tile: std::collections::HashSet::new(),
+            reread: std::collections::HashSet::new(),
             drawn_view: None,
         }
     }
@@ -1180,6 +1204,9 @@ pub(crate) fn cull_refresh(st: &mut State) {
     if let Some(cull) = st.culling.cull.as_mut() {
         cull.edits = developed;
     }
+    // The tiles told before any picture is asked for, so a read on
+    // another thread knows its frame is one (`Edited::shows_tile`).
+    ask_tile_edits(st);
     let Some(c) = st.current else {
         return;
     };
@@ -1296,7 +1323,8 @@ pub(crate) fn cull_refresh(st: &mut State) {
         let had = cull
             .cache
             .get(f)
-            .is_some_and(|p| !p.local && p.fits(camera));
+            .is_some_and(|p| !p.local && p.fits(camera))
+            && !cull.read_before_tile.contains(&f);
         if had || !cull.wants_file(f) || !plan(f).file {
             continue;
         }
@@ -1305,7 +1333,8 @@ pub(crate) fn cull_refresh(st: &mut State) {
                 .of_version(version_of(f))
                 .with_picture(picture_of(f))
                 .camera_only(camera)
-                .shown(whole.contains(&f) || next.contains(&f)),
+                .shown(whole.contains(&f) || next.contains(&f))
+                .read_again(cull.read_before_tile.contains(&f)),
         );
     }
     // The full asks of this list are the ones outstanding, and one it
@@ -1317,7 +1346,6 @@ pub(crate) fn cull_refresh(st: &mut State) {
         .map(|w| w.file)
         .collect();
     st.culling.prefetch.want(wants);
-    ask_tile_edits(st);
 }
 
 /// The tiles of Compare on Developed, by cell: the frames whose edit's
@@ -1348,6 +1376,16 @@ fn ask_tile_edits(st: &mut State) {
         return;
     };
     if cull.edit_tiles == tiles {
+        // The list rebuilt under the tiles told the worker of others
+        // (`rebuild_browser`), before they stood where they do now.
+        if let Some(worker) = crate::WORKER.with(|w| w.borrow().clone())
+            && tiles
+                .iter()
+                .filter_map(|&c| st.key_of(c))
+                .any(|k| worker.edited().tile_fresh(&k).is_none())
+        {
+            crate::panel::browser::send_near(st, &worker);
+        }
         return;
     }
     let new: Vec<usize> = tiles
@@ -1355,6 +1393,21 @@ fn ask_tile_edits(st: &mut State) {
         .copied()
         .filter(|t| !cull.edit_tiles.contains(t))
         .collect();
+    // A new tile may hold the camera's picture, read while it was a
+    // neighbor. It is read again: with its developed one kept already,
+    // no develop ends to bring it.
+    cull.read_before_tile.retain(|c| tiles.contains(c));
+    cull.reread.retain(|c| tiles.contains(c));
+    for &c in &new {
+        if let Some(p) = cull.cache.get(c).filter(|p| !p.edited) {
+            // With the file's own picture had, no read of it is out
+            // whose landing would ask once more.
+            if !p.local && p.fits(false) {
+                cull.reread.insert(c);
+            }
+            cull.read_before_tile.insert(c);
+        }
+    }
     cull.edit_tiles = tiles;
     let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) else {
         return;
@@ -2642,6 +2695,7 @@ pub(crate) fn deliver_preview(app: &App, loaded: cull::Loaded) {
     if size == 0 {
         cull.full_asked.remove(&file);
     }
+    let mut read_again = false;
     let made = match loaded {
         cull::Loaded::Ok { preview, .. } => {
             tracing::debug!(
@@ -2702,6 +2756,19 @@ pub(crate) fn deliver_preview(app: &App, loaded: cull::Loaded) {
                 // picture is what shows, with no failure said over it.
                 cull.failed.remove(&file);
             }
+            // The camera's of a frame made a tile after its read looked:
+            // its developed picture may be kept, so it is read again.
+            if !preview.full && !preview.local {
+                read_again = preview.before_tile
+                    && !preview.edited
+                    && cull.edit_tiles.contains(&file)
+                    && cull.reread.insert(file);
+                if read_again {
+                    cull.read_before_tile.insert(file);
+                } else {
+                    cull.read_before_tile.remove(&file);
+                }
+            }
             cull.cache.insert(file, preview);
             true
         }
@@ -2713,6 +2780,19 @@ pub(crate) fn deliver_preview(app: &App, loaded: cull::Loaded) {
                 file_name(&path)
             );
             cull.file_failed.insert(file);
+            false
+        }
+        // A tile read again: the picture it has stays, and is no failure.
+        cull::Loaded::Failed { message, .. }
+            if size != 0
+                && cull.read_before_tile.contains(&file)
+                && cull.cache.get(file).is_some_and(|p| p.fits(false)) =>
+        {
+            tracing::warn!(
+                "preview {}: {message}; the picture up stays",
+                file_name(&path)
+            );
+            cull.read_before_tile.remove(&file);
             false
         }
         cull::Loaded::Failed { message, .. } => {
@@ -2735,6 +2815,9 @@ pub(crate) fn deliver_preview(app: &App, loaded: cull::Loaded) {
         cull.say_full(&shown);
     }
     app.window().request_redraw();
+    if read_again {
+        cull_refresh(st);
+    }
     if culling {
         return;
     }

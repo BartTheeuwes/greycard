@@ -1169,13 +1169,9 @@ fn a_tile_s_edit_kept_anew_is_asked_for_again() {
         .iter()
         .find(|&&t| t != 1)
         .expect("a tile beside");
-    let old = Arc::new(cull::Preview::new(
-        16,
-        12,
-        vec![0; 16 * 12 * 4],
-        (16, 12),
-        false,
-    ));
+    let mut old = cull::Preview::new(16, 12, vec![0; 16 * 12 * 4], (16, 12), false);
+    old.edited = true;
+    let old = Arc::new(old);
     st.culling
         .cull
         .as_mut()
@@ -1205,6 +1201,227 @@ fn a_tile_s_edit_kept_anew_is_asked_for_again() {
             .any(|w| w.file == tile && !w.camera && w.size > 0),
         "{asked:?}"
     );
+}
+
+/// A frame read ahead as a neighbor holds the camera's picture. When it
+/// becomes a tile of Compare on Developed it is read again, since its
+/// developed picture may be kept already and then no develop ends to
+/// bring it.
+#[test]
+fn a_neighbor_that_becomes_a_tile_is_read_again() {
+    let app = window(6);
+    let (state, _worker) = state_for(&app, folder(6));
+    let mut st = state.borrow_mut();
+    st.current = Some(1);
+    st.culling.show_developed = true;
+    enter_cull(&mut st, &app, 2);
+    let tiles = developed_tiles(&st);
+    let neighbor = (0..st.cells.len())
+        .find(|c| !tiles.contains(c))
+        .expect("a frame beside the tiles");
+    let picture = || {
+        Arc::new(cull::Preview::new(
+            16,
+            12,
+            vec![0; 16 * 12 * 4],
+            (16, 12),
+            false,
+        ))
+    };
+    let row = cull::row_of_shown(&st.views.shown, neighbor).unwrap();
+    {
+        let cull = st.culling.cull.as_mut().unwrap();
+        cull.cache.insert(neighbor, picture());
+        cull.pair = None;
+        cull.anchor = row;
+    }
+    st.current = Some(neighbor);
+    st.culling.prefetch.record();
+    cull_refresh(&mut st);
+    assert!(developed_tiles(&st).contains(&neighbor), "a tile now");
+    let asked = st.culling.prefetch.asked();
+    assert!(
+        asked.iter().any(|w| w.file == neighbor && w.size > 0),
+        "read again: {asked:?}"
+    );
+}
+
+/// Compare of `count` on Developed in a window of its own, frame 1 open,
+/// with its tiles.
+fn compare_developed(count: usize) -> (App, Rc<Shared>, Rc<Worker>, Vec<usize>) {
+    let app = window(4);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, worker) = state_for(&app, folder(4));
+    app.invoke_select(1);
+    let tiles = {
+        let mut st = state.borrow_mut();
+        st.culling.show_developed = true;
+        enter_cull(&mut st, &app, count);
+        developed_tiles(&st)
+    };
+    crate::testing::settle(&app);
+    (app, state, worker, tiles)
+}
+
+/// The camera's picture of a frame that became a tile between its read's
+/// last look and its landing is up, and the frame read again for its
+/// developed one; the camera's of a tile's own read is not.
+#[test]
+fn a_picture_read_before_its_frame_was_a_tile_is_read_again() {
+    let (app, state, _worker, tiles) = compare_developed(2);
+    let other = *tiles.iter().find(|&&t| t != 1).unwrap();
+    for before_tile in [true, false] {
+        let loaded = {
+            let st = state.borrow();
+            st.culling.prefetch.record();
+            let mut p = cull::Preview::new(8, 6, vec![0; 192], (6000, 4000), false);
+            p.before_tile = before_tile;
+            cull::Loaded::Ok {
+                file: other,
+                frame: st.key_of(other).unwrap(),
+                size: 1024,
+                preview: Arc::new(p),
+            }
+        };
+        deliver_preview(&app, loaded);
+        let mut st = state.borrow_mut();
+        assert!(st.culling.cull.as_ref().unwrap().cache.get(other).is_some());
+        if !before_tile {
+            cull_refresh(&mut st);
+        }
+        let asked = st.culling.prefetch.asked();
+        assert_eq!(asked.iter().any(|w| w.file == other), before_tile);
+    }
+}
+
+/// The camera's picture of `cell`, as a read of its file brings it.
+fn camera_read(st: &State, cell: usize, before_tile: bool) -> cull::Loaded {
+    let mut p = cull::Preview::new(8, 6, vec![0; 192], (6000, 4000), false);
+    p.before_tile = before_tile;
+    cull::Loaded::Ok {
+        file: cell,
+        frame: st.key_of(cell).unwrap(),
+        size: 1024,
+        preview: Arc::new(p),
+    }
+}
+
+/// Whether `cell`'s file is on the list last asked for, at the view's size.
+fn wanted(st: &State, cell: usize) -> bool {
+    let asked = st.culling.prefetch.asked();
+    asked.iter().any(|w| w.file == cell && w.size > 0)
+}
+
+/// A filter that hides frames before Compare on Developed's tiles tells
+/// the worker of the rows they stood on, until the tiles stand on their
+/// new ones: the same frames, which the worker is told of again.
+#[test]
+fn a_filter_change_leaves_the_worker_with_the_tiles_on_screen() {
+    let app = window(10);
+    let (state, worker) = state_for(&app, folder(10));
+    crate::WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+    let mut st = state.borrow_mut();
+    st.current = Some(5);
+    st.culling.show_developed = true;
+    enter_cull(&mut st, &app, 2);
+    st.culling.cull.as_mut().unwrap().anchor = 5;
+    cull_refresh(&mut st);
+    assert_eq!(developed_tiles(&st), [5, 6]);
+    for c in [0, 1] {
+        st.sidecars[c].meta.flag = meta::Flag::Reject;
+    }
+    st.views.filter = filter::Filter::from_name("No rejects").expect("it parses");
+    rebuild_browser(&mut st, &app);
+    assert_eq!(st.views.shown, (2..10).collect::<Vec<_>>());
+    cull_select(&mut st, &app, 5);
+    let tiles = developed_tiles(&st);
+    assert!(tiles.contains(&5), "{tiles:?}");
+    for &t in &tiles {
+        let frame = st.key_of(t).unwrap();
+        assert!(worker.edited().tile_fresh(&frame).is_some(), "{t}");
+    }
+    crate::WORKER.with(|w| *w.borrow_mut() = None);
+}
+
+/// Reads that never find their frame a tile end: each develop's end has
+/// its tile read once, and the landings of all of them once more.
+#[test]
+fn a_tile_whose_develops_go_stale_is_not_read_without_end() {
+    let (app, state, worker, tiles) = compare_developed(2);
+    let tile = *tiles.iter().find(|&&t| t != 1).unwrap();
+    let mut reads = 0;
+    for _ in 0..3 {
+        let frame = state.borrow().key_of(tile).unwrap();
+        crate::edited::kept(&mut state.borrow_mut(), &worker, &frame);
+        while wanted(&state.borrow(), tile) {
+            reads += 1;
+            assert!(reads < 20, "read without end");
+            let loaded = camera_read(&state.borrow(), tile, true);
+            deliver_preview(&app, loaded);
+            cull_refresh(&mut state.borrow_mut());
+        }
+    }
+    assert_eq!(reads, 3 + 1);
+}
+
+/// A tile on the camera's picture whose develop ended with none kept
+/// stays on it while it is read again.
+#[test]
+fn a_stale_tile_keeps_its_picture_up_until_the_next_lands() {
+    let (app, state, worker, tiles) = compare_developed(2);
+    let tile = *tiles.iter().find(|&&t| t != 1).unwrap();
+    let loaded = camera_read(&state.borrow(), tile, false);
+    deliver_preview(&app, loaded);
+    let mut st = state.borrow_mut();
+    let frame = st.key_of(tile).unwrap();
+    crate::edited::kept(&mut st, &worker, &frame);
+    assert!(wanted(&st, tile), "read again");
+    let cull = st.culling.cull.as_ref().unwrap();
+    assert!(cull.cache.get(tile).is_some(), "not blank meanwhile");
+}
+
+/// A tile's second read fails (a share gone a moment): its picture stays
+/// and is no failure, and the next develop's end has it read as ever.
+#[test]
+fn a_tile_whose_second_read_fails_keeps_its_picture() {
+    let (app, state, worker, tiles) = compare_developed(2);
+    let tile = *tiles.iter().find(|&&t| t != 1).unwrap();
+    let loaded = camera_read(&state.borrow(), tile, true);
+    deliver_preview(&app, loaded);
+    assert!(wanted(&state.borrow(), tile), "read again");
+    let frame = state.borrow().key_of(tile).unwrap();
+    deliver_preview(
+        &app,
+        cull::Loaded::Failed {
+            file: tile,
+            frame: frame.clone(),
+            size: 1024,
+            message: "gone".into(),
+        },
+    );
+    let mut st = state.borrow_mut();
+    let cull = st.culling.cull.as_ref().unwrap();
+    assert!(cull.cache.get(tile).is_some() && !cull.failed.contains_key(&tile));
+    cull_refresh(&mut st);
+    assert!(!wanted(&st, tile), "let be");
+    crate::edited::kept(&mut st, &worker, &frame);
+    assert!(wanted(&st, tile), "its develop ended");
+}
+
+/// Another list's cells are not the tiles of the last one's.
+#[test]
+fn another_list_forgets_the_tiles_of_the_last() {
+    let (app, state, _worker, tiles) = compare_developed(2);
+    let tile = *tiles.iter().find(|&&t| t != 1).unwrap();
+    let loaded = camera_read(&state.borrow(), tile, true);
+    deliver_preview(&app, loaded);
+    let mut st = state.borrow_mut();
+    let cull = st.culling.cull.as_mut().unwrap();
+    assert!(!cull.edit_tiles.is_empty() && !cull.read_before_tile.is_empty());
+    cull.clear_failures();
+    assert!(cull.edit_tiles.is_empty() && cull.read_before_tile.is_empty());
+    assert!(cull.reread.is_empty());
 }
 
 /// Compare on Developed's tile of a frame never edited: the reducer

@@ -1750,6 +1750,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       main thread, as a folder opened later is (issue 641)
 - [ ] A root that is another program's package, or lies in one, is absorbed by a parent root added later: its rows are forgotten or go stale by the order of things, and no walk reaches it again; refuse the absorbing (needs words), and the same staleness holds for a frame opened by hand in a package (§920)
 
+- [ ] A Compare tile read too early (§1017): a develop that ends during a tile's first read, or while its second read is in flight, can leave the tile on the camera JPEG until it leaves the tiles and returns; the resend of the worker's tiles does not ask again for a develop the pool turned away meanwhile; after a failed second read a click on the tile no longer retries; no test for a develop ending mid-read, a waiting read dropped by a new list, or a filter change with a stale develop through the real pool; the extra read's cost on a slow share is unmeasured; not tried by hand in a window.
 - [ ] Compare on Developed, never-edited tiles (§921): a raw with a
       Lightroom XMP not yet taken shows our default, not Lightroom's
       edit; a change of the lens default leaves the tiles on the

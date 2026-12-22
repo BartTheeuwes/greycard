@@ -469,7 +469,7 @@ fn ask_again(st: &mut crate::State, worker: &crate::worker::Worker, c: usize) {
     if let Some(cull) = st.culling.cull.as_mut()
         && cull.shows_edit(c)
     {
-        cull.cache.forget(c);
+        cull.outdated(c);
     }
     if let Some(hold) = st.culling.hold.as_mut() {
         hold.cache.forget(c);
