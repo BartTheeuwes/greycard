@@ -240,6 +240,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
       (pixls, 2026-12-18)
 - [ ] An Object shape pasted or synced finds the thing it picked on
       the other frame, rather than the same spots (issue 770)
+- [ ] A preset applied to a mask: the sliders a mask has taken from it,
+      faded by the mask's Opacity (issue 873)
+- [ ] A mosaic and a solid color in a mask, to hide faces found by the
+      Parts mask, with a square brush for the rest (issue 875)
 
 ### Develop tools and film
 
@@ -705,6 +709,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A pick read from and written to `xmpDM:pick` (and `xmpDM:good`) in
       an XMP sidecar, beside `greycard:Flag`, so Lap and others see it
       (issue 824)
+- [ ] In the filter's text, a test for how a name starts or ends, and an
+      OR between tests of different kinds (discussion 837)
+- [ ] A root offline at launch looked at every few seconds until its
+      drive is back, whatever the network folders' rescan is set to
+      (issue 877)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -837,6 +846,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       selection (discussion 774)
 - [ ] The Apple Photos library as a source on a Mac, as Photomator
       offers Files or Photos (issue 834)
+- [ ] A mask marked to be left out of an export, so one frame exports
+      with and without it (issue 875)
 
 ### Speed and memory
 
@@ -1210,6 +1221,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A held-key variant with one key that steps through sliders the
       user picks and orders in Settings, in place of a key a slider
       (issue 375, 2026-12-21)
+- [ ] Shift and a left drag on the picture zooms about the point
+      pressed, right in and left out, with no tool in hand (issue 874)
 
 ## Leftovers
 
