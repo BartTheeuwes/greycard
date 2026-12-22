@@ -375,6 +375,8 @@ pub(super) struct WorkerModels<'a> {
     /// The worker's other models, where they are not lent to `ai`: what
     /// a film's print may need let go too.
     others: Vec<&'a mut Ai>,
+    /// The bytes the open frame holds while the walk is of another.
+    open_beside: u64,
     cache: Option<&'a greycard_ai::DenoiseCache>,
     deliver: &'a Deliver,
     /// The job's generation, which its fills are said under.
@@ -432,6 +434,12 @@ impl<'a> WorkerModels<'a> {
         self
     }
 
+    /// With the open frame, of so many bytes, held beside the walk's.
+    pub(super) fn with_open_beside(mut self, bytes: u64) -> Self {
+        self.open_beside = bytes;
+        self
+    }
+
     pub(super) fn new(
         ai: &'a mut Ai,
         cache: Option<&'a greycard_ai::DenoiseCache>,
@@ -441,6 +449,7 @@ impl<'a> WorkerModels<'a> {
         Self {
             ai,
             others: Vec::new(),
+            open_beside: 0,
             cache,
             deliver,
             generation,
@@ -756,7 +765,7 @@ impl crate::walk::Models for WorkerModels<'_> {
             return;
         };
         self.ai
-            .give_back_for_film(&mut self.others, machine, pixels, need);
+            .give_back_for_film(&mut self.others, machine, (pixels, self.open_beside), need);
     }
 
     // Only for a fill still to come: one failed or refused is said so,

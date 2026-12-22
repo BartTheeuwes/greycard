@@ -176,6 +176,20 @@ pub(super) fn kept_frame(
     ))
 }
 
+/// The bytes the open frame holds at rest under the edit of its last
+/// develop ([`crate::memory::Cost::charged`]), none with none open.
+pub(super) fn open_bytes(base: Option<&FrameKept>, gpu: Option<&greycard_gpu::Context>) -> u64 {
+    kept_frame(base).map_or(0, |(facts, edit)| {
+        crate::memory::COST
+            .charged(
+                crate::memory::pixels(facts),
+                super::shelf::Gpu::of(gpu),
+                super::shelf::Uses::of(edit),
+            )
+            .0
+    })
+}
+
 /// [`beside_of`] where the room is fitted alone ([`Here::fitted_ram`]).
 pub(super) fn unified_beside(
     here: Here,

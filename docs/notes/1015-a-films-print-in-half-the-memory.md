@@ -40,6 +40,9 @@ two such frames beside the open one peaked at 17.
 
 ## What is left
 
+The 48 is unmeasured on a discrete card, whose driver may be slower to
+take memory back. One that runs short there prints on the CPU, as before.
+
 A print in bands would go under nine planes. The CPU's already renders a
 rectangle of the frame (`Film::render_rect`), so the overlaps are known;
 the device's kernels read the whole frame, and would need its edges, the

@@ -579,7 +579,8 @@ impl Context {
     }
 
     /// [`Context::film_print`] asking `give_way` before each dispatch:
-    /// a yes ends it there with [`Error::GaveWay`], nothing more sent.
+    /// a yes ends it there with [`Error::GaveWay`], nothing more sent but
+    /// what a plane let go before that dispatch had to wait for.
     pub fn film_print_until(
         &self,
         image: Image,

@@ -218,12 +218,13 @@ pub(super) fn seeded(edit: &Edit, seed: bool, input: Option<&Input>) -> Edit {
 /// the next develop. The edit it is written under, the file to write,
 /// and what of the edit was left out. With `gpu`, its device stages run
 /// there. `others`, the worker's other models, let go what a film's
-/// print does not fit beside.
+/// print does not fit beside, with the open frame's `open_beside` bytes
+/// held too.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn export_other(
     frame: &crate::queue::Frame,
     ai: &mut Ai,
-    others: Vec<&mut Ai>,
+    (others, open_beside): (Vec<&mut Ai>, u64),
     cache: Option<&greycard_ai::DenoiseCache>,
     lenses: Option<&greycard_lens::Database>,
     gpu: &mut Option<greycard_gpu::Context>,
@@ -241,7 +242,8 @@ pub(super) fn export_other(
     // under the generation no develop has.
     let mut models = WorkerModels::new(ai, cache, deliver, 0)
         .with_stop(stop.clone())
-        .with_others(others);
+        .with_others(others)
+        .with_open_beside(open_beside);
     let (rendered, mut left_out) = walk_export(
         input,
         &edit,

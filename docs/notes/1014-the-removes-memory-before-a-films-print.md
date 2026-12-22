@@ -32,15 +32,17 @@ every WebGPU session go if the print does not fit beside them.
   they were to a round of fills. Core ML's sessions stay.
 - **A set's export too.** It runs on models of its own, while the UNet
   a removal in the window left open is one a process, so its print has
-  the window's models at hand to let go.
+  the window's models at hand to let go, and the open frame, held all
+  the while, is counted against it.
 - **A drag asks at its own size.** Its quick print is a small fraction
   of the frame, so with room beside the sessions they stay. On the
   machine above there is none, and the first print of any size lets
   them go.
 
 The cost is the next removal's load, nine to fourteen seconds against
-the seventy or so it runs, part of it ahead of the fill. With a film on and more than one fill queued,
-each fill may pay it, since each round prints the whole frame.
+the seventy or so it runs, part of it ahead of the fill. With a film on
+and more than one fill queued, each fill may pay it, since each round
+prints the whole frame.
 
 ## Run
 

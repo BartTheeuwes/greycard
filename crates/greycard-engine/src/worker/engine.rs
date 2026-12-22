@@ -1363,10 +1363,13 @@ pub(super) fn run(
                             let written = export_other(
                                 &frame,
                                 other,
-                                std::iter::once(&mut ai)
-                                    .chain(masks_ai.as_mut())
-                                    .chain(people_ai.as_mut())
-                                    .collect(),
+                                (
+                                    std::iter::once(&mut ai)
+                                        .chain(masks_ai.as_mut())
+                                        .chain(people_ai.as_mut())
+                                        .collect(),
+                                    unified::open_bytes(base.as_ref(), gpu.as_ref()),
+                                ),
                                 cache.as_ref(),
                                 lenses.as_deref(),
                                 &mut gpu,

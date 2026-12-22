@@ -536,13 +536,14 @@ impl Ai {
     /// process, whichever ran it. Only where a removal ran since they
     /// last went, and never while a merge runs. The next removal loads
     /// its models again. The frame is counted at rest under a film
-    /// alone: what else its edit keeps is not known here. True when they
-    /// went.
+    /// alone: what else its edit keeps is not known here. `beside` is
+    /// what is held besides it, the open frame while a set's other is
+    /// printed. True when they went.
     pub fn give_back_for_film(
         &mut self,
         others: &mut [&mut Ai],
         (ram, available): (u64, Option<u64>),
-        pixels: u64,
+        (pixels, beside): (u64, u64),
         need: u64,
     ) -> bool {
         use crate::memory::{Beside, Gpu, Uses};
@@ -561,7 +562,7 @@ impl Ai {
             film: true,
             ..Uses::NONE
         };
-        let room = Beside::of(ram, pixels, Gpu::Unified, uses, 0, 0).room;
+        let room = Beside::of(ram, pixels, Gpu::Unified, uses, beside, 0).room;
         if !lets_go_for_film(need, room, held, available) {
             return false;
         }
@@ -582,7 +583,7 @@ impl Ai {
             a.removes_ran &= left;
         }
         tracing::info!(
-            "unified memory, a film's print ahead: {} GiB wanted, {} GiB free beside the open frame, about {} GiB of it held by the removals: {}",
+            "unified memory, a film's print ahead: {} GiB wanted, {} GiB free beside the frames in hand, about {} GiB of it held by the removals: {}",
             gib_said(need),
             gib_said(room),
             gib_said(held),

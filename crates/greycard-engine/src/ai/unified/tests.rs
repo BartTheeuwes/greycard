@@ -783,7 +783,7 @@ fn a_films_print_lets_the_remove_go_where_both_do_not_fit() {
         let what = format!("{ram} {available:?} {need}");
         let mut ai = open();
         assert_eq!(
-            ai.give_back_for_film(&mut [], (ram, available), px, need),
+            ai.give_back_for_film(&mut [], (ram, available), (px, 0), need),
             goes,
             "{what}"
         );
@@ -793,7 +793,7 @@ fn a_films_print_lets_the_remove_go_where_both_do_not_fit() {
         // Nothing of a removal's left: nothing more to let go.
         if goes {
             assert!(
-                !ai.give_back_for_film(&mut [], (ram, available), px, need),
+                !ai.give_back_for_film(&mut [], (ram, available), (px, 0), need),
                 "{what}"
             );
         }
@@ -801,10 +801,10 @@ fn a_films_print_lets_the_remove_go_where_both_do_not_fit() {
     // Never while a merge runs, nor where no removal ran.
     let mut ai = open();
     let merge = MergeRunning::new();
-    assert!(!ai.give_back_for_film(&mut [], (24 * GIB, None), px, whole));
+    assert!(!ai.give_back_for_film(&mut [], (24 * GIB, None), (px, 0), whole));
     drop(merge);
     ai.set_removes_ran_by_test(false);
-    assert!(!ai.give_back_for_film(&mut [], (24 * GIB, None), px, whole));
+    assert!(!ai.give_back_for_film(&mut [], (24 * GIB, None), (px, 0), whole));
     assert!(ai.unet_by_test.is_some());
 }
 
@@ -823,7 +823,7 @@ fn a_films_print_lets_go_what_any_of_the_models_hold() {
     for ran in 0..3 {
         let (mut own, lent, mut other) = (ai(ran == 0), ai(ran == 1), ai(ran == 2));
         own.lend_others(vec![Some(lent), None]);
-        assert!(own.give_back_for_film(&mut [&mut other], machine, 8736 * 11648, whole));
+        assert!(own.give_back_for_film(&mut [&mut other], machine, (8736 * 11648, 0), whole));
         let lent = own.take_others().remove(0).unwrap();
         for a in [&own, &lent, &other] {
             assert!(
@@ -833,6 +833,28 @@ fn a_films_print_lets_go_what_any_of_the_models_hold() {
         }
     }
     let (mut own, mut other) = (ai(false), ai(false));
-    assert!(!own.give_back_for_film(&mut [&mut other], machine, 8736 * 11648, whole));
+    assert!(!own.give_back_for_film(&mut [&mut other], machine, (8736 * 11648, 0), whole));
     assert!(own.holds_other_webgpu_sessions() && other.holds_other_webgpu_sessions());
+}
+
+/// The open frame held beside a set's other counts against the print: a
+/// 24 MP frame alone leaves room for the sessions, and beside a 102 MP
+/// one open under a film it does not.
+#[test]
+fn a_sets_film_print_counts_the_open_frame() {
+    use crate::memory::{COST, Gpu, Uses};
+    let need = greycard_gpu::Context::film_print_bytes(6000, 4000);
+    let film = Uses {
+        film: true,
+        ..Uses::NONE
+    };
+    let open = COST.charged(8736 * 11648, Gpu::Unified, film).0;
+    for (beside, goes) in [(0, false), (open, true)] {
+        let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu]);
+        ai.unet_by_test = Some((1024, 5 * GIB));
+        ai.set_removes_ran_by_test(true);
+        let gone = ai.give_back_for_film(&mut [], (24 * GIB, None), (6000 * 4000, beside), need);
+        assert_eq!(gone, goes, "{beside}");
+        assert_eq!(ai.unet_by_test.is_none(), goes, "{beside}");
+    }
 }

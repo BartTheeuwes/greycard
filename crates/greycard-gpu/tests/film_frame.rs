@@ -771,6 +771,8 @@ fn a_print_holds_no_more_than_it_asks_room_for() {
                 asked as f64 / px as f64
             );
             assert!(held <= asked, "{w}x{h}: {held} held, {asked} asked");
+            // Nine planes, and a small frame's grids: not the input too.
+            assert!(held <= 38 * px, "{w}x{h}: {held} held");
         }
     }
 }
@@ -896,7 +898,7 @@ fn print_timing() {
             ctx.film_print_held() as f64 / (w * h) as f64
         );
         let held = ctx.film_print_held();
-        assert!(held <= Context::film_print_bytes(w, h), "{held}");
+        assert!(held <= 38 * (w * h) as u64, "{held}");
         assert!(run.submits > 1, "{run:?}");
         assert!(run.longest <= PACED_LONGEST, "{run:?}");
     }
