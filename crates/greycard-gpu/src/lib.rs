@@ -423,8 +423,8 @@ pub struct Context {
     shrink: OnceLock<std::result::Result<shrink::Pipelines, String>>,
     /// The film's whole print's measured speed.
     film_frame_pace: pace::Learned,
-    /// The bytes of planes the last film print made ([`Context::film_print_made`]).
-    film_print_made: std::sync::atomic::AtomicU64,
+    /// The most bytes the last film print held ([`Context::film_print_held`]).
+    film_print_held: std::sync::atomic::AtomicU64,
     /// The seconds a megapixel the last whole print took, as a caller
     /// measured it, its bits; zero while none is known
     /// ([`Context::film_seconds_per_megapixel`]).
@@ -582,7 +582,7 @@ impl Context {
             film_frame: OnceLock::new(),
             shrink: OnceLock::new(),
             film_frame_pace: pace::Learned::default(),
-            film_print_made: std::sync::atomic::AtomicU64::new(0),
+            film_print_held: std::sync::atomic::AtomicU64::new(0),
             film_rate: std::sync::atomic::AtomicU64::new(0),
             film_room_said: std::sync::Mutex::new(None),
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),

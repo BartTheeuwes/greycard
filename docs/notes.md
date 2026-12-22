@@ -1026,3 +1026,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§1012. Alt's frame step in Develop](notes/1012-alts-frame-step-in-develop.md) (2026-12-21)
 - [§1013. The Light sliders over a film's print](notes/1013-the-light-sliders-over-a-films-print.md) (2026-12-21)
 - [§1014. The remove's memory given back before a film's print](notes/1014-the-removes-memory-before-a-films-print.md) (2026-12-22)
+- [§1015. A film's print in half the memory](notes/1015-a-films-print-in-half-the-memory.md) (2026-12-22)

@@ -1553,9 +1553,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       no caller (§917)
 - [ ] The film on the GPU, what §928 left: the unfolded path for
       an encoded output with glare or the unsharp mask (declined to
-      the CPU today), the tables held by the model's parts in the
-      engine (6.6 MB uploaded again each print), and a lower peak
-      than 80 bytes a pixel if integrated cards run short
+      the CPU today), and the tables held by the model's parts in the
+      engine (6.6 MB uploaded again each print)
 - [ ] The film's GPU print is unmeasured on an integrated card: on
       lavapipe a submission ran 313 to 615 ms against the 250 ms
       budget while the rates were learned (§928)
@@ -1917,6 +1916,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       learned denoiser's cache: the key hashes the corrected mosaic
       bit for bit, and the two paths differ in the last bit (issue
       694)
+- [ ] The remove's UNet opened ahead while the develop before the
+      fill still prints a film, the shelf not yet let go: 18 to 19 GB
+      for eight seconds at 102 MP on 24 GB (§1014)
 - [ ] The background's memory gate counts no graphics memory: a card's
       own limit can still be passed by several develops at once (§947)
 - [ ] The worker thread's reads ahead, mask bases, and depth develops

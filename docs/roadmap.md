@@ -1409,6 +1409,8 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
       frame on the 24 GB Mac run again on the landed build, the
       sessions seen let go; and an integrated GPU on Linux or Windows,
       which shares memory too and is left as it was
+- [ ] The film's GPU print in bands, for under the nine full-frame
+      planes it holds now (§1015): 3.7 GB at 102 MP
 - [ ] The background readers' memory measured on a Mac (§800): the
       log's buffer line beside the footprint, on 100 MP raws
 - [ ] §753 on Metal: the pan after a Detail move at 102 MP, and what

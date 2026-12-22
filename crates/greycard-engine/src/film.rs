@@ -1092,7 +1092,7 @@ pub fn apply_on_device(
     let small = at.map(|size| shrink(image, size));
     let passes = ctx.film_passes(&film)?;
     let uploaded = ctx.upload(small.as_ref().unwrap_or(image))?;
-    let printed = match ctx.film_print_until(&uploaded, &passes, give_way) {
+    let printed = match ctx.film_print_until(uploaded, &passes, give_way) {
         Ok(p) => p,
         Err(Error::GaveWay) => {
             tracing::debug!(

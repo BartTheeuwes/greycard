@@ -734,12 +734,9 @@ fn banded_prints_are_the_whole_to_the_bit() {
     assert_eq!(bits(&banded), bits(&whole));
 }
 
-/// The bytes a print asks the card's room for cover what it makes:
-/// its input and output pictures and every plane its pool makes, the
-/// grain and the halation on and off, at sizes whose coarse grids round
-/// differently (60 to 67 bytes a pixel measured at the smaller three,
-/// 77 at 2400 by 1600, 79.4 at 3500 by 2333, the most seen, and 71 at
-/// 24 MP in `print_timing`, against 96 asked).
+/// The bytes a print asks the card's room for cover the most it holds
+/// at once, its pictures and its planes, the grain and the halation on
+/// and off, at sizes whose coarse grids round differently.
 #[test]
 fn a_print_holds_no_more_than_it_asks_room_for() {
     let Some(ctx) = context() else { return };
@@ -766,7 +763,7 @@ fn a_print_holds_no_more_than_it_asks_room_for() {
             let f = film(&pack, "test_film", &Params::new(), &sp);
             let _ = print_on_gpu(&ctx, &f, &img);
             let px = (w * h) as u64;
-            let held = ctx.film_print_made() + 2 * 12 * px;
+            let held = ctx.film_print_held();
             let asked = Context::film_print_bytes(w, h);
             println!(
                 "{w}x{h}, grain {grain}, halation {halation}: {:.1} bytes a pixel held, {:.1} asked",
@@ -857,7 +854,9 @@ fn the_whole_print_meets_the_reference_on_the_real_pack() {
 /// frame at the editor's defaults, three runs in one context (the first
 /// builds the pipelines and learns the kernels' rates), each run's wall
 /// time with the upload and the read back, its submissions, and its
-/// longest, which is held to [`PACED_LONGEST`]. Run on a card:
+/// longest, which is held to [`PACED_LONGEST`]. A hash of each print
+/// says whether two builds print the same to the bit, and
+/// `GREYCARD_PRINT_SIZE` (`8736x11648`) another size. Run on a card:
 /// `cargo test --release -p greycard-gpu --test film_frame print_timing
 /// -- --ignored --nocapture`.
 #[test]
@@ -865,7 +864,13 @@ fn the_whole_print_meets_the_reference_on_the_real_pack() {
 fn print_timing() {
     let Some(ctx) = context() else { return };
     let pack = pack();
-    let (w, h) = (6000, 4000);
+    let (w, h) = std::env::var("GREYCARD_PRINT_SIZE")
+        .ok()
+        .and_then(|s| {
+            let (w, h) = s.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        })
+        .unwrap_or((6000, 4000));
     let img = scene(w, h);
     let sp = SpatialParams::for_film(&pack.profiles["test_film"], pixel_um(35.0, w, h), 1);
     let f = film(&pack, "test_film", &Params::new(), &sp);
@@ -876,18 +881,21 @@ fn print_timing() {
     for round in 0..3 {
         let t = std::time::Instant::now();
         let up = ctx.upload(&work).unwrap();
-        let out = ctx.film_print(&up, &passes).unwrap();
-        let _ = ctx.download(&out).unwrap();
+        let out = ctx.film_print(up, &passes).unwrap();
+        let print = ctx.download(&out).unwrap();
+        let took = t.elapsed().as_secs_f64();
+        let hash = print.data.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, v| {
+            (h ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3)
+        });
         let run = ctx.take_film_print_run();
         println!(
-            "{} run {round}: {:.2} s, {} submissions, the longest {:.0} ms, {:.1} bytes a pixel made",
+            "{} run {round}: {took:.2} s, print {hash:016x}, {} submissions, the longest {:.0} ms, {:.1} bytes a pixel held",
             ctx.name(),
-            t.elapsed().as_secs_f64(),
             run.submits,
             run.longest.as_secs_f64() * 1e3,
-            ctx.film_print_made() as f64 / (w * h) as f64
+            ctx.film_print_held() as f64 / (w * h) as f64
         );
-        let held = ctx.film_print_made() + 24 * (w * h) as u64;
+        let held = ctx.film_print_held();
         assert!(held <= Context::film_print_bytes(w, h), "{held}");
         assert!(run.submits > 1, "{run:?}");
         assert!(run.longest <= PACED_LONGEST, "{run:?}");
