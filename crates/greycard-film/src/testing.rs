@@ -118,6 +118,7 @@ pub fn synthetic_pack() -> Pack {
         kg3: [1.0; BANDS],
         spectra,
         couplers: None,
+        preset_stocks: Default::default(),
         hashes: BTreeMap::new(),
     }
 }

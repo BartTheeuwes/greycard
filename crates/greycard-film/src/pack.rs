@@ -34,7 +34,7 @@
 //! has them (the spectral densities, at bands a datasheet does not
 //! cover) and refuse it where a NaN would mean a broken file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -410,7 +410,9 @@ impl CouplersPresets {
     }
 
     /// The DIR-coupler parameters for `p` from this table, with
-    /// upstream `experimental`'s Langmuir saturation enabled.
+    /// upstream `experimental`'s Langmuir saturation enabled. Only the
+    /// stocks in [`Pack::preset_stocks`] take them
+    /// ([`Pack::couplers_for`]).
     pub fn for_profile(&self, p: &Profile) -> crate::curves::Couplers {
         let mut out = crate::curves::Couplers::for_profile(p);
         out.langmuir = true;
@@ -481,6 +483,10 @@ pub struct Pack {
     /// Per-stock DIR-coupler presets (`presets/couplers.toml`), when
     /// shipped by the pack or an overlay entry.
     pub couplers: Option<CouplersPresets>,
+    /// The stocks that take [`Pack::couplers`]'s gammas and Langmuir
+    /// saturation, by id: the color slides added beside the base pack's
+    /// ([`Pack::add_profiles_pinned`]).
+    pub preset_stocks: BTreeSet<String>,
     /// Each file read, by its path in the pack, with its SHA-256.
     pub hashes: BTreeMap<String, String>,
 }
@@ -559,6 +565,7 @@ impl Pack {
             kg3,
             spectra,
             couplers,
+            preset_stocks: BTreeSet::new(),
             hashes,
         })
     }
@@ -569,7 +576,10 @@ impl Pack {
     /// [`Pack::open_pinned`] reads. None may be a stock the pack has
     /// already. All or nothing: on an error the pack is as it was. The
     /// files' hashes join [`Pack::hashes`], so the pack's id moves with
-    /// them.
+    /// them. The color slides among them take the coupler presets
+    /// ([`Pack::preset_stocks`]): their steep curves fold under the
+    /// `spektrafilm` `main` gammas, which the base pack's stocks and the
+    /// black and white ones are rendered with.
     pub fn add_profiles_pinned(
         &mut self,
         root: &Path,
@@ -610,6 +620,12 @@ impl Pack {
             }
             added.insert(p.id.clone(), p);
         }
+        self.preset_stocks.extend(
+            added
+                .values()
+                .filter(|p| p.is_film() && p.is_slide() && !p.is_bw())
+                .map(|p| p.id.clone()),
+        );
         self.profiles.extend(added);
         self.hashes.extend(hashes);
         Ok(())
@@ -632,13 +648,16 @@ impl Pack {
         Ok(())
     }
 
-    /// The DIR-coupler parameters for `p`: from the pack's
-    /// `presets/couplers.toml` when present, else the hardcoded
-    /// `spektrafilm` `main` defaults.
+    /// The DIR-coupler parameters for `p`: the hardcoded `spektrafilm`
+    /// `main` gammas with no Langmuir saturation, or for a stock in
+    /// [`Pack::preset_stocks`] the pack's `presets/couplers.toml`, when
+    /// present, with it. The presets retune every stock, and we find
+    /// skin on the color negatives worse under them, so only the stocks
+    /// that need them take them.
     pub fn couplers_for(&self, p: &Profile) -> crate::curves::Couplers {
         match &self.couplers {
-            Some(presets) => presets.for_profile(p),
-            None => crate::curves::Couplers::for_profile(p),
+            Some(presets) if self.preset_stocks.contains(&p.id) => presets.for_profile(p),
+            _ => crate::curves::Couplers::for_profile(p),
         }
     }
 

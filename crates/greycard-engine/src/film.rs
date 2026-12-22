@@ -170,8 +170,9 @@ fn read_pack() -> Option<Arc<Pack>> {
         return None;
     }
     // `COUPLERS` is required with `SPEKTRAFILM` so every machine with
-    // film renders the base stocks identically; optional profile packs
-    // join when present whole (`Store::load_with_couplers`).
+    // film renders the slides added beside it identically; optional
+    // profile packs join when present whole
+    // (`Store::load_with_couplers`).
     match store.load_with_couplers(&SPEKTRAFILM, &COUPLERS, EXTRA_PROFILES) {
         Ok(p) => {
             tracing::info!(

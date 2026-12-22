@@ -590,6 +590,9 @@ gamma_samelayer_rgb = [0.2, 0.2, 0.2]
 gamma_samelayer_rgb = [0.4, 0.4, 0.4]
 "#;
         pack.couplers = Some(greycard_film::pack::CouplersPresets::from_toml(toml).unwrap());
+        // Both take the presets here, the negative too, though no
+        // negative of the packs does: the donor side is checked as well.
+        pack.preset_stocks = ["test_film", "test_slide"].map(String::from).into();
         let samples = [
             [0.02f32, 0.02, 0.02],
             [0.18, 0.18, 0.18],
@@ -603,6 +606,7 @@ gamma_samelayer_rgb = [0.4, 0.4, 0.4]
                 scan_film: scan,
                 ..greycard_film::Params::new()
             };
+            assert!(pack.couplers_for(&pack.profiles[film]).langmuir, "{film}");
             let model = greycard_film::Model::new(&pack, film, "test_paper", &params).unwrap();
             let mut img = greycard_core::WorkingImage::new(samples.len(), 1);
             for (x, s) in samples.iter().enumerate() {

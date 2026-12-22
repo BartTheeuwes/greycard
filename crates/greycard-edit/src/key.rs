@@ -305,7 +305,10 @@ pub const LENS_BLUR: &str = "lens-blur-1";
 ///
 /// 2: per-stock DIR-coupler presets (`presets/couplers.toml`) and
 /// Langmuir saturation, 2026-12-21.
-pub const FILM: &str = "film-2";
+///
+/// 3: those for the color slides added beside the base pack alone;
+/// every other stock back on `film-1`'s gammas, 2026-12-21.
+pub const FILM: &str = "film-3";
 /// What an acting lens blur's key takes in, in order.
 pub const LENS_BLUR_STAGES: &[&str] = &[LENS_BLUR, DEPTH_VERSION];
 

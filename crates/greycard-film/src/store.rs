@@ -457,7 +457,9 @@ pub const SPEKTRAFILM_BW: PackEntry = PackEntry {
 /// Negs (`spektrafilm` `experimental` `28bf883` base tables plus the
 /// anti-folding entries for the ported slides), pinned at one commit of
 /// `noahhaasis/negs`, fetched unmodified as required base film data
-/// alongside [`SPEKTRAFILM`] ([`Store::load_with_couplers`]). CC BY-SA 4.0.
+/// alongside [`SPEKTRAFILM`] ([`Store::load_with_couplers`]). Only
+/// [`NEGS`]'s color slides take them ([`Pack::preset_stocks`]); every
+/// other stock keeps `spektrafilm` `main`'s gammas. CC BY-SA 4.0.
 pub const COUPLERS: PackEntry = PackEntry {
     id: "negs-couplers-980849c",
     name: "DIR coupler presets (spektrafilm / Negs)",
@@ -765,8 +767,9 @@ impl Store {
     /// into it ([`Pack::add_couplers_pinned`]), and each of `extras`
     /// that is here read into it ([`Store::add_profiles`]): missing or
     /// invalid `base` or `couplers` is an error so every machine with
-    /// film renders the base stocks identically; optional profile
-    /// extras remain all-or-nothing and logged.
+    /// film renders the extras' color slides, which take the presets,
+    /// identically; optional profile extras remain all-or-nothing and
+    /// logged.
     pub fn load_with_couplers(
         &self,
         base: &PackEntry,
@@ -1141,6 +1144,143 @@ gamma_samelayer_rgb = [0.4, 0.4, 0.4]
         assert!(pack.couplers.is_some());
         assert!(base.is_in(&pack) && couplers.is_in(&pack));
         assert_ne!(pack.id(), base.pack_id());
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The presets are for the color slides an extra entry adds. The
+    /// base's stocks, a color negative and a Fuji slide with gammas of
+    /// its own, and the extra's black and white ones keep the gammas and
+    /// the linear couplers they had before the presets, though the file
+    /// has numbers for each.
+    #[test]
+    fn only_an_extra_entrys_color_slides_take_the_coupler_presets() {
+        use crate::curves::Couplers;
+        use crate::pack::{CouplersPresets, Polarity};
+        use crate::testing::{BwKind, synthetic_bw_profile};
+
+        let root = scratch("couplers-who");
+        let store = Store::at(&root);
+        let pinned = |dir: &Path, rel: &str, bytes: &[u8]| {
+            write(dir, rel, bytes);
+            PackFile {
+                path: Box::leak(rel.to_string().into_boxed_str()),
+                bytes: bytes.len() as u64,
+                sha256: Box::leak(pack::sha256_hex(bytes).into_boxed_str()),
+                license: CC_BY_SA_4,
+            }
+        };
+        let slide = |id: &str| {
+            let mut v = synthetic_profile(id, true);
+            v["info"]["type"] = serde_json::json!("positive");
+            v["info"]["target_print"] = serde_json::json!(null);
+            v.to_string().into_bytes()
+        };
+
+        let base_dir = store.dir(&PackEntry {
+            id: "test-pack",
+            ..SPEKTRAFILM
+        });
+        let base = synthetic_pack(&base_dir);
+        let mut files = base.files.to_vec();
+        files.push(pinned(
+            &base_dir,
+            "profiles/fujifilm_velvia_100.json",
+            &slide("fujifilm_velvia_100"),
+        ));
+        let base = PackEntry {
+            files: Box::leak(files.into_boxed_slice()),
+            ..base
+        };
+
+        let extra = PackEntry {
+            id: "test-extra",
+            ..NEGS
+        };
+        let dir = store.dir(&extra);
+        let bw = |id, kind| {
+            synthetic_bw_profile(id, kind, true)
+                .to_string()
+                .into_bytes()
+        };
+        let extra = PackEntry {
+            files: Box::leak(
+                vec![
+                    pinned(
+                        &dir,
+                        "profiles/test_bw.json",
+                        &bw("test_bw", BwKind::Negative),
+                    ),
+                    pinned(
+                        &dir,
+                        "profiles/test_bw_slide.json",
+                        &bw("test_bw_slide", BwKind::Slide),
+                    ),
+                    pinned(&dir, "profiles/test_slide.json", &slide("test_slide")),
+                ]
+                .into_boxed_slice(),
+            ),
+            ..extra
+        };
+
+        // Made-up numbers, not from presets/couplers.toml.
+        let toml = br#"
+[defaults.color.positive]
+gamma_samelayer_rgb = [0.3, 0.2, 0.4]
+[defaults.color.negative]
+gamma_samelayer_rgb = [0.6, 0.5, 0.4]
+[defaults.bw.positive]
+gamma_samelayer_rgb = [0.2, 0.2, 0.2]
+[defaults.bw.negative]
+gamma_samelayer_rgb = [0.4, 0.4, 0.4]
+[fujifilm_velvia_100]
+gamma_samelayer_rgb = [0.7, 0.8, 0.9]
+[test_slide]
+gamma_interlayer_r_to_gb = [0.25, 0.15]
+"#;
+        let couplers = PackEntry {
+            id: "test-couplers",
+            ..COUPLERS
+        };
+        let file = pinned(&store.dir(&couplers), layout::COUPLERS_PRESETS, toml);
+        let couplers = PackEntry {
+            files: Box::leak(vec![file].into_boxed_slice()),
+            ..couplers
+        };
+
+        let pack = store
+            .load_with_couplers(&base, &couplers, &[extra])
+            .unwrap();
+        assert!(extra.is_in(&pack) && couplers.is_in(&pack));
+        let of = |id: &str| pack.couplers_for(&pack.profiles[id]);
+
+        let negative = of("test_film");
+        assert_eq!(
+            negative,
+            Couplers::for_film("test_film", Polarity::Negative)
+        );
+        assert!(!negative.langmuir);
+        let fuji = of("fujifilm_velvia_100");
+        assert_eq!(
+            fuji,
+            Couplers::for_film("fujifilm_velvia_100", Polarity::Positive)
+        );
+        assert!(!fuji.langmuir);
+        for id in ["test_bw", "test_bw_slide"] {
+            let c = of(id);
+            assert_eq!(c, Couplers::for_profile(&pack.profiles[id]), "{id}");
+            assert!(!c.langmuir, "{id}");
+        }
+
+        let added = of("test_slide");
+        assert!(added.langmuir);
+        assert_eq!(added.samelayer, [0.3, 0.2, 0.4]);
+        assert_eq!(added.r_to_gb, [0.25, 0.15]);
+        assert_eq!(
+            added,
+            CouplersPresets::from_toml(toml)
+                .unwrap()
+                .for_profile(&pack.profiles["test_slide"])
+        );
         greycard_core::testing::remove_dir_retry(&root);
     }
 

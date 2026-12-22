@@ -105,7 +105,7 @@ Questions and chat are welcome on
   ([§917](https://github.com/jessolmstead/greycard/blob/master/docs/notes/917-the-film-tab-and-the-first-cuts-leftovers.md)).
 - Film adds Velvia 100, Provia 100F, Ektachrome 100, and Kodachrome 64 slide stocks, scanned without paper
   ([§953](https://github.com/jessolmstead/greycard/blob/master/docs/notes/953-the-films-slides-and-black-and-white.md)).
-- The Film tab gains per-stock DIR coupler presets, Langmuir saturation, and 14 color slide stocks. Thanks to @fmontagut (PR 802, [§1003](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1003-film-coupler-presets-and-langmuir-saturation.md))!
+- Film adds 14 more color slide stocks, each with its own DIR coupler preset and Langmuir saturation. Thanks to @fmontagut (PR 802, [§1003](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1003-film-coupler-presets-and-langmuir-saturation.md))!
 - Film adds ten black-and-white stocks and papers, including Double-X 5222, HP5 Plus, Tri-X 400, and T-MAX 100. Thanks to @fmontagut (PR 786)!
 - Film's stock and paper menus group color negative, slide, black-and-white, paper, and print film
   ([§958](https://github.com/jessolmstead/greycard/blob/master/docs/notes/958-the-black-and-white-stocks-fetched-beside-the-film-data.md)).
