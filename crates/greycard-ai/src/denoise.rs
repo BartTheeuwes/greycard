@@ -54,6 +54,14 @@ pub const DEFAULT_TILE: usize = 1024;
 /// compute.
 pub const SMALL_TILE: usize = 512;
 
+/// The tile the NPU's session is compiled for, its graph taking one
+/// shape only: the one every tier compiles at, and soonest. On the NPU
+/// of the Core Ultra X7 358H it was measured on, a 6-megapixel frame of
+/// the fast tier took 15 to 20 percent less time at 1024, for a first
+/// compile two and a half times as long, and the best tier was quickest
+/// at 512 and would not compile at 1024.
+pub const NPU_TILE: usize = SMALL_TILE;
+
 /// The bytes a discrete card needs for [`DEFAULT_TILE`]: 6 GiB, less
 /// the little a 6 GB card reports under its sticker. The best tier
 /// peaks at 4.2 GB at 1024 and a card has other tenants.
@@ -341,7 +349,8 @@ impl Tiling {
 /// [`Tier::integrated_tile`], so no one tile outlasts its driver's
 /// watchdog. `env` is `GREYCARD_DENOISE_TILE`, a tile in mosaic
 /// samples, over the choice on any provider but Core ML, whose session
-/// takes the default's shape only.
+/// takes the default's shape only. The NPU's session takes
+/// [`NPU_TILE`]'s only ([`session_tiling`]).
 pub fn choose_tile(
     provider: Provider,
     adapter: Option<runtime::AdapterKind>,
@@ -356,6 +365,12 @@ pub fn choose_tile(
         return (
             DEFAULT_TILE,
             "Core ML, whose session takes this tile only".to_string(),
+        );
+    }
+    if provider == Provider::Npu {
+        return (
+            NPU_TILE,
+            "the NPU, whose session takes this tile only".to_string(),
         );
     }
     let asked = env.map(|v| (v, v.trim().parse::<usize>().ok().filter(|&t| t > 0)));
@@ -410,16 +425,32 @@ pub struct Denoiser {
     takes: Takes,
     /// The tiling chosen for the provider the model settled on.
     tiling: Tiling,
+    /// The model's tier, [`Tier::Best`] for a file named by path: what
+    /// a tile is chosen for again should the NPU be let go of.
+    tier: Tier,
     /// The packed side the session takes, where it takes one only
-    /// (Core ML).
+    /// (Core ML, the NPU).
     fixed: Option<usize>,
-    /// Whether the session runs the tier's fp16 file: Core ML handed
-    /// it ([`Denoiser::from_store`]) and kept.
+    /// Whether its answers are computed at fp16: from the tier's fp16
+    /// file, which Core ML was handed ([`Denoiser::from_store`]) and
+    /// kept, or on the NPU, whatever the file.
     fp16: bool,
     /// The tier's own file, which a tile the fp16 file's answer was
     /// refused for is run again on.
     own: PathBuf,
-    /// The session on `own`, opened at the first tile refused at fp16.
+    /// The providers it was loaded from without the NPU, which every
+    /// tile runs on once the NPU is let go of
+    /// ([`Denoiser::leave_npu`]).
+    rest: Vec<Provider>,
+    /// Whether the NPU was on offer at the load, won or not: a load
+    /// without it is made again once Intel's provider arrives.
+    npu_offered: bool,
+    /// Loaded on the NPU, what holds its runs on the card should it be
+    /// let go of onto WebGPU ([`Denoiser::let_fp16_go`]), as a load
+    /// there would have held them.
+    rest_on_card: Option<runtime::OnCard>,
+    /// The session on `own`, opened at the first tile refused at fp16:
+    /// on the CPU for the NPU's ([`Denoiser::fp32_session`]).
     fp32: Option<Loaded>,
     /// Each tile's [`Assessment`], kept while measuring
     /// ([`Denoiser::measure`]).
@@ -431,9 +462,10 @@ pub struct Denoiser {
 }
 
 /// What a run's answer is made on, which the disk cache keys it by
-/// ([`crate::DenoiseCache::key`]): whether the tier's fp16 file is
-/// what runs. Not the provider: their answers stand in for each other,
-/// as they always have.
+/// ([`crate::DenoiseCache::key`]): whether it is computed at fp16,
+/// from the tier's fp16 file on Core ML or on the NPU. Not the
+/// provider: their answers stand in for each other, as they always
+/// have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Runs {
     fp16: bool,
@@ -444,23 +476,25 @@ impl Runs {
         Self { fp16 }
     }
 
-    /// Whether the fp16 file runs: as loaded, unless fp16 has been
+    /// Whether it computes at fp16: as loaded, unless fp16 has been
     /// turned off since ([`fp16_off`]), when every tile runs at fp32.
     pub fn fp16(self) -> bool {
         self.fp16 && !fp16_off()
     }
 }
 
-/// The variable that keeps Core ML on a tier's own fp32 file when
-/// set to anything but `0` or empty: for comparing the two on one
-/// Mac, or a frame the fp16 file is suspected on.
+/// The variable that keeps the denoiser at fp32 when set to anything
+/// but `0` or empty: Core ML on a tier's own fp32 file, and the
+/// denoiser off the NPU, which computes at fp16. For comparing the two
+/// on one machine, or a frame fp16 is suspected on.
 pub const FP32_VAR: &str = "GREYCARD_DENOISE_FP32";
 
 fn fp32_wanted(value: Option<&str>) -> bool {
     value.is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-/// Whether [`FP32_VAR`] keeps Core ML on the tier's own file this run.
+/// Whether [`FP32_VAR`] keeps Core ML on the tier's own file, and the
+/// denoiser off the NPU, this run.
 pub fn fp32_refused() -> bool {
     fp32_wanted(std::env::var(FP32_VAR).ok().as_deref())
 }
@@ -513,6 +547,50 @@ pub(crate) fn core_ml_choice(
     )
 }
 
+/// Whether the denoiser would be offered the NPU on `given`, the store
+/// aside: the NPU can be used this run ([`crate::npu::usable`]), fp16,
+/// which the NPU computes at, is refused neither by [`FP32_VAR`] nor in
+/// this process ([`fp16_off`]), and `given` runs the models off the CPU
+/// ([`crate::runtime::MODELS_CPU`]). What Intel's provider is fetched
+/// for, so it is fetched only where it would be used.
+pub fn npu_on_offer(given: &[Provider]) -> bool {
+    crate::npu::usable()
+        && !fp32_refused()
+        && !fp16_off()
+        && given.iter().any(|&p| p != Provider::Cpu)
+}
+
+/// Whether a load from `store` on `given` would be offered the NPU now
+/// ([`npu_on_offer`], with Intel's provider in `store`): for a caller
+/// holding a denoiser loaded without it, loaded again once the provider
+/// has arrived.
+pub fn npu_offered_from(store: &Store, given: &[Provider]) -> bool {
+    npu_on_offer(given) && crate::npu::offered(store).is_some()
+}
+
+/// `given` with the NPU first where the denoiser is offered it
+/// ([`npu_offered_from`]). What a tier is loaded on
+/// ([`Denoiser::from_store`]), and what the disk cache's key is made
+/// from before a load ([`crate::DenoiseCache::kept_runs`]), so the two
+/// cannot settle apart.
+pub(crate) fn offered_on(store: &Store, given: &[Provider]) -> Vec<Provider> {
+    crate::npu::first(given, npu_offered_from(store, given))
+}
+
+/// The tiling a load on `providers` opens its session at: [`NPU_TILE`]
+/// where the NPU is on offer, the one its session is compiled for, and
+/// the default, Core ML's, elsewhere.
+fn session_tiling(providers: &[Provider]) -> Tiling {
+    if providers.contains(&Provider::Npu) {
+        Tiling {
+            tile: NPU_TILE,
+            ..Tiling::default()
+        }
+    } else {
+        Tiling::default()
+    }
+}
+
 /// The tile a load that settles on `provider` runs `tier` at, and why:
 /// [`choose_tile`] with what this machine says. Also what the disk
 /// cache's key is made from before a load
@@ -557,7 +635,8 @@ impl Denoiser {
     /// provider's answer for it is remembered; use
     /// [`Denoiser::from_store`] for that.
     pub fn load(path: &Path, providers: &[Provider]) -> Result<Self> {
-        Self::load_inner(path, None, providers, None, Tiling::default(), None)
+        let tiling = session_tiling(providers);
+        Self::load_inner(path, None, providers, None, tiling, None, Tier::Best)
             .map(|d| d.choose(Tier::Best))
     }
 
@@ -577,15 +656,17 @@ impl Denoiser {
     }
 
     /// [`Denoiser::load`] for runs at `tiling`, as given: nothing is
-    /// chosen, and on Core ML the session takes that tiling's tile
-    /// only. For a caller measuring one tiling against another.
+    /// chosen, and on Core ML or the NPU the session takes that
+    /// tiling's tile only. For a caller measuring one tiling against
+    /// another.
     pub fn load_tiled(path: &Path, providers: &[Provider], tiling: Tiling) -> Result<Self> {
-        Self::load_inner(path, None, providers, None, tiling, None)
+        Self::load_inner(path, None, providers, None, tiling, None, Tier::Best)
     }
 
     /// What the network in the file at `path` takes, read off a session
-    /// opened on the CPU: for a file named by path where Core ML is on
-    /// offer, whose session is fixed to the tile's side before it opens.
+    /// opened on the CPU: for a file named by path where Core ML or the
+    /// NPU is on offer, whose session is fixed to the tile's side before
+    /// it opens.
     pub fn peek(path: &Path) -> Result<Takes> {
         let loaded = runtime::open_fixed(
             path,
@@ -601,8 +682,9 @@ impl Denoiser {
 
     /// `takes` is what the network is known to take, a registered
     /// tier's; for a file named by path it is read off the session,
-    /// before the session is opened where Core ML is on offer
-    /// ([`Denoiser::peek`]).
+    /// before the session is opened where Core ML or the NPU is on
+    /// offer ([`Denoiser::peek`]). `tier` is the model's, for the tile
+    /// a GPU raced against the NPU warms up on.
     fn load_inner(
         path: &Path,
         core_ml: Option<&Path>,
@@ -610,23 +692,60 @@ impl Denoiser {
         remember: Option<runtime::Remembered<'_>>,
         tiling: Tiling,
         takes: Option<Takes>,
+        tier: Tier,
     ) -> Result<Self> {
+        let fixed_on_offer = providers.iter().any(|&p| p.takes_fixed());
         let takes = match takes {
-            None if providers.contains(&Provider::CoreMl) => Some(Self::peek(path)?),
+            None if fixed_on_offer => Some(Self::peek(path)?),
             known => known,
         };
-        let side = tiling.input_side(takes.unwrap_or(Takes::Bayer));
-        // With Core ML on offer every provider warms up on a whole
-        // tile, so the timing `open` makes between them is a tile's.
-        let whole = providers.contains(&Provider::CoreMl);
-        let loaded = runtime::open_fixed(
+        let input = takes.unwrap_or(Takes::Bayer);
+        let side = tiling.input_side(input);
+        // With Core ML or the NPU on offer every provider warms up on a
+        // whole tile, so the timing `open` makes between them is a
+        // tile's. With the NPU, each warms up on the tile it would run
+        // at, a GPU on its own ([`tile_on`]) and the NPU on its
+        // session's, and the race weighs each run by its tile's area,
+        // so what is compared is a frame's time and not a tile's: the
+        // NPU's smaller tile is not taken for speed, and an integrated
+        // GPU is not held to a tile its watchdog would not let it run
+        // ([`Tier::integrated_tile`]). The GPU warms up on that tile
+        // whole, not a smaller one scaled up: the race's two times are
+        // measured, not modelled, and a GPU that wins has compiled its
+        // shaders for the tile it runs.
+        let npu = providers.contains(&Provider::Npu);
+        let own = |p: Provider| {
+            if npu && !p.takes_fixed() {
+                Tiling {
+                    tile: tile_on(p, tier).0,
+                    ..tiling
+                }
+            } else {
+                tiling
+            }
+        };
+        let area = |t: Tiling| {
+            let core = match input {
+                Takes::Bayer => t.even().0,
+                Takes::XTrans => t.xtrans().0,
+            };
+            (core * core) as f64
+        };
+        let loaded = runtime::open_raced(
             path,
             core_ml,
             GraphOptimizationLevel::Level3,
             providers,
             remember,
             &[("h", side as i64), ("w", side as i64)],
-            |s| warm(s, side, whole),
+            |s, p| warm(s, own(p).input_side(input), fixed_on_offer),
+            |p| {
+                if npu {
+                    area(own(p)) / area(Tiling::default())
+                } else {
+                    1.0
+                }
+            },
         )?;
         let found = takes_of(&loaded)?;
         if let Some(asked) = takes.filter(|&t| t != found) {
@@ -636,9 +755,19 @@ impl Denoiser {
                 asked.mosaic()
             )));
         }
-        let fixed = (loaded.provider == Provider::CoreMl).then_some(side);
-        let fp16 = core_ml.is_some() && loaded.provider == Provider::CoreMl;
-        let on_card = runtime::OnCard::of(remember, loaded.provider, providers);
+        let fixed = loaded.provider.takes_fixed().then_some(side);
+        let fp16 = loaded.provider == Provider::Npu
+            || (core_ml.is_some() && loaded.provider == Provider::CoreMl);
+        // The off-card record keys a card by the providers without the
+        // NPU, which no card holds: `denoisers_off_here` is asked with
+        // the list the NPU was put in front of.
+        let rest = crate::npu::without(providers);
+        let on_card = runtime::OnCard::of(remember, loaded.provider, &rest);
+        let rest_on_card = if loaded.provider == Provider::Npu {
+            runtime::OnCard::of(remember, Provider::WebGpu, &rest)
+        } else {
+            None
+        };
         let version = loaded
             .session
             .metadata()
@@ -651,8 +780,12 @@ impl Denoiser {
             takes: found,
             fixed,
             tiling,
+            tier,
             fp16,
             own: path.to_path_buf(),
+            rest,
+            npu_offered: npu,
+            rest_on_card,
             fp32: None,
             measured: None,
             on_card,
@@ -660,21 +793,27 @@ impl Denoiser {
     }
 
     /// The session on the tier's own file, opened the first time a tile
-    /// the fp16 file answered is refused: on the provider the fp16 file
-    /// runs on, at its fixed side, the CPU after it should that fail.
-    /// Nothing about it is remembered in the provider record.
+    /// answered at fp16 is refused: on the provider the fp16 file runs
+    /// on, at its fixed side, the CPU after it should that fail. For the
+    /// NPU, which computes at fp16 whatever it is handed, on the CPU: a
+    /// few tiles a frame at most are refused before the NPU is let go
+    /// of ([`FP16_REFUSALS`]), not worth a GPU's session beside the
+    /// NPU's, and the CPU's takes any tile, so it warms up on a small
+    /// one. Nothing about it is remembered in the provider record.
     fn fp32_session(&mut self) -> Result<&mut Loaded> {
         if self.fp32.is_none() {
             let provider = self.provider();
-            let mut providers = vec![provider];
-            if provider != Provider::Cpu {
-                providers.push(Provider::Cpu);
-            }
+            let providers = match provider {
+                Provider::Cpu | Provider::Npu => vec![Provider::Cpu],
+                p => vec![p, Provider::Cpu],
+            };
+            let first = providers[0];
+            let whole = provider != Provider::Npu;
             let side = self
                 .fixed
                 .unwrap_or_else(|| self.tiling.input_side(self.takes));
             log::info!(
-                "denoiser opens {} at fp32 for the tiles its fp16 file's answer is refused for",
+                "denoiser opens {} at fp32 for the tiles refused at fp16",
                 self.own.display()
             );
             let loaded = runtime::open_fixed(
@@ -684,15 +823,15 @@ impl Denoiser {
                 &providers,
                 None,
                 &[("h", side as i64), ("w", side as i64)],
-                |s| warm(s, side, true),
+                |s| warm(s, side, whole),
             )?;
-            if loaded.provider == provider {
+            if loaded.provider == first {
                 log::info!("denoiser's fp32 file runs on {}", loaded.provider.label());
             } else {
                 log::warn!(
                     "denoiser's fp32 file would not open on {}; it runs on {} at the full tile, \
                      slower",
-                    provider.label(),
+                    first.label(),
                     loaded.provider.label()
                 );
             }
@@ -711,14 +850,60 @@ impl Denoiser {
         if !(self.fp16 && fp16_off()) {
             return Ok(());
         }
+        self.let_fp16_go()
+    }
+
+    /// Hold the fp32 session only, opened now if no tile opened it,
+    /// and let the fp16 one go ([`Denoiser::settle_fp16`]). On the NPU,
+    /// which computes at fp16 whatever it is handed, the NPU is let go
+    /// of instead ([`Denoiser::leave_npu`]).
+    fn let_fp16_go(&mut self) -> Result<()> {
+        if self.provider() == Provider::Npu {
+            return self.leave_npu();
+        }
         self.fp32_session()?;
         let fp32 = self.fp32.take().expect("opened above");
         log::info!(
-            "denoiser lets go of its fp16 session; its fp32 file runs on {}",
+            "denoiser lets go of its fp16 session on {}; its fp32 file runs on {}",
+            self.provider().label(),
             fp32.provider.label()
         );
         self.loaded = fp32;
         self.fp16 = false;
+        Ok(())
+    }
+
+    /// Let the NPU go: fp16 is off for the process, or the NPU failed a
+    /// tile. The tier's own file opens on the providers after it
+    /// (`rest`), as a load without the NPU would have, and the tile is
+    /// chosen again for the one it opens on ([`tile_on`]): its session
+    /// takes any tile, so it warms up on a small one, and on WebGPU its
+    /// runs are held on the card, as that load's would have been. The
+    /// CPU's session for refused tiles, if one was opened, goes with the
+    /// NPU's.
+    fn leave_npu(&mut self) -> Result<()> {
+        let loaded = runtime::open_fixed(
+            &self.own,
+            None,
+            GraphOptimizationLevel::Level3,
+            &self.rest,
+            None,
+            &[],
+            |s| warm(s, 0, false),
+        )?;
+        let (tile, why) = tile_on(loaded.provider, self.tier);
+        log::info!(
+            "denoiser lets go of the NPU; it runs on {}, tile {tile}: {why}",
+            loaded.provider.label()
+        );
+        if loaded.provider == Provider::WebGpu {
+            self.on_card = self.rest_on_card.take();
+        }
+        self.loaded = loaded;
+        self.fp32 = None;
+        self.fixed = None;
+        self.fp16 = false;
+        self.tiling.tile = tile;
         Ok(())
     }
 
@@ -759,6 +944,14 @@ impl Denoiser {
     /// on ([`runtime::denoisers_off_here`]): not loaded there, and not on
     /// the CPU after it (§646 cut that rung). Every caller passes here:
     /// the window's develop, an export, a merge, and the CLI.
+    ///
+    /// Where the NPU is offered ([`npu_offered_from`]), the load
+    /// registers Intel's provider from `store` with ONNX Runtime, once a
+    /// process ([`crate::npu::register`]), and races the NPU against the
+    /// first provider in `providers`; it is loaded without the NPU if
+    /// the provider would not register. A process that registered it
+    /// ends through [`runtime::end`], or a test lets it go first
+    /// ([`crate::npu::unregister`]).
     pub fn from_store(store: &Store, model: &Model, providers: &[Provider]) -> Result<Self> {
         Self::from_store_gated(store, model, providers, |root| {
             runtime::denoisers_off_here(root, providers)
@@ -779,12 +972,28 @@ impl Denoiser {
         }
         let fp32 = fp32_refused();
         if fp32 {
-            log::info!("{FP32_VAR} is set: Core ML opens the tier's fp32 file");
+            log::info!("{FP32_VAR} is set: Core ML opens the tier's fp32 file, and no NPU is used");
         }
         let off = fp16_off();
         if off && !fp32 {
-            log::info!("fp16 was refused earlier this session: Core ML opens the tier's fp32 file");
+            log::info!(
+                "fp16 was refused earlier this session: Core ML opens the tier's fp32 file, and \
+                 no NPU is used"
+            );
         }
+        let mut providers = offered_on(store, providers);
+        if providers.contains(&Provider::Npu)
+            && let Err(why) = crate::npu::offered(store)
+                .ok_or_else(|| "it is not in the model store".to_string())
+                .and_then(|library| crate::npu::register(&library))
+        {
+            log::warn!(
+                "{model}: Intel's provider would not register ({why}); loaded without the NPU",
+                model = model.name
+            );
+            providers = crate::npu::without(&providers);
+        }
+        let providers = &providers;
         let (core_ml, hash) = core_ml_choice(store, model, providers);
         let remember = runtime::Remembered {
             store_root: store.root(),
@@ -796,17 +1005,18 @@ impl Denoiser {
             core_ml.as_deref(),
             providers,
             Some(remember),
-            Tiling::default(),
+            session_tiling(providers),
             Some(Takes::of(model)),
+            Tier::of(model),
         )
         .map(|d| d.choose(Tier::of(model)))
     }
 
     /// The tile chosen for the provider the session settled on, and
-    /// logged. The session was opened at the default tiling, the shape
-    /// Core ML is fixed to; another provider runs whatever tile it is
-    /// handed. `tier` is the model's, [`Tier::Best`] for a file named
-    /// by path.
+    /// logged. The session was opened at its tiling
+    /// ([`session_tiling`]), the shape Core ML or the NPU is fixed to;
+    /// another provider runs whatever tile it is handed. `tier` is the
+    /// model's, [`Tier::Best`] for a file named by path.
     fn choose(mut self, tier: Tier) -> Self {
         let (tile, why) = tile_on(self.provider(), tier);
         log::info!("denoiser tile {tile}: {why}");
@@ -821,11 +1031,18 @@ impl Denoiser {
     /// Where it runs, for a person: the provider's label, and on Core
     /// ML whether the tier's fp16 file is what runs.
     pub fn label(&self) -> &'static str {
-        if self.runs().fp16() {
+        if self.provider() == Provider::CoreMl && self.runs().fp16() {
             "CoreML (fp16)"
         } else {
             self.provider().label()
         }
+    }
+
+    /// Whether the NPU was on offer at its load, whether or not it won
+    /// the race: one loaded without it is loaded again once Intel's
+    /// provider has arrived ([`offered_on`]).
+    pub fn npu_offered(&self) -> bool {
+        self.npu_offered
     }
 
     /// Hold its runs as under way on the card `on` names, whatever it
@@ -835,8 +1052,8 @@ impl Denoiser {
         self.on_card = Some(on);
     }
 
-    /// Whether the session runs the tier's fp16 file: loaded on it, and
-    /// fp16 not turned off since ([`fp16_off`]).
+    /// Whether it computes at fp16, on the tier's fp16 file or the
+    /// NPU: loaded so, and fp16 not turned off since ([`fp16_off`]).
     pub fn fp16(&self) -> bool {
         self.runs().fp16()
     }
@@ -1019,7 +1236,8 @@ trait Answer {
     /// own fp32 file when `fp32` is asked of a session on the fp16 one.
     fn answer(&mut self, input: &[f32], shape: [usize; 4], fp32: bool) -> Result<Vec<f32>>;
 
-    /// Whether the session's own file is the tier's fp16 one.
+    /// Whether the session answers at fp16: from the tier's fp16 file,
+    /// or on the NPU.
     fn on_fp16(&self) -> bool;
 
     /// fp16 has been turned off for the process: let go of the fp16
@@ -1032,15 +1250,28 @@ trait Answer {
 impl Answer for Denoiser {
     fn answer(&mut self, input: &[f32], shape: [usize; 4], fp32: bool) -> Result<Vec<f32>> {
         let name = self.takes.input();
-        let session = if fp32 && self.fp16 {
-            &mut self.fp32_session()?.session
-        } else {
-            &mut self.loaded.session
+        let run = |session: &mut runtime::Gated| -> Result<Vec<f32>> {
+            let tensor = Tensor::from_array((shape, input.to_vec()))?;
+            let outputs = session.run(ort::inputs![name => tensor])?;
+            let (_, rgb) = outputs["rgb"].try_extract_tensor::<f32>()?;
+            Ok(rgb.to_vec())
         };
-        let tensor = Tensor::from_array((shape, input.to_vec()))?;
-        let outputs = session.run(ort::inputs![name => tensor])?;
-        let (_, rgb) = outputs["rgb"].try_extract_tensor::<f32>()?;
-        Ok(rgb.to_vec())
+        if fp32 && self.fp16 {
+            return run(&mut self.fp32_session()?.session);
+        }
+        match run(&mut self.loaded.session) {
+            // The NPU failing a tile is let go of, for this load and
+            // every later one this run ([`crate::npu::let_go`]), and the
+            // tile and the rest are answered by the providers after it:
+            // the frame is not lost to it.
+            Err(e) if self.provider() == Provider::Npu => {
+                log::warn!("denoiser: the NPU failed a tile ({e}); letting it go");
+                crate::npu::let_go();
+                self.leave_npu()?;
+                run(&mut self.loaded.session)
+            }
+            answer => answer,
+        }
     }
 
     fn on_fp16(&self) -> bool {
@@ -2062,6 +2293,9 @@ mod tests {
                 "{p:?}"
             );
         }
+        // The NPU's session is compiled for its tile alone.
+        let npu = choose_tile(Provider::Npu, None, Tier::Best, None, Some(4 * GIB), None);
+        assert_eq!(npu.0, NPU_TILE);
     }
 
     #[test]
@@ -2075,6 +2309,7 @@ mod tests {
         assert_eq!(env(Provider::Cuda, "768").0, 768);
         assert_eq!(env(Provider::WebGpu, " 512 ").0, 512);
         assert_eq!(env(Provider::CoreMl, "512").0, DEFAULT_TILE);
+        assert_eq!(env(Provider::Npu, "1024").0, NPU_TILE);
         // What is not a tile is said and passed over.
         for v in ["", "0", "big", "-512"] {
             let (tile, why) = env(Provider::WebGpu, v);
@@ -2840,5 +3075,85 @@ mod tests {
         // The process's own switch is never thrown in the tests.
         assert!(!fp16_off());
         assert!(Runs::new(true).fp16());
+    }
+
+    /// The NPU failing a tile is let go of: that tile and the rest are
+    /// answered on the providers after it, as they would answer them,
+    /// and any tile is taken from then on. The NPU is made to fail by a
+    /// tile its session was not compiled for, the check that keeps such
+    /// a tile off a fixed session taken away. Set `GREYCARD_MODELS` to
+    /// a store with the fast tier and Intel's provider, and run with
+    /// `--ignored` on Windows with an Intel NPU.
+    #[test]
+    #[ignore = "needs an Intel NPU, and GREYCARD_MODELS with the fast tier and Intel's provider"]
+    fn a_tile_the_npu_fails_is_answered_on_the_providers_after_it() {
+        use crate::registry::DENOISE_FAST;
+        let Some(root) = std::env::var_os("GREYCARD_MODELS") else {
+            eprintln!("GREYCARD_MODELS is not set: nothing was run on the NPU");
+            return;
+        };
+        if let Err(why) = runtime::status() {
+            runtime::absent_in_test(why);
+            return;
+        }
+        let store = Store::at(root);
+        let Some(library) = crate::npu::offered(&store) else {
+            eprintln!("no Intel NPU here, or its provider not in the store: nothing was run");
+            return;
+        };
+        crate::npu::register(&library).unwrap();
+        // Let go after the sessions below, a failure's too: a process
+        // left with the provider registered aborts as it exits.
+        let _unregister = Unregister;
+        let path = store.path(&DENOISE_FAST, &DENOISE_FAST.files[0]);
+        let compiled = Tiling {
+            tile: NPU_TILE,
+            ..Tiling::default()
+        };
+        let other = Tiling {
+            tile: 384,
+            ..Tiling::default()
+        };
+        let noise = NoiseModel {
+            a: [0.002; 3],
+            b: [1e-5; 3],
+        };
+        let (w, h) = (700, 500);
+        let samples: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let ramp = 0.1 + 0.5 * x as f32 / w as f32 + 0.2 * y as f32 / h as f32;
+                // A fixed scatter about the ramp, for noise.
+                let jitter = ((i as u32).wrapping_mul(2_654_435_761) >> 8) as f32 / 16_777_216.0;
+                ramp + 0.05 * (jitter - 0.5)
+            })
+            .collect();
+        let pattern = CfaPattern::rggb();
+        let mut net =
+            Denoiser::load_tiled(&path, &[Provider::Npu, Provider::Cpu], compiled).unwrap();
+        assert_eq!(net.provider(), Provider::Npu);
+        assert!(net.fp16());
+        net.fixed = None;
+        let got = net.run(&samples, w, h, &pattern, &noise, other).unwrap();
+        assert_eq!(net.provider(), Provider::Cpu, "let go of the NPU");
+        assert!(!net.fp16());
+        assert_eq!(net.fixed, None);
+        let mut cpu = Denoiser::load(&path, &[Provider::Cpu]).unwrap();
+        let want = cpu.run(&samples, w, h, &pattern, &noise, other).unwrap();
+        let peak = want.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let most = got
+            .iter()
+            .zip(&want)
+            .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(most <= 1e-5 * peak.max(1.0), "{most} of {peak}");
+    }
+
+    /// Lets Intel's provider go when dropped.
+    struct Unregister;
+
+    impl Drop for Unregister {
+        fn drop(&mut self) {
+            crate::npu::unregister();
+        }
     }
 }

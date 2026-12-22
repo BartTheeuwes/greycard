@@ -1,7 +1,7 @@
 //! A store's files moved to another folder, as the user changes where
 //! the models are kept: only what the registry names (each model's
-//! folder, the CPU-only runtime's, and the records at the store's
-//! root), each copied whole and checked by its size. Nothing is removed
+//! folder, each runtime's, and the records at the store's root), each
+//! copied whole and checked by its size. Nothing is removed
 //! unless every copy landed and the switch to the new folder is
 //! confirmed, so a move across drives that fails partway loses nothing,
 //! and a folder that held other things keeps them.
@@ -241,16 +241,19 @@ pub fn move_store(from: &Path, to: &Path, switched: impl FnOnce() -> bool) -> Mo
 }
 
 /// What a move of `store` carries: the files under each model's folder
-/// and the CPU-only runtime's, by their path from the store's root and
-/// their size, and the records at its root; and the folders under
-/// those, the model folders among them. Nothing else of the root's.
-/// Links are not followed.
+/// and each runtime's ([`crate::registry::kept_runtimes`]), by their
+/// path from the store's root and their size, and the records at its
+/// root; and the folders under those, the model folders among them.
+/// Nothing else of the root's. Links are not followed. On Windows a
+/// runtime's library loaded in this process cannot be removed from the
+/// old folder once its copy has landed; the window's move leaves it
+/// there and says so in the log.
 fn listed(store: &Store) -> (Vec<(PathBuf, u64)>, Vec<PathBuf>) {
     let root = store.root();
     let mut tops: Vec<PathBuf> = crate::registry::MODELS
         .iter()
         .map(|m| store.dir(m))
-        .chain(crate::registry::cpu_runtime().map(|r| store.runtime_dir(r)))
+        .chain(crate::registry::kept_runtimes().map(|r| store.runtime_dir(r)))
         .collect();
     tops.sort();
     tops.dedup();

@@ -204,9 +204,11 @@ impl Cache {
     /// Only the provider is taken from the record. The tile is chosen
     /// for it on this machine as a load chooses it
     /// ([`crate::denoise::tile_on`], `GREYCARD_DENOISE_TILE` included),
-    /// and whether the fp16 file runs is decided as a load decides it
-    /// ([`crate::denoise::core_ml_choice`]), so another card, the fp16
-    /// file come or gone, or fp16 refused keys as the load would.
+    /// whether the fp16 file runs is decided as a load decides it
+    /// ([`crate::denoise::core_ml_choice`]), and the NPU is offered as
+    /// to a load ([`crate::denoise::offered_on`]), so another card, the
+    /// fp16 file or Intel's provider come or gone, or fp16 refused keys
+    /// as the load would. The NPU computes at fp16.
     /// `None` with no record, one of another file of the model's, or
     /// one whose provider is no longer among `providers` (the models
     /// moved to the CPU, say).
@@ -222,9 +224,11 @@ impl Cache {
             return None;
         }
         let name = words.next()?;
+        let providers = crate::denoise::offered_on(store, providers);
         let provider = [
             Provider::Cuda,
             Provider::CoreMl,
+            Provider::Npu,
             Provider::WebGpu,
             Provider::Cpu,
         ]
@@ -232,10 +236,11 @@ impl Cache {
         .find(|p| p.name() == name)
         .filter(|p| providers.contains(p))?;
         let (tile, _) = crate::denoise::tile_on(provider, Tier::of(model));
-        let fp16 = provider == Provider::CoreMl
-            && crate::denoise::core_ml_choice(store, model, providers)
-                .0
-                .is_some();
+        let fp16 = provider == Provider::Npu
+            || (provider == Provider::CoreMl
+                && crate::denoise::core_ml_choice(store, model, &providers)
+                    .0
+                    .is_some());
         Some((
             Tiling {
                 tile,

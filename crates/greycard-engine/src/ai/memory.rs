@@ -7,9 +7,11 @@ use super::*;
 /// What this machine can run, as the refusals above read it: whether
 /// ONNX Runtime can be had (why not, and the CPU-only runtime that
 /// would bring it, where there is one), whether the models have WebGPU,
-/// whether its shaders take 16-bit floats, and the card's memory. For a
-/// list of every model, and a fetch of all of them, to say which would
-/// never run here and why, in the words the refusals use.
+/// whether its shaders take 16-bit floats, the card's memory, and
+/// whether the learned denoiser would be offered an NPU. For a list of
+/// every model, and a fetch of all of them, to say which would never
+/// run here and why, in the words the refusals use, and what comes
+/// with them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Here {
     /// Why the AI features are off, or None where they are on.
@@ -27,6 +29,11 @@ pub struct Here {
     /// backend that will not say. An integrated GPU's figure there is
     /// the firmware's carve-out, which is no reason to skip.
     pub card: Option<(u64, String)>,
+    /// Intel's provider for the NPU, where the learned denoiser would be
+    /// offered the NPU here (`greycard_ai::denoise::npu_on_offer`), in
+    /// the store or not: a fetch of every model takes it first where
+    /// the store lacks it.
+    pub npu: Option<&'static greycard_ai::Runtime>,
 }
 
 /// Why a model would never run here.
@@ -118,12 +125,15 @@ impl Here {
         } else {
             None
         };
+        let npu = greycard_ai::openvino_npu()
+            .filter(|_| off.is_none() && greycard_ai::denoise::npu_on_offer(providers()));
         Self {
             off,
             runtime,
             webgpu,
             f16,
             card,
+            npu,
         }
     }
 

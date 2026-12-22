@@ -63,22 +63,27 @@ pub struct Entry {
     #[serde(flatten)]
     pub outcome: Outcome,
     /// The timed warm run, where the provider was raced against another
-    /// (Core ML against the GPU provider after it, `runtime::open`), so
-    /// the next load can open the winner alone. Absent in a record
-    /// written before there was one, and for a provider never raced.
+    /// (Core ML or the NPU against the GPU provider after it,
+    /// `runtime::open`), so the next load can open the winner alone.
+    /// Absent in a record written before there was one, and for a
+    /// provider never raced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub race: Option<Race>,
 }
 
-/// One provider's side of a race: how long its timed warm run took, and
-/// the shape that run was at, since a winner at one tile need not win
-/// at another.
+/// One provider's side of a race: how long its timed warm run took a
+/// unit of work, and the shape the race was run at, since a winner at
+/// one tile need not win at another.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Race {
-    /// The free dimensions fixed for the session (`shape`), empty for a
-    /// model of static shape.
+    /// The free dimensions fixed for the raced provider's session
+    /// (`shape`), empty for a model of static shape. Both sides are kept
+    /// under it, though in the NPU's race the GPU warms up on a tile of
+    /// its own (`Denoiser::from_store`).
     pub shape: String,
-    /// The warm run, in microseconds.
+    /// The warm run in microseconds, a unit of the caller's work
+    /// (`runtime::open_raced`): the whole run in Core ML's race, the
+    /// default tile's area in the NPU's.
     pub run_us: u64,
 }
 

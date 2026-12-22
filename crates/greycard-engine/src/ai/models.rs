@@ -461,6 +461,31 @@ pub(super) fn fetch_core_ml_quietly(store: &Store, model: &'static Model) {
     }
 }
 
+/// Said in the log, once a process, where the denoiser would be offered
+/// this machine's NPU on `providers` but the store lacks Intel's
+/// provider for it (`greycard_ai::npu::wanted`): the denoiser runs
+/// without it until it is downloaded. It is never fetched unasked, its
+/// license not having been shown: the window offers it after a develop
+/// the denoiser answered, and Download all and `greycard models --fetch
+/// npu` take it.
+fn say_npu_wanted(store: &Store, providers: &[Provider]) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if SAID.load(Ordering::Relaxed)
+        || !greycard_ai::denoise::npu_on_offer(providers)
+        || greycard_ai::npu::wanted(store).is_none()
+    {
+        return;
+    }
+    if !SAID.swap(true, Ordering::Relaxed) {
+        tracing::info!(
+            "an Intel NPU is here, but not Intel's provider for it: the denoiser runs without it \
+             until the provider is downloaded (offered in the window, or `greycard models --fetch \
+             npu`)"
+        );
+    }
+}
+
 /// Why the learned denoiser is not to be had.
 #[derive(Debug)]
 pub enum NoDenoiser {
@@ -575,7 +600,21 @@ impl Ai {
         if arrived {
             tracing::info!("{}: its file for Core ML is here; loading it", model.name);
         }
-        if arrived || self.denoiser.as_ref().is_none_or(|(id, _)| *id != model.id) {
+        // Loaded without the NPU, whose provider has come since (the
+        // window's offer, or Download all): loaded again, once, and the
+        // NPU timed.
+        let npu_arrived = self.denoiser.as_ref().is_some_and(|(id, d)| {
+            *id == model.id
+                && !d.npu_offered()
+                && greycard_ai::denoise::npu_offered_from(&store, &self.providers)
+        });
+        if npu_arrived {
+            tracing::info!(
+                "{}: Intel's provider for the NPU is here; loading it",
+                model.name
+            );
+        }
+        if arrived || npu_arrived || self.denoiser.as_ref().is_none_or(|(id, _)| *id != model.id) {
             self.denoiser = None;
             self.awaiting_fp16 = None;
             // Asked before the load, which asks for itself: a file that
@@ -599,6 +638,7 @@ impl Ai {
         if self.quiet_fetch && self.awaiting_fp16 == Some(model.id) {
             fetch_core_ml_quietly(&store, model);
         }
+        say_npu_wanted(&store, &self.providers);
         Ok(&mut self
             .denoiser
             .as_mut()

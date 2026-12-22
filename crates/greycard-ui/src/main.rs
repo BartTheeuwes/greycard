@@ -719,6 +719,11 @@ enum Fetch {
     /// Every model this machine runs, at once, asked once unprompted
     /// (`panel::models::offer_once`).
     Every,
+    /// Intel's OpenVINO provider, for the learned denoiser on this
+    /// machine's NPU, offered after a develop that ran the denoiser
+    /// (`panel::assets::offer_npu_once`): declined, the denoiser stays
+    /// where it ran, and it is not offered again this session.
+    Npu(&'static greycard_ai::Runtime),
 }
 
 /// A change to one frame's sidecar, by its number in the list, made

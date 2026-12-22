@@ -1042,6 +1042,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // What the edit went without: the only words a develop's
             // landing has of its own for the status line.
             let mut without: Vec<String> = Vec::new();
+            // The learned denoiser answered the develop: ran, read back
+            // from the disk cache, or kept from the develop before.
+            let denoised = matches!(
+                learned,
+                LearnedReport::Ran { .. } | LearnedReport::Cached { .. } | LearnedReport::Kept
+            );
             // The learned denoiser or a fill failed where the AI
             // features are off until the CPU-only runtime is fetched
             // (their models are not even asked for there): the runtime
@@ -1373,6 +1379,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // settle, whose working set a model's run would take.
             if !original && !settles {
                 crate::panel::mask::failed_ask_again(&mut st);
+            }
+            // The learned denoiser answered where this machine's NPU
+            // would run it but Intel's provider for it is not here:
+            // offered, its license first, once the develop is at rest
+            // and no other offer has the screen; one another sheet held
+            // off comes at the next such develop. Never fetched unasked.
+            if denoised && !original && !settles {
+                crate::panel::assets::offer_npu_once(&mut st, app);
             }
             st.develop.pending = Some(Landed {
                 image,
@@ -1887,14 +1901,21 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.sheets.fetching = false;
             st.sheets.fetch_failed.retain(|id| *id != runtime.id);
             let short = runtime.name.split(',').next().unwrap_or(runtime.name);
-            app.set_status(
-                tr!(
-                    "{name} is ready: the AI features run on the CPU, slower",
-                    name = short
-                )
-                .into(),
-            );
-            runtime_arrived(&mut st, app);
+            if greycard_ai::registry::runtime(runtime.id).is_some() {
+                app.set_status(
+                    tr!(
+                        "{name} is ready: the AI features run on the CPU, slower",
+                        name = short
+                    )
+                    .into(),
+                );
+                runtime_arrived(&mut st, app);
+            } else {
+                // Intel's provider for the NPU: the learned denoiser is
+                // loaded on it at its next develop, and nothing waited.
+                // Said as a model's arrival is, a finished action's word.
+                crate::panel::plate::say_done(&mut st, app, tr!("{name} is ready", name = short));
+            }
             // What runs here is asked again; a fetch of every model goes on.
             crate::panel::models::runtime_landed(&mut st, app, runtime.id, None);
             app.window().request_redraw();
@@ -1916,8 +1937,11 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 crate::panel::landscape::resume(&mut st, app);
             }
             // A fetch of every model says it on the line and goes on,
-            // or, the runtime it waited on failing, lets its models go.
-            if greycard_ai::registry::runtime(id).is_some() {
+            // or, the runtime it waited on failing, lets its models go;
+            // Intel's provider for the NPU failing lets none go.
+            if greycard_ai::registry::runtime(id).is_some()
+                || st.sheets.models.runtime_coming.is_some_and(|r| r.id == id)
+            {
                 crate::panel::models::runtime_landed(&mut st, app, id, Some(&message));
             } else {
                 crate::panel::models::landed(&mut st, app, id, Some(&message));

@@ -1455,10 +1455,13 @@ fn fetch(model: &'static greycard_ai::Model, warm: bool, deliver: &dyn Fn(Outcom
     fetched
 }
 
-/// Fetch Microsoft's CPU-only ONNX Runtime into the store, saying how
-/// it goes as a model's fetch does, then decide again and load it, so
-/// a library that will not load here is said now; whether it is
-/// loaded.
+/// Fetch a runtime into the store, saying how it goes as a model's
+/// fetch does. Microsoft's CPU-only ONNX Runtime is then decided on
+/// again and loaded, so a library that will not load here is said now.
+/// Intel's provider for the NPU is a plugin, not ONNX Runtime, and is
+/// not loaded here: the learned denoiser registers it at its next load
+/// (`greycard_ai::npu::look_again`). Whether the AI features came on
+/// with it, which only the CPU-only runtime's loading does.
 fn fetch_runtime(runtime: &'static greycard_ai::Runtime, deliver: &dyn Fn(Outcome)) -> bool {
     let failed = |message: String| {
         deliver(Outcome::FetchFailed {
@@ -1488,6 +1491,15 @@ fn fetch_runtime(runtime: &'static greycard_ai::Runtime, deliver: &dyn Fn(Outcom
     });
     if let Err(e) = fetched {
         failed(e.to_string());
+        return false;
+    }
+    if greycard_ai::registry::runtime(runtime.id).is_none() {
+        greycard_ai::npu::look_again();
+        tracing::info!(
+            "{} fetched; the denoiser is timed on the NPU at its next develop",
+            runtime.name
+        );
+        deliver(Outcome::RuntimeFetched { runtime });
         return false;
     }
     match greycard_ai::runtime::load_fetched(&store, runtime) {

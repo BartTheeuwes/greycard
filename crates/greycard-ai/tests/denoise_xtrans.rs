@@ -338,6 +338,15 @@ fn a_graph_with_no_input_is_refused_not_a_panic() {
 // stderr and passes, as the other model tests do.
 
 /// The store at `GREYCARD_MODELS`, or nothing, said.
+/// Lets Intel's provider go when dropped ([`greycard_ai::npu::unregister`]).
+struct Unregister;
+
+impl Drop for Unregister {
+    fn drop(&mut self) {
+        greycard_ai::npu::unregister();
+    }
+}
+
 fn store() -> Option<greycard_ai::Store> {
     let root = std::env::var_os("GREYCARD_MODELS");
     if root.is_none() {
@@ -400,6 +409,10 @@ fn psnr(a: &[f32], b: &[f32]) -> f64 {
 /// of 96 gives what one tile over the whole frame gives, to the float.
 fn check_tier(tier: &str) {
     let Some(store) = store() else { return };
+    // Let go of after the sessions below, should the load have
+    // registered Intel's provider for an NPU: left registered, it aborts
+    // the process as it ends.
+    let _unregister = Unregister;
     let model = greycard_ai::denoiser_for(tier, true).unwrap();
     assert!(store.have(model), "{} is not in the store", model.name);
     let noise = NoiseModel {

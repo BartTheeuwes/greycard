@@ -863,6 +863,10 @@ pub const UNLISTED: &[Model] = &[];
 /// any 64-bit Intel or AMD processor. The version is the one `ort`
 /// binds and greycard's own library is made from (pyke's `ms@1.28.0`),
 /// so either answers the same API.
+///
+/// Also a provider ONNX Runtime loads as a plugin, fetched and kept the
+/// same way: Intel's OpenVINO provider, for an Intel NPU
+/// ([`openvino_npu`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Runtime {
     /// Stable, also the store directory: changes when the library does.
@@ -871,6 +875,9 @@ pub struct Runtime {
     /// What it is for, for a listing and the note beside the files:
     /// "the models on ...".
     pub purpose: &'static str,
+    /// Who published the archive, for the note: the files are kept as
+    /// they published them.
+    pub publisher: &'static str,
     /// The package the archive is.
     pub source: &'static str,
     pub license: License,
@@ -878,10 +885,12 @@ pub struct Runtime {
     pub notice: &'static str,
     /// The archive as published, a zip: its name, URL, size and hash.
     pub archive: File,
-    /// The library, kept as [`crate::runtime::LIBRARY`] is named.
+    /// The library, kept as [`crate::runtime::LIBRARY`] is named; for a
+    /// plugin, the library ONNX Runtime registers.
     pub library: Member,
     /// The files kept beside it: the license and the third-party
-    /// notices, which go with every copy of the library.
+    /// notices, which go with every copy of the library, and for a
+    /// plugin the libraries it loads from its own folder.
     pub kept: &'static [Member],
 }
 
@@ -920,9 +929,10 @@ impl Runtime {
             })
             .collect();
         format!(
-            "{name}\n\nLicense: {lic} <{licurl}>\nSource: {source}\n\nFrom {archive} ({bytes} bytes, sha256 {sha})\n  {url}\n\nFiles:\n{members}\n\nDownloaded by greycard and kept as Microsoft published it, to run {purpose}. greycard does not redistribute these files. The license:\n\n{notice}",
+            "{name}\n\nLicense: {lic} <{licurl}>\nSource: {source}\n\nFrom {archive} ({bytes} bytes, sha256 {sha})\n  {url}\n\nFiles:\n{members}\n\nDownloaded by greycard and kept as {publisher} published it, to run {purpose}. greycard does not redistribute these files. The license:\n\n{notice}",
             name = self.name,
             purpose = self.purpose,
+            publisher = self.publisher,
             lic = self.license.name,
             licurl = self.license.url,
             source = self.source,
@@ -1008,6 +1018,7 @@ pub const ONNXRUNTIME_CPU_LINUX_X64: Runtime = Runtime {
     id: "onnxruntime-1.28.0-cpu-linux-x64",
     name: "ONNX Runtime 1.28.0 by Microsoft, for the CPU",
     purpose: "the models on a processor greycard's own ONNX Runtime cannot run on (one without AVX2)",
+    publisher: "Microsoft",
     source: ONNXRUNTIME_SOURCE,
     license: ONNXRUNTIME_MIT,
     notice: ONNXRUNTIME_LICENSE,
@@ -1028,6 +1039,7 @@ pub const ONNXRUNTIME_CPU_WINDOWS_X64: Runtime = Runtime {
     id: "onnxruntime-1.28.0-cpu-windows-x64",
     name: "ONNX Runtime 1.28.0 by Microsoft, for the CPU",
     purpose: "the models on a processor greycard's own ONNX Runtime cannot run on (one without AVX2)",
+    publisher: "Microsoft",
     source: ONNXRUNTIME_SOURCE,
     license: ONNXRUNTIME_MIT,
     notice: ONNXRUNTIME_LICENSE,
@@ -1050,6 +1062,7 @@ pub const ONNXRUNTIME_CPU_WINDOWS_ARM64: Runtime = Runtime {
     id: "onnxruntime-1.28.0-cpu-windows-arm64",
     name: "ONNX Runtime 1.28.0 by Microsoft, for the CPU",
     purpose: "the models on Windows on ARM, which greycard ships no ONNX Runtime of its own for",
+    publisher: "Microsoft",
     source: ONNXRUNTIME_SOURCE,
     license: ONNXRUNTIME_MIT,
     notice: ONNXRUNTIME_LICENSE,
@@ -1094,6 +1107,118 @@ pub fn cpu_runtime() -> Option<&'static Runtime> {
 /// The runtime with this id, if the registry has one.
 pub fn runtime(id: &str) -> Option<&'static Runtime> {
     RUNTIMES.iter().find(|r| r.id == id)
+}
+
+/// Intel's wheel of its OpenVINO provider for Windows on x86-64, as
+/// PyPI serves it. 78 MB, of which the five libraries the NPU needs,
+/// 34 MB, are kept, and the wheel is removed once they are out. Its
+/// libraries are signed by Intel after the wheel's own `RECORD` was
+/// written, so their sizes and hashes here are of the files as the
+/// wheel carries them, not as its `RECORD` lists them.
+const OPENVINO_WHEEL_WINDOWS_X64: File = File {
+    name: "onnxruntime_ep_openvino-1.9.0-py3-none-win_amd64.whl",
+    url: "https://files.pythonhosted.org/packages/56/6f/b841c536a08957bbad08690eb96de434cb2f73d0aa23a11cb9a394aea290/onnxruntime_ep_openvino-1.9.0-py3-none-win_amd64.whl",
+    bytes: 77_716_817,
+    sha256: "b972a7f4f8fe1221b51aab8b4caf05b64a88e281e78455357b116eae0d44ddd2",
+};
+
+/// What the note says of the plugin's license. The wheel carries no
+/// copy of it, only its name in the metadata.
+const OPENVINO_NOTICE: &str = "MIT, as the package's metadata declares it (\"License: MIT\"); the \
+package carries no copy of its text. The programs it bundles, OpenVINO among them under the \
+Apache License 2.0, and their notices are in third-party-programs.txt beside this note, as Intel \
+ships it.";
+
+/// Intel's OpenVINO execution provider for ONNX Runtime 1.9.0, the
+/// plugin Intel publishes for ONNX Runtime 1.23 and later, on Windows
+/// on x86-64: what the denoiser runs on an Intel NPU through. Of the
+/// wheel, the plugin and the libraries it loads for the NPU are kept:
+/// OpenVINO, its NPU plugin, its ONNX reader, and TBB, with the
+/// manifest Windows finds them beside the plugin by. The NPU's own
+/// compiler, 101 MB, is not: the NPU driver carries one, which OpenVINO
+/// uses. Nor are its CPU and GPU plugins: greycard runs the CPU and the
+/// GPU through ONNX Runtime's own providers.
+pub const OPENVINO_NPU_WINDOWS_X64: Runtime = Runtime {
+    id: "onnxruntime-ep-openvino-1.9.0-npu-windows-x64",
+    name: "OpenVINO Execution Provider 1.9.0 by Intel, for the NPU",
+    purpose: "the denoiser on an Intel NPU",
+    publisher: "Intel",
+    source: "https://pypi.org/project/onnxruntime-ep-openvino/1.9.0/",
+    license: License {
+        name: "MIT",
+        url: "https://pypi.org/project/onnxruntime-ep-openvino/1.9.0/",
+    },
+    notice: OPENVINO_NOTICE,
+    archive: OPENVINO_WHEEL_WINDOWS_X64,
+    library: Member {
+        path: "onnxruntime_ep_openvino/onnxruntime_providers_openvino_plugin.dll",
+        name: "onnxruntime_providers_openvino_plugin.dll",
+        bytes: 1_779_992,
+        sha256: "fb9a21f0d5def1ae3afc3f7feaa86dc22a6049a684aa79353b0a24d811244ef7",
+    },
+    kept: &[
+        Member {
+            path: "onnxruntime_ep_openvino/openvino.dll",
+            name: "openvino.dll",
+            bytes: 17_249_048,
+            sha256: "54dc9565f75d5754bca9ea308d03e488a420c470f1edd9423d51327acf82329d",
+        },
+        Member {
+            path: "onnxruntime_ep_openvino/openvino_intel_npu_plugin.dll",
+            name: "openvino_intel_npu_plugin.dll",
+            bytes: 9_345_816,
+            sha256: "16863697c8cd558f83afb01601527207c063f31ff5f0b47d1e9f0612d7688b16",
+        },
+        Member {
+            path: "onnxruntime_ep_openvino/openvino_onnx_frontend.dll",
+            name: "openvino_onnx_frontend.dll",
+            bytes: 5_603_096,
+            sha256: "e63edde40f14ae8130f68853bd860181f34904a84e53f35800126ec70831d3dc",
+        },
+        Member {
+            path: "onnxruntime_ep_openvino/tbb12.dll",
+            name: "tbb12.dll",
+            bytes: 439_064,
+            sha256: "7efb9136264023825093a3142c66eaf9270dea1aea6627ef35f94e8427a6fe34",
+        },
+        Member {
+            path: "onnxruntime_ep_openvino/openvino_runtime.manifest",
+            name: "openvino_runtime.manifest",
+            bytes: 1_287,
+            sha256: "94672a8154f0d279663b63e88b737dff184402a5a493d17c6aa67ae200c058de",
+        },
+        Member {
+            path: "onnxruntime_ep_openvino/third-party-programs.txt",
+            name: "third-party-programs.txt",
+            bytes: 13_789,
+            sha256: "32b1b5ff9693ee3b4a35caa9c73581a5390b4513ba8b87d5a79f463c2af91a06",
+        },
+    ],
+};
+
+/// Intel's OpenVINO provider for this build's platform, for an Intel
+/// NPU: on Windows on x86-64. None elsewhere yet: Intel's Linux wheel
+/// needs the NPU's user-space driver beside it and has not been tried.
+pub fn openvino_npu() -> Option<&'static Runtime> {
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        Some(&OPENVINO_NPU_WINDOWS_X64)
+    } else {
+        None
+    }
+}
+
+/// Every provider the registry knows that ONNX Runtime loads as a
+/// plugin, whatever this build is: Intel's OpenVINO provider. With
+/// [`RUNTIMES`], the runtimes' folders the part sweep looks in
+/// ([`crate::store::Store::sweep_parts`]).
+pub const PLUGINS: &[Runtime] = &[OPENVINO_NPU_WINDOWS_X64];
+
+/// The runtimes this build's platform may keep in the store, fetched or
+/// not: the CPU-only runtime ([`cpu_runtime`]) and Intel's provider
+/// ([`openvino_npu`]). What a move of the store carries, its fetches
+/// held off meanwhile.
+pub fn kept_runtimes() -> impl Iterator<Item = &'static Runtime> {
+    cpu_runtime().into_iter().chain(openvino_npu())
 }
 
 /// The denoiser tier a model is, if it is one, on either mosaic.
@@ -1497,6 +1622,57 @@ mod tests {
                 all(any(target_os = "linux", windows), target_arch = "x86_64"),
                 all(windows, target_arch = "aarch64")
             ))
+        );
+    }
+
+    /// Intel's provider is Intel's wheel from PyPI, keeping the plugin
+    /// ONNX Runtime registers and, beside it, what it loads for the NPU
+    /// and the notices that go with it; not a runtime the CPU-only
+    /// decision could take for its own.
+    #[test]
+    fn the_npu_provider_is_intels_and_keeps_what_the_plugin_loads() {
+        let r = &OPENVINO_NPU_WINDOWS_X64;
+        assert!(RUNTIMES.iter().all(|other| other.id != r.id));
+        assert!(runtime(r.id).is_none() && model(r.id).is_none());
+        assert_eq!(r.publisher, "Intel");
+        assert!(
+            r.archive
+                .url
+                .starts_with("https://files.pythonhosted.org/packages/")
+        );
+        assert!(r.archive.url.ends_with(r.archive.name));
+        assert!(r.archive.name.ends_with("-win_amd64.whl"));
+        assert!(r.source.contains("onnxruntime-ep-openvino/1.9.0"));
+        assert!(r.id.contains("1.9.0") && r.name.contains("1.9.0"));
+        let names: Vec<&str> = r.members().map(|m| m.name).collect();
+        for wanted in [
+            "onnxruntime_providers_openvino_plugin.dll",
+            "openvino.dll",
+            "openvino_intel_npu_plugin.dll",
+            "openvino_onnx_frontend.dll",
+            "tbb12.dll",
+            "openvino_runtime.manifest",
+            "third-party-programs.txt",
+        ] {
+            assert!(names.contains(&wanted), "{wanted} not kept");
+        }
+        assert_eq!(names.len(), 7, "{names:?}");
+        for m in r.members() {
+            assert_eq!(m.path, format!("onnxruntime_ep_openvino/{}", m.name));
+            assert!(m.bytes > 0);
+            assert_eq!(m.sha256.len(), 64);
+        }
+        // What is kept is under half of what is fetched.
+        assert!(r.bytes() * 2 < r.archive.bytes);
+        let note = r.license_note();
+        assert!(note.contains("kept as Intel published it"), "{note}");
+        assert!(!note.contains("Microsoft"), "{note}");
+        assert!(note.contains("third-party-programs.txt"));
+        assert!(note.contains(r.archive.sha256) && note.contains(r.library.sha256));
+        assert!(note.contains("to run the denoiser on an Intel NPU."));
+        assert_eq!(
+            openvino_npu().is_some(),
+            cfg!(all(windows, target_arch = "x86_64"))
         );
     }
 }

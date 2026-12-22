@@ -379,13 +379,16 @@ itself, and never falls back to the cache folder.
 
 Every model greycard knows, under what it is for (**MASKS**,
 **REMOVE**, **DENOISE**), with its license, its size, and where it
-stands: in the store, downloading, or skipped, with why. **Download all**
+stands: in the store, downloading, or skipped, with why. On Windows
+with an Intel NPU, the last line under **DENOISE** is Intel's OpenVINO
+provider, which the learned denoiser runs on there. **Download all**
 downloads every model this computer can run that is not in the store
 yet, one at a time; the button shows how much that is. Without a GPU
 with WebGPU, or on a card too small or without 16-bit floats, the
 generative remove is skipped; of the Subject model's two copies, only
 the one this computer uses comes. Where the AI features are off until
-ONNX Runtime for the CPU is downloaded, Download all takes it first.
+ONNX Runtime for the CPU is downloaded, Download all takes it first,
+as it does Intel's OpenVINO provider where it is listed.
 If one download fails, its line says why and the rest go on. Each
 download is also a job on the jobs list at the right of the top bar
 from the moment it is asked for, by percent once it starts coming.
@@ -508,6 +511,11 @@ On Linux, and on any system where they are set, the standard
 without the generative remove; the picture itself keeps the GPU. Set
 it when starting greycard, for a GPU too slow for the masks and the
 denoiser.
+
+`GREYCARD_NPU_OFF=1` keeps the learned denoiser off an Intel NPU, and
+greycard then neither offers nor downloads anything for it. Set it
+when starting greycard, to compare the NPU with the graphics card, or
+for a picture that looks wrong only on the NPU.
 
 `GREYCARD_SHADER_VARIANTS=off` draws the picture through one general
 shader rather than the quicker ones built for each kind of edit. Set

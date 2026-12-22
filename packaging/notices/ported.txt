@@ -246,6 +246,12 @@ license written beside it there.
   Microsoft's CPU-only ONNX Runtime, on Windows ARM64 and on an x86-64
     processor the shipped runtime cannot run on: MIT License, its
     LICENSE kept beside it.
+  Intel's OpenVINO Execution Provider for ONNX Runtime (1.9.0, from
+    https://pypi.org/project/onnxruntime-ep-openvino/1.9.0/), only on
+    Windows x86-64 with an Intel NPU, for the learned denoiser there:
+    MIT License, as the package's metadata declares it; the programs it
+    bundles, OpenVINO among them under the Apache License 2.0, with
+    their notices in Intel's third-party-programs.txt, kept beside it.
   The film data, spektrafilm by Andrea Volpato
     (https://github.com/andreavolpato/spektrafilm, src/spektrafilm/data
     at commit 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc), fetched unmodified

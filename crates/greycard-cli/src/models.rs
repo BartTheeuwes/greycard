@@ -63,27 +63,33 @@ fn names_runtime(what: &str) -> bool {
     what == RUNTIME_WORD || greycard_ai::registry::runtime(what).is_some()
 }
 
-/// The CPU-only runtime's two lines in the listing.
+/// What `--fetch` takes for Intel's OpenVINO provider, which runs the
+/// denoiser on an Intel NPU, besides its id.
+const NPU_WORD: &str = "npu";
+
+/// Whether `--fetch WHAT` names Intel's provider for the NPU.
+fn names_npu(what: &str) -> bool {
+    what == NPU_WORD || greycard_ai::openvino_npu().is_some_and(|p| p.id == what)
+}
+
+/// A runtime's two lines in the listing: the CPU-only one's, or
+/// Intel's provider for the NPU's. `purpose` is what it is for, `word`
+/// what `--fetch` takes for it, and `had` whether the store has it.
 fn runtime_lines(
     runtime: &greycard_ai::Runtime,
-    store: &greycard_ai::Store,
     width: usize,
+    purpose: &str,
+    word: &str,
+    had: bool,
 ) -> [String; 2] {
     [
+        format!("{:width$}  {purpose}", runtime.id),
         format!(
-            "{:width$}  {}, on the CPU only",
-            runtime.id, runtime.purpose
-        ),
-        format!(
-            "{:width$}  `--fetch {RUNTIME_WORD}`, {} MB, {}, {}",
+            "{:width$}  `--fetch {word}`, {} MB, {}, {}",
             "",
             megabytes(runtime.archive.bytes),
             runtime.license.name,
-            if store.have_runtime(runtime) {
-                "in the store"
-            } else {
-                "not fetched"
-            }
+            if had { "in the store" } else { "not fetched" }
         ),
     ]
 }
@@ -102,6 +108,11 @@ pub(crate) fn models(fetch: Option<&str>) -> Result<()> {
     let runtime = greycard_ai::cpu_runtime().filter(|r| {
         greycard_ai::runtime::fetchable().is_some() || store.runtime_library(r).is_file()
     });
+    // So is Intel's provider for the NPU: wanted where an Intel NPU is
+    // found, which is where the window offers it. Nothing fetches it
+    // unasked, its license not having been shown.
+    let npu = greycard_ai::openvino_npu()
+        .filter(|p| greycard_ai::npu::found().is_some() || store.runtime_library(p).is_file());
     println!(
         "store         {}{}",
         store.root().display(),
@@ -112,6 +123,7 @@ pub(crate) fn models(fetch: Option<&str>) -> Result<()> {
             .iter()
             .map(|m| m.id.len())
             .chain(runtime.map(|r| r.id.len()))
+            .chain(npu.map(|p| p.id.len()))
             .max()
             .unwrap_or(0);
         for model in greycard_ai::MODELS {
@@ -122,7 +134,18 @@ pub(crate) fn models(fetch: Option<&str>) -> Result<()> {
         }
         if let Some(runtime) = runtime {
             println!();
-            for line in runtime_lines(runtime, &store, width) {
+            let purpose = format!("{}, on the CPU only", runtime.purpose);
+            let had = store.have_runtime(runtime);
+            for line in runtime_lines(runtime, width, &purpose, RUNTIME_WORD, had) {
+                println!("{line}");
+            }
+        }
+        if let Some(npu) = npu {
+            println!();
+            // Offered only whole: the library is of no use without the
+            // OpenVINO files it loads.
+            let had = store.have_runtime_whole(npu);
+            for line in runtime_lines(npu, width, npu.purpose, NPU_WORD, had) {
                 println!("{line}");
             }
         }
@@ -135,12 +158,21 @@ pub(crate) fn models(fetch: Option<&str>) -> Result<()> {
     if names_runtime(what) {
         return fetch_runtime(&store, runtime_for(what)?);
     }
+    if names_npu(what) {
+        return fetch_npu(&store, npu_for(what)?);
+    }
     let mut failed = fetch_models(&store, &models_named(what)?);
     if what == "all"
         && greycard_ai::runtime::fetchable().is_some()
         && let Err(e) = runtime_for(RUNTIME_WORD).and_then(|r| fetch_runtime(&store, r))
     {
         failed.push((RUNTIME_WORD, e.to_string()));
+    }
+    if what == "all"
+        && greycard_ai::denoise::npu_on_offer(&greycard_ai::runtime::Provider::available())
+        && let Err(e) = npu_for(NPU_WORD).and_then(|p| fetch_npu(&store, p))
+    {
+        failed.push((NPU_WORD, e.to_string()));
     }
     if !failed.is_empty() {
         anyhow::bail!(
@@ -257,16 +289,25 @@ fn runtime_for(what: &str) -> Result<&'static greycard_ai::Runtime> {
     }
 }
 
-/// Fetch Microsoft's CPU-only ONNX Runtime for this platform into the
-/// store, printing what it is first as a model's fetch does, then load
-/// it where it is the one to use, and say whether the AI features now
-/// run here. One that will not load is an error, and is removed from
-/// the store again (`runtime::load_fetched`).
-fn fetch_runtime(store: &greycard_ai::Store, runtime: &'static greycard_ai::Runtime) -> Result<()> {
+/// Intel's provider for the NPU that `--fetch WHAT` asks for: there is
+/// one for Windows on x86-64 only.
+fn npu_for(what: &str) -> Result<&'static greycard_ai::Runtime> {
+    match greycard_ai::openvino_npu() {
+        Some(p) if what == NPU_WORD || what == p.id => Ok(p),
+        _ => anyhow::bail!(
+            "no provider for an NPU is offered for this platform; greycard has one for Intel's \
+             NPU on Windows on x86-64"
+        ),
+    }
+}
+
+/// What a runtime is, printed before it is fetched as a model's fetch
+/// prints it: `purpose` is what it is for.
+fn say_runtime(runtime: &greycard_ai::Runtime, purpose: &str) {
     println!();
     println!("{}", runtime.id);
     println!("  is          {}", runtime.name);
-    println!("  for         {}, on the CPU only, slower", runtime.purpose);
+    println!("  for         {purpose}");
     println!(
         "  license     {} <{}>",
         runtime.license.name, runtime.license.url
@@ -276,6 +317,78 @@ fn fetch_runtime(store: &greycard_ai::Store, runtime: &'static greycard_ai::Runt
         "  size        {} MB to download, {} MB kept",
         megabytes(runtime.archive.bytes),
         megabytes(runtime.bytes())
+    );
+}
+
+/// Fetch `runtime` into the store with its progress on stderr, and say
+/// where it is. Asked every time: it downloads nothing when everything
+/// is here, and puts back a license or notices file that has gone.
+fn fetch_said(store: &greycard_ai::Store, runtime: &'static greycard_ai::Runtime) -> Result<()> {
+    let start = std::time::Instant::now();
+    let mut reporter = FetchReport::new();
+    let mut downloaded = false;
+    let fetched = store.fetch_runtime(runtime, |p| {
+        downloaded = true;
+        reporter.report(p)
+    });
+    reporter.done();
+    let path = fetched.with_context(|| format!("fetching {}", runtime.name))?;
+    if downloaded {
+        println!(
+            "  fetched     {} in {:.1} s",
+            path.display(),
+            start.elapsed().as_secs_f32()
+        );
+    } else {
+        println!("  already in  {}", store.runtime_dir(runtime).display());
+    }
+    Ok(())
+}
+
+/// Fetch Intel's OpenVINO provider into the store, printing what it is
+/// first, and say whether the denoiser will be timed on this machine's
+/// NPU with it. Fetched on request wherever it is asked for, as the
+/// CPU-only runtime is, and said when it will not be used here; `--fetch
+/// all` takes it only where it would be
+/// (`greycard_ai::denoise::npu_on_offer`).
+fn fetch_npu(store: &greycard_ai::Store, plugin: &'static greycard_ai::Runtime) -> Result<()> {
+    say_runtime(plugin, plugin.purpose);
+    fetch_said(store, plugin)?;
+    greycard_ai::npu::look_again();
+    let providers = greycard_ai::runtime::Provider::available();
+    match greycard_ai::npu::found() {
+        None => println!("no Intel NPU is found on this machine, so it will not be used here"),
+        Some(npu) if greycard_ai::npu::off() => println!(
+            "{} is set, so the denoiser stays off the {}",
+            greycard_ai::npu::OFF_VAR,
+            npu.name
+        ),
+        Some(npu) if greycard_ai::denoise::fp32_refused() => println!(
+            "{} is set, so the denoiser stays off the {}, which computes at fp16",
+            greycard_ai::denoise::FP32_VAR,
+            npu.name
+        ),
+        Some(npu) if !greycard_ai::denoise::npu_on_offer(&providers) => println!(
+            "the models run on the CPU here, so the denoiser stays off the {}",
+            npu.name
+        ),
+        Some(npu) => println!(
+            "the denoiser is timed on the {} at its next load, and runs there where it is quicker",
+            npu.name
+        ),
+    }
+    Ok(())
+}
+
+/// Fetch Microsoft's CPU-only ONNX Runtime for this platform into the
+/// store, printing what it is first as a model's fetch does, then load
+/// it where it is the one to use, and say whether the AI features now
+/// run here. One that will not load is an error, and is removed from
+/// the store again (`runtime::load_fetched`).
+fn fetch_runtime(store: &greycard_ai::Store, runtime: &'static greycard_ai::Runtime) -> Result<()> {
+    say_runtime(
+        runtime,
+        &format!("{}, on the CPU only, slower", runtime.purpose),
     );
     // Fetched on request wherever it is asked for, to carry to
     // another machine, but said first when it would not be used here.
@@ -287,26 +400,7 @@ fn fetch_runtime(store: &greycard_ai::Store, runtime: &'static greycard_ai::Runt
             first.display()
         );
     }
-    // Asked every time: it downloads nothing when everything is here,
-    // and puts back a license or notices file that has gone.
-    let start = std::time::Instant::now();
-    let mut reporter = FetchReport::new();
-    let mut downloaded = false;
-    let fetched = store.fetch_runtime(runtime, |p| {
-        downloaded = true;
-        reporter.report(p)
-    });
-    reporter.done();
-    let path = fetched.context("fetching ONNX Runtime")?;
-    if downloaded {
-        println!(
-            "  fetched     {} in {:.1} s",
-            path.display(),
-            start.elapsed().as_secs_f32()
-        );
-    } else {
-        println!("  already in  {}", store.runtime_dir(runtime).display());
-    }
+    fetch_said(store, runtime)?;
     match greycard_ai::runtime::load_fetched(store, runtime) {
         Ok(true) => println!("the AI features run here now, on the CPU only, slower"),
         Ok(false) => println!("another ONNX Runtime comes first here; this one is kept unused"),
@@ -432,6 +526,28 @@ mod tests {
             greycard_ai::runtime::FETCH_RUNTIME.ends_with(&format!("--fetch {RUNTIME_WORD}")),
             "the line names the word this takes"
         );
+    }
+
+    /// `--fetch npu`, or the provider's id, is Intel's provider for the
+    /// NPU, where there is one, and neither a model nor the CPU-only
+    /// runtime.
+    #[test]
+    fn the_fetch_argument_names_the_npu_provider_by_word_or_id() {
+        assert!(names_npu(NPU_WORD));
+        assert!(!names_runtime(NPU_WORD));
+        assert!(models_named(NPU_WORD).is_err());
+        for other in ["all", "fast", RUNTIME_WORD, greycard_ai::SKY.id] {
+            assert!(!names_npu(other), "{other}");
+        }
+        match greycard_ai::openvino_npu() {
+            Some(p) => {
+                assert!(names_npu(p.id));
+                assert!(!names_runtime(p.id));
+                assert_eq!(npu_for(NPU_WORD).ok(), Some(p));
+                assert_eq!(npu_for(p.id).ok(), Some(p));
+            }
+            None => assert!(npu_for(NPU_WORD).is_err()),
+        }
     }
 
     /// Another platform's runtime is refused by its id, not fetched

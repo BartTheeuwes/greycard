@@ -71,8 +71,10 @@ enum Command {
         /// fetches Microsoft's ONNX Runtime for the CPU, which runs the
         /// models, slower, on a processor greycard's own cannot run on
         /// (one without AVX2) and on Windows on ARM, which greycard
-        /// ships none for
-        #[arg(long, value_name = "TIER|ID|all|onnxruntime")]
+        /// ships none for. `npu` fetches Intel's OpenVINO provider,
+        /// which runs the denoiser on an Intel NPU where that is
+        /// quicker; it comes by itself on Windows where one is found
+        #[arg(long, value_name = "TIER|ID|all|onnxruntime|npu")]
         fetch: Option<String>,
     },
     /// The library: an index of folders' files, their EXIF and their

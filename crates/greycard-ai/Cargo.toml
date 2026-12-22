@@ -88,11 +88,18 @@ ash = { version = "0.38", default-features = false, features = ["std"], optional
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
-# `ram`'s `GlobalMemoryStatusEx`, and `runtime::end`'s `fflush` and
-# `TerminateProcess`. Already in the tree.
+# `ram`'s `GlobalMemoryStatusEx`, `runtime::end`'s `fflush` and
+# `TerminateProcess`, and the configuration manager `npu` finds an
+# Intel NPU through. Already in the tree.
 [target.'cfg(windows)'.dependencies]
 libc.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 # The scratch folder's removal the tests share.

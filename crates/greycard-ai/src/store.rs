@@ -280,7 +280,7 @@ impl Store {
                 parts.push(part_path(&dir, f));
             }
         }
-        if let Some(r) = crate::registry::cpu_runtime() {
+        for r in crate::registry::kept_runtimes() {
             parts.push(part_path(&self.runtime_dir(r), &r.archive));
         }
         parts.sort();
@@ -399,8 +399,8 @@ impl Store {
     /// Only greycard's folders are looked in: a chosen folder must carry
     /// the mark ([`Store::mark`]), the cache's is greycard's by its path,
     /// and in either only the folders greycard makes are swept (each
-    /// model's, each runtime's, and each [`RETIRED`] model's), never
-    /// another program's beside them. What was removed.
+    /// model's, each runtime's and plugin's, and each [`RETIRED`]
+    /// model's), never another program's beside them. What was removed.
     pub fn sweep_parts(&self, older_than: std::time::Duration) -> Vec<PathBuf> {
         let mut removed = Vec::new();
         if self.chosen && !(self.root.is_absolute() && self.root.join(MARK).is_file()) {
@@ -416,6 +416,7 @@ impl Store {
             .chain(
                 crate::registry::RUNTIMES
                     .iter()
+                    .chain(crate::registry::PLUGINS)
                     .map(|r| self.runtime_dir(r)),
             )
             .chain(RETIRED.iter().map(|r| self.root.join(r.dir)))
@@ -500,13 +501,14 @@ impl Store {
         self.dir(model).join(file.name)
     }
 
-    /// Whether anything of a model's or the CPU-only runtime's is
-    /// here, whole or begun: what a move of the store would carry.
+    /// Whether anything of a model's or a runtime's
+    /// ([`crate::registry::kept_runtimes`]) is here, whole or begun:
+    /// what a move of the store would carry.
     pub fn holds_any(&self) -> bool {
         crate::registry::MODELS
             .iter()
             .map(|m| self.dir(m))
-            .chain(crate::registry::cpu_runtime().map(|r| self.runtime_dir(r)))
+            .chain(crate::registry::kept_runtimes().map(|r| self.runtime_dir(r)))
             .any(|d| std::fs::read_dir(d).is_ok_and(|mut e| e.next().is_some()))
     }
 
@@ -625,7 +627,8 @@ impl Store {
         Ok(())
     }
 
-    /// A CPU-only runtime's directory: `<root>/<id>`, beside the models.
+    /// A runtime's directory, the CPU-only runtime's or Intel's
+    /// provider's: `<root>/<id>`, beside the models.
     pub fn runtime_dir(&self, runtime: &Runtime) -> PathBuf {
         self.root.join(runtime.id)
     }
@@ -635,23 +638,39 @@ impl Store {
         self.runtime_dir(runtime).join(runtime.library.name)
     }
 
-    /// Whether the runtime's library is here as Microsoft published
+    /// Whether the runtime's library is here as its publisher published
     /// it: at its size and its hash, the hash checked again each time
     /// this is asked, since it is code to be run and not a model's
     /// weights. Asked once a process, by the decision, and only on a
     /// machine that wants it.
     pub fn have_runtime(&self, runtime: &Runtime) -> bool {
-        let path = self.runtime_library(runtime);
-        if !std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == runtime.library.bytes)
-        {
-            return false;
-        }
-        let Ok(mut file) = std::fs::File::open(&path) else {
-            return false;
-        };
-        let mut hasher = Sha256::new();
-        std::io::copy(&mut file, &mut hasher).is_ok()
-            && hex(&hasher.finalize()) == runtime.library.sha256
+        as_published(&self.runtime_library(runtime), &runtime.library)
+    }
+
+    /// Whether the runtime is here whole: every file kept beside the
+    /// library at its size and hash, as the library is
+    /// ([`Store::have_runtime`]), since a plugin's are code its library
+    /// loads. What a fetch looks at before it downloads anything, and
+    /// what the NPU's provider is offered on ([`crate::npu::offered`]),
+    /// once a process.
+    pub fn have_runtime_whole(&self, runtime: &Runtime) -> bool {
+        let dir = self.runtime_dir(runtime);
+        runtime
+            .kept
+            .iter()
+            .all(|m| as_published(&dir.join(m.name), m))
+            && self.have_runtime(runtime)
+    }
+
+    /// Whether every file of the runtime is here at its size, as
+    /// [`Store::have`] asks of a model's: for a list to say, each time it
+    /// is shown, what is still to fetch, without reading the files.
+    /// [`Store::have_runtime_whole`] checks their hashes.
+    pub fn have_runtime_sized(&self, runtime: &Runtime) -> bool {
+        let dir = self.runtime_dir(runtime);
+        runtime.members().all(|m| {
+            std::fs::metadata(dir.join(m.name)).is_ok_and(|f| f.is_file() && f.len() == m.bytes)
+        })
     }
 
     /// Fetch the runtime's archive, checking its hash, take the
@@ -674,12 +693,7 @@ impl Store {
         let dir = self.runtime_dir(runtime);
         std::fs::create_dir_all(&dir)?;
         let fetched = (|| {
-            let had = || {
-                runtime.kept.iter().all(|m| {
-                    std::fs::metadata(dir.join(m.name))
-                        .is_ok_and(|f| f.is_file() && f.len() == m.bytes)
-                }) && self.have_runtime(runtime)
-            };
+            let had = || self.have_runtime_whole(runtime);
             let archive = part_path(&dir, &runtime.archive);
             // Held only when it is to be fetched, and looked at again
             // once held, as another may have brought it meanwhile.
@@ -728,6 +742,19 @@ pub(crate) fn cache_home() -> Option<PathBuf> {
 /// How long a part no fetch has written to is kept for one to resume
 /// it ([`Store::sweep_parts`]).
 const PART_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
+/// Whether the file at `path` is the runtime's `member` as its
+/// publisher published it: at its size, then its hash.
+fn as_published(path: &Path, member: &crate::registry::Member) -> bool {
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == member.bytes) {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher).is_ok() && hex(&hasher.finalize()) == member.sha256
+}
 
 /// Where `file` is written in `dir` until it arrives whole:
 /// `<name>.<first twelve of its hash>.part`. The hash in the name means
@@ -1864,7 +1891,8 @@ mod tests {
     /// A runtime laid out in the store as a fetch leaves it is had,
     /// and a second fetch finds it there and downloads nothing (its
     /// URL goes nowhere); a library changed on disk is not had, as
-    /// its hash is checked again, not only its size.
+    /// its hash is checked again, not only its size. A list's look
+    /// (`have_runtime_sized`) asks only the sizes, of every file.
     #[test]
     fn a_runtime_in_the_store_is_had_by_its_hash_and_not_fetched_again() {
         use crate::registry::Member;
@@ -1908,11 +1936,14 @@ mod tests {
             root.join("test-runtime").join(crate::runtime::LIBRARY)
         );
         assert!(!store.have_runtime(runtime));
+        assert!(!store.have_runtime_sized(runtime));
 
         std::fs::create_dir_all(store.runtime_dir(runtime)).unwrap();
         std::fs::write(store.runtime_library(runtime), lib).unwrap();
+        assert!(!store.have_runtime_sized(runtime), "the license not yet");
         std::fs::write(store.runtime_dir(runtime).join("LICENSE"), license).unwrap();
         assert!(store.have_runtime(runtime));
+        assert!(store.have_runtime_sized(runtime));
         let path = store
             .fetch_runtime(runtime, |_| panic!("nothing to download"))
             .unwrap();
@@ -1926,6 +1957,7 @@ mod tests {
         changed[0] ^= 1;
         std::fs::write(store.runtime_library(runtime), &changed).unwrap();
         assert!(!store.have_runtime(runtime));
+        assert!(store.have_runtime_sized(runtime), "by its sizes alone");
         assert!(matches!(
             store.fetch_runtime(runtime, |_| {}),
             Err(Error::Http { .. })
@@ -1935,6 +1967,7 @@ mod tests {
         std::fs::write(store.runtime_library(runtime), lib).unwrap();
         std::fs::remove_file(store.runtime_dir(runtime).join("LICENSE")).unwrap();
         assert!(store.have_runtime(runtime));
+        assert!(!store.have_runtime_sized(runtime));
         assert!(matches!(
             store.fetch_runtime(runtime, |_| {}),
             Err(Error::Http { .. })
@@ -2888,6 +2921,46 @@ mod tests {
         assert_eq!(removed, vec![copy, aside, aside_1]);
         assert!(fresh.exists() && whole.exists());
         assert!(!root.join(LOCKS).exists(), "no lock taken for them");
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// An old part in a runtime's folder or a plugin's goes as a model's
+    /// does: a download of Intel's provider broken off and not asked for
+    /// again would otherwise stay. Every runtime the store keeps on this
+    /// platform has its folder swept.
+    #[test]
+    fn the_part_sweep_takes_a_runtimes_and_a_plugins_parts() {
+        let root = scratch("runtimesweep");
+        let store = Store::at(&root);
+        let every = || {
+            crate::registry::RUNTIMES
+                .iter()
+                .chain(crate::registry::PLUGINS)
+        };
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let mut parts: Vec<PathBuf> = every()
+            .map(|r| {
+                let dir = store.runtime_dir(r);
+                std::fs::create_dir_all(&dir).unwrap();
+                let part = part_path(&dir, &r.archive);
+                std::fs::write(&part, b"bytes").unwrap();
+                std::fs::File::options()
+                    .write(true)
+                    .open(&part)
+                    .unwrap()
+                    .set_modified(long_ago)
+                    .unwrap();
+                part
+            })
+            .collect();
+        parts.sort();
+        let mut removed = store.sweep_parts(std::time::Duration::from_secs(60));
+        removed.sort();
+        assert_eq!(removed, parts);
+        assert!(
+            crate::registry::kept_runtimes().all(|k| every().any(|r| r.id == k.id)),
+            "a runtime kept here is one the sweep knows"
+        );
         greycard_core::testing::remove_dir_retry(&root);
     }
 

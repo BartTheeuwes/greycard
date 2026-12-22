@@ -365,6 +365,83 @@ fn runtime_declined(
     app.window().request_redraw();
 }
 
+/// The sheet's title for Intel's provider for the NPU.
+pub(crate) fn npu_title() -> String {
+    tr!("Download OpenVINO for the NPU?")
+}
+
+/// Offer Intel's provider for the learned denoiser on this machine's
+/// NPU, after a develop the denoiser answered (ran, read back, or kept
+/// from the develop before): where the denoiser would be offered the NPU and the store lacks the provider
+/// (`models::npu_provider`), it was neither declined nor failed to
+/// arrive this session, and nothing else has the screen: a sheet up, a
+/// download on its way or queued, or a batch run, which nobody is
+/// watching. It is a new publisher's, under its own license, so it is
+/// never fetched unasked; until it comes the denoiser runs where it ran
+/// before. Whether the sheet opened.
+pub(crate) fn offer_npu_once(st: &mut State, app: &App) -> bool {
+    let Some(plugin) = crate::panel::models::npu_provider(st) else {
+        return false;
+    };
+    let queued = st.sheets.models.runtime.is_some_and(|r| r.id == plugin.id);
+    if st.window.batch
+        || queued
+        || st.sheets.declined.contains(&plugin.id)
+        || st.sheets.fetch.is_some()
+        || st.sheets.fetching
+        || app.invoke_sheet_open()
+    {
+        return false;
+    }
+    tracing::info!("an Intel NPU is here: offering {}", plugin.name);
+    offer_npu(st, app, plugin);
+    true
+}
+
+/// Open the model sheet for Intel's provider `plugin`: what it does
+/// here, its size, Intel's license, and where it is kept.
+pub(crate) fn offer_npu(st: &mut State, app: &App, plugin: &'static greycard_ai::Runtime) {
+    st.sheets.fetch = Some(Fetch::Npu(plugin));
+    app.set_fetch_title(npu_title().into());
+    app.set_fetch_no(tr!("Not now").into());
+    app.set_fetch_link("".into());
+    app.set_fetch_text(
+        tr!(
+            "The learned denoiser can run on this machine's NPU, and does where it is quicker than the GPU.
+
+{name} runs it there: {download} MB from {host}, {kept} MB kept.
+License: {license} ({url}).
+Kept in {kept_in}.",
+            name = plugin.name.split(',').next().unwrap_or(plugin.name),
+            download = mb(plugin.archive.bytes),
+            host = plugin
+                .archive
+                .url
+                .split('/')
+                .nth(2)
+                .map_or_else(|| tr!("its site"), str::to_string),
+            kept = mb(plugin.bytes()),
+            license = plugin.license.name,
+            url = plugin.license.url,
+            kept_in = st.develop.store.as_ref().map_or_else(
+                || tr!("no cache folder"),
+                |s| s.root().display().to_string()
+            ),
+        )
+        .into(),
+    );
+    app.set_fetch_note(
+        tr!("Intel's own build, as published. Not now keeps the denoiser on the GPU this session.")
+            .into(),
+    );
+    app.set_fetch_open(true);
+}
+
+/// The status line once Intel's provider for the NPU is declined.
+pub(crate) fn npu_declined() -> String {
+    tr!("without OpenVINO the learned denoiser stays on the GPU")
+}
+
 /// The status line once the Subject model is declined for a Whole
 /// person's edge.
 pub(crate) fn edge_declined() -> String {
@@ -2246,6 +2323,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     if for_model {
                         dropped = crate::panel::mask::drop_fresh(&mut st, &app, fresh.take(), true);
                     }
+                }
+                (Fetch::Npu(plugin), true) => {
+                    crate::panel::models::npu_fetch(&mut st, &app, plugin);
+                }
+                (Fetch::Npu(plugin), false) => {
+                    if !st.sheets.declined.contains(&plugin.id) {
+                        st.sheets.declined.push(plugin.id);
+                    }
+                    app.set_status(npu_declined().into());
                 }
                 (Fetch::Lenses, true) => {
                     st.sheets.fetching = true;
