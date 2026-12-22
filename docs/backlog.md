@@ -2151,3 +2151,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       beside it: the viewport's menu takes the open frame, so its
       Export and Edit in go to a frame that was not clicked, as its
       rating and Reset already did (a review, 2026-12-21)
+- [ ] The Info lines' leftovers (a review, 2026-12-21): a develop
+      delivered and not yet drawn writes the last frame's size back
+      over an offline frame's; a pick on a slow share whose read is
+      given up stays blank though the index has its time; an offline
+      frame shows no camera or exposure though the index may hold
+      them; and a list left with no frame keeps the last one's lines
