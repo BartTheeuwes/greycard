@@ -174,6 +174,7 @@ design note behind it.
 - PERSPECTIVE has a **Strength** slider: below 100% the verticals keep some lean, which often looks more natural. Thanks to @jeffreycjohnson (PR 829, [§998](https://github.com/jessolmstead/greycard/blob/master/docs/notes/998-a-strength-for-the-perspective.md))!
 - The denoise's non-local means run twice as fast on the CPU and about a third faster on the GPU. Thanks to @jeffreycjohnson (PR 828, [§999](https://github.com/jessolmstead/greycard/blob/master/docs/notes/999-the-non-local-means-faster-on-the-cpu-and-the-gpu.md))!
 - The Film tab gains per-stock DIR coupler presets, Langmuir saturation, and 14 color slide stocks. Thanks to @fmontagut (PR 802, [§1003](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1003-film-coupler-presets-and-langmuir-saturation.md))!
+- The denoise runs about a fifth faster on the GPU, mostly in its non-local means. Thanks to @jeffreycjohnson (PR 852, [§1008](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1008-the-profiled-denoise-faster-on-the-gpu.md))!
 
 ### Library
 

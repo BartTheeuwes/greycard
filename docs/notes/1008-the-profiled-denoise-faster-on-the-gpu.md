@@ -1,4 +1,4 @@
-# The profiled denoise faster on the GPU
+# §1008. The profiled denoise faster on the GPU
 
 The profiled denoise's run on the GPU is about a fifth faster at its
 defaults. Most of it is the means kernel (`means` in `greycard-gpu`'s

@@ -1019,3 +1019,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§1005. A move's destination, judged where it leads](notes/1005-a-moves-destination-judged-where-it-leads.md) (2026-12-21)
 - [§1006. Grain rendering quality](notes/1006-grain-rendering-quality.md) (2026-12-21)
 - [§1007. Alt with the wheel or the side buttons steps the frames](notes/1007-alt-with-the-wheel-or-the-side-buttons-steps-the-frames.md) (2026-12-21)
+- [§1008. The profiled denoise faster on the GPU](notes/1008-the-profiled-denoise-faster-on-the-gpu.md) (2026-12-21)
