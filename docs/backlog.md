@@ -468,6 +468,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A Heal's or Clone's source judged by what is inside it too, not
       only its surroundings, so a strand of hair is not copied onto
       skin (issue 861)
+- [ ] Favorite film stocks in FILM, and saved pairs of film stock and
+      paper, with groups or labels of the user's own, and a preview of
+      a stock on hover in its menu (asked 2026-12-21).
 
 ### Library, sidecars, culling, and search
 
