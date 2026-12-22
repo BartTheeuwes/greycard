@@ -1598,6 +1598,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] The Negative's grey line (§991) takes a warm light on a white ground for grey: a sunset or a tungsten room with little sky loses up to a stop of its warmth in blue, as the percentiles alone lose most of it; no cheap guard held in review.
 - [ ] The Negative's grey line (§991) under a moving crop: the points still step when the only grey leaves the crop (0.9 stops in a forest with a 5% grey strip), and by 0.25 to 0.35 stops at three steps beside a wall of one hue; a frame that is one hue reads 0.4 to 1.2 stops off in blue.
 - [ ] The Negative's tests (§991) take 19 s where they took 5: the two crop tests convert whole frames and could run on smaller ones.
+- [ ] A converted scan (TIFF) can want more warmth than a picture's Temperature gives: the slider stops at +70 mired (12000 K) and a tester's sheet stayed blue there (Discord, 2026-12-22). A wider range for a frame Negative converts touches the slider, `offset_to`, and the hold in the develop, and changes rendering.
+- [ ] The Temperature's value on a picture is cut short at its end ("+70 mir...") in the panel.
+- [ ] A TIFF has no stand-in while it develops, so the frame before it stays up under the new frame's name until the develop lands; its kept edited picture could stand in, or an empty ground.
+- [ ] Film on a frame Negative converts prints the picture a second time; the guide says so, and nothing in the panel does (the owner held standing it down, 2026-12-22).
 
 ### Library, sidecars, culling, and search
 
