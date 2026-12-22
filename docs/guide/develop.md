@@ -982,6 +982,12 @@ Raw only. Develops the picture as a film would record it: a color or
 black and white negative printed on a paper, or a slide scanned as it
 is. The print takes the place of the display curve and the look.
 
+It is made for an ordinary photograph. Only middle grey is matched to
+the picture without it; contrast, blacks, and color are the stock's and
+the paper's own. On a frame that **Negative** converts, the converted
+picture is recorded on a second film and printed again, which tends to
+look flat.
+
 Its stocks are a download of about 14 MB, taken once. Until it is here
 the section names the data, its source, and its licenses, with a
 **Download**, the same one as in Settings, Models. When a newer greycard
