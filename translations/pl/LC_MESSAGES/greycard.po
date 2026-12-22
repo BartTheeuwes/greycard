@@ -6972,6 +6972,54 @@ msgstr ""
 "tej sesji."
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Download ONNX Runtime for the CPU?"
+msgid "Download OpenVINO for the NPU?"
+msgstr "Pobrać ONNX Runtime dla CPU?"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid ""
+#| "{reason}, so the AI features are off.\n"
+#| "\n"
+#| "{name} runs them on the CPU only, slower: {download} MB from {host}, "
+#| "{kept} MB kept.\n"
+#| "License: {license} ({url}).\n"
+#| "Kept in {kept_in}."
+msgid ""
+"The learned denoiser can run on this machine's NPU, and does where it is "
+"quicker than the GPU.\n"
+"\n"
+"{name} runs it there: {download} MB from {host}, {kept} MB kept.\n"
+"License: {license} ({url}).\n"
+"Kept in {kept_in}."
+msgstr ""
+"{reason}, więc funkcje AI są wyłączone.\n"
+"\n"
+"{name} uruchamia je tylko na CPU, wolniej: {download} MB z {host}, {kept} MB "
+"na dysku.\n"
+"Licencja: {license} ({url}).\n"
+"Przechowywany w {kept_in}."
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid ""
+#| "Microsoft's own build, as published. Not now keeps the AI features off "
+#| "this session."
+msgid ""
+"Intel's own build, as published. Not now keeps the denoiser on the GPU this "
+"session."
+msgstr ""
+"Oficjalna kompilacja Microsoftu. Nie teraz pozostawia funkcje AI wyłączone w "
+"tej sesji."
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "without the model the engine's own denoise stands in"
+msgid "without OpenVINO the learned denoiser stays on the GPU"
+msgstr "bez modelu zastępuje go odszumianie silnika"
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "Whole person keeps its coarser edge without the Subject model"
 msgstr "Bez modelu Motyw maska Cała osoba ma grubszą krawędź"
 

@@ -6355,6 +6355,30 @@ msgid ""
 msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs
+msgid "Download OpenVINO for the NPU?"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid ""
+"The learned denoiser can run on this machine's NPU, and does where it is "
+"quicker than the GPU.\n"
+"\n"
+"{name} runs it there: {download} MB from {host}, {kept} MB kept.\n"
+"License: {license} ({url}).\n"
+"Kept in {kept_in}."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid ""
+"Intel's own build, as published. Not now keeps the denoiser on the GPU this "
+"session."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "without OpenVINO the learned denoiser stays on the GPU"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "Whole person keeps its coarser edge without the Subject model"
 msgstr ""
 

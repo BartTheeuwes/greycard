@@ -6659,6 +6659,52 @@ msgid ""
 msgstr "Microsoft 官方构建，按原样发布。选“暂不”则本次会话中 AI 功能保持关闭。"
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Download ONNX Runtime for the CPU?"
+msgid "Download OpenVINO for the NPU?"
+msgstr "下载用于 CPU 的 ONNX Runtime？"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid ""
+#| "{reason}, so the AI features are off.\n"
+#| "\n"
+#| "{name} runs them on the CPU only, slower: {download} MB from {host}, "
+#| "{kept} MB kept.\n"
+#| "License: {license} ({url}).\n"
+#| "Kept in {kept_in}."
+msgid ""
+"The learned denoiser can run on this machine's NPU, and does where it is "
+"quicker than the GPU.\n"
+"\n"
+"{name} runs it there: {download} MB from {host}, {kept} MB kept.\n"
+"License: {license} ({url}).\n"
+"Kept in {kept_in}."
+msgstr ""
+"{reason}，因此 AI 功能已关闭。\n"
+"\n"
+"{name} 只能在 CPU 上运行这些功能，速度较慢：从 {host} 下载 {download} MB，占"
+"用 {kept} MB。\n"
+"许可证：{license}（{url}）。\n"
+"保存在 {kept_in}。"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid ""
+#| "Microsoft's own build, as published. Not now keeps the AI features off "
+#| "this session."
+msgid ""
+"Intel's own build, as published. Not now keeps the denoiser on the GPU this "
+"session."
+msgstr "Microsoft 官方构建，按原样发布。选“暂不”则本次会话中 AI 功能保持关闭。"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "without the model the engine's own denoise stands in"
+msgid "without OpenVINO the learned denoiser stays on the GPU"
+msgstr "没有模型时，由引擎自带的降噪代替"
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "Whole person keeps its coarser edge without the Subject model"
 msgstr "没有主体模型时，“整个人”保留较粗糙的边缘"
 

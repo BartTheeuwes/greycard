@@ -6726,6 +6726,54 @@ msgstr ""
 "능이 꺼진 채로 유지됩니다."
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Download ONNX Runtime for the CPU?"
+msgid "Download OpenVINO for the NPU?"
+msgstr "CPU용 ONNX Runtime을 다운로드하시겠습니까?"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid ""
+#| "{reason}, so the AI features are off.\n"
+#| "\n"
+#| "{name} runs them on the CPU only, slower: {download} MB from {host}, "
+#| "{kept} MB kept.\n"
+#| "License: {license} ({url}).\n"
+#| "Kept in {kept_in}."
+msgid ""
+"The learned denoiser can run on this machine's NPU, and does where it is "
+"quicker than the GPU.\n"
+"\n"
+"{name} runs it there: {download} MB from {host}, {kept} MB kept.\n"
+"License: {license} ({url}).\n"
+"Kept in {kept_in}."
+msgstr ""
+"{reason}. 따라서 AI 기능이 꺼져 있습니다.\n"
+"\n"
+"{name}을(를) 사용하면 CPU에서만, 더 느리게 실행됩니다: {host}에서 {download} "
+"MB, 저장 용량 {kept} MB.\n"
+"라이선스: {license}({url}).\n"
+"저장 위치: {kept_in}."
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid ""
+#| "Microsoft's own build, as published. Not now keeps the AI features off "
+#| "this session."
+msgid ""
+"Intel's own build, as published. Not now keeps the denoiser on the GPU this "
+"session."
+msgstr ""
+"Microsoft가 배포한 빌드 그대로입니다. '나중에'를 누르면 이번 세션에서는 AI 기"
+"능이 꺼진 채로 유지됩니다."
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "without the model the engine's own denoise stands in"
+msgid "without OpenVINO the learned denoiser stays on the GPU"
+msgstr "모델이 없으면 엔진 자체의 노이즈 제거를 대신 사용합니다"
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "Whole person keeps its coarser edge without the Subject model"
 msgstr "피사체 모델이 없으면 '사람 전체'의 가장자리가 거칠게 남습니다"
 
