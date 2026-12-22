@@ -1205,6 +1205,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Holding Alt (Option on a Mac) while dragging Whites, Blacks,
       Highlights, or Shadows shows only the clipped areas over a grey
       picture (discussion 859)
+- [ ] A held-key variant with one key that steps through sliders the
+      user picks and orders in Settings, in place of a key a slider
+      (issue 375, 2026-12-21)
 
 ## Leftovers
 
