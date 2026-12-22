@@ -1730,6 +1730,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       thousands of them can push edited frames' kept pictures out of
       the cache
 - [ ] Keywords read from a sidecar (the 2026-12-20 fuzz failure): `flat_words` and `lightroom_paths` still compare every pair of words on a save; a Lightroom-style packet with a `|` inside a part and parts left out of dc:subject still reads back differently after a write, so the weekly fuzz may report it again; a test for the leaf check in `Said::held` on an Adobe packet.
+- [ ] The keys' string (`keys_made_under`) is a list kept by hand: a
+      new highlight fill version changes keys without changing it, the
+      clear passes over a version's own key, and the index keys a film
+      edit without asking whether the pack is there. All are guesses
+      only for a frame whose sidecar is out of reach (a review,
+      2026-12-21)
 
 ### Merge: HDR, panorama, and focus stacks
 
