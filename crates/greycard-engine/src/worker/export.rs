@@ -217,11 +217,13 @@ pub(super) fn seeded(edit: &Edit, seed: bool, input: Option<&Input>) -> Edit {
 /// `path`, the open file's base and learned pair left as they were for
 /// the next develop. The edit it is written under, the file to write,
 /// and what of the edit was left out. With `gpu`, its device stages run
-/// there.
+/// there. `others`, the worker's other models, let go what a film's
+/// print does not fit beside.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn export_other(
     frame: &crate::queue::Frame,
     ai: &mut Ai,
+    others: Vec<&mut Ai>,
     cache: Option<&greycard_ai::DenoiseCache>,
     lenses: Option<&greycard_lens::Database>,
     gpu: &mut Option<greycard_gpu::Context>,
@@ -237,7 +239,9 @@ pub(super) fn export_other(
     let developed = crate::memory::pixels(&input.walked().facts(frame.turn % 4));
     // A set frame is no develop of the window's: its fills are said
     // under the generation no develop has.
-    let mut models = WorkerModels::new(ai, cache, deliver, 0).with_stop(stop.clone());
+    let mut models = WorkerModels::new(ai, cache, deliver, 0)
+        .with_stop(stop.clone())
+        .with_others(others);
     let (rendered, mut left_out) = walk_export(
         input,
         &edit,

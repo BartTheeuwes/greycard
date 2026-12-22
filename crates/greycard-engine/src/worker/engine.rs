@@ -1011,12 +1011,13 @@ pub(super) fn run(
                     &mut round,
                     &crate::walk::NoHold,
                 );
-                unified::take_others(
-                    ai.take_others(),
-                    [&mut masks_ai, &mut people_ai, &mut set_ai],
-                );
                 ShownTexture::of(&due.edit, due.turn, &outcome, base.as_ref())
             }));
+            // After a panic too.
+            unified::take_others(
+                ai.take_others(),
+                [&mut masks_ai, &mut people_ai, &mut set_ai],
+            );
             match made {
                 Ok(Some(s)) => shown = Some(s),
                 Ok(None) => {}
@@ -1332,7 +1333,13 @@ pub(super) fn run(
                                 // Its fills are said under the generation
                                 // no develop has, as a set frame's are.
                                 &mut WorkerModels::new(&mut ai, cache.as_ref(), &deliver, 0)
-                                    .with_stop(set.stop().clone()),
+                                    .with_stop(set.stop().clone())
+                                    .with_others(
+                                        [&mut masks_ai, &mut people_ai, &mut set_ai]
+                                            .into_iter()
+                                            .filter_map(Option::as_mut)
+                                            .collect(),
+                                    ),
                                 lenses.as_deref(),
                                 &mut gpu,
                                 Written {
@@ -1356,6 +1363,10 @@ pub(super) fn run(
                             let written = export_other(
                                 &frame,
                                 other,
+                                std::iter::once(&mut ai)
+                                    .chain(masks_ai.as_mut())
+                                    .chain(people_ai.as_mut())
+                                    .collect(),
                                 cache.as_ref(),
                                 lenses.as_deref(),
                                 &mut gpu,
@@ -2356,6 +2367,11 @@ pub(super) fn run(
                     not_held(of.as_ref(), opened_path.as_deref());
                 } else if let Some(f) = &input {
                     ai.clear_shorts();
+                    ai.lend_others(unified::lend_others([
+                        &mut masks_ai,
+                        &mut people_ai,
+                        &mut set_ai,
+                    ]));
                     let outcome = develop_aside(
                         f,
                         &edit,
@@ -2366,6 +2382,10 @@ pub(super) fn run(
                         (cache.as_ref(), lenses.as_deref()),
                         &mut gpu,
                         &deliver,
+                    );
+                    unified::take_others(
+                        ai.take_others(),
+                        [&mut masks_ai, &mut people_ai, &mut set_ai],
                     );
                     deliver(outcome);
                 }

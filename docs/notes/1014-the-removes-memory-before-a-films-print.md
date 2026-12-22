@@ -30,11 +30,16 @@ every WebGPU session go if the print does not fit beside them.
 - **Every WebGPU session, not the remove's alone**, for the reason
   above. The worker's other models are lent to each develop for it, as
   they were to a round of fills. Core ML's sessions stay.
-- **A drag keeps them.** Its quick print is a small fraction of the
-  frame, and is asked for at its own size.
+- **A set's export too.** It runs on models of its own, while the UNet
+  a removal in the window left open is one a process, so its print has
+  the window's models at hand to let go.
+- **A drag asks at its own size.** Its quick print is a small fraction
+  of the frame, so with room beside the sessions they stay. On the
+  machine above there is none, and the first print of any size lets
+  them go.
 
-The cost is the next removal's load, about nine seconds against the
-seventy or so it runs. With a film on and more than one fill queued,
+The cost is the next removal's load, nine to fourteen seconds against
+the seventy or so it runs, part of it ahead of the fill. With a film on and more than one fill queued,
 each fill may pay it, since each round prints the whole frame.
 
 ## Run
@@ -43,14 +48,17 @@ On the 24 GB Mac with the 102 MP frame, the footprint read about once a
 second: a print with no remove loaded peaked at 19 GB, and the print
 straight after a removal at 18, where it had reached 23. The sessions
 went just before it. Two whole prints after that peaked at 18 and 19 GB,
-and the process came back to 13 at rest. The next removal's load was not
-timed.
+and the process came back to 13 at rest. The next removal's UNet took
+13.7 s to open, ahead of its fill and beside a print. A set's export
+after a removal has been run only where the open frame's own print had
+let the sessions go already; the export letting them go is the tests'.
 
 ## What is left
 
 The shelf of frames left is not charged for the print. Charging it would
 leave no shelf at 102 MP on 24 GB, and every return to a frame would
-decode again. The print itself still holds up to 96 bytes a pixel, and
-is most of those 19 GB for its four or five seconds; made in
-bands, with an overlap for the halation and the blurs, it would hold a
-fraction of that.
+decode again.
+
+The UNet opened ahead of a removal can still meet a print: it is opened
+while the develop before the fill prints, with the shelf not yet let go,
+and the process stood at 18 to 19 GB for some eight seconds.

@@ -777,13 +777,13 @@ fn a_films_print_lets_the_remove_go_where_both_do_not_fit() {
         (64 * GIB, Some(32 * GIB), whole, false),
         (64 * GIB, None, whole, false),
         // Room by the allowance, but other programs hold it.
-        (64 * GIB, Some(6 * GIB), whole, true),
+        (64 * GIB, Some(4 * GIB), whole, true),
         (32 * GIB, Some(14 * GIB), quick, false),
     ] {
         let what = format!("{ram} {available:?} {need}");
         let mut ai = open();
         assert_eq!(
-            ai.give_back_for_film(ram, available, px, need),
+            ai.give_back_for_film(&mut [], (ram, available), px, need),
             goes,
             "{what}"
         );
@@ -792,15 +792,47 @@ fn a_films_print_lets_the_remove_go_where_both_do_not_fit() {
         assert_eq!(ai.removes_ran(), !goes, "{what}");
         // Nothing of a removal's left: nothing more to let go.
         if goes {
-            assert!(!ai.give_back_for_film(ram, available, px, need), "{what}");
+            assert!(
+                !ai.give_back_for_film(&mut [], (ram, available), px, need),
+                "{what}"
+            );
         }
     }
     // Never while a merge runs, nor where no removal ran.
     let mut ai = open();
     let merge = MergeRunning::new();
-    assert!(!ai.give_back_for_film(24 * GIB, None, px, whole));
+    assert!(!ai.give_back_for_film(&mut [], (24 * GIB, None), px, whole));
     drop(merge);
     ai.set_removes_ran_by_test(false);
-    assert!(!ai.give_back_for_film(24 * GIB, None, px, whole));
+    assert!(!ai.give_back_for_film(&mut [], (24 * GIB, None), px, whole));
     assert!(ai.unet_by_test.is_some());
+}
+
+/// The removals' sessions go for a print whichever of the worker's
+/// models ran them: the walk's own, one lent to it, or one at hand.
+#[test]
+fn a_films_print_lets_go_what_any_of_the_models_hold() {
+    let whole = greycard_gpu::Context::film_print_bytes(8736, 11648);
+    let machine = (24 * GIB, None);
+    let ai = |ran: bool| {
+        let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu]);
+        ai.freed_by_test = GIB;
+        ai.set_removes_ran_by_test(ran);
+        ai
+    };
+    for ran in 0..3 {
+        let (mut own, lent, mut other) = (ai(ran == 0), ai(ran == 1), ai(ran == 2));
+        own.lend_others(vec![Some(lent), None]);
+        assert!(own.give_back_for_film(&mut [&mut other], machine, 8736 * 11648, whole));
+        let lent = own.take_others().remove(0).unwrap();
+        for a in [&own, &lent, &other] {
+            assert!(
+                !a.holds_other_webgpu_sessions() && !a.removes_ran(),
+                "{ran}"
+            );
+        }
+    }
+    let (mut own, mut other) = (ai(false), ai(false));
+    assert!(!own.give_back_for_film(&mut [&mut other], machine, 8736 * 11648, whole));
+    assert!(own.holds_other_webgpu_sessions() && other.holds_other_webgpu_sessions());
 }

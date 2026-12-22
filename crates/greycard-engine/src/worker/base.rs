@@ -372,6 +372,9 @@ fn no_learned(e: NoDenoiser, model: &'static greycard_ai::Model) -> NoLearned {
 /// noted in the words the window and the export say it in.
 pub(super) struct WorkerModels<'a> {
     ai: &'a mut Ai,
+    /// The worker's other models, where they are not lent to `ai`: what
+    /// a film's print may need let go too.
+    others: Vec<&'a mut Ai>,
     cache: Option<&'a greycard_ai::DenoiseCache>,
     deliver: &'a Deliver,
     /// The job's generation, which its fills are said under.
@@ -416,9 +419,19 @@ pub(super) struct WorkerModels<'a> {
     pub film_quick: Option<(usize, usize)>,
     /// The walk printed the film at [`WorkerModels::film_quick`].
     pub film_printed_quick: bool,
+    /// A unified machine's memory and what its system could give, for a
+    /// test of a film's print ahead.
+    #[cfg(test)]
+    machine_by_test: Option<(u64, Option<u64>)>,
 }
 
 impl<'a> WorkerModels<'a> {
+    /// With the worker's other models at hand, not lent.
+    pub(super) fn with_others(mut self, others: Vec<&'a mut Ai>) -> Self {
+        self.others = others;
+        self
+    }
+
     pub(super) fn new(
         ai: &'a mut Ai,
         cache: Option<&'a greycard_ai::DenoiseCache>,
@@ -427,6 +440,7 @@ impl<'a> WorkerModels<'a> {
     ) -> Self {
         Self {
             ai,
+            others: Vec::new(),
             cache,
             deliver,
             generation,
@@ -445,6 +459,8 @@ impl<'a> WorkerModels<'a> {
             stop: greycard_core::stop::Stop::new(),
             film_quick: None,
             film_printed_quick: false,
+            #[cfg(test)]
+            machine_by_test: None,
         }
     }
 
@@ -731,11 +747,16 @@ impl crate::walk::Models for WorkerModels<'_> {
     }
 
     fn film_ahead(&mut self, pixels: u64, need: u64) {
-        let Some(ram) = super::unified::Here::of(None).fitted_ram() else {
+        let machine = super::unified::Here::of(None)
+            .fitted_ram()
+            .map(|ram| (ram, super::unified::available_now(None)));
+        #[cfg(test)]
+        let machine = self.machine_by_test.or(machine);
+        let Some(machine) = machine else {
             return;
         };
-        let available = super::unified::available_now(None);
-        self.ai.give_back_for_film(ram, available, pixels, need);
+        self.ai
+            .give_back_for_film(&mut self.others, machine, pixels, need);
     }
 
     // Only for a fill still to come: one failed or refused is said so,
@@ -1355,5 +1376,29 @@ mod step_tests {
             Some(("denoiser cached".into(), 0.5))
         );
         assert_eq!(learned_step(&LearnedReport::Kept), None);
+    }
+
+    /// A set's frame printed under a film has the window's models let go
+    /// of what a removal left, as they ran it and not the set's own; and
+    /// where the machine is not unified nothing goes.
+    #[test]
+    fn a_sets_film_print_lets_go_what_the_windows_models_hold() {
+        use crate::walk::Models;
+        let store = || greycard_ai::Store::at("no-store");
+        let whole = greycard_gpu::Context::film_print_bytes(8736, 11648);
+        let deliver: Deliver = std::sync::Arc::new(|_| {});
+        for unified in [false, true] {
+            let mut window = Ai::for_test(store(), vec![greycard_ai::Provider::WebGpu]);
+            window.freed_by_test = 1 << 30;
+            window.set_removes_ran_by_test(true);
+            let mut set = Ai::for_test(store(), vec![greycard_ai::Provider::WebGpu]);
+            let mut models =
+                WorkerModels::new(&mut set, None, &deliver, 0).with_others(vec![&mut window]);
+            models.machine_by_test = unified.then_some((24 << 30, None));
+            models.film_ahead(8736 * 11648, whole);
+            drop(models);
+            assert_eq!(window.removes_ran(), !unified);
+            assert_eq!(window.holds_other_webgpu_sessions(), !unified);
+        }
     }
 }

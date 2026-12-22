@@ -530,26 +530,33 @@ impl Ai {
     /// of `pixels`, on a unified machine of `ram` bytes the system could
     /// give `available` of now: what the removals hold let go, with every
     /// other WebGPU session, whose context would keep its buffers, where
-    /// the print does not fit beside it ([`lets_go_for_film`]). Only
-    /// where a removal ran since they last went, and never while a merge
-    /// runs. The next removal loads its models again. The frame is
-    /// counted at rest under a film alone: what else its edit keeps is
-    /// not known here. True when they went.
+    /// the print does not fit beside it ([`lets_go_for_film`]). These
+    /// models', those lent to them ([`Ai::lend_others`]), and `others`',
+    /// the worker's that are not lent: the remove's UNet is one a
+    /// process, whichever ran it. Only where a removal ran since they
+    /// last went, and never while a merge runs. The next removal loads
+    /// its models again. The frame is counted at rest under a film
+    /// alone: what else its edit keeps is not known here. True when they
+    /// went.
     pub fn give_back_for_film(
         &mut self,
-        ram: u64,
-        available: Option<u64>,
+        others: &mut [&mut Ai],
+        (ram, available): (u64, Option<u64>),
         pixels: u64,
         need: u64,
     ) -> bool {
         use crate::memory::{Beside, Gpu, Uses};
-        if !self.removes_ran {
+        let ran = |a: &Ai| a.removes_ran;
+        if !(ran(self) || self.lent.iter().flatten().any(ran) || others.iter().any(|a| ran(a))) {
             return false;
         }
-        let held = self.remove.as_ref().map_or(
-            greycard_ai::remove::Way::FRUGAL.peak(greycard_ai::remove::MAX),
-            Remove::held,
-        );
+        let held = std::iter::once(&*self)
+            .chain(self.lent.iter().flatten())
+            .chain(others.iter().map(|a| &**a))
+            .filter_map(|a| a.remove.as_ref())
+            .map(Remove::held)
+            .max()
+            .unwrap_or(greycard_ai::remove::Way::FRUGAL.peak(greycard_ai::remove::MAX));
         let uses = Uses {
             film: true,
             ..Uses::NONE
@@ -561,17 +568,28 @@ impl Ai {
         let Some(_hold) = give_back_lock() else {
             return false;
         };
-        let busy = self.let_go_context();
-        self.removes_ran = busy;
+        let mut busy = self.let_go_context();
+        for a in others.iter_mut() {
+            busy |= a.let_go_context();
+        }
+        // A UNet still being opened is not let go: looked at again.
+        let left = busy || greycard_ai::remove::unet_open();
+        self.removes_ran &= left;
+        for a in self.lent.iter_mut().flatten() {
+            a.removes_ran &= left;
+        }
+        for a in others.iter_mut() {
+            a.removes_ran &= left;
+        }
         tracing::info!(
-            "unified memory, a film's print ahead: {} GiB wanted, {} GiB free beside the open frame, about {} GiB of it held by the removals: every WebGPU session let go{}",
+            "unified memory, a film's print ahead: {} GiB wanted, {} GiB free beside the open frame, about {} GiB of it held by the removals: {}",
             gib_said(need),
             gib_said(room),
             gib_said(held),
-            if busy {
-                ", but another thread's, whose model is running and keeps the memory until it is done"
+            if left {
+                "the WebGPU sessions let go but one in use or being opened, which keeps the memory until it is done"
             } else {
-                "; the next removal loads its models again"
+                "every WebGPU session let go; the next removal loads its models again"
             }
         );
         true
