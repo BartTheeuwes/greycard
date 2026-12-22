@@ -259,7 +259,8 @@ Questions and chat are welcome on
   [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
 - Keywords containing `|` keep their parent across reloads, and exports retain their full path.
 - Moves leave frames in place when a sidecar, XMP, or JPEG is a link or not a file.
-- A sidecar copy that fails partway no longer leaves a cut-off file where the frame moved to. Thanks to @GinIsTheAnswer (PR 796, [§992](https://github.com/jessolmstead/greycard/blob/master/docs/notes/992-a-move-checks-every-file-of-a-frame.md))!
+- A sidecar copy that fails partway no longer leaves a cut-off file where the frame moved to.
+- Moving a frame back from rejects no longer writes old ratings or keywords over what another program put in its XMP. Thanks to @GinIsTheAnswer (PR 796, [§992](https://github.com/jessolmstead/greycard/blob/master/docs/notes/992-a-move-checks-every-file-of-a-frame.md))!
 - Move to folder refuses a folder in the library that is a link leading outside it. Thanks to @GinIsTheAnswer (PR 798, [§1005](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1005-a-moves-destination-judged-where-it-leads.md))!
 
 ### Camera match

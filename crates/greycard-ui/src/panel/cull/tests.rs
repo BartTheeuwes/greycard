@@ -8270,6 +8270,117 @@ fn an_unreject_that_will_not_save_is_noted() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// A reject standing in from its index row, its XMP written by another
+/// program since the `.gcd` was: the flag comes off, and the rating and
+/// keyword that program gave stay in the XMP and reach the `.gcd`.
+#[test]
+fn an_unreject_from_a_row_keeps_what_another_program_wrote_in_the_xmp() {
+    let dir = crate::testing::scratch_dir("unreject-newer-xmp");
+    let raw = dir.join("a.tif");
+    greycard_library::fixture::write_frame(&raw, &greycard_library::fixture::R5, 1);
+    let mut ours = Sidecar::default();
+    ours.meta.rating = 1;
+    ours.meta.flag = meta::Flag::Reject;
+    ours.xmp = xmp::save(&raw, &ours.meta, None).unwrap();
+    ours.save_unchecked(&raw, greycard_edit::Placement::Beside)
+        .unwrap();
+    // The other program's: a rating and a keyword, and the flag as we
+    // left it.
+    let mut theirs = ours.meta.clone();
+    theirs.rating = 4;
+    theirs.set_keywords(vec!["harbor".into()]);
+    xmp::save(&raw, &theirs, None).unwrap();
+    let packet = xmp::path_of(&raw).expect("the XMP");
+
+    let mut lib = greycard_library::Library::open_in_memory().unwrap();
+    lib.index_folder(&dir, &mut |_| {}).unwrap();
+    let row = lib
+        .rows_of_with(std::slice::from_ref(&raw), &mut |p| p.to_path_buf())
+        .unwrap()
+        .remove(0)
+        .unwrap();
+    assert_eq!((row.meta.rating, row.meta.flag), (4, meta::Flag::Reject));
+
+    let app = window(1);
+    let (state, _worker) = state_for(&app, vec![raw.clone()]);
+    let mut st = state.borrow_mut();
+    st.window.write_sidecars = true;
+    st.window.xmp_sidecars = true;
+    let held = crate::rows::from_row(&raw, &row, true, Default::default());
+    st.sidecars[0] = held.sidecar;
+    st.from_row[0] = held.from_row;
+    assert!(!crate::sidecars::file_writable(&st, 0), "standing in");
+    unreject(&mut st, 0);
+
+    let said = xmp::read(&std::fs::read_to_string(&packet).unwrap()).unwrap();
+    assert_eq!((said.meta.rating, said.meta.flag), (4, meta::Flag::None));
+    assert_eq!(said.meta.keywords, ["harbor"]);
+    let mut back = Sidecar::load_as_file(&raw).unwrap().expect("the .gcd");
+    assert_eq!((back.meta.rating, back.meta.flag), (4, meta::Flag::None));
+    assert_eq!(back.meta.keywords, ["harbor"]);
+    // The mark is of the XMP as written, so nothing is left to take.
+    let mark = back.xmp.clone();
+    assert!(mark.is_some());
+    assert!(!xmp::adopt(&raw, &mut back, || None).moved());
+    assert_eq!(back.xmp, mark);
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A reject only another program's XMP says, the `.gcd` beside it
+/// silent: the flag comes off a frame standing in from its row, and
+/// the XMP's -1 with it.
+#[test]
+fn an_unreject_from_a_row_takes_off_a_reject_only_the_xmp_says() {
+    let dir = crate::testing::scratch_dir("unreject-xmp-only");
+    let raw = dir.join("a.tif");
+    greycard_library::fixture::write_frame(&raw, &greycard_library::fixture::R5, 1);
+    let mut ours = Sidecar::default();
+    ours.meta.set_title("Low tide");
+    ours.save_unchecked(&raw, greycard_edit::Placement::Beside)
+        .unwrap();
+    let packet = raw.with_extension("xmp");
+    std::fs::write(
+        &packet,
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="-1"/>
+ </rdf:RDF>
+</x:xmpmeta>
+"#,
+    )
+    .unwrap();
+
+    let mut lib = greycard_library::Library::open_in_memory().unwrap();
+    lib.index_folder(&dir, &mut |_| {}).unwrap();
+    let row = lib
+        .rows_of_with(std::slice::from_ref(&raw), &mut |p| p.to_path_buf())
+        .unwrap()
+        .remove(0)
+        .unwrap();
+    assert_eq!(row.meta.flag, meta::Flag::Reject);
+
+    let app = window(1);
+    let (state, _worker) = state_for(&app, vec![raw.clone()]);
+    let mut st = state.borrow_mut();
+    st.window.write_sidecars = true;
+    st.window.xmp_sidecars = true;
+    let held = crate::rows::from_row(&raw, &row, true, Default::default());
+    st.sidecars[0] = held.sidecar;
+    st.from_row[0] = held.from_row;
+    assert!(!crate::sidecars::file_writable(&st, 0), "standing in");
+    unreject(&mut st, 0);
+
+    let text = std::fs::read_to_string(&packet).unwrap();
+    assert!(!text.contains("-1"), "{text}");
+    assert_eq!(xmp::read(&text).unwrap().meta.flag, meta::Flag::None);
+    let back = Sidecar::load_as_file(&raw).unwrap().expect("the .gcd");
+    assert_eq!(back.meta.flag, meta::Flag::None);
+    assert_eq!(back.meta.title, "Low tide");
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// The loupe's blocks past 1:1 are the drawn picture's pixels, not
 /// the copy's: a copy half the picture's size at 100% is drawn
 /// magnified on the GPU but is not past 1:1, and at 200% it is, its

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::tr;
 use greycard_edit::geometry::Geometry;
 use greycard_edit::{Edit, Sidecar, meta};
+use greycard_edit_io::xmp;
 use slint::wgpu_30::wgpu as gpu;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -4019,8 +4020,9 @@ pub(crate) fn move_back(st: &mut State, app: &App, worker: &Worker) {
 /// The reject flag taken off frame `i`, moved back to the path the list
 /// now has for it, and its sidecar written there: through the window's
 /// own write when the sidecar in memory is the frame's, and otherwise
-/// (a row of the index standing in for it) read from the disk, changed
-/// and written back where it was found.
+/// (a row of the index standing in for it) read from the disk, what the
+/// XMP beside it says taken in, changed and written back where it was
+/// found.
 pub(crate) fn unreject(st: &mut State, i: usize) {
     if st.sidecars[i].meta.flag != meta::Flag::Reject {
         return;
@@ -4047,18 +4049,35 @@ pub(crate) fn unreject(st: &mut State, i: usize) {
         Ok(Some(sidecar)) if sidecar.read_only() => {
             tracing::warn!("{}: read-only; its reject flag is left", file_name(&path));
         }
-        Ok(Some(mut sidecar)) if sidecar.meta.flag == meta::Flag::Reject => {
-            sidecar.meta.flag = meta::Flag::None;
-            if st.window.xmp_sidecars
-                && let Err(e) = greycard_edit_io::xmp::save_dated(
-                    &path,
-                    &sidecar.meta,
-                    None,
-                    || None,
-                    sidecar.xmp.as_ref(),
-                )
-            {
-                tracing::warn!("{}: xmp not written: {e}", file_name(&path));
+        Ok(Some(mut sidecar)) => {
+            let rejected = sidecar.meta.flag == meta::Flag::Reject;
+            // What another program wrote in the XMP since, taken as an
+            // open takes it: the row has it and the `.gcd` does not, so
+            // the write below would put the `.gcd`'s old rating and
+            // keywords over it.
+            let shape = |turn| crate::panel::browser::header_shape(&path, turn);
+            sidecar.settle_shape(shape);
+            // Mapped, as the shape is: this is the window's thread, and
+            // `orientation_path` reads many raws whole.
+            let camera = || {
+                greycard_core::decode::stance_path(&path)
+                    .inspect_err(|e| tracing::warn!("{}: orientation: {e}", file_name(&path)))
+                    .ok()
+                    .map(|s| s.orientation)
+            };
+            xmp::adopt_said(&path, &mut sidecar, camera, shape, true);
+            // A pick given in the XMP since stands.
+            if sidecar.meta.flag == meta::Flag::Reject {
+                sidecar.meta.flag = meta::Flag::None;
+            } else if !rejected {
+                return;
+            }
+            if st.window.xmp_sidecars {
+                match xmp::save_dated(&path, &sidecar.meta, None, || None, sidecar.xmp.as_ref()) {
+                    Ok(Some(mark)) => sidecar.xmp = Some(mark),
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("{}: xmp not written: {e}", file_name(&path)),
+                }
             }
             // Checked (§233): read just above, so a save another writer
             // made since is joined, or kept beside the frame, and never
@@ -4080,7 +4099,7 @@ pub(crate) fn unreject(st: &mut State, i: usize) {
                 }
             }
         }
-        Ok(_) => {}
+        Ok(None) => {}
         Err(e) => tracing::warn!("{}: sidecar not read: {e}", file_name(&path)),
     }
 }
