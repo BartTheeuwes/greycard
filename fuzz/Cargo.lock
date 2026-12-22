@@ -449,7 +449,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "greycard-core"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "flate2",
  "half",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-edit"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "blake3",
  "dirs 7.0.0",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-edit-io"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "blake3",
  "dirs 7.0.0",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-library"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "blake3",
