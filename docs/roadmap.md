@@ -1019,6 +1019,8 @@ What we mean to build, in no order within a theme.
       guide's and the level's with them, thin on a dense screen (a
       tester, 2026-12-02; issue 307; asked again on reddit,
       2026-12-21)
+- [ ] Perspective's Auto moved into the section's header, as Light's
+      is, so the section is a row shorter
 
 ## Waiting
 
