@@ -113,6 +113,13 @@ and Diffusion, and a Lens blur by the picture's depth.
       keywords, a place to rename and move them, and a filter on a
       parent keyword that finds its children (issue 505)
 
+0.15.1: what a review of 0.15.0 found, fixed.
+
+- [ ] A save with XMP writing on keeps what another program wrote to
+      the XMP since we last read it, the unreject's write included:
+      today our rating, title, and keywords go over it (an outside
+      review, 2026-12-21)
+
 ## Planned
 
 What we mean to build, in no order within a theme.
@@ -897,8 +904,10 @@ What we mean to build, in no order within a theme.
 - [ ] The worker's `run` given an `OpenFrame` that owns what is owed
       to the frame on screen: `run` is 1,995 lines with three
       hand-rolled state machines, and each deferred phase costs about
-      300 (an outside review, 2026-11-28)
-- [ ] `Ai` cut down after its split into `ai/`: 65 fields, 11 of them
+      300 (an outside review, 2026-11-28); 2,745 lines and about
+      23 loose variables for the open frame by 2026-12-21
+- [ ] `Ai` cut down after its split into `ai/`: 65 fields (102 by
+      2026-12-21), 11 of them
       test-only, `Side` repeating seven; a fill ledger, a short's
       state, and the sessions as structs of their own; a request
       struct for the raster chain's eight arguments; `fill_or_run`
@@ -914,7 +923,9 @@ What we mean to build, in no order within a theme.
 - [ ] The lens database's fetch given a timeout, a size cap, and a
       hash (an outside review, 2026-11-28)
 - [ ] The three durable-write variants made one (an outside review,
-      2026-11-28)
+      2026-11-28); at least eight by a second review's count
+      (2026-12-21), some without the disk sync or the Windows retry:
+      the sidecar's writer moved into core first
 - [ ] Split symbols kept for each release, so a stripped build's
       backtrace can be named (review, 2026-11-11; the read-only tokens
       and SHA256SUMS are §657)

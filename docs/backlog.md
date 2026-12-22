@@ -922,6 +922,29 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] On Windows, the engine's ai::card test
       an_export_waits_for_1024_before_it_falls_to_512 fails and the
       headless export tests lock up in one process (pull request 773)
+- [ ] The fuzz workflow's 170-minute limit was sized for thirteen
+      targets; there are 22, so 600 seconds a target cannot finish
+      (an outside review, 2026-12-21)
+- [ ] The minimum Rust version, 1.98 in `Cargo.toml`, is tested by
+      nothing: CI builds on stable only (an outside review,
+      2026-12-21)
+- [ ] `architecture.md` lacks six develop stages and says Defringe
+      and Film have no GPU version (an outside review, 2026-12-21)
+- [ ] Ten GPU layout tests compare against typed-in numbers and never
+      read the shader, and the viewport's 84-field `Params` has no
+      layout test (an outside review, 2026-12-21)
+- [ ] The GPU read-back loop is copied six times and the copies have
+      begun to differ: shared before the next GPU op (an outside
+      review, 2026-12-21)
+- [ ] About 620 lines of per-frame drawing sit inside the window's
+      startup, where no test reaches them: a file of their own (an
+      outside review, 2026-12-21)
+- [ ] `app.slint` holds over a thousand properties, about two thirds
+      only passed along: one menu at a time moved to a global, the
+      Lightroom import first (an outside review, 2026-12-21)
+- [ ] The four package workflows are about three quarters copied
+      from `release.yml`: one reusable workflow (an outside review,
+      2026-12-21)
 
 ### The interface
 
