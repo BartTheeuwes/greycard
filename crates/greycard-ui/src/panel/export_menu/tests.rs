@@ -209,7 +209,7 @@ fn the_button_is_dimmed_when_no_export_can_start() {
     assert_eq!(button(&app).accessible_enabled(), Some(true));
     app.set_culling(true);
     settle(&app);
-    assert_eq!(button(&app).accessible_enabled(), Some(false), "culling");
+    assert_eq!(button(&app).accessible_enabled(), Some(true), "culling");
     app.set_culling(false);
     settle(&app);
 
@@ -226,6 +226,124 @@ fn the_button_is_dimmed_when_no_export_can_start() {
     app.set_export_running(true);
     settle(&app);
     assert!(rows(&app).is_empty(), "closed when button dims");
+}
+
+/// The set now under way, once every frame of it is written whole: a
+/// file is there before all of it is ([`wait_for`]), and is read here.
+fn exported(state: &Rc<Shared>, frames: usize) {
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    assert_eq!(set.total, frames);
+    let start = Instant::now();
+    loop {
+        let t = set.tally();
+        assert!(t.failed.is_empty(), "{:?}", t.failed);
+        if t.exported == frames {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "{t:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The mean of the picture at `file`, 0 to 255.
+fn mean(file: &Path) -> f64 {
+    let picture = image::open(file).unwrap().to_rgb8();
+    let sum: u64 = picture.as_raw().iter().map(|&v| u64::from(v)).sum();
+    sum as f64 / picture.as_raw().len() as f64
+}
+
+/// Export from the Loupe on the camera's JPEG, from Compare, and from
+/// the grid gone back to from there: the button and Ctrl+E work in each,
+/// and what is written is the frame the selection is on, under its own
+/// saved edit. The panel, which holds the frame developed last, has no
+/// say.
+#[test]
+fn export_works_in_the_loupe_in_compare_and_back_in_the_grid() {
+    let app = crate::testing::window(3);
+    let dir = crate::testing::scratch_dir("export-menu-culling");
+    let files: Vec<PathBuf> = ["bright.png", "dark.png", "middle.png"]
+        .iter()
+        .map(|n| dir.join("shoot").join(n))
+        .collect();
+    files.iter().for_each(|f| picture(f));
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let file = dir.join("greycard").join("settings.json");
+    settings::Settings {
+        exported: true,
+        ..settings::Settings::default()
+    }
+    .save_to(&file);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.window.settings_file = Some(file);
+        st.work.export_last_folder = Some(out.clone());
+        for (sidecar, exposure) in st.sidecars.iter_mut().zip([3.0, -5.0, -1.0]) {
+            let mut edit = sidecar.current().clone();
+            edit.light.exposure = exposure;
+            sidecar.record(edit);
+        }
+    }
+    app.set_export_format("PNG".into());
+    // The bright frame developed, its edit on the panel.
+    app.invoke_select(0);
+    app.set_busy(false);
+    settle(&app);
+    assert_eq!(app.get_exposure(), 3.0);
+
+    // Into the Loupe on the camera's JPEG, and on to the dark frame.
+    crate::testing::open_loupe(&app);
+    app.invoke_select(1);
+    settle(&app);
+    assert_eq!(state.borrow().current, Some(1));
+    assert_eq!(app.get_exposure(), 3.0, "the panel is the bright one's");
+    let (dark, middle) = (0.0..40.0, 40.0..100.0);
+    let export = |frame: usize, name: &str, of: &std::ops::Range<f64>, place: &str| {
+        assert!(app.get_culling(), "{place}: the camera's JPEG");
+        assert!(!app.get_busy(), "{place}");
+        assert_eq!(state.borrow().current, Some(frame), "{place}");
+        assert_eq!(button(&app).accessible_enabled(), Some(true), "{place}");
+        crate::testing::press_ctrl(&app, "e");
+        exported(&state, 1);
+        let mean = mean(&out.join(name));
+        assert!(of.contains(&mean), "{place}: its own edit's, not {mean}");
+        set_over(&app, &state);
+        settle(&app);
+    };
+    assert!(!app.get_grid_open());
+    export(1, "dark.png", &dark, "the Loupe");
+
+    press(&app, "r");
+    settle(&app);
+    assert_eq!(app.get_library_view(), "compare");
+    // Compare opens the candidate, the frame after the pinned one: it
+    // is what goes, under its own edit and neither of the others'.
+    export(2, "middle.png", &middle, "Compare as it opens");
+    // Back to the pinned dark frame.
+    press(&app, "\\");
+    settle(&app);
+    export(1, "dark-1.png", &dark, "Compare, the pinned frame");
+
+    press(&app, "g");
+    settle(&app);
+    assert!(app.get_grid_open());
+    export(1, "dark-2.png", &dark, "the grid");
+
+    // Both frames chosen there: each under its own.
+    state.borrow_mut().views.picked = vec![0, 1];
+    crate::testing::press_ctrl(&app, "e");
+    exported(&state, 2);
+    assert!(mean(&out.join("bright.png")) > 120.0);
+    assert!(dark.contains(&mean(&out.join("dark-3.png"))));
+    set_over(&app, &state);
+
+    // The menu and the dialog's own key open there too.
+    open(&app);
+    assert!(!rows(&app).is_empty(), "the menu");
+    pick(&app, "dialog");
+    assert!(app.get_export_open(), "the dialog");
+    crate::testing::remove_scratch(state, &dir);
 }
 
 #[test]

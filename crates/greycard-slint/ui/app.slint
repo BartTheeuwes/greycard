@@ -3994,9 +3994,11 @@ export component App inherits Window {
             || root.crop-draw-armed;
     }
     /// Whether the export sheet can open now: a frame open, nothing
-    /// developing or exporting, not culling.
+    /// developing or exporting. Culling holds none of it back: the
+    /// panel is no frame's there, and each frame is exported under its
+    /// own sidecar's edit (`deliver::pressed_frames`).
     pure function can-export() -> bool {
-        return !root.export-open && !root.busy && !root.export-under-way && root.selected >= 0 && !root.culling;
+        return !root.export-open && !root.busy && !root.export-under-way && root.selected >= 0;
     }
     /// Whether the frame menu's exports are offered, and its hand-over
     /// of a raw, which exports nothing.
@@ -4004,7 +4006,7 @@ export component App inherits Window {
         return root.can-send() && !root.export-open && !root.export-under-way;
     }
     pure function can-send() -> bool {
-        return root.selected >= 0 && !root.culling;
+        return root.selected >= 0;
     }
     /// Ctrl+Shift+E, and the frame menu's Export...
     public function export-asked() {

@@ -2115,3 +2115,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       that did not select it, so a later step onto it does not move
       the strip; and the centered mode's wait skipped while a menu is
       up
+- [ ] A right-click on Compare's pinned picture acts on the frame
+      beside it: the viewport's menu takes the open frame, so its
+      Export and Edit in go to a frame that was not clicked, as its
+      rating and Reset already did (a review, 2026-12-21)

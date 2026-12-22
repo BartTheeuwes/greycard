@@ -20,6 +20,9 @@ Huge thanks to the growing team of amazing contributors who are making
 this development possible! It is immensely exciting to see this become
 much more than a solo project.
 
+Questions and chat are welcome on
+[Discord](https://discord.gg/ug3eJ5a9Jx).
+
 ### Interface
 
 - Library, Develop, and Settings move to a left strip, Develop tools to the right, and Help to the top bar
@@ -289,7 +292,8 @@ much more than a solo project.
   ([§895](https://github.com/jessolmstead/greycard/blob/master/docs/notes/895-a-sidecars-position-in-the-export.md)).
 - Panasonic raws with GPS only in their embedded JPEG, like the S1R II, show and export that position (issue 800).
 - The export queue now writes title, caption, keywords, rating, and label from an unopened frame's `.xmp` sidecar (issue 382).
-- An export from a PNG keeps the 35 mm equivalent focal length when the PNG's metadata carries one. Thanks to @julianajuliano (PR 773)!
+- An export from a PNG keeps the 35 mm equivalent focal length when the PNG's metadata carries one. Thanks to @julianajuliano (PR 773)!- Export and Edit in are no longer greyed in the Loupe and Compare on the Camera JPEG, or in the grid afterwards.
+
 
 ### Merge
 

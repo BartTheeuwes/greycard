@@ -1882,6 +1882,56 @@ fn an_export_under_way_greys_only_what_exports() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// The frame menu while culling on the camera's JPEG: Export... and the
+/// apps are offered, and a raw sent is noted with the frame's own saved
+/// edit, not the panel's, which is the frame's developed last.
+#[test]
+fn the_menu_exports_and_edits_in_an_app_while_culling() {
+    use crate::panel::browser::OpenMosaic;
+    let dir = crate::testing::scratch_dir("edit-in-culling");
+    let app = window(2);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = state_for(&app, folder(2));
+    let files = state.borrow().files.clone();
+    app.invoke_select(0);
+    app.set_exposure(2.0);
+    crate::testing::open_loupe(&app);
+    app.invoke_select(1);
+    app.set_busy(false);
+    assert!(app.get_culling());
+    assert_eq!(state.borrow().current, Some(1));
+    choose_app(&state, &app, &dir, "gimp");
+    choose_raw_app(&state, &app, &dir, "pureraw");
+    let bayer = OpenMosaic::Known(greycard_core::raw::Mosaic::Bayer);
+    know_mosaic(&state, &[&files[1]], bayer);
+    app.set_menu_at(1);
+    crate::testing::press(&app, slint::platform::Key::Shift);
+    assert!(app.get_menu_up());
+    let entry = |msgid: &str| {
+        let title = crate::i18n::text(msgid);
+        crate::testing::menu_entries(&app)
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(title.as_str()))
+            .unwrap_or_else(|| panic!("no {msgid}"))
+    };
+    assert_eq!(entry("Export...").accessible_enabled(), Some(true));
+    crate::testing::open_submenu(&app, "Edit in");
+    for name in ["gimp", "pureraw"] {
+        assert_eq!(entry(name).accessible_enabled(), Some(true), "{name}");
+    }
+    LAUNCHED.with(|l| l.borrow_mut().clear());
+    app.invoke_menu_edit_in(1);
+    assert_eq!(LAUNCHED.with(|l| l.borrow().len()), 1, "sent");
+    {
+        let st = state.borrow();
+        let handed = st.work.edit_in.handed.lock().unwrap();
+        assert_eq!(handed[0].raws[0].raw, files[1]);
+        assert_eq!(handed[0].raws[0].edit.light.exposure, 0.0, "its own");
+    }
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A raw app corrects the lens unless the list's switch says it does
 /// not: on by default, as PureRAW's own default is; off is written to
 /// the settings and kept with the app the menu offers.

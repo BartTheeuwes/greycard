@@ -13,11 +13,8 @@ greycard never changes the raw. The export is a new file.
 - Press **Ctrl+Shift+E**.
 - Right-click a frame and choose **Export...**.
 
-Export is greyed while you cull on the **Camera JPEG**, in Compare on
-either picture, and in the grid if you go back to it from there. Switch
-the Loupe to **Developed**, or press **D** for Develop, to export. With
-two or more frames selected, the menu's title says **Export 3 frames**,
-and each frame is written under its own edit.
+With two or more frames selected, the menu's title says **Export 3
+frames**, and each frame is written under its own edit.
 
 ### Export again at once
 
@@ -35,8 +32,8 @@ clear in hand.
 
 The **Export** button at the right of the top bar opens a menu from any
 module. Its title shows how many frames are selected. The button is
-dimmed when no export can start (no frame selected, culling as above,
-the Export menu open, a frame developing, or an export already running).
+dimmed when no export can start (no frame selected, the Export menu
+open, a frame developing, or an export already running).
 
 | Row | What it does |
 |---|---|
