@@ -1953,9 +1953,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       (§316, §318, §321)
 - [ ] A `State` built without a window, so a test that touches only
       it runs off the window: unmeasured, a study first (§720)
-- [ ] "Write the XMP, then the sidecar" is written four times:
-      `write_file`, culling's unreject, the batch save, and sync
-      (§720)
+- [ ] "Write the XMP, then the sidecar" is written six times:
+      `write_file`, culling's unreject, the batch save, sync, the
+      export's record, and a detached save at a move (§720). Only
+      the export's record reads the XMP first, and the unreject
+      keeps no mark and no turn
 - [ ] `sheet-open()` defined from `sheets-up`, one list in place of
       two; the every-sheet focus test made cheaper, 45 s today (§664)
 - [ ] The CPU-only ONNX Runtime's download cut from 139 MB to the

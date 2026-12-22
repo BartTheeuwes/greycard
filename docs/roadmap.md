@@ -117,7 +117,15 @@ and Diffusion, and a Lens blur by the picture's depth.
 
 - [ ] A save with XMP writing on keeps what another program wrote to
       the XMP since we last read it, the unreject's write included:
-      today our rating, title, and keywords go over it (an outside
+      today our rating, label, title, caption, keywords, and place
+      go over it, and a field empty here is deleted there. Where the
+      file no longer matches the mark, a field this save did not
+      change takes the file's value, into the sidecar too; the
+      archive's copy stays as it is (§233) (an outside review,
+      2026-12-21)
+- [ ] A panic between an open's metadata and its input leaves the new
+      file's EXIF beside the old file's pixels, and an export of the
+      old file then carries it: the two set together (an outside
       review, 2026-12-21)
 - [ ] A sidecar that could not follow its moved frame is tried again:
       today the row takes the new path either way, the edit stays at
