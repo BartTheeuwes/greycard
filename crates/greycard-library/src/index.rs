@@ -2135,15 +2135,36 @@ fn move_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
         Err(_) => {}
     }
+    copy_new(from, to, |file, bytes| {
+        std::io::Write::write_all(file, bytes)?;
+        greycard_core::fs::sync_file(file, to, true)
+    })?;
+    std::fs::remove_file(from)
+}
+
+/// `from` copied by `write` into a new file at `to`, never over one
+/// there. A write that fails takes its cut-off file away again, so
+/// nothing reads it as the sidecar and the name is free for a later
+/// try. `write` is apart so a test can have it fail.
+fn copy_new(
+    from: &Path,
+    to: &Path,
+    write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let bytes = std::fs::read(from)?;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(to)?;
-    std::io::Write::write_all(&mut file, &bytes)?;
-    greycard_core::fs::sync_file(&file, to, true)?;
+    let written = write(&mut file, &bytes);
+    // Closed first: Windows does not remove an open file.
     drop(file);
-    std::fs::remove_file(from)
+    if written.is_err()
+        && let Err(e) = std::fs::remove_file(to)
+    {
+        log::warn!("{}: a cut-off copy not removed: {e}", to.display());
+    }
+    written
 }
 
 /// Folded into the hash of a frame with an XMP beside it by a pass that
@@ -11346,6 +11367,33 @@ pub(crate) mod tests {
         assert_eq!((report.moved, report.carried), (1, 0), "{report:?}");
         assert!(Sidecar::path_for(&r5).is_file(), "left where it was");
         assert_eq!(lib.by_path(&renamed).unwrap().unwrap().meta.rating, 1);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A copy cut short leaves nothing at the new place and the
+    /// original whole, so a later try goes through; a file already
+    /// there is never written to or taken away.
+    #[test]
+    fn a_copy_cut_short_leaves_the_new_place_free() {
+        let dir = scratch("carry-cut-short");
+        let (from, to) = (dir.join("a.gcd"), dir.join("b.gcd"));
+        std::fs::write(&from, "the whole edit").unwrap();
+        let cut = copy_new(&from, &to, |file, bytes| {
+            std::io::Write::write_all(file, &bytes[..5])?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        });
+        assert_eq!(cut.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert!(!to.exists(), "a cut-off copy left behind");
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "the whole edit");
+
+        move_noreplace(&from, &to).unwrap();
+        assert!(!from.exists());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "the whole edit");
+
+        std::fs::write(&from, "another").unwrap();
+        let taken = copy_new(&from, &to, |_, _| panic!("written over a file there"));
+        assert_eq!(taken.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "the whole edit");
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
