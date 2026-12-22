@@ -1,4 +1,4 @@
-# The learned denoiser on an Intel NPU
+# §1011. The learned denoiser on an Intel NPU
 
 Issue #696 measured the learned denoiser on the NPU of an Intel Core
 Ultra X7 358H, through OpenVINO called directly. On one 25 MP raw, the

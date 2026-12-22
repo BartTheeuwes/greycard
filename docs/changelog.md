@@ -3,6 +3,13 @@
 What's new in each version, newest first. Each item links to the
 design note behind it.
 
+## 0.16.0
+
+### Develop
+
+- On Windows with an Intel NPU, the learned denoiser runs on the NPU where that is quicker, once Intel's OpenVINO provider is downloaded from the offer. Thanks to @MarkoG21 (PR 791, [§1011](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1011-the-learned-denoiser-on-an-intel-npu.md))!
+- The defringe on the GPU runs faster at wide radii and low thresholds, with the same result as before. Thanks to @jeffreycjohnson (PR 850, [§1010](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1010-the-defringe-apply-shares-its-window.md))!
+
 ## 0.15.0
 
 The biggest and most anticipated release of greycard yet. The interface
@@ -21,7 +28,7 @@ this development possible! It is immensely exciting to see this become
 much more than a solo project.
 
 Questions and chat are welcome on
-[Discord](https://discord.gg/ug3eJ5a9Jx).
+[Discord](https://discord.gg/ug3eJ5a9Jx) as well as on GitHub as always.
 
 ### Interface
 

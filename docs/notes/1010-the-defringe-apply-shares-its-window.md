@@ -1,4 +1,4 @@
-# The defringe's apply shares its window
+# §1010. The defringe's apply shares its window
 
 **The defringe's apply.** As §819 had it, each pixel the apply replaced
 made its window's chroma itself: 441 taps at radius 5, each three

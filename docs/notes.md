@@ -1021,3 +1021,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§1007. Alt with the wheel or the side buttons steps the frames](notes/1007-alt-with-the-wheel-or-the-side-buttons-steps-the-frames.md) (2026-12-21)
 - [§1008. The profiled denoise faster on the GPU](notes/1008-the-profiled-denoise-faster-on-the-gpu.md) (2026-12-21)
 - [§1009. The open frame's thumbnail with a film on](notes/1009-the-open-frames-thumbnail-with-a-film-on.md) (2026-12-21)
+- [§1010. The defringe's apply shares its window](notes/1010-the-defringe-apply-shares-its-window.md) (2026-12-21)
+- [§1011. The learned denoiser on an Intel NPU](notes/1011-the-learned-denoiser-on-an-intel-npu.md) (2026-12-21)
