@@ -1646,6 +1646,7 @@ mod tests {
             ..Settings::default()
         };
         mine.save_to(file);
+        // rename allowed: Unix only, on a scratch file no pool or worker holds
         std::fs::rename(file, file.with_extension("held")).unwrap();
         std::os::unix::fs::symlink(file, file).unwrap();
         let e = std::fs::read(file).unwrap_err();
@@ -1657,6 +1658,7 @@ mod tests {
     #[cfg(unix)]
     fn allow(file: &Path) {
         assert!(file.is_symlink(), "the unread file was written over");
+        // rename allowed: Unix only, on a scratch file no pool or worker holds
         std::fs::rename(file.with_extension("held"), file).unwrap();
     }
 
