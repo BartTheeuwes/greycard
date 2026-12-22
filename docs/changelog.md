@@ -5,6 +5,21 @@ design note behind it.
 
 ## 0.15.0
 
+The biggest and most anticipated release of greycard yet. The interface
+is reworked: the modules sit on a strip at the left, with room for more
+to come, and the Develop tools on one at the right. There is a top bar
+with Jobs, Export, and Help, and a menu bar on every platform. Develop
+gains a Film tab, with spektrafilm's excellent film simulation and the
+inversion of camera scans of negatives, and an Effects tab with Bloom,
+Halation, Diffusion, and a Lens blur by depth. There are sweeping
+improvements to X-Trans developing, Perspective correction, denoise,
+lens corrections, stability, and speed, plus nested keywords, geotagging
+from GPX tracks, and a whole lot more fixes to boot.
+
+Huge thanks to the growing team of amazing contributors who are making
+this development possible! It is immensely exciting to see this become
+much more than a solo project.
+
 ### Interface
 
 - Library, Develop, and Settings are on a strip at the left, the Develop tools on one at the right, and Help in a top bar
