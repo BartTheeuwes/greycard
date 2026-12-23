@@ -716,6 +716,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       (issue 824)
 - [ ] In the filter's text, a test for how a name starts or ends, and an
       OR between tests of different kinds (discussion 837)
+- [ ] In the filter's text, a "does not contain" test for words (folder,
+      name, keyword), beside != for the exact value (discussion 837)
 - [ ] A root offline at launch looked at every few seconds until its
       drive is back, whatever the network folders' rescan is set to
       (issue 877)
