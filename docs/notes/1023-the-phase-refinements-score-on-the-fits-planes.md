@@ -1,4 +1,4 @@
-# The phase refinement's score on the fit's own planes
+# §1023. The phase refinement's score on the fit's own planes (2026-12-22)
 
 A focus stack refines each frame's registration by the phase of small
 patches (`Refine::Phase`), and scores the frame again where the

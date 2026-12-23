@@ -1,4 +1,4 @@
-# A mask that is not made yet
+# §1020. A mask that is not made yet (2026-12-22)
 
 A learned shape (Subject, Background, Sky, a Landscape kind, a People
 part, Depth) is in the edit the moment its button is pressed, and its

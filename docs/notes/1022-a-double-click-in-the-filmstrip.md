@@ -1,4 +1,4 @@
-# Filmstrip double-click
+# §1022. A double-click in the filmstrip (2026-12-22)
 
 **Problem.** Double-clicking a thumbnail in Library's grid opens the frame in Loupe or Develop according to **Settings > Double-click opens** (with Alt/Option inverting the choice). The filmstrip only handled single clicks, so double-clicking a filmstrip thumbnail in Library selected the frame and did nothing else.
 

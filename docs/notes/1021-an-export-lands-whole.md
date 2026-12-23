@@ -1,4 +1,4 @@
-# An export lands whole
+# §1021. An export lands whole (2026-12-22)
 
 An export was written straight under its final name. A quit, a crash, or
 a full disk in the middle left a cut-off file there, which looks like a
