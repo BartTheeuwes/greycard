@@ -4058,3 +4058,85 @@ fn an_open_stacks_button_is_on_its_top_alone() {
     // The top's control is the widest: its icon beside its place.
     assert!(stacks[0].size().width > stacks[1].size().width);
 }
+
+/// Double-clicking a filmstrip thumbnail in Library follows the
+/// "Double-click opens" setting (and Alt inverts it) across Grid,
+/// Loupe, and Compare. In Develop it only selects the frame.
+#[test]
+fn a_double_click_in_the_filmstrip_opens_the_frame_as_the_grid_s_does() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::{Key, WindowEvent};
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    app.invoke_select(0);
+    app.set_grid_open(true);
+    crate::testing::settle(&app);
+    let double_click = |name: &str, alt: bool| {
+        // Advance past the double-click window so each call is a fresh pair.
+        slint::platform::update_timers_and_animations();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(600));
+        slint::platform::update_timers_and_animations();
+        let cell = ElementHandle::find_by_element_id(&app, "Filmstrip::cell")
+            .find(|e| e.accessible_label().as_deref() == Some(name))
+            .expect("filmstrip cell");
+        let (at, size) = (cell.absolute_position(), cell.size());
+        let (x, y) = (at.x + size.width / 2.0, at.y + size.height / 3.0);
+        let alt_key: slint::SharedString = Key::Alt.into();
+        if alt {
+            app.window().dispatch_event(WindowEvent::KeyPressed {
+                text: alt_key.clone(),
+            });
+        }
+        crate::testing::click(&app, x, y);
+        crate::testing::click(&app, x, y);
+        if alt {
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: alt_key });
+        }
+        crate::testing::settle(&app);
+    };
+    assert_eq!(app.get_double_click(), "Loupe");
+    assert_eq!(app.get_library_view(), "grid");
+
+    // Grid -> Loupe on the double-clicked frame.
+    double_click("f02.CR3", false);
+    assert_eq!(app.get_selected(), 2);
+    assert_eq!(app.get_workspace(), "library");
+    assert_eq!(app.get_library_view(), "loupe");
+
+    // Compare -> Loupe on the double-clicked frame.
+    app.invoke_library_view_to("compare".into());
+    crate::testing::settle(&app);
+    assert_eq!(app.get_library_view(), "compare");
+    double_click("f00.CR3", false);
+    assert_eq!(app.get_selected(), 0);
+    assert_eq!(app.get_workspace(), "library");
+    assert_eq!(app.get_library_view(), "loupe");
+
+    // Alt inverts the Loupe setting and opens Develop.
+    double_click("f01.CR3", true);
+    assert_eq!(app.get_selected(), 1);
+    assert_eq!(app.get_workspace(), "develop");
+
+    // In Develop, double-clicking only selects the frame.
+    double_click("f00.CR3", false);
+    assert_eq!(app.get_selected(), 0);
+    assert_eq!(app.get_workspace(), "develop");
+
+    // With the setting on Develop, plain double-click opens Develop and
+    // Alt opens Loupe.
+    app.invoke_workspace_asked("library".into());
+    app.invoke_library_view_to("grid".into());
+    app.set_double_click("Develop".into());
+    crate::testing::settle(&app);
+    double_click("f02.CR3", true);
+    assert_eq!(app.get_selected(), 2);
+    assert_eq!(app.get_workspace(), "library");
+    assert_eq!(app.get_library_view(), "loupe");
+
+    double_click("f01.CR3", false);
+    assert_eq!(app.get_selected(), 1);
+    assert_eq!(app.get_workspace(), "develop");
+}

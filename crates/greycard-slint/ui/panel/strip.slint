@@ -18,6 +18,9 @@ export component Filmstrip inherits Rectangle {
     /// A click on a frame, with Ctrl and Shift as they were held
     /// when it was pressed.
     callback frame-clicked(int, bool, bool);
+    /// Double-click on a frame (`row`, `alt` held). The first click
+    /// already fired `frame-clicked` to select the frame.
+    callback frame-double-clicked(int, bool);
     /// A middle click on a frame: its sync onto the rest of the set.
     callback frame-middle-clicked(int);
     /// A right-click on a frame (or, on a Mac, a Control+click): the
@@ -368,6 +371,7 @@ export component Filmstrip inherits Rectangle {
                     }
                     property <bool> ctrl;
                     property <bool> shift;
+                    property <bool> alt;
                     property <bool> menu;
                     property <bool> dragging;
                     property <bool> dragged;
@@ -468,12 +472,17 @@ export component Filmstrip inherits Rectangle {
                             }
                             self.ctrl = e.modifiers.control;
                             self.shift = e.modifiers.shift;
+                            self.alt = e.modifiers.alt;
                         }
                     }
                     clicked => {
                         if (self.menu || self.dragged) { return; }
                         root.focus-keys();
                         root.frame-clicked(i, self.ctrl, self.shift);
+                    }
+                    double-clicked => {
+                        if (self.menu || self.dragged) { return; }
+                        root.frame-double-clicked(i, self.alt);
                     }
                 }
                 // The bottom line, after the cell's press so a click on

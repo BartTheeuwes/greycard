@@ -1250,6 +1250,13 @@ export component App inherits Window {
             root.library-view-to("loupe");
         }
     }
+    /// Dispatches a filmstrip double-click (`row`, `alt` held) for the
+    /// active module. Unlisted modules keep the selection from the first
+    /// click.
+    function strip-double-clicked(row: int, alt: bool) {
+        if (root.lightbox || root.sheet-open()) { return; }
+        if (root.workspace == "library") { root.open-asked(alt); }
+    }
     /// Which view Library comes back to from another module: "Last
     /// view", the one it was left in, or "Grid" (Settings).
     in-out property <string> library-return: "Last view";
@@ -8202,6 +8209,7 @@ export component App inherits Window {
                 root.strip-clicked-menu = false;
                 root.frame-clicked(a, ctrl, shift);
             }
+            frame-double-clicked(r, alt) => { root.strip-double-clicked(r, alt); }
             frame-middle-clicked(r) => {
                 if (!root.sheet-open()) { root.frame-sync-asked(r); }
             }

@@ -60,7 +60,8 @@ to the grid.
 **Alt** (**Option** on a Mac) and a double-click in the grid open the
 frame in Develop instead, and
 [Double-click opens](settings.md#double-click-opens) can make that the
-plain double-click's.
+plain double-click's. A double-click on a frame in the filmstrip opens
+it the same way from any Library view.
 
 **G** switches between the grid and the Loupe. **E** opens the Loupe
 from the grid and from Compare (or the Edit tab in Develop). **D** opens

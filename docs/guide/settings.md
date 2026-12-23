@@ -193,7 +193,8 @@ still resize.
 
 Where a double-click on a frame in the grid opens it:
 **Loupe**, the default, or **Develop**. With **Alt** (**Option** on a
-Mac) held, a double-click opens it in the other one.
+Mac) held, a double-click opens it in the other one. A double-click on
+a frame in the filmstrip does the same in Library.
 
 ### Back to Library
 
