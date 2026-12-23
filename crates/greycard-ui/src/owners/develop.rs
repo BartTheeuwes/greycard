@@ -317,6 +317,12 @@ pub(crate) struct Develop {
     /// The Landscape button pressed, waiting on what the model finds
     /// (or on its model's download), for the mask it was pressed on.
     pub(crate) landscape_pending: Option<panel::landscape::Pending>,
+    /// The worker was asked for the people a part chosen waits on, or
+    /// for what a Landscape press waits on: the model is at work, where
+    /// a press that waits on a download is not yet
+    /// (`panel::mask::finding`). Read only while its press waits.
+    pub(crate) people_asked: bool,
+    pub(crate) landscape_asked: bool,
     /// What it found is on its menu: the mask a pick from it goes to.
     pub(crate) landscape_offer: Option<panel::landscape::Pending>,
     /// The open picture's placed parts that ask which person they are

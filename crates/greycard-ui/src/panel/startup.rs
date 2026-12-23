@@ -1610,6 +1610,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         });
                     }
                     ask_for(st, &app, wants);
+                    // Those asked for and not yet answered, in their
+                    // rows and on the status line: after the asks, so a
+                    // shape just added says so on this frame.
+                    crate::panel::mask::show_pending(st, &app, &edit);
                     // A screenshot waits for the masks asked for.
                     // A snapshot waits for the develop; one of the
                     // grid waits for the pictures the grid shows, or

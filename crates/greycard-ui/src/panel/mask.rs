@@ -779,9 +779,9 @@ fn made_at_once(kind: &str) -> bool {
 /// What the status line says once a shape made at once is in.
 fn made_hint(kind: &str) -> String {
     match kind {
-        "Subject" => tr!("finding the subject"),
-        "Background" => tr!("finding the background"),
-        "Sky" => tr!("finding the sky"),
+        "Subject" => tr!("finding the subject..."),
+        "Background" => tr!("finding the background..."),
+        "Sky" => tr!("finding the sky..."),
         "Color" => {
             tr!("click a color in the picture to center the window on it; Esc to keep the skin")
         }
@@ -1367,6 +1367,79 @@ pub(crate) fn show_failed(st: &State, app: &App, edit: &Edit) {
         .unwrap_or_default();
     if !app.get_shape_failed().iter().eq(failed.iter().copied()) {
         app.set_shape_failed(ModelRc::new(VecModel::from(failed)));
+    }
+}
+
+/// Whether the mask of `shape` at `key` is asked of the worker and not
+/// yet answered: its model is at work, and until it answers the shape
+/// draws as nothing. Not one that failed, which its row's warning says;
+/// nor a quiet ask, a raster drawn meanwhile asked for again or a try
+/// again of one that failed, which the user is shown nothing of.
+///
+/// A Depth shape reads the frame's one map, asked by the first live
+/// Depth shape: every Depth shape waits while that ask is out.
+pub(crate) fn pending(st: &State, key: Key, shape: &Shape) -> bool {
+    let d = &st.develop;
+    let out = |key: &Key| !d.masks_failed.contains_key(key) && !d.quiet.contains(key);
+    if shape.is_depth() {
+        return d.asked.iter().any(|(k, s)| s.is_depth() && out(k));
+    }
+    d.asked
+        .get(&key)
+        .is_some_and(|s| *s == asked_as(shape) && out(&key))
+}
+
+/// Whether a model is at work for the open frame: a mask asked for and
+/// not yet answered (as [`pending`] has it), or the picture looked over
+/// for the Landscape button or the People menu. The status line's bar
+/// runs while one is.
+pub(crate) fn finding(st: &State) -> bool {
+    let d = &st.develop;
+    d.asked
+        .keys()
+        .any(|key| !d.masks_failed.contains_key(key) && !d.quiet.contains(key))
+        || (d.landscape_pending.is_some() && d.landscape_asked)
+        || (d.part_pending.is_some() && d.people_asked)
+}
+
+/// Which of `edit`'s shapes wait on their model, where they are listed:
+/// one per row of the chosen mask's shapes, one per mask of the list (a
+/// mask waits while a shape of it does, which its row says with its
+/// shapes folded away or another mask chosen), and the status line's
+/// bar. Set only when they change, as the failed rows are.
+pub(crate) fn show_pending(st: &State, app: &App, edit: &Edit) {
+    let of_mask = |a: &Adjustment| -> Vec<bool> {
+        a.mask
+            .components
+            .iter()
+            .enumerate()
+            .map(|(i, c)| pending(st, (a.id, i), &c.shape))
+            .collect()
+    };
+    let shapes = st
+        .develop
+        .target
+        .and_then(|i| edit.adjustments.get(i))
+        .map(of_mask)
+        .unwrap_or_default();
+    let masks: Vec<bool> = edit
+        .adjustments
+        .iter()
+        .map(|a| of_mask(a).contains(&true))
+        .collect();
+    if !app.get_shape_pending().iter().eq(shapes.iter().copied()) {
+        app.set_shape_pending(ModelRc::new(VecModel::from(shapes)));
+    }
+    if !app
+        .get_adjustment_pending()
+        .iter()
+        .eq(masks.iter().copied())
+    {
+        app.set_adjustment_pending(ModelRc::new(VecModel::from(masks)));
+    }
+    let finding = finding(st);
+    if app.get_masks_finding() != finding {
+        app.set_masks_finding(finding);
     }
 }
 
@@ -2388,7 +2461,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             {
                 shape.enabled = !shape.enabled;
             }
-            show_edit(&st, &st.develop.edit, &app, st.develop.target);
+            // Only the one list this touches, as the shape's invert
+            // does: the whole panel's `show_edit` makes the rows anew,
+            // and the row under the pointer would lose its hover, and
+            // the shape its light on the picture, at the press.
+            if let Some(a) = st.develop.edit.adjustments.get(i) {
+                app.set_component_on(component_on(&a.mask));
+            }
             drop(st);
             app.invoke_view_changed();
         });

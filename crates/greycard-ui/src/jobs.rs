@@ -1,8 +1,8 @@
 //! The jobs list: the work that runs while the window goes on, one row
 //! each, behind the top bar's jobs button. Its producers: the export's
 //! sets, a card's import, a Lightroom catalog's write, the merges,
-//! camera match, the archives' copies, the model downloads, and the
-//! index's passes. Each keeps its own Stop where it has one; the row's
+//! camera match, the archives' copies, the model downloads, the
+//! index's passes, and the masks made for frames not open. Each keeps its own Stop where it has one; the row's
 //! reaches it.
 //!
 //! The list is the UI thread's. A producer starts a job, says how far
@@ -60,6 +60,9 @@ pub(crate) enum Kind {
     Film,
     /// Local previews made ahead (`panel::local_previews`).
     Previews,
+    /// The learned masks of frames not open, made for their pictures
+    /// ([`masks_waiting`]).
+    Masks,
 }
 
 /// What a job is of: an export's set, which its row's Stop reaches
@@ -85,6 +88,10 @@ pub(crate) struct Job {
     /// What the producer finds it again by (a root's path), when a kind
     /// runs more than one at a time.
     pub(crate) key: String,
+    /// Begun, and held back by something that is not on the list (the
+    /// masks of other frames while one is open in the editor): its row
+    /// waits as one queued behind another does.
+    pub(crate) held: bool,
     /// When it ended: a job done or stopped leaves the list [`LINGER`]
     /// after, by itself.
     pub(crate) ended: Option<std::time::Instant>,
@@ -129,6 +136,7 @@ impl Job {
             Of::Work(Kind::Models) => tr!("Downloading model"),
             Of::Work(Kind::Film) => tr!("Downloading film data"),
             Of::Work(Kind::Previews) => tr!("Making local previews"),
+            Of::Work(Kind::Masks) => tr!("Finding masks"),
         }
     }
 
@@ -199,6 +207,7 @@ impl Jobs {
             stops: true,
             ended: None,
             key: String::new(),
+            held: false,
             beside: false,
         });
         self.next
@@ -300,6 +309,13 @@ impl Jobs {
         if let Some(j) = self.get_mut(id).filter(|j| !j.phase.finished()) {
             j.done = done.min(j.total);
             j.line = line;
+        }
+    }
+
+    /// Whether job `id` is held back by something not on the list.
+    pub(crate) fn hold(&mut self, id: i32, held: bool) {
+        if let Some(j) = self.get_mut(id) {
+            j.held = held;
         }
     }
 
@@ -418,7 +434,8 @@ impl Jobs {
             .iter()
             .map(|j| {
                 let line = j.in_turn();
-                let waiting = line.is_some_and(|l| ahead.contains(&l));
+                let waiting =
+                    line.is_some_and(|l| ahead.contains(&l)) || (j.held && !j.phase.finished());
                 let row = j.row(waiting);
                 if let Some(l) = line.filter(|l| !ahead.contains(l)) {
                     ahead.push(l);
@@ -691,6 +708,55 @@ pub(crate) fn index_folder_done(st: &mut crate::State, app: &App, error: Option<
         return;
     };
     index_ended(st, app, id, error);
+}
+
+/// The masks of frames not open, which the worker makes behind
+/// everything else so their pictures show their edits (a paste or a
+/// sync onto many frames): `frames` still wait on theirs, `held` back
+/// while a frame is open in the editor. Their row is begun at the
+/// first word of them, its total grows by the frames queued since, and
+/// it ends when none is left.
+pub(crate) fn masks_waiting(st: &mut crate::State, app: &App, frames: usize, held: bool) {
+    let jobs = &mut st.work.jobs;
+    let running = jobs.running_of(Kind::Masks);
+    if frames == 0 {
+        if let Some(id) = running {
+            jobs.hold(id, false);
+            jobs.finish(id, false, String::new());
+            jobs.show(app);
+        }
+        return;
+    }
+    let id = running.unwrap_or_else(|| {
+        // Jobs list: the masks of frames other than the open one, made for their thumbnails
+        jobs.start_work(
+            tr!("Find masks on other frames"),
+            frames,
+            Kind::Masks,
+            false,
+        )
+    });
+    let (done, total) = jobs.get(id).map_or((0, frames), |j| (j.done, j.total));
+    // A frame queued since is one more of them; one made, one more done.
+    let total = total.max(done + frames);
+    let done = total - frames;
+    let line = if held {
+        tr!(
+            // Jobs list: the masks of other frames, by frames, held back by the frame being edited
+            "{done} of {n} frame · waiting while a frame is open"
+                | "{done} of {n} frames · waiting while a frame is open" % total,
+            done = done
+        )
+    } else {
+        // Jobs list: the masks of other frames, by frames
+        tr!(
+            "{done} of {n} frame" | "{done} of {n} frames" % total,
+            done = done
+        )
+    };
+    jobs.hold(id, held);
+    jobs.progress_of(id, done, total, line);
+    jobs.show(app);
 }
 
 #[cfg(test)]

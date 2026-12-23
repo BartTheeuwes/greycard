@@ -2403,6 +2403,14 @@ export component App inherits Window {
     // again.
     in property <[bool]> shape-failed: [];
     callback retry-shape(int);
+    // One per shape: its learned mask is asked for and not yet made,
+    // so it draws as nothing for now; and one per mask, while a shape
+    // of it waits so.
+    in property <[bool]> shape-pending: [];
+    in property <[bool]> adjustment-pending: [];
+    // A model is at work for the open frame, on a mask or on a look
+    // over the picture: the status line's bar runs.
+    in property <bool> masks-finding: false;
     in-out property <string> shape-mode: "Add";
     in-out property <[bool]> adjustment-on: [];
     // The shape being placed goes into the chosen mask rather than
@@ -6680,8 +6688,9 @@ export component App inherits Window {
                     canvas-colors: root.canvas-colors;
                     canvas-light: root.canvas-light;
                     // The Original on its way runs the status line's bar, as
-                    // the backslash's does.
-                    busy: root.busy || root.import-running || (root.beside-on && root.beside-busy);
+                    // the backslash's does, and a model at work on a mask.
+                    busy: root.busy || root.import-running || (root.beside-on && root.beside-busy)
+                        || root.masks-finding;
                     retouch-mode <=> root.retouch-mode;
                     patch-size <=> root.patch-size;
                     patch-feather <=> root.patch-feather;
@@ -6797,6 +6806,7 @@ export component App inherits Window {
                         adjustment-names <=> root.adjustment-names;
                         target <=> root.target;
                         adjustment-on <=> root.adjustment-on;
+                        adjustment-pending: root.adjustment-pending;
                         collapsed-adjustments <=> root.collapsed-adjustments;
                         target-changed(a) => { root.handles-down = false; root.target-changed(a); }
                         adjustment-toggled(a) => { root.adjustment-toggled(a); }
@@ -7098,6 +7108,7 @@ export component App inherits Window {
                                     component-on <=> root.component-on;
                                     shape-invert <=> root.shape-invert;
                                     shape-failed: root.shape-failed;
+                                    shape-pending: root.shape-pending;
                                     retry-shape(a) => { root.retry-shape(a); }
                                     component <=> root.component;
                                     shape-mode <=> root.shape-mode;

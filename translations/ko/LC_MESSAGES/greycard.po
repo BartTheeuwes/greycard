@@ -2984,6 +2984,11 @@ msgstr "마스크 복사"
 msgid "Paste mask"
 msgstr "마스크 붙여넣기"
 
+#. Masks list: a mask's row while a shape of it is found, to a screen reader
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "This mask is being made."
+msgstr ""
+
 #. Masks list: the button that adds a mask, after its plus
 #: crates/greycard-slint/ui/panel/mask.slint
 #, fuzzy
@@ -5158,6 +5163,12 @@ msgstr "{name} 다운로드 중"
 msgid "Making local previews"
 msgstr "카메라 미리 보기"
 
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+#| msgid "finding the sky"
+msgid "Finding masks"
+msgstr "하늘 찾는 중"
+
 #. Top bar: jobs that ended failed, beside the ring
 #: crates/greycard-ui/src/jobs.rs
 #, fuzzy
@@ -5190,6 +5201,29 @@ msgstr[0] "폴더 {n}개"
 #, fuzzy
 msgid "{done} of {total} files"
 msgstr "{total}장 중 {}번째 가져오는 중: {name}"
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+#| msgid "From {from} onto {n} other frame."
+#| msgid_plural "From {from} onto {n} other frames."
+msgid "Find masks on other frames"
+msgstr "{from}에서 다른 사진 {n}장으로."
+
+#. Jobs list: the masks of other frames, by frames, held back by the frame being edited
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+#| msgid "{index} of {n} frame · {group}"
+#| msgid_plural "{index} of {n} frames · {group}"
+msgid "{done} of {n} frame · waiting while a frame is open"
+msgid_plural "{done} of {n} frames · waiting while a frame is open"
+msgstr[0] "{n}장 중 {index}번째 · {group}"
+
+#. Jobs list: the masks of other frames, by frames
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "{done} of {n} frame"
+msgid_plural "{done} of {n} frames"
+msgstr[0] "{name}을(를) 사진 {n}장에 적용"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Add a frame to the selection, or remove it"
@@ -8843,7 +8877,9 @@ msgid "without the Sky model no landscape can be found"
 msgstr "하늘 모델 없이는 풍경을 찾을 수 없습니다"
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the landscape"
+#, fuzzy
+#| msgid "finding the landscape"
+msgid "finding the landscape..."
 msgstr "풍경 찾는 중"
 
 #: crates/greycard-ui/src/panel/landscape.rs
@@ -8857,23 +8893,33 @@ msgstr[0] "{provider}에서 모양 {n}개 찾음({seconds}초)"
 
 #: crates/greycard-ui/src/panel/landscape.rs
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "finding the sky"
+#, fuzzy
+#| msgid "finding the sky"
+msgid "finding the sky..."
 msgstr "하늘 찾는 중"
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the water"
+#, fuzzy
+#| msgid "finding the water"
+msgid "finding the water..."
 msgstr "물 찾는 중"
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the foliage"
+#, fuzzy
+#| msgid "finding the foliage"
+msgid "finding the foliage..."
 msgstr "초목 찾는 중"
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the mountain"
+#, fuzzy
+#| msgid "finding the mountain"
+msgid "finding the mountain..."
 msgstr "산 찾는 중"
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the building"
+#, fuzzy
+#| msgid "finding the building"
+msgid "finding the building..."
 msgstr "건물 찾는 중"
 
 #: crates/greycard-ui/src/panel/lightroom.rs
@@ -9561,11 +9607,15 @@ msgid "Adjustment {n}"
 msgstr "조정 {n}"
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "finding the subject"
+#, fuzzy
+#| msgid "finding the subject"
+msgid "finding the subject..."
 msgstr "피사체 찾는 중"
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "finding the background"
+#, fuzzy
+#| msgid "finding the background"
+msgid "finding the background..."
 msgstr "배경 찾는 중"
 
 #: crates/greycard-ui/src/panel/mask.rs
@@ -9956,7 +10006,9 @@ msgid "the People model is not downloaded"
 msgstr "사람 모델을 다운로드하지 않았습니다"
 
 #: crates/greycard-ui/src/panel/parts.rs
-msgid "finding the people"
+#, fuzzy
+#| msgid "finding the people"
+msgid "finding the people..."
 msgstr "사람 찾는 중"
 
 #: crates/greycard-ui/src/panel/parts.rs
@@ -9972,7 +10024,9 @@ msgid "click the person, or All people"
 msgstr "사람을 클릭하거나 '모든 사람'을 선택하십시오"
 
 #: crates/greycard-ui/src/panel/parts.rs
-msgid "finding the {part}"
+#, fuzzy
+#| msgid "finding the {part}"
+msgid "finding the {part}..."
 msgstr "{part} 찾는 중"
 
 #: crates/greycard-ui/src/panel/parts.rs

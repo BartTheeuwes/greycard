@@ -165,14 +165,15 @@ Your edits are saved as you go, in a `.gcd` file beside each raw. Copy
 those along with the raws to move a shoot.
 
 Work that takes a while (an export, an import, a backup, a merge, a
-model download, the library's index) runs in the background as a
-**job**. While there are jobs, the right of the top bar says what the
+model download, the library's index, the masks of frames you pasted
+onto) runs in the background as a **job**. While there are jobs, the right of the top bar says what the
 first one is doing, such as "Exporting" or "Indexing", with how many
 more run or wait beside it, and a ring that fills as the work goes and
 turns while it can't say how far it is. Click it for the jobs list:
 each job's name, where it has got, and a bar. A square stops a job
 that can stop. A job waiting for another to finish, such as a second
-merge, is dimmed until it starts; a waiting index pass can be taken
+merge, or for the open frame to be closed, as the masks of other
+frames do, is dimmed until it starts; a waiting index pass can be taken
 off with its **×**. A finished job leaves the list a few seconds
 later. A job where something did not go turns the ring and its words
 red, and stays on the list until its **×** dismisses it.

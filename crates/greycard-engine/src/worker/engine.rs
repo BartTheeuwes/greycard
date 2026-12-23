@@ -2699,6 +2699,13 @@ pub(super) fn run(
                 // it is empty or gives way; a card the editor needs
                 // gives it back with the rest (§421, `drop_sessions`).
                 ai.keep_depth(true);
+                // The window's row for these: this frame and those
+                // behind it.
+                let behind = lock.lock().expect("worker queue").masks_for.len();
+                deliver(Outcome::MasksWaiting {
+                    frames: behind + 1,
+                    held: false,
+                });
                 let made = masks_for(&frame, ai, lenses.as_deref(), &waiting);
                 // Given way to the editor: let go too, the user's work
                 // may want the card for longer than the queue waits.
@@ -2729,7 +2736,15 @@ pub(super) fn run(
                             .push_front(frame);
                     }
                 }
-                if lock.lock().expect("worker queue").masks_for.is_empty() {
+                // Those left wait on the editor when this one gave way
+                // or a frame was opened meanwhile: the loop takes none
+                // up until it is closed.
+                let left = lock.lock().expect("worker queue").masks_for.len();
+                deliver(Outcome::MasksWaiting {
+                    frames: left,
+                    held: left > 0 && (made == MasksMade::GaveWay || edited.any_open()),
+                });
+                if left == 0 {
                     masks_ai = None;
                 }
             }

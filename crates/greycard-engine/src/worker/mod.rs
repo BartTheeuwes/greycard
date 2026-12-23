@@ -854,6 +854,15 @@ pub enum Outcome {
     /// (camera thumbnails, local previews, the edit's pictures): how
     /// many are left, or that it has nothing left in hand.
     Making(crate::thumbpool::Making),
+    /// The masks of frames not open (`Job::MasksFor`): how many frames
+    /// still wait on theirs, the one in hand among them, and whether
+    /// they are held back, a frame being open in the editor or a
+    /// develop or a save asked for. Said as the worker takes a frame
+    /// up and as it puts one down; no frames once the last is made.
+    MasksWaiting {
+        frames: usize,
+        held: bool,
+    },
 }
 
 impl Queue {

@@ -2854,6 +2854,11 @@ msgstr ""
 msgid "Paste mask"
 msgstr ""
 
+#. Masks list: a mask's row while a shape of it is found, to a screen reader
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "This mask is being made."
+msgstr ""
+
 #. Masks list: the button that adds a mask, after its plus
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Mask"
@@ -4932,6 +4937,10 @@ msgstr ""
 msgid "Making local previews"
 msgstr ""
 
+#: crates/greycard-ui/src/jobs.rs
+msgid "Finding masks"
+msgstr ""
+
 #. Top bar: jobs that ended failed, beside the ring
 #: crates/greycard-ui/src/jobs.rs
 msgid "{n} failed"
@@ -4962,6 +4971,24 @@ msgstr[1] ""
 #: crates/greycard-ui/src/jobs.rs
 msgid "{done} of {total} files"
 msgstr ""
+
+#: crates/greycard-ui/src/jobs.rs
+msgid "Find masks on other frames"
+msgstr ""
+
+#. Jobs list: the masks of other frames, by frames, held back by the frame being edited
+#: crates/greycard-ui/src/jobs.rs
+msgid "{done} of {n} frame · waiting while a frame is open"
+msgid_plural "{done} of {n} frames · waiting while a frame is open"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Jobs list: the masks of other frames, by frames
+#: crates/greycard-ui/src/jobs.rs
+msgid "{done} of {n} frame"
+msgid_plural "{done} of {n} frames"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Add a frame to the selection, or remove it"
@@ -8372,7 +8399,7 @@ msgid "without the Sky model no landscape can be found"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the landscape"
+msgid "finding the landscape..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/landscape.rs
@@ -8387,23 +8414,23 @@ msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/landscape.rs
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "finding the sky"
+msgid "finding the sky..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the water"
+msgid "finding the water..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the foliage"
+msgid "finding the foliage..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the mountain"
+msgid "finding the mountain..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/landscape.rs
-msgid "finding the building"
+msgid "finding the building..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/lightroom.rs
@@ -9000,11 +9027,11 @@ msgid "Adjustment {n}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "finding the subject"
+msgid "finding the subject..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs
-msgid "finding the background"
+msgid "finding the background..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs
@@ -9350,7 +9377,7 @@ msgid "the People model is not downloaded"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/parts.rs
-msgid "finding the people"
+msgid "finding the people..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/parts.rs
@@ -9366,7 +9393,7 @@ msgid "click the person, or All people"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/parts.rs
-msgid "finding the {part}"
+msgid "finding the {part}..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/parts.rs

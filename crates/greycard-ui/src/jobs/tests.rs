@@ -432,3 +432,62 @@ fn the_jobs_button_shows_only_with_jobs_and_says_the_first() {
         "the list is open"
     );
 }
+
+/// The masks of frames not open are one row: it counts down as they
+/// are made, grows by the frames queued since, waits while a frame is
+/// open, and ends with the last.
+#[test]
+fn the_masks_of_other_frames_are_one_row_that_counts_them() {
+    let app = crate::testing::window(0);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let mut st = state.borrow_mut();
+    let row = || app.get_jobs().row_data(0).expect("a row");
+    // Nothing waiting and nothing running: no row.
+    masks_waiting(&mut st, &app, 0, false);
+    assert_eq!(app.get_jobs().row_count(), 0);
+    masks_waiting(&mut st, &app, 3, false);
+    assert_eq!(row().name, "Find masks on other frames");
+    assert_eq!(row().line, "0 of 3 frames");
+    masks_waiting(&mut st, &app, 2, false);
+    assert_eq!(row().line, "1 of 3 frames");
+    // Two more queued: the total grows, what is done stays.
+    masks_waiting(&mut st, &app, 4, false);
+    assert_eq!(row().line, "1 of 5 frames");
+    assert_eq!(row().progress, 0.2);
+    assert!(!row().waiting);
+    // Held back by an open frame: the row waits, and says why.
+    masks_waiting(&mut st, &app, 4, true);
+    assert!(row().waiting);
+    assert_eq!(row().line, "1 of 5 frames · waiting while a frame is open");
+    // Still counted: the button counts every job not finished.
+    assert_eq!(app.get_jobs_running(), 1);
+    assert_eq!(app.get_jobs_label_more(), "1 pending");
+    masks_waiting(&mut st, &app, 1, false);
+    assert!(!row().waiting);
+    assert_eq!(row().line, "4 of 5 frames");
+    assert_eq!(app.get_jobs_running(), 1);
+    assert_eq!(app.get_jobs().row_count(), 1, "one row throughout");
+    // The last made: the row ends, done.
+    masks_waiting(&mut st, &app, 0, false);
+    assert_eq!(app.get_jobs_running(), 0);
+    assert_eq!(row().progress, 1.0);
+    assert!(!app.get_jobs_failed());
+    assert!(st.work.jobs.running_of(Kind::Masks).is_none());
+}
+
+/// A row held back as its last frame is made ends all the same.
+#[test]
+fn a_held_masks_row_ends_with_its_last_frame() {
+    let app = crate::testing::window(0);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let mut st = state.borrow_mut();
+    masks_waiting(&mut st, &app, 1, true);
+    assert_eq!(
+        app.get_jobs().row_data(0).expect("a row").line,
+        "0 of 1 frame · waiting while a frame is open"
+    );
+    masks_waiting(&mut st, &app, 0, false);
+    let row = app.get_jobs().row_data(0).expect("a row");
+    assert!(!row.waiting, "ended, not waiting");
+    assert_eq!(app.get_jobs_running(), 0);
+}

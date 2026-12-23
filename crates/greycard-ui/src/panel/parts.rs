@@ -103,6 +103,7 @@ pub(crate) fn chosen(st: &mut State, app: &App, label: &str, mode: &str) -> bool
     // Whatever else was in hand is put down, by the one way.
     let develop = crate::panel::mask::put_down(st, app);
     st.develop.part_pending = Some(Pending { id, part, mode });
+    st.develop.people_asked = false;
     match part_step(st, part) {
         // The model is here and the runtime can be fetched: offered
         // first, the people found once it lands.
@@ -112,7 +113,7 @@ pub(crate) fn chosen(st: &mut State, app: &App, label: &str, mode: &str) -> bool
                 app,
                 crate::panel::assets::AfterRuntime::Nothing,
             ) => {}
-        Some(Step::Ask(_)) => ask_people(app, part),
+        Some(Step::Ask(_)) => ask_people(st, app, part),
         Some(Step::Offer(model, falls_back)) => offer_model(st, app, model, falls_back),
         _ => {
             st.develop.part_pending = None;
@@ -122,24 +123,28 @@ pub(crate) fn chosen(st: &mut State, app: &App, label: &str, mode: &str) -> bool
     develop
 }
 
-fn ask_people(app: &App, part: &PartKind) {
+fn ask_people(st: &mut State, app: &App, part: &PartKind) {
     WORKER.with(|w| {
         if let Some(w) = &*w.borrow() {
             w.send(Job::People);
         }
     });
-    let status = before_run(&part.route).map_or_else(|| tr!("finding the people"), str::to_string);
+    // The model is at work from here: the status line's bar runs.
+    st.develop.people_asked = true;
+    let status =
+        before_run(&part.route).map_or_else(|| tr!("finding the people..."), str::to_string);
     app.set_status(status.into());
+    app.window().request_redraw();
 }
 
 /// The People model arrived (or its offer was answered): a part waiting
 /// on it goes on, or is let go.
 pub(crate) fn model_answered(st: &mut State, app: &App, have: bool) {
-    let Some(pending) = st.develop.part_pending.as_ref() else {
+    let Some(part) = st.develop.part_pending.as_ref().map(|p| p.part) else {
         return;
     };
     if have {
-        ask_people(app, pending.part);
+        ask_people(st, app, part);
     } else {
         st.develop.part_pending = None;
         app.set_status(tr!("without the People model no person or part can be found").into());
@@ -247,7 +252,7 @@ fn add(st: &mut State, app: &App, pending: &Pending, person: Option<Person>) -> 
         .map(str::to_string)
         .unwrap_or_else(|| {
             tr!(
-                "finding the {part}",
+                "finding the {part}...",
                 part = pending.part.label.to_lowercase()
             )
         });
@@ -290,7 +295,7 @@ fn repick(
         let label = greycard_edit::mask::part_of(phrase).map_or("part", |k| k.label);
         let status = before_run(&route)
             .map(str::to_string)
-            .unwrap_or_else(|| tr!("finding the {part}", part = label.to_lowercase()));
+            .unwrap_or_else(|| tr!("finding the {part}...", part = label.to_lowercase()));
         st.develop.part_asks.remove(&(id, component));
         show_edit(st, &st.develop.edit, app, st.develop.target);
         app.set_status(status.into());
@@ -412,7 +417,7 @@ pub(crate) fn picture_changed(st: &mut State, app: &App) {
             part: choosing.part,
             mode: choosing.mode,
         });
-        ask_people(app, choosing.part);
+        ask_people(st, app, choosing.part);
     }
 }
 

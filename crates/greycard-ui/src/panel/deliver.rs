@@ -1982,6 +1982,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 crate::edited::kept(&mut st, &worker, &frame);
             }
         }
+        Outcome::MasksWaiting { frames, held } => {
+            crate::jobs::masks_waiting(&mut state.borrow_mut(), app, frames, held);
+        }
         Outcome::Making(making) => {
             let mut st = state.borrow_mut();
             show_making(app, &mut st, making);

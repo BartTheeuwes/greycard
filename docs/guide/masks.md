@@ -73,8 +73,10 @@ the shapes are not.
 
 Rest the pointer on a mask's row in the list and that mask is painted
 red too, so the one to fix is found among many; on a shape's row, that
-shape alone is, whether **Show mask** is on or off. On the Retouch
-tab, a repair's row draws its outline.
+shape alone is, whether **Show mask** is on or off, and it stays
+painted while the pointer is on the row's dot, its half-filled circle
+or its **×**: press the circle there and the red turns inside out as
+you watch. On the Retouch tab, a repair's row draws its outline.
 
 **Refine edge** fits the whole mask's edge to the picture's, after
 its shapes are combined and inverted. At 0, the default, the mask is
@@ -111,6 +113,11 @@ its kind, such as "+ Radial".
   deletes that shape alone. On a mask with no shape, it deletes the
   mask. With Global chosen, it does nothing. On a Mac, so does the
   key marked delete.
+- A small turning ring on a row means a model is still finding that
+  shape; until it is done the shape covers nothing and the mask's
+  sliders show nothing for it. The mask's row in the **ADJUSTMENTS**
+  list shows the same ring, and the status line's bar runs with its
+  words ("finding the sky...").
 - A warning sign on a row means a learned shape could not be made. Click
   it to try again.
 
@@ -583,3 +590,9 @@ they were.
 A Subject, Background, Sky, Landscape or People mask copied onto another frame is
 made again for that frame, from that frame's own picture. A paste of
 masks onto the frame on screen shows at once.
+
+The other frames' masks are made in the background, so their
+thumbnails show the edit: a job, **Find masks on other frames**, counts
+the frames on the jobs list at the right of the top bar. It runs while
+the grid or Cull shows, and waits, dimmed, while a frame is open in
+Develop or the Loupe, where the model's time goes to that frame.

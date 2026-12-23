@@ -3003,6 +3003,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 choosing: _,
                 part_pending: _,
                 landscape_pending: _,
+                people_asked: _,
+                landscape_asked: _,
                 landscape_offer: _,
                 part_asks: _,
                 part_dismissed: _,

@@ -8,6 +8,45 @@ import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme, LabelColumn } from "../theme.slint";
 import { Tips, TipArea, Section, EditSlider, RangeSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys, TextField, MaskModels, DragEdge } from "../controls.slint";
 
+// A model at work on a mask or a shape, in its row: a throbber where
+// a row's icons are, a quarter of a ring in the accent turning once a
+// second on its track, as the jobs' ring turns while it cannot say how
+// far it has got.
+component Finding inherits Rectangle {
+    width: Theme.control-height - 4px;
+    property <angle> from: mod(animation-tick() / 1ms, 1000) / 1000 * 360deg;
+    // On a view box of 20 with a radius of 8: the stroke stays inside.
+    property <float> start-x: 10 + 8 * sin(self.from);
+    property <float> start-y: 10 - 8 * cos(self.from);
+    property <float> end-x: 10 + 8 * sin(self.from + 90deg);
+    property <float> end-y: 10 - 8 * cos(self.from + 90deg);
+    Path {
+        width: Theme.icon;
+        height: Theme.icon;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        fill: transparent;
+        stroke: Theme.border-strong;
+        stroke-width: 1.5px;
+        commands: "M 10 2 A 8 8 0 1 1 10 18 A 8 8 0 1 1 10 2";
+    }
+    Path {
+        width: Theme.icon;
+        height: Theme.icon;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        fill: transparent;
+        stroke: Theme.accent;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        commands: "M " + root.start-x + " " + root.start-y + " A 8 8 0 0 1 " + root.end-x + " " + root.end-y;
+    }
+}
+
 // The list: Global, then each mask with its switch, the chosen one
 // with its bin; then New mask. It never scrolls with the sections
 // under it. Left to the window, it holds at most six rows, and fewer
@@ -22,6 +61,9 @@ export component AdjustmentsList inherits Section {
     in-out property <[string]> adjustment-names;
     in-out property <int> target;
     in-out property <[bool]> adjustment-on;
+    // One per mask: a shape of it waits on its model, which its row
+    // says whichever mask is chosen.
+    in property <[bool]> adjustment-pending;
     in-out property <bool> collapsed-adjustments;
     callback target-changed(int);
     callback adjustment-toggled(int);
@@ -180,6 +222,8 @@ export component AdjustmentsList inherits Section {
                 for name[i] in root.adjustment-names: mask-item := Rectangle {
                     accessible-role: button;
                     accessible-label: name;
+                    // Masks list: a mask's row while a shape of it is found, to a screen reader
+                    accessible-description: finding ? @tr("This mask is being made.") : "";
                     // Its key, for automation: its place, 0 Global.
                     accessible-id: i;
                     // A press while a menu is up is nothing, as a
@@ -190,6 +234,7 @@ export component AdjustmentsList inherits Section {
                     }
                     property <bool> on: i == root.target;
                     property <bool> lit: i == 0 || root.adjustment-on[i - 1];
+                    property <bool> finding: i > 0 && root.adjustment-pending[i - 1];
                     // The pointer is on the row's switch: the row's
                     // hover lights no mask there, whichever of the
                     // two hovers moves first.
@@ -280,6 +325,7 @@ export component AdjustmentsList inherits Section {
                                 horizontal-stretch: 1;
                                 overflow: elide;
                             }
+                            if finding: Finding { }
                             if on && i > 0: mask-bin := Rectangle {
                                 width: Theme.control-height - 4px;
                                 accessible-role: button;
@@ -383,6 +429,9 @@ export component AdjustmentsSection inherits Section {
     // warning in its row asks for it again.
     in property <[bool]> shape-failed;
     callback retry-shape(int);
+    // One per shape: its learned mask is asked for and not yet made,
+    // and a throbber in its row turns until it is.
+    in property <[bool]> shape-pending;
     in-out property <int> component;
     // The shape whose row is under the pointer, or -1: the view shows
     // it alone in red, whatever Show mask says.
@@ -536,6 +585,7 @@ export component AdjustmentsSection inherits Section {
                         property <bool> on: i == root.component;
                         property <bool> lit: root.component-on[i];
                         property <bool> inverted: root.shape-invert[i];
+                        property <bool> finding: root.shape-pending[i] && !root.shape-failed[i];
                         height: Theme.control-height;
                         border-radius: Theme.radius-sm;
                         // Chosen as a history step is, so it stands out
@@ -548,6 +598,8 @@ export component AdjustmentsSection inherits Section {
                             // shape, chosen or not.
                             accessible-role: button;
                             accessible-label: name;
+                            // Masks tab: a shape's row while a model finds it, to a screen reader
+                            accessible-description: finding ? @tr("This mask is being made.") : "";
                             accessible-item-selectable: true;
                             accessible-item-selected: on;
                             accessible-action-default => { root.component-changed(i); }
@@ -561,178 +613,184 @@ export component AdjustmentsSection inherits Section {
                                 }
                                 root.shape-lit-changed();
                             }
-                        }
-                        HorizontalLayout {
-                            padding-left: Theme.space-2;
-                            padding-right: Theme.space-1;
-                            spacing: Theme.space-2;
-                            // The shape's switch, as an adjustment's.
-                            Rectangle {
-                                accessible-role: switch;
-                                accessible-label: name;
-                                accessible-checkable: true;
-                                accessible-checked: lit;
-                                accessible-action-default => { root.shape-toggled(i); }
-                                width: 14px;
+                            // The row's switch and buttons inside it, so the row keeps
+                            // its hover over them and the shape stays lit on the
+                            // picture: an invert pressed there is seen at once.
+                            HorizontalLayout {
+                                padding-left: Theme.space-2;
+                                padding-right: Theme.space-1;
+                                spacing: Theme.space-2;
+                                // The shape's switch, as an adjustment's.
                                 Rectangle {
-                                    width: 8px;
-                                    height: 8px;
-                                    border-radius: 4px;
-                                    background: lit ? Theme.accent : transparent;
-                                    border-width: 1px;
-                                    border-color: lit ? Theme.accent : Theme.text-secondary;
-                                }
-                                TouchArea {
-                                    mouse-cursor: MouseCursor.pointer;
-                                    clicked => { root.shape-toggled(i); }
-                                }
-                            }
-                            Text {
-                                // Said by the control it names.
-                                accessible-role: none;
-                                text: name;
-                                color: !lit ? Theme.text-secondary : on ? Theme.text : Theme.text-secondary;
-                                opacity: lit ? 1.0 : 0.5;
-                                font-size: Theme.font-xs;
-                                font-weight: on ? Theme.weight-medium : Theme.weight-regular;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            // A learned shape whose model failed on
-                            // every try draws as nothing, which only
-                            // this warning says; a press asks again.
-                            // Lucide's triangle alert, drawn, as the
-                            // icons are stroked.
-                            if root.shape-failed[i]: retry-button := Rectangle {
-                                width: Theme.control-height - 4px;
-                                border-radius: Theme.radius-sm;
-                                border-width: retry-focus.has-focus ? 2px : 0;
-                                border-color: Theme.focus-ring;
-                                background: retry-hit.has-hover ? Theme.hover : transparent;
-                                accessible-role: button;
-                                accessible-label: @tr("This mask could not be made. Click to try again.");
-                                accessible-action-default => { root.retry-shape(i); }
-                                Path {
-                                    width: Theme.icon;
-                                    height: Theme.icon;
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    viewbox-width: 24;
-                                    viewbox-height: 24;
-                                    commands: "M 21.73 18 l -8 -14 a 2 2 0 0 0 -3.48 0 l -8 14 A 2 2 0 0 0 4 21 h 16 a 2 2 0 0 0 1.73 -3 Z M 12 9 v 4 M 12 17 h 0.01";
-                                    stroke: Theme.warn-red;
-                                    stroke-width: 1.5px;
-                                    stroke-line-cap: round;
-                                    stroke-line-join: round;
-                                }
-                                retry-focus := FocusScope {
-                                    key-pressed(e) => {
-                                        if (e.text == " " || e.text == Key.Return) {
-                                            root.retry-shape(i);
-                                            return accept;
-                                        }
-                                        return ButtonKeys.pass(e) ? accept : reject;
+                                    accessible-role: switch;
+                                    accessible-label: name;
+                                    accessible-checkable: true;
+                                    accessible-checked: lit;
+                                    accessible-action-default => { root.shape-toggled(i); }
+                                    width: 14px;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 4px;
+                                        background: lit ? Theme.accent : transparent;
+                                        border-width: 1px;
+                                        border-color: lit ? Theme.accent : Theme.text-secondary;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.shape-toggled(i); }
                                     }
                                 }
-                                retry-hit := TipArea {
-                                    words: @tr("This mask could not be made. Click to try again.");
-                                    mouse-cursor: MouseCursor.pointer;
-                                    clicked => { root.retry-shape(i); }
+                                Text {
+                                    // Said by the control it names.
+                                    accessible-role: none;
+                                    text: name;
+                                    color: !lit ? Theme.text-secondary : on ? Theme.text : Theme.text-secondary;
+                                    opacity: lit ? 1.0 : 0.5;
+                                    font-size: Theme.font-xs;
+                                    font-weight: on ? Theme.weight-medium : Theme.weight-regular;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
                                 }
-                            }
-                            // The shape's own invert, beside it here
-                            // rather than only in the card below for
-                            // whichever row happens to be chosen: a
-                            // half-filled circle, which reads as
-                            // invert rather than mirror.
-                            invert-button := Rectangle {
-                                width: Theme.control-height - 4px;
-                                border-radius: Theme.radius-sm;
-                                border-width: invert-focus.has-focus ? 2px : 0;
-                                border-color: Theme.focus-ring;
-                                accessible-role: button;
-                                accessible-label: @tr("Invert this shape");
-                                accessible-checkable: true;
-                                accessible-checked: inverted;
-                                accessible-action-default => {
-                                    invert-focus.focus();
-                                    root.invert-shape-toggled(i);
-                                }
-                                Image {
-                                    source: @image-url("../icons/contrast.svg");
-                                    colorize: inverted ? Theme.accent-text : (invert-hit.has-hover || invert-focus.has-focus ? Theme.text : Theme.text-secondary);
-                                    width: Theme.icon;
-                                    height: Theme.icon;
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                }
-                                // The focus came by a click, not the keys:
-                                // its words go when the pointer does.
-                                property <bool> clicked-in: false;
-                                invert-focus := FocusScope {
-                                    // The window or a popup taking the keys a
-                                    // moment is no new focus.
-                                    focus-lost(reason) => {
-                                        if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
-                                            invert-button.clicked-in = false;
+                                // A learned shape asked for and not yet
+                                // made draws as nothing too, for now.
+                                if finding: Finding { }
+                                // A learned shape whose model failed on
+                                // every try draws as nothing, which only
+                                // this warning says; a press asks again.
+                                // Lucide's triangle alert, drawn, as the
+                                // icons are stroked.
+                                if root.shape-failed[i]: retry-button := Rectangle {
+                                    width: Theme.control-height - 4px;
+                                    border-radius: Theme.radius-sm;
+                                    border-width: retry-focus.has-focus ? 2px : 0;
+                                    border-color: Theme.focus-ring;
+                                    background: retry-hit.has-hover ? Theme.hover : transparent;
+                                    accessible-role: button;
+                                    accessible-label: @tr("This mask could not be made. Click to try again.");
+                                    accessible-action-default => { root.retry-shape(i); }
+                                    Path {
+                                        width: Theme.icon;
+                                        height: Theme.icon;
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        viewbox-width: 24;
+                                        viewbox-height: 24;
+                                        commands: "M 21.73 18 l -8 -14 a 2 2 0 0 0 -3.48 0 l -8 14 A 2 2 0 0 0 4 21 h 16 a 2 2 0 0 0 1.73 -3 Z M 12 9 v 4 M 12 17 h 0.01";
+                                        stroke: Theme.warn-red;
+                                        stroke-width: 1.5px;
+                                        stroke-line-cap: round;
+                                        stroke-line-join: round;
+                                    }
+                                    retry-focus := FocusScope {
+                                        key-pressed(e) => {
+                                            if (e.text == " " || e.text == Key.Return) {
+                                                root.retry-shape(i);
+                                                return accept;
+                                            }
+                                            return ButtonKeys.pass(e) ? accept : reject;
                                         }
                                     }
-                                    key-pressed(e) => {
-                                        if (e.text == " " || e.text == Key.Return) {
-                                            root.invert-shape-toggled(i);
-                                            return accept;
-                                        }
-                                        return ButtonKeys.pass(e) ? accept : reject;
+                                    retry-hit := TipArea {
+                                        words: @tr("This mask could not be made. Click to try again.");
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.retry-shape(i); }
                                     }
                                 }
-                                invert-hit := TouchArea {
-                                    mouse-cursor: MouseCursor.pointer;
-                                    clicked => {
-                                        invert-button.clicked-in = true;
+                                // The shape's own invert, beside it here
+                                // rather than only in the card below for
+                                // whichever row happens to be chosen: a
+                                // half-filled circle, which reads as
+                                // invert rather than mirror.
+                                invert-button := Rectangle {
+                                    width: Theme.control-height - 4px;
+                                    border-radius: Theme.radius-sm;
+                                    border-width: invert-focus.has-focus ? 2px : 0;
+                                    border-color: Theme.focus-ring;
+                                    accessible-role: button;
+                                    accessible-label: @tr("Invert this shape");
+                                    accessible-checkable: true;
+                                    accessible-checked: inverted;
+                                    accessible-action-default => {
                                         invert-focus.focus();
                                         root.invert-shape-toggled(i);
                                     }
-                                }
-                                if invert-hit.has-hover || (invert-focus.has-focus && !invert-button.clicked-in): Rectangle {
-                                    y: -self.height - 4px;
-                                    x: parent.width - self.width;
-                                    width: tip-text.width + Theme.space-2 * 2;
-                                    height: Theme.control-height - 6px;
-                                    border-radius: Theme.radius-sm;
-                                    background: Theme.raised;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-                                    tip-text := Text {
-                                        text: @tr("Invert this shape");
-                                        color: Theme.text;
-                                        font-size: Theme.font-xs;
-                                        x: Theme.space-2;
-                                        vertical-alignment: center;
-                                        height: 100%;
-                                        wrap: no-wrap;
+                                    Image {
+                                        source: @image-url("../icons/contrast.svg");
+                                        colorize: inverted ? Theme.accent-text : (invert-hit.has-hover || invert-focus.has-focus ? Theme.text : Theme.text-secondary);
+                                        width: Theme.icon;
+                                        height: Theme.icon;
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                    }
+                                    // The focus came by a click, not the keys:
+                                    // its words go when the pointer does.
+                                    property <bool> clicked-in: false;
+                                    invert-focus := FocusScope {
+                                        // The window or a popup taking the keys a
+                                        // moment is no new focus.
+                                        focus-lost(reason) => {
+                                            if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
+                                                invert-button.clicked-in = false;
+                                            }
+                                        }
+                                        key-pressed(e) => {
+                                            if (e.text == " " || e.text == Key.Return) {
+                                                root.invert-shape-toggled(i);
+                                                return accept;
+                                            }
+                                            return ButtonKeys.pass(e) ? accept : reject;
+                                        }
+                                    }
+                                    invert-hit := TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => {
+                                            invert-button.clicked-in = true;
+                                            invert-focus.focus();
+                                            root.invert-shape-toggled(i);
+                                        }
+                                    }
+                                    if invert-hit.has-hover || (invert-focus.has-focus && !invert-button.clicked-in): Rectangle {
+                                        y: -self.height - 4px;
+                                        x: parent.width - self.width;
+                                        width: tip-text.width + Theme.space-2 * 2;
+                                        height: Theme.control-height - 6px;
+                                        border-radius: Theme.radius-sm;
+                                        background: Theme.raised;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        tip-text := Text {
+                                            text: @tr("Invert this shape");
+                                            color: Theme.text;
+                                            font-size: Theme.font-xs;
+                                            x: Theme.space-2;
+                                            vertical-alignment: center;
+                                            height: 100%;
+                                            wrap: no-wrap;
+                                        }
                                     }
                                 }
-                            }
-                            // The last one too: the mask stays, empty,
-                            // as New mask leaves one.
-                            remove-shape-button := Rectangle {
-                                width: Theme.control-height - 4px;
-                                accessible-role: button;
-                                accessible-label: @tr("Remove this shape");
-                                accessible-action-default => { root.delete-shape-at(i); }
-                                Text {
-                                    text: "\u{00d7}";
-                                    color: cross.has-hover ? Theme.text : Theme.text-secondary;
-                                    font-size: Theme.font-sm;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    width: 100%;
-                                    height: 100%;
-                                }
-                                cross := TipArea {
-                                    words: @tr("Remove");
-                                    mouse-cursor: MouseCursor.pointer;
-                                    clicked => { root.delete-shape-at(i); }
+                                // The last one too: the mask stays, empty,
+                                // as New mask leaves one.
+                                remove-shape-button := Rectangle {
+                                    width: Theme.control-height - 4px;
+                                    accessible-role: button;
+                                    accessible-label: @tr("Remove this shape");
+                                    accessible-action-default => { root.delete-shape-at(i); }
+                                    Text {
+                                        text: "\u{00d7}";
+                                        color: cross.has-hover ? Theme.text : Theme.text-secondary;
+                                        font-size: Theme.font-sm;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        width: 100%;
+                                        height: 100%;
+                                    }
+                                    cross := TipArea {
+                                        words: @tr("Remove");
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.delete-shape-at(i); }
+                                    }
                                 }
                             }
                         }
