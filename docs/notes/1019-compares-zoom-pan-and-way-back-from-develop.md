@@ -1,0 +1,12 @@
+# §1019. Compare's zoom, pan, and way back from Develop (2026-12-22)
+
+Three faults in Library's Compare, fixed in pull request 863 by
+alanqchen. The same pull request found the three ways a tile of
+Compare on Developed stayed on the camera's JPEG; those and what
+followed from them are §1017.
+
+**Compare → Develop → Library returning to Loupe with a stale selector.** Leaving Library Compare for Develop resets Compare to one frame in Rust, but `app.compare` stayed at 2 or 4, so returning to Library showed "Compare" selected while displaying the one-frame Loupe. `leave_cull` now resets `app.compare` to 1, and `app.slint` saves and restores `library-compare` when entering Develop (via `D`, clicking Develop, or `Return`) and returning to Library under "Last view". Test: `panel::cull::tests::compare_left_for_develop_comes_back_as_compare`.
+
+**Scroll pan clamped to the selected tile alone.** `on_wheel_pan` clamped panning to the selected frame's bounds. Because following Compare tiles pan by the same fraction of their own dimensions, selecting a portrait frame beside a landscape frame prevented panning the landscape frame to its left or right edges. Panning now clamps to the largest following tile (`cull::largest_following`, `zoom::shown_among`), excluding tiles unlinked with Shift. Test: `zoom::tests::a_wheel_pan_beside_a_wider_tile_goes_as_far_as_that_tile_does`.
+
+**Zoom jump and all-tile JPEG swap in Compare on Developed.** A developed tile uses a 2048 px reduced preview, while zooming in swaps to the full-resolution camera JPEG for checking focus. Because zoom and pan were measured in the active image's pixels, swapping from 2048 px to full resolution caused the zoom and position to jump, and all tiles swapped together. `cull::fetch` now records the full-frame size from file metadata (`decode::stance_path`) in `Preview::frame` for uncropped developed previews so both images share the same coordinate space (`tile_drawn`); for cropped edits or files without metadata size, `lay_out_current` rescales `zoom` and `center` across the swap. Full-size camera JPEGs are now requested and kept per tile (`magnified_tiles`, `Cull::whole`), so tiles held at fit with Shift or zoomed out past fit keep their developed preview. Tests: `panel::cull::tests::only_the_tiles_zoomed_in_take_the_cameras_full_picture`, `panel::cull::tests::the_cameras_full_picture_takes_a_zoomed_tiles_place_without_a_jump`.

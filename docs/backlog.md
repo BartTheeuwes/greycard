@@ -1817,6 +1817,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] Read 2026-12-22, not reproduced: accented names do not match
       across Unicode forms, and a name given in another case can make a
       second row
+- [ ] Back from Develop to Compare (§1019): when a compared frame was
+      filtered out meanwhile, Compare opens afresh, steps to the next
+      frame, and leaves the selection at that one frame; the zoom is
+      still kept in several forms
 
 ### Merge: HDR, panorama, and focus stacks
 

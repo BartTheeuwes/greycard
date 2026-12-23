@@ -1030,3 +1030,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§1016. An RW2's raw data starts at its RawDataOffset](notes/1016-an-rw2s-raw-data-starts-at-its-rawdataoffset.md) (2026-12-22)
 - [§1017. A Compare tile read too early](notes/1017-a-compare-tile-read-too-early.md) (2026-12-22)
 - [§1018. The surface at the window's true size](notes/1018-the-surface-at-the-windows-true-size.md) (2026-12-22)
+- [§1019. Compare's zoom, pan, and way back from Develop](notes/1019-compares-zoom-pan-and-way-back-from-develop.md) (2026-12-22)
