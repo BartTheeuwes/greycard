@@ -400,8 +400,14 @@ fn factors(@builtin(global_invocation_id) gid: vec3<u32>) {
     var count = vec2<u32>(0u, 0u);
     let y0 = i32(gid.y) * 3;
     let x0 = i32(gid.x) * 3;
-    for (var y = y0; y < min(y0 + 3, height()); y++) {
-        for (var x = x0; x < min(x0 + 3, width()); x++) {
+    // Counted from a constant to a constant, for FXC (see fxc.rs).
+    for (var dy = 0; dy < 3; dy++) {
+        let y = y0 + dy;
+        for (var dx = 0; dx < 3; dx++) {
+            let x = x0 + dx;
+            if y >= height() || x >= width() {
+                continue;
+            }
             let color = color_at(y, x);
             if color == 1u {
                 continue;

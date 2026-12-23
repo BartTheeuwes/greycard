@@ -655,13 +655,18 @@ fn pp_down(@builtin(global_invocation_id) gid: vec3<u32>) {
     var sua = 0.0;
     let y0 = 2 * i32(id.y);
     let x0 = 2 * i32(id.x);
-    for (var yy = y0; yy < min(y0 + 2, h); yy += 1) {
-        for (var xx = x0; xx < min(x0 + 2, w); xx += 1) {
-            let at = vec2<i32>(xx, yy);
-            sb += level_in(at, 0);
-            sba += textureLoad(lvl_in, at, 4, 0).r;
-            su += level_in(at, 5);
-            sua += textureLoad(lvl_in, at, 9, 0).r;
+    // Counted from a constant to a constant, as `pp_frame` is.
+    for (var dy = 0; dy < 2; dy += 1) {
+        let yy = y0 + dy;
+        for (var dx = 0; dx < 2; dx += 1) {
+            let xx = x0 + dx;
+            if yy < h && xx < w {
+                let at = vec2<i32>(xx, yy);
+                sb += level_in(at, 0);
+                sba += textureLoad(lvl_in, at, 4, 0).r;
+                su += level_in(at, 5);
+                sua += textureLoad(lvl_in, at, 9, 0).r;
+            }
         }
     }
     store_level(vec2<i32>(id.xy), held(sb, sba), min(sba, 1.0), held(su, sua), min(sua, 1.0));
