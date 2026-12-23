@@ -1773,6 +1773,35 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       there has no orientation and no shifted dates until the next
       full save, and a frame with no sidecar whose reject is only in
       its XMP gets nothing written (a review, 2026-12-21)
+- [ ] Read 2026-12-22, not reproduced: an XMP that will not rename into
+      place (held open on Windows) fails the frame's sidecar save too,
+      and every later save of that frame
+- [ ] Read 2026-12-22, not reproduced: renaming a look replaces an edit
+      whose save had failed with the old file on disk
+- [ ] Read 2026-12-22, not reproduced: an edit made while a frame waits
+      in a slow move is lost when its folder is left and opened again
+      before the move lands; a save kept through a move that then fails
+      says nothing
+- [ ] Read 2026-12-22, not reproduced: Quit from a Mac's menu skips the
+      last retry of a failed save and a followed frame's write
+- [ ] Read 2026-12-22, not reproduced: moving rejects, Move back, moves,
+      deletes, and a look's rename wait on a hung share with no limit
+- [ ] Read 2026-12-22, not reproduced: an edit made while a delete runs
+      is not saved when the delete fails
+- [ ] Read 2026-12-22, not reproduced: Move rejects and Move back only
+      log a sidecar that fails to move, and take one of two sidecars
+- [ ] Read 2026-12-22, not reproduced: an import landing on an orphaned
+      sidecar opens with the old edit
+- [ ] Read 2026-12-22, not reproduced: Forget missing drops collection
+      references to frames on an unplugged drive that is not a root, and
+      `library index --tree --prune` deletes an unplugged drive's rows;
+      both want a rule for a drive away against a folder deleted
+- [ ] Read 2026-12-22, not reproduced: one failed stat marks a present
+      frame missing, and forget asks the disk while holding the write
+      lock
+- [ ] Read 2026-12-22, not reproduced: accented names do not match
+      across Unicode forms, and a name given in another case can make a
+      second row
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -1845,6 +1874,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       would hold it there whatever is added (issue 498's review)
 - [ ] A keyword holding `;` reads as two in Windows' `XPKeywords`; the
       XMP keeps it whole (issue 498)
+- [ ] Read 2026-12-22, fix in work: Overwrite if changed writes over a
+      file greycard did not make from the export queue and the command
+      line, and one frame of a set can take a name planned for another
+- [ ] Read 2026-12-22, not reproduced: `greycard develop --on-exists
+      overwrite` can write over its own source, which export and merge
+      refuse
 
 ### Speed and memory
 
@@ -1951,6 +1986,17 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       (§947)
 - [ ] A sparse read's buffer counts the file's whole length at the
       decoder's gate though only its pieces are touched (§947)
+- [ ] Read 2026-12-22, not reproduced: a panic while a grid tile's masks
+      are made leaves the tile waiting for the session and drops the
+      open frame's base
+- [ ] Read 2026-12-22, not reproduced: an out-of-memory error at a
+      shader's first build is hidden, and the viewport stays on the CPU
+      until a restart
+- [ ] Read 2026-12-22, not reproduced: settings pasted onto a frame
+      whose earlier edit is still being kept can leave the tile on the
+      picture before the paste
+- [ ] The masks cache on disk has no limit (§425), and cut-off
+      `.partial` cache files are left behind
 
 ### Platforms, packaging, and code health
 
