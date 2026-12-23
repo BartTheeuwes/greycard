@@ -2,7 +2,7 @@
 
 `i-slint-renderer-femtovg/` is Slint's femtovg renderer, version 1.19.0 from
 crates.io, patched in through `[patch.crates-io]` in the root `Cargo.toml`.
-It is byte-identical to that release except for three changes, each named in
+It is byte-identical to that release except for four changes, each named in
 the header of every file it touches.
 
 `draw_glyph_run` in `itemrenderer.rs`: since Slint 1.19 a centered label in a
@@ -33,5 +33,12 @@ again themselves at most every 100 ms, the next one asked for by a timer.
 `crates/greycard-ui/tests/stale_surface.rs` tests it, and
 `crates/greycard-ui/tests/failed_frame_glyphs.rs` shows the loss it avoids.
 
-The copy goes when Slint fixes the first and third upstream and offers a way
-to the second, a color-managed surface.
+`resize` in `lib.rs`: Slint hands it the window's size turned to logical and
+back, which truncates, so at 120% (and 110%, 175%, and others) some sizes come
+back a pixel short. On Vulkan the surface can then be suboptimal at every frame,
+is configured again at the same wrong size, and never draws (issue 848). We
+take the window adapter's own physical size instead.
+`crates/greycard-ui/tests/surface_size.rs` tests it.
+
+The copy goes when Slint fixes the first, third, and fourth upstream and
+offers a way to the second, a color-managed surface.

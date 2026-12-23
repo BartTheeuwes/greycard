@@ -2264,3 +2264,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       given up stays blank though the index has its time; an offline
       frame shows no camera or exposure though the index may hold
       them; and a list left with no frame keeps the last one's lines
+- [ ] The surface at the window's true size (§1018): not tried on
+      Windows; a second "suboptimal" after a configure still skips the
+      frame, so another cause could blank the window; the Develop
+      view's texture takes its size through the same cast and can be a
+      pixel short; the least size set inside a scale change (issue 839)

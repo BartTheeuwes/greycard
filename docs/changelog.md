@@ -85,6 +85,7 @@ Questions and chat are welcome on
 - **One section open at a time** now folds all but the most recently opened section (issue 669).
 - A file opened during an editor hang or startup opens in a new window instead of being swallowed.
 - Resizing during the first develop no longer leaves missing interface letters until restart (issue 737).
+- The window no longer stays blank at display scales such as 110%, 120%, and 175% (issue 848, [§1018](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1018-the-surface-at-the-windows-true-size.md)).
 - Masks and Retouch dots no longer show another frame's state after Loupe visits or undo.
 - Closing greycard on Windows no longer crashes in an Intel driver when no learned model was opened (issue 844).
 - A settings file that fails to read for a moment is no longer replaced by the defaults at the next change.

@@ -3,6 +3,7 @@
 // Changed by greycard on 2026-12-04: the `interface_colors` module, and the caches emptied at a
 // frame after its re-encoding changed.
 // Changed by greycard on 2026-12-18: `BeginRendering::Retry`, a frame put off by a timer.
+// Changed by greycard on 2026-12-22: `resize` takes the window's own physical size.
 
 #![doc = include_str!("README.md")]
 #![doc(html_logo_url = "https://slint.dev/logo/slint-logo-square-light.svg")]
@@ -444,7 +445,18 @@ impl<B: GraphicsBackend> RendererSealed for FemtoVGRenderer<B> {
             .and_then(|window_adapter| window_adapter.upgrade())
     }
 
+    /// `size` comes from a `Resized` event, which carries the size made logical, and making it
+    /// physical again truncates: at a scale of 1.2, 960 comes back 959. A Vulkan swapchain a
+    /// pixel off its window can be suboptimal at every acquire, each answered by a configure at
+    /// the same wrong size, and no frame is ever drawn (issue 848). The window adapter holds the
+    /// size the window system gave, set before the event is sent, so we take that.
     fn resize(&self, size: i_slint_core::api::PhysicalSize) -> Result<(), PlatformError> {
+        let size = self
+            .window_adapter()
+            .map(|adapter| adapter.size())
+            .ok()
+            .filter(|own| own.width > 0 && own.height > 0)
+            .unwrap_or(size);
         if let Some((width, height)) = size.width.try_into().ok().zip(size.height.try_into().ok()) {
             self.graphics_backend.resize(width, height)?;
         };
