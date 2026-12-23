@@ -1963,9 +1963,51 @@ pub fn write_seen(
     if !matches!(tags, Tags::Nothing) && matches!(settings.format, Format::Jpeg | Format::Png) {
         bytes = exif::with_packet(bytes, |limit| packet(limit).unwrap_or_default());
     }
-    std::fs::write(path, &bytes).with_context(|| format!("writing {}", path.display()))?;
+    land(path, &bytes).with_context(|| format!("writing {}", path.display()))?;
     seen(&bytes);
     Ok(())
+}
+
+/// An export's bytes put at `path` whole: written and synced under a
+/// temporary name beside it and renamed over it, as a sidecar is
+/// ([`greycard_edit::Staged`]), so a quit, a crash, or a full disk
+/// leaves the file that was there, or none, and never a cut-off one.
+///
+/// What a write into the file itself kept is kept: a link stays a link
+/// and the file it names is the one replaced, the file's permissions
+/// stay, and a file that may not be written is refused, which a rename
+/// alone would replace. What is no plain file (`/dev/stdout`, a pipe)
+/// has nothing to replace and is written straight.
+fn land(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let there = match std::fs::metadata(path) {
+        Ok(m) => m,
+        // Nothing there; a link to nothing is written through, as the
+        // file it names has yet to be made.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return if path.is_symlink() {
+                std::fs::write(path, bytes)
+            } else {
+                greycard_edit::replace_synced(path, bytes)
+            };
+        }
+        Err(e) => return Err(e),
+    };
+    if !there.is_file() {
+        return std::fs::write(path, bytes);
+    }
+    // Opened for writing and not cut: only whether it may be.
+    drop(std::fs::OpenOptions::new().write(true).open(path)?);
+    let target = if path.is_symlink() {
+        std::fs::canonicalize(path)?
+    } else {
+        path.to_path_buf()
+    };
+    let staged = greycard_edit::Staged::write(&target, bytes)?;
+    // A volume with no permissions to set still takes the export.
+    if let Err(e) = std::fs::set_permissions(staged.temp(), there.permissions()) {
+        tracing::debug!("{}: its permissions not kept: {e}", target.display());
+    }
+    staged.commit()
 }
 
 /// The longest side a WebP export may have: libwebp's
@@ -4409,6 +4451,109 @@ mod tests {
             assert!(!seen.is_empty(), "{}", format.name());
             assert!(std::fs::read(&path).unwrap() == seen, "{}", format.name());
         }
+    }
+
+    /// A small grey-ramp JPEG exported to `path`.
+    fn export_small(path: &Path) -> Result<()> {
+        let rendered = Rendered {
+            width: 4,
+            height: 2,
+            pixels: Pixels::Eight((0..24).map(|i| i * 9).collect()),
+            picture: None,
+        };
+        write(
+            &rendered,
+            &Settings::default(),
+            path,
+            None,
+            &Origin::default(),
+        )
+    }
+
+    /// The names in `dir`, sorted.
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// An export over an older one never writes into the older file: a
+    /// second name of it (a hard link) still reads the old bytes whole
+    /// after, so a write cut short could not have cut it. No temporary
+    /// file is left.
+    #[test]
+    fn an_export_replaces_the_file_there_whole() {
+        let dir = scratch("lands-whole");
+        let (path, old) = (dir.join("a.jpg"), dir.join("old.jpg"));
+        std::fs::write(&path, b"the export before").unwrap();
+        std::fs::hard_link(&path, &old).unwrap();
+        export_small(&path).unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), b"the export before");
+        image::open(&path).unwrap();
+        assert_eq!(names_in(&dir), ["a.jpg", "old.jpg"]);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// An export that cannot be put in place says so and leaves no
+    /// temporary file.
+    #[test]
+    fn an_export_that_fails_leaves_nothing_behind() {
+        let dir = scratch("lands-nowhere");
+        std::fs::create_dir(dir.join("a.jpg")).unwrap();
+        let e = export_small(&dir.join("a.jpg")).unwrap_err();
+        assert!(format!("{e:#}").starts_with("writing "), "{e:#}");
+        assert_eq!(names_in(&dir), ["a.jpg"]);
+        assert!(export_small(&dir.join("gone").join("a.jpg")).is_err());
+        assert_eq!(names_in(&dir), ["a.jpg"]);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// An export to a link writes the file the link names, there or yet
+    /// to be made, and the link stays; the file's permissions stay too.
+    #[cfg(unix)]
+    #[test]
+    fn an_export_keeps_a_link_and_the_files_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = scratch("lands-linked");
+        let real = dir.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("a.jpg"), b"before").unwrap();
+        let mode = std::fs::Permissions::from_mode(0o640);
+        std::fs::set_permissions(real.join("a.jpg"), mode).unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            let link = dir.join(name);
+            symlink(Path::new("real").join(name), &link).unwrap();
+            export_small(&link).unwrap();
+            assert!(link.is_symlink(), "{name}");
+            image::open(real.join(name)).unwrap();
+        }
+        let kept = std::fs::metadata(real.join("a.jpg")).unwrap();
+        assert_eq!(kept.permissions().mode() & 0o777, 0o640);
+        assert_eq!(names_in(&real), ["a.jpg", "b.jpg"]);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A read-only file is refused and stays as it was, though a rename
+    /// could replace it. Root may write one, so there it is not asked.
+    #[test]
+    fn an_export_over_a_read_only_file_is_refused() {
+        let dir = scratch("lands-read-only");
+        let path = dir.join("a.jpg");
+        std::fs::write(&path, b"kept").unwrap();
+        let writable = std::fs::metadata(&path).unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&path, locked).unwrap();
+        if std::fs::OpenOptions::new().write(true).open(&path).is_err() {
+            assert!(export_small(&path).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"kept");
+            assert_eq!(names_in(&dir), ["a.jpg"]);
+        }
+        std::fs::set_permissions(&path, writable).unwrap();
+        crate::testing::remove_dir_retry(&dir);
     }
 
     /// A WebP is lossless: every 8-bit value comes back as written,
