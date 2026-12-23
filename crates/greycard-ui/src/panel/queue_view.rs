@@ -1302,6 +1302,28 @@ mod tests {
         teardown(s);
     }
 
+    /// Return in the queue's Loupe on the camera's picture goes to the
+    /// queued frame as it will export, and stays in the view.
+    #[test]
+    fn return_in_the_loupe_stays_in_the_queue() {
+        let s = setup("return", 2);
+        queue(&s, vec![entry(&s, &[0, 1], None, "JPEG")]);
+        open(&s);
+        s.app.set_grid_open(false);
+        s.app.invoke_select(0);
+        crate::testing::cull_toggled(&s.app);
+        assert!(s.state.borrow().culling.cull.is_some());
+        crate::testing::press(&s.app, slint::platform::Key::Return);
+        {
+            let st = s.state.borrow();
+            assert!(st.culling.cull.is_none());
+            assert_eq!(st.views.view, View::Queue);
+            assert_eq!(st.current, Some(0));
+            assert!(frozen(&st));
+        }
+        teardown(s);
+    }
+
     /// The Loupe over a queued frame has no tab bar: no develop tabs,
     /// and no Cull tab standing alone where the bar was. Out of the
     /// view the bar is back.

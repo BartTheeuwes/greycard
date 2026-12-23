@@ -2802,6 +2802,9 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 badge_timer: _,
                 tags: _,
                 hold: _,
+                // By cell with each one's key, which a frame moved no
+                // longer matches (`reopen_compare`).
+                left: _,
                 placeholder: _,
                 prefetch: _,
                 lightbox: _,

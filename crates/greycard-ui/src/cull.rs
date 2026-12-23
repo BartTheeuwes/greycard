@@ -144,11 +144,55 @@ pub struct Preview {
     /// Cut to the camera's frame (`cut_to_camera`): not the picture of
     /// the whole sensor a frame with a crop of its own stands in with.
     pub cut: bool,
+    /// Full-frame pixel dimensions that a reduced developed preview
+    /// represents (when available cheaply from file metadata and the
+    /// edit is uncropped). Compare draws the 2048 px developed preview
+    /// in this coordinate space so zooming to the full camera JPEG does
+    /// not jump in scale or position.
+    pub frame: Option<(u32, u32)>,
+    /// For a developed preview of a crop, which `frame` cannot size: the
+    /// whole frame's pixel dimensions as the camera's picture stands,
+    /// which takes its place when zoomed in.
+    pub uncropped: Option<(u32, u32)>,
     /// The camera's picture, read while its frame was no tile of Compare
     /// on Developed, whose developed picture is looked for first.
     pub before_tile: bool,
+    /// The edit's picture found by its key alone, the file not read: it
+    /// says nothing of its frame's size (`frame_of`), and the file's
+    /// read, where the file is in reach, brings one that does.
+    pub unread: bool,
     /// How long the decode took, for the log.
     pub seconds: f64,
+}
+
+/// Returns the full-frame pixel dimensions that a reduced developed
+/// `copy` represents, read from file metadata without decoding
+/// (`stance_path`), as `Preview::frame` and `Preview::uncropped`: the
+/// second where the copy has a different aspect ratio (a cropped edit)
+/// and was reduced, so its own pixels are not the frame's. Neither if
+/// the metadata has no size.
+#[allow(clippy::type_complexity)]
+fn frame_of(path: &Path, copy: (u32, u32)) -> (Option<(u32, u32)>, Option<(u32, u32)>) {
+    let Some((stance, (w, h))) = greycard_core::decode::stance_path(path)
+        .ok()
+        .and_then(|s| Some((s.orientation, s.size?)))
+    else {
+        return (None, None);
+    };
+    let same = |(fw, fh): (u32, u32)| {
+        let (a, b) = (
+            fw as f32 / fh.max(1) as f32,
+            copy.0 as f32 / copy.1.max(1) as f32,
+        );
+        fw >= copy.0 && (a / b - 1.0).abs() < 0.01
+    };
+    // On its side by the orientation tag, 5 to 8. The copy stands as
+    // the frame does, so one of the other shape is a crop of it, an
+    // upright crop of a landscape too.
+    let stands = if stance.to_exif() > 4 { (h, w) } else { (w, h) };
+    let frame = same(stands).then_some(stands);
+    let reduced = copy.0.max(copy.1) >= crate::edited_pictures::BIG;
+    (frame, (frame.is_none() && reduced).then_some(stands))
 }
 
 impl Preview {
@@ -168,7 +212,10 @@ impl Preview {
             camera_only: false,
             developed: false,
             cut: false,
+            frame: None,
+            uncropped: None,
             before_tile: false,
+            unread: false,
             seconds: 0.0,
         }
     }
@@ -1082,11 +1129,13 @@ pub fn fetch(
             )
         });
         if let Some(thumb) = from_edit {
+            let mut preview = Preview::edited(thumb);
+            preview.unread = true;
             deliver(Loaded::Ok {
                 file: want.file,
                 frame: want.frame(),
                 size: want.size,
-                preview: Arc::new(Preview::edited(thumb)),
+                preview: Arc::new(preview),
             });
             return;
         }
@@ -1127,11 +1176,13 @@ pub fn fetch(
         };
         let hash = greycard_library::hash_file(&want.path).ok()?;
         let thumb = edited.lookup(&hash, crate::edited_pictures::BIG, shows)?;
+        let mut preview = Preview::edited(thumb);
+        (preview.frame, preview.uncropped) = frame_of(&want.path, (preview.width, preview.height));
         Some(Loaded::Ok {
             file: want.file,
             frame: want.frame(),
             size: want.size,
-            preview: Arc::new(Preview::edited(thumb)),
+            preview: Arc::new(preview),
         })
     };
     if let Some(loaded) = from_edit() {

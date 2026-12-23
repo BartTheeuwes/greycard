@@ -2288,7 +2288,7 @@ pub(crate) fn chosen_zoom(st: &State, vw: u32, vh: u32) -> f32 {
 /// The view's cell, matted on one frame alone.
 fn zoom_cell(st: &State, vw: u32, vh: u32) -> (u32, u32) {
     let cell = view_cell(st, vw, vh);
-    if st.develop.mat && compared(st) <= 1 {
+    if st.develop.mat && tiles_up(st) <= 1 {
         zoom::matted(cell)
     } else {
         cell
@@ -2345,10 +2345,18 @@ fn compared(st: &State) -> usize {
         .map_or(1, |c| c.compare)
 }
 
-/// [`zoom::cell`] for the state: how many frames the compare view
-/// is showing, if it is showing any.
+/// How many tiles the compare view draws: fewer than it was asked for
+/// where fewer frames are shown.
+fn tiles_up(st: &State) -> usize {
+    match st.culling.cull.as_ref() {
+        Some(cull) if cull.compare > 1 => cull.rows(&st.views.shown).len().max(1),
+        _ => 1,
+    }
+}
+
+/// [`zoom::cell`] for the state: the room of one tile of those drawn.
 pub(crate) fn view_cell(st: &State, vw: u32, vh: u32) -> (u32, u32) {
-    zoom::cell(vw, vh, compared(st))
+    zoom::cell(vw, vh, tiles_up(st))
 }
 
 /// The output the export sheet's color space `key` names, for the
@@ -3280,6 +3288,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 level * factor
             }
             .clamp(0.02, 16.0);
+            // A step to a whole zoom is that level, on every tile of
+            // Compare, as if it were picked: its pixels are shown.
+            let whole = a_step(factor)
+                && app.get_actual_pixels()
+                && new > 0.999
+                && (new - new.round()).abs() < 1e-3;
+            let new = if whole { new.round() } else { new };
             // The image pixel under the cursor stays under the cursor,
             // in the compare view the one in the tile it is over: as
             // many tiles as the frame drew.
@@ -3293,7 +3308,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let from = st.develop.center;
             st.develop.center = zoomed_center(&st, (vw, vh), old, new, (px, py));
             st.develop.zoom = new;
-            st.develop.zoom_free = true;
+            st.develop.zoom_free = !whole;
             st.develop.zoom_back = None;
             view_taken(&mut st, &app, Moved::From(from));
             crop_follows_view(&st, &app);
@@ -3652,9 +3667,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some((fw, fh)) = view_size(&st) else {
                 return;
             };
+            // Following Compare tiles pan by the same fraction of their
+            // own size, so allow panning to the edges of the largest
+            // following tile.
+            let (mw, mh) = crate::panel::cull::largest_following(&st, &app).unwrap_or((fw, fh));
+            let shown = (
+                zoom::shown_among(cw as f32 / at, fw, mw),
+                zoom::shown_among(ch as f32 / at, fh, mh),
+            );
             let center = (
-                zoom::wheel_pan(st.develop.center.0, dx * scale / at, cw as f32 / at, fw),
-                zoom::wheel_pan(st.develop.center.1, dy * scale / at, ch as f32 / at, fh),
+                zoom::wheel_pan(st.develop.center.0, dx * scale / at, shown.0, fw),
+                zoom::wheel_pan(st.develop.center.1, dy * scale / at, shown.1, fh),
             );
             if center != st.develop.center {
                 let from = std::mem::replace(&mut st.develop.center, center);

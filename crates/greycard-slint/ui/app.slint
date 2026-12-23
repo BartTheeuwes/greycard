@@ -705,7 +705,13 @@ export component App inherits Window {
     /// the same queue ordering the strip's range drives.
     callback grid-range(length, length, int, length);
     changed grid-open => {
-        if (root.grid-open) { root.library-in-loupe = false; } else if (root.cull-mode) { root.library-in-loupe = true; }
+        if (root.grid-open) {
+            root.library-in-loupe = false;
+        } else if (root.cull-mode) {
+            root.library-in-loupe = true;
+            // The count may have changed under the grid.
+            root.library-compare = root.compare > 1 ? root.compare : 1;
+        }
         root.swap-strip();
         root.library-right-default();
         // A field or a slider in the panel lets go of the keys: the
@@ -999,13 +1005,28 @@ export component App inherits Window {
     in property <bool> cull-developed: false;
     out property <bool> cull-mode: root.culling || root.cull-developed;
     changed cull-mode => {
-        if (root.cull-mode && !root.grid-open) { root.library-in-loupe = true; }
+        if (root.cull-mode && !root.grid-open) {
+            root.library-in-loupe = true;
+            root.library-compare = root.compare > 1 ? root.compare : 1;
+        }
+    }
+    // Loupe or Compare as it stands while Library shows it, however it
+    // is then left for Develop: by D, or by a paste, a reset, or a
+    // history step.
+    changed compare => {
+        if (root.cull-mode && !root.grid-open) {
+            root.library-compare = root.compare > 1 ? root.compare : 1;
+        }
     }
     /// Active workspace: "library" (grid or culling loupe) or "develop".
     out property <string> workspace: root.grid-open || root.cull-mode ? "library" : "develop";
     /// Whether Library was last in its Loupe (culling) so returning from
     /// Develop restores that view.
     property <bool> library-in-loupe;
+    /// Compare tile count (2 to 4) when leaving Library for Develop, so
+    /// returning to Library under "Last view" reopens Compare; 1 for
+    /// Loupe or Grid.
+    property <int> library-compare: 1;
     /// Library's view: "grid", "loupe" on one frame, or "compare" on
     /// two to four. Read from the views' own flags, and holds no state
     /// of its own.
@@ -1184,11 +1205,17 @@ export component App inherits Window {
                 root.lightbox-enter();
             } else if (root.library-return != "Grid" && root.library-in-loupe && !root.grid-open) {
                 root.cull-asked();
-                if (!root.cull-mode) { root.grid-open = true; }
+                if (!root.cull-mode) {
+                    root.grid-open = true;
+                } else if (root.library-compare > 1) {
+                    root.compare-returned(root.library-compare);
+                }
             } else {
                 root.grid-open = true;
             }
         } else if (w == "develop") {
+            root.library-compare = !root.grid-open && !root.lightbox
+                && root.compare > 1 ? root.compare : 1;
             root.library-in-lightbox = root.lightbox;
             root.lightbox-leave();
             root.grid-open = false;
@@ -1265,6 +1292,9 @@ export component App inherits Window {
     /// a frame's versions.
     in property <int> compare: 1;
     callback compare-changed(int);
+    /// Library's Last view comes back to Compare at this count: put up
+    /// as it was left, where the frames it showed still stand.
+    callback compare-returned(int);
     /// Whether a frame is kept on the left of the compare; asked for
     /// and let go by C and the pin, and with one kept, the two frames
     /// swapped (false), or the one beside kept and the next brought in
@@ -6026,7 +6056,12 @@ export component App inherits Window {
             // selection is on and develops that; V cycles the compare
             // view; C is the way in and out.
             if (root.cull-mode && !root.sheet-open() && chord == "Return") {
-                root.cull-leave();
+                // The export queue's view stays, on the queued frame.
+                if (root.queue-view-on) {
+                    root.cull-leave();
+                } else {
+                    root.workspace-asked("develop");
+                }
                 return EventResult.accept;
             }
             if (root.cull-mode && !root.grid-open && !root.sheet-open() && chord == "Esc") {

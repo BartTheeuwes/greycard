@@ -122,6 +122,19 @@ pub fn wheel_pan(center: f32, by: f32, shown: f32, frame: f32) -> f32 {
     (center - by).clamp(center.min(low), center.max(high))
 }
 
+/// Scales `shown` (visible pixels of the selected `frame`) so
+/// `wheel_pan` allows panning far enough for the `largest` following
+/// Compare tile along this axis to reach its edges. Prevents a narrow
+/// portrait selection from blocking horizontal panning of a wider
+/// landscape tile beside it.
+pub fn shown_among(shown: f32, frame: f32, largest: f32) -> f32 {
+    if largest > frame && frame > 0.0 {
+        shown * frame / largest
+    } else {
+        shown
+    }
+}
+
 /// Whether a point of a `view` (physical pixels from its top left)
 /// lies on a picture of `image` pixels shown at `zoom` with its pixel
 /// `center` in the middle of the view, rather than on the canvas
@@ -207,6 +220,21 @@ mod tests {
         }
         let slid = between((1.0, (0.0, 0.0)), (1.0, (100.0, 50.0)), 0.5);
         assert_eq!(slid, (1.0, (75.0, 37.5)));
+    }
+
+    #[test]
+    fn a_wheel_pan_beside_a_wider_tile_goes_as_far_as_that_tile_does() {
+        // A portrait 4000 wide open, 4500 of its pixels in view: alone
+        // it has nowhere to go.
+        assert_eq!(wheel_pan(2000.0, 100.0, 4500.0, 4000.0), 2000.0);
+        // Beside a landscape 6000 wide it pans, to the edge of that one:
+        // 4500 of 6000 in view is 3000 of the portrait's 4000.
+        let shown = shown_among(4500.0, 4000.0, 6000.0);
+        assert_eq!(shown, 3000.0);
+        assert_eq!(wheel_pan(2000.0, 100.0, shown, 4000.0), 1900.0);
+        assert_eq!(wheel_pan(1600.0, 400.0, shown, 4000.0), 1500.0);
+        // The open frame the largest: as alone.
+        assert_eq!(shown_among(1000.0, 6000.0, 4000.0), 1000.0);
     }
 
     #[test]

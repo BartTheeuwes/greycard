@@ -1508,6 +1508,25 @@ fn a_picture_wanted_again_as_it_lands_is_read_once_more() {
     greycard_render::testing::remove_dir_retry(&dir);
 }
 
+/// A reduced copy says the frame it is of: the whole frame's where it
+/// has its shape as the frame stands, and for a crop the frame's as the
+/// camera's picture stands, an upright crop of a landscape among them.
+/// A crop too small to have been reduced is at its own pixels, and a
+/// file that does not say its size, nothing.
+#[test]
+fn a_reduced_copy_says_the_frame_it_is_of() {
+    let dir = greycard_engine::testing::scratch_dir("cull-frame-of");
+    let path = dir.join("frame.png");
+    image::RgbImage::new(3000, 2000).save(&path).unwrap();
+    let whole = Some((3000, 2000));
+    assert_eq!(frame_of(&path, (2048, 1365)), (whole, None));
+    assert_eq!(frame_of(&path, (1365, 2048)), (None, whole));
+    assert_eq!(frame_of(&path, (2048, 2048)), (None, whole));
+    assert_eq!(frame_of(&path, (400, 400)), (None, None));
+    assert_eq!(frame_of(&dir.join("gone.png"), (2048, 2048)), (None, None));
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
 /// A want with the camera's JPEG beside the raw decodes that file,
 /// whole, and says so: the loupe's line names it.
 #[test]

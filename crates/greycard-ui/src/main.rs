@@ -945,6 +945,7 @@ impl State {
                 badge_timer: slint::Timer::default(),
                 tags: tags::History::default(),
                 hold: None,
+                left: None,
                 placeholder: None,
                 // Previews come back to the UI thread as the worker's do.
                 prefetch: {

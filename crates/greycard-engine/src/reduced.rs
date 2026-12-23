@@ -157,8 +157,9 @@ pub enum Why {
     /// Learned masks the edit draws whose models are not in the store:
     /// tried again when a model is fetched.
     NoModel(Vec<String>),
-    /// The frame's edit changed while it was being developed: the new
-    /// key's pictures are the ones wanted.
+    /// The frame's develop key changed while its reduced develop ran;
+    /// the thumbnail pool notifies the UI (`Outcome::EditedKept`) so
+    /// Compare tiles re-request a develop under the updated key.
     Stale,
     /// The develop gave way to the window at work on the open frame
     /// (`StandAside`), before its decode or part way, and let go of all

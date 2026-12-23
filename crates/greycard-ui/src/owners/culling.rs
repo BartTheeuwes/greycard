@@ -40,6 +40,9 @@ pub(crate) struct Culling {
     /// the textures made from them. They are drawn only while
     /// `placeholder` says a develop is pending.
     pub(crate) hold: Option<Cull>,
+    /// Compare as it stood when it was last left for the develop view
+    /// (`leave_cull`): what Library's Last view comes back to.
+    pub(crate) left: Option<crate::panel::cull::Left>,
     /// A frame selected whose develop has not landed: the camera's
     /// JPEG stands in for it meanwhile.
     pub(crate) placeholder: Option<placeholder::Wait>,
