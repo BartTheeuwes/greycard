@@ -9,7 +9,6 @@ use std::time::Instant;
 use greycard_core::CameraProfile;
 use greycard_core::color::{as_shot_temp_tint, profile_from_frame};
 use greycard_core::develop::dehaze::DehazeStats;
-use greycard_core::develop::lens::LensCorrection;
 use greycard_core::develop::local_contrast::LocalContrastStats;
 use greycard_core::develop::sharpen::SharpenStats;
 use greycard_core::develop::{DemosaicMethod, DevelopSettings, Prepared, develop};
@@ -87,7 +86,6 @@ pub use self::thumbs::{
     THUMB_RECIPE, THUMB_WIDTH, count_thumb_cache, earlier_recipe, thumb_recipe,
 };
 pub use self::{
-    decode::correct_lens_of,
     handle::order_thumbnails,
     prefetch::{DEEPEST, Depth, Heading, Neighbor, ReadFirst, RemoteFs, STREAK_FOR_ONE, Side},
     seen::Seen,

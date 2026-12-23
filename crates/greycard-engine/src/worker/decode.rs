@@ -171,44 +171,6 @@ pub(super) fn lens_report(db: Option<&greycard_lens::Database>, input: &Input) -
     }
 }
 
-/// The edit's lens corrections for a frame named by its body, its shot, and
-/// whether it is a raw, standing at `orientation` from the sensor.
-fn lens_corrections_of(
-    size: (usize, usize),
-    orientation: greycard_core::raw::Orientation,
-    (make, model, shot, raw): (&str, &str, &Shot, bool),
-    edit: &Edit,
-    db: Option<&greycard_lens::Database>,
-) -> Vec<LensCorrection> {
-    let profile = crate::lens::profile_correction(
-        size,
-        orientation,
-        (make, model, shot, raw),
-        &edit.lens,
-        db,
-    );
-    edit.lens.corrections(profile)
-}
-
-/// The developed picture with the edit's lens corrections, on the
-/// CPU, for a frame named by its body, its shot, and whether it is a
-/// raw, standing at `orientation` from the sensor: the reduced
-/// develop's, which has no `Input`. The picture itself when there is
-/// nothing to do.
-pub fn correct_lens_of(
-    image: WorkingImage,
-    orientation: greycard_core::raw::Orientation,
-    identity: (&str, &str, &Shot, bool),
-    edit: &Edit,
-    db: Option<&greycard_lens::Database>,
-) -> WorkingImage {
-    let mut image = image;
-    for c in lens_corrections_of((image.width, image.height), orientation, identity, edit, db) {
-        image = greycard_core::develop::lens::correct(&image, &c).0;
-    }
-    image
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
