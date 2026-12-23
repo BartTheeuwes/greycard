@@ -350,8 +350,8 @@ struct Class {
 /// its color, the offsets of its same-color neighbors, and the other
 /// classes. The same-color offsets are a fixed `N` (eight on Bayer,
 /// sixteen on X-Trans), a site with fewer padded with its first one
-/// again; the scan reads the first `count`, since the three brightest
-/// would see the padding's copies.
+/// again; the scan counts only the first `count`, and takes the three
+/// brightest from them, since both would see the padding's copies.
 struct Site<const N: usize> {
     color: usize,
     same: [isize; N],
@@ -565,17 +565,19 @@ fn scan<const N: usize>(
                 let v = samples[i];
                 let near = &samples[i - 3 * width - 3..=i + 3 * width + 3];
                 let base = (3 * width + 3) as isize;
-                // The site's own same-color neighbors, not its padding.
-                let same = &site.same[..site.count];
                 // The darkest, and how many neighbors the site does not
-                // stand `ratio` above, without branches.
-                let mut mn = f32::INFINITY;
-                let mut level = 0u32;
-                for &o in same {
-                    let n = near[(base + o) as usize];
-                    mn = mn.min(n);
-                    level += u32::from(n * ratio >= v);
-                }
+                // stand `ratio` above, without branches. A Bayer site,
+                // which has no padding, reads all `N`, so the loop's
+                // length is known when it compiles and the tests run four
+                // at a time. Every other site reads only its own. X-Trans
+                // keeps that one loop: its 4 green sites of 36 with no
+                // padding gain less from a second than the second costs
+                // the other 32.
+                let (mn, level) = if N == BAYER_SAME && site.count == N {
+                    darkest_and_level(&site.same, near, base, ratio, v)
+                } else {
+                    darkest_and_level(&site.same[..site.count], near, base, ratio, v)
+                };
                 // Nearly every site fails both ratio tests, and they need
                 // neither the noise nor the three brightest, whose
                 // branches the processor mispredicts on noise: leave those
@@ -588,7 +590,9 @@ fn scan<const N: usize>(
                 if level >= hot_room && !may_be_dead {
                     continue;
                 }
-                // The three brightest.
+                // The three brightest, over the site's own same-color
+                // neighbors, not its padding.
+                let same = &site.same[..site.count];
                 let mut top = [f32::NEG_INFINITY; 3];
                 for &o in same {
                     let n = near[(base + o) as usize];
@@ -681,6 +685,22 @@ fn scan<const N: usize>(
             row
         })
         .collect()
+}
+
+/// The darkest of a site's same-color neighbors `same`, offsets from
+/// `base` in `near`, and how many of them the site's value `v` does
+/// not stand `ratio` above. Inlined, so a call with a whole array
+/// compiles to a loop of fixed length.
+#[inline(always)]
+fn darkest_and_level(same: &[isize], near: &[f32], base: isize, ratio: f32, v: f32) -> (f32, u32) {
+    let mut mn = f32::INFINITY;
+    let mut level = 0u32;
+    for &o in same {
+        let n = near[(base + o) as usize];
+        mn = mn.min(n);
+        level += u32::from(n * ratio >= v);
+    }
+    (mn, level)
 }
 
 /// Repair `samples` (one per photosite, levels normalized, no gains
@@ -1398,6 +1418,40 @@ mod tests {
         };
         assert_eq!(run(5.0).hot, 0);
         assert_eq!(run(8.0).hot, 2);
+    }
+
+    /// A red or a blue X-Trans site reads eleven same-color neighbors
+    /// in its 7x7, padded to sixteen with the first again. With its
+    /// partner at any of the eleven, the partner counts once towards
+    /// the neighbors at the site's level, so the pair goes as a
+    /// defect of two sites, as the green pair does above.
+    #[test]
+    fn a_red_or_blue_partner_counts_once_wherever_it_lies() {
+        let (w, h) = (48usize, 48usize);
+        let pattern = CfaPattern::xtrans();
+        let model = NoiseModel {
+            a: [1e-6; 3],
+            b: [1e-10; 3],
+        };
+        let level = MIN_SIGMA;
+        let at = |z: f32| level + z * MIN_SIGMA;
+        let options = HotPixelOptions::aggressive();
+        for color in [0, 2] {
+            let (y, x) = (20..26)
+                .flat_map(|y| (20..26).map(move |x| (y, x)))
+                .find(|&(y, x)| pattern.color_at(y, x).rgb_index() == Some(color))
+                .expect("X-Trans has red and blue sites");
+            let same = of_color(&pattern, y, x, color, 3);
+            assert!(same.len() < XTRANS_SAME, "{} neighbors", same.len());
+            for (dy, dx) in same {
+                let mut s = vec![level; w * h];
+                s[y * w + x] = at(15.0);
+                let partner = (y as isize + dy) as usize * w + (x as isize + dx) as usize;
+                s[partner] = at(8.0);
+                let stats = fix_hot_pixels(&mut s, w, h, &pattern, &model, &options).unwrap();
+                assert_eq!(stats.hot, 2, "color {color}, partner at ({dy}, {dx})");
+            }
+        }
     }
 
     fn fix_on(samples: &mut [f32], w: usize, h: usize, pattern: &CfaPattern) -> HotPixelStats {
