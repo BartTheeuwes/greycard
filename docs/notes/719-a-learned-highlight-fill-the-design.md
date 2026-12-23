@@ -585,9 +585,9 @@ tag. A retrain or a new look constant is a new name. Old names stay
 in the binary while any edit may name them.
 
 **License:** GPL-3.0-or-later, as the denoisers' weights. We state
-that they were trained only on the author's own photographs, with no
-third-party data, and that no training photograph is published or
-recoverable from them.
+that they were trained on the author's own photographs and on
+photographs given for training, and that no training photograph is
+published or recoverable from them.
 
 **Rejected:** the denoiser's practice of a tier name with the model
 free to change under it (`sections.rs:456`). A retrain would silently

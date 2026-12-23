@@ -8,9 +8,9 @@
 //! edit stays in the binary, so the edit keeps its picture.
 //!
 //! **License.** The weights are greycard's own, GPL-3.0-or-later, as
-//! the denoisers' are. They were trained only on the author's own
-//! photographs, with no third-party data, and no training photograph is
-//! published or recoverable from them.
+//! the denoisers' are. They were trained on the author's own
+//! photographs and on photographs given for training, and no training
+//! photograph is published or recoverable from them.
 
 use std::sync::OnceLock;
 
@@ -25,7 +25,7 @@ pub const LICENSE: License = License {
 };
 
 /// Where the weights come from, for a listing to print.
-pub const SOURCE: &str = "greycard's own, trained only on the author's own photographs with no third-party data; no training photograph is published or recoverable from the weights";
+pub const SOURCE: &str = "greycard's own, trained on the author's own photographs and photographs given for training; no training photograph is published or recoverable from the weights";
 
 /// One version of the fill: its name, its weights, and its look.
 #[derive(Debug)]
