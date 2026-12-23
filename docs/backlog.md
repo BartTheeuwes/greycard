@@ -244,6 +244,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       faded by the mask's Opacity (issue 873)
 - [ ] A mosaic and a solid color in a mask, to hide faces found by the
       Parts mask, with a square brush for the rest (issue 875)
+- [ ] A Luminance shape's Low and High as one two-handle range slider,
+      as Depth's Near and Far are, the part the mask takes filled
+      between them and its fades visible (issue 885, §975)
 
 ### Develop tools and film
 
@@ -475,6 +478,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Favorite film stocks in FILM, and saved pairs of film stock and
       paper, with groups or labels of the user's own, and a preview of
       a stock on hover in its menu (asked 2026-12-21).
+- [ ] A film reference white balance beside As shot, so the film's own
+      daylight balance sets the white (issue 255)
 
 ### Library, sidecars, culling, and search
 
