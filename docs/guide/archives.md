@@ -197,7 +197,7 @@ frame.
   to go and is lost.
 
 If a frame has two copies on the archive and greycard can't tell which
-is its own, the note adds "can't tell which copy is its own". Back up
+is its own, the note adds "1 cannot tell which copy is its own". Back up
 that frame's folder once, so greycard knows where it goes.
 
 ## Remove rejects from an archive

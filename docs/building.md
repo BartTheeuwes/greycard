@@ -126,12 +126,11 @@ git clone https://github.com/jessolmstead/greycard.git
 cd greycard
 ```
 
-Git is needed for the build too, not just the clone: three
-dependencies are pinned to git revisions until releases carry what
-they add. rawler's carries a white-level fix, the Nikon High
-Efficiency decoder below, and a fix of ours to that decoder's black
-level; femtovg's carries a rendering fix; Slint's carries a fix to
-the window's size under a scale of its own.
+Git is needed for the build too, not just the clone: rawler
+is pinned to a git revision until a release carries what it adds,
+camera and lens fixes and the Nikon High Efficiency decoder below;
+`Cargo.toml` lists them. Slint's femtovg renderer is a patched copy in
+`vendor/`.
 
 ## 4. Build
 

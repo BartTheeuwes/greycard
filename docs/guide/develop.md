@@ -1024,12 +1024,15 @@ repair has one: see [Hot pixels](#hot-pixels).)
 
 ## Downloads on first use
 
-Two Develop features download what they need the first time you use
+Four Develop features download what they need the first time you use
 them. Each shows you its license before it downloads:
 
 - the lens correction database, which is under a megabyte
 - the learned denoiser, 5 to 20 MB depending on the tier, and as much
   again for its X-Trans network
+- the film data, about 14 MB
+- the Depth model for Lens blur, about 1.34 GB, plus 669 MB more on a
+  Mac
 
 Each one is downloaded once.
 **Download all** in Settings, Models downloads the denoiser's tiers with

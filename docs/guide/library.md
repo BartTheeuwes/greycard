@@ -19,7 +19,7 @@ The filmstrip bar's source menu names the open folder and lists the
 folders you opened recently, the open one checked (see
 [The filmstrip bar](#the-filmstrip-bar)). A folder that is no longer
 on the disk stays in the list. Choosing it says so on the status line,
-and if its drive is unplugged, "isn't reachable; is its drive
+and if its drive is unplugged, "is offline; is its drive
 connected?".
 
 greycard runs as one window. A file or folder you open from your file
@@ -325,7 +325,7 @@ away. See [Culling](culling.md).
 A local root is watched, so a frame added or changed there shows up
 right away. A share (NFS, SMB and the like) can't be watched, so
 greycard looks it over every 10 minutes instead. Change that under
-**NETWORK FOLDERS**, **Rescan every**, in **Settings...**, or turn
+**NETWORK FOLDERS**, **Rescan every**, in **Settings**, or turn
 **Rescan network folders** off (0 minutes does the same) for never.
 
 If a share stops answering, greycard sets it aside after about three
@@ -441,8 +441,8 @@ A column's counts are the frames the rest of the filter leaves, so
 they change as you tick values elsewhere.
 
 Click a column's name to show another facet in it: **Camera**,
-**Lens**, **File type** (**Raw**, **JPEG**, **PNG**, or **TIFF**, from
-the file's name), **Style** (the camera's picture style), **ISO**,
+**Lens**, **File type** (**Raw**, **JPEG**, **PNG**, **TIFF**,
+or **HEIF** where greycard can open one, from the file's name), **Style** (the camera's picture style), **ISO**,
 **Focal length**, **Date**, or **Keyword**. The same menu has
 **Remove column**. **+** after the last column adds one, up to six.
 greycard remembers the columns you chose.
@@ -537,7 +537,7 @@ You can also type tests, with no spaces inside them:
 | `date` | A year, month or day: `date:2026-09`, `date<=2026-09-21` |
 | `flag` | `pick`, `reject` or `none` |
 | `label` | `red`, `yellow`, `green`, `blue`, `purple` or `none` |
-| `kind` | `raw`, `jpeg`, `png` or `tiff`: `kind:raw`, `kind!=jpeg` |
+| `kind` | `raw`, `jpeg`, `png`, `tiff`, or, where greycard can open one, `heif`: `kind:raw`, `kind!=jpeg` |
 | `has:versions` | Frames with at least one version |
 
 The tests are:
@@ -550,7 +550,7 @@ A number test with `:`, `=` or `!=` takes several values, with commas
 and no spaces between them: `focal:35,85` finds either focal length,
 `iso!=400,800` neither ISO. Write decimals with a full stop:
 `aperture:2.8`, as `aperture:2,8` asks for f/2 or f/8. The **ISO** and
-**Focal** sliders don't show a typed list.
+**Focal length** columns don't show a typed list.
 
 Put a value with a space in double quotes: `lens:"RF 24-105"`.
 `!=` leaves out frames that don't record the field at all.
@@ -768,8 +768,9 @@ and moves them when you confirm.
 To share ratings, labels, and keywords with Lightroom or darktable,
 turn on **Write XMP sidecars** in Settings. greycard then also writes
 a standard `.xmp` beside each raw. An `.xmp` that is already there is
-read either way. Picks and rejects have no XMP field, so they stay in
-the `.gcd`.
+read either way. A reject with no stars is written as a rating of -1, as
+Bridge and darktable spell it; a pick is written in a field of
+greycard's own that other apps do not read.
 
 A JPEG, TIFF, or DNG that another program saved its title, caption,
 keywords, rating, or label inside shows them too. An `.xmp` beside the

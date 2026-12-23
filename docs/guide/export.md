@@ -255,8 +255,8 @@ For `{ms}`, greycard reads the source file's metadata even when the
 frame is in the library index, which stores times only to the second.
 This extra read can slow naming, especially for files on a network drive.
 
-`{total}` counts the set when it is queued, including any frames later
-skipped or not written. Each queued set has its own total. Use
+`{total}` counts the batch when it is queued, including any frames later
+skipped or not written. Each queued batch has its own total. Use
 `({seq} of {total})` to number an export set, such as `(01 of 12)`.
 
 A `/` in the pattern makes a folder under the destination:
@@ -354,27 +354,27 @@ The queue keeps exports to run later, such as a day's picks to send
 once you are done editing.
 
 1. Set up the menu as for an export.
-2. Click **Add to queue**. The set goes to the **Output folder**, or to
+2. Click **Add to queue**. The batch goes to the **Output folder**, or to
    **Subfolder** when it has a name. Nothing is exported yet.
 3. Repeat for other frames or other presets.
 4. When ready, open the Export menu and click **Export the queue**.
 
-What is kept for each set:
+What is kept for each batch:
 
 - the frames, each under its edit as it was when queued (later changes
   to a frame are not used)
 - the menu's choices and the preset's name
 - the destination
 
-The foot of the menu lists the sets, one row each with its preset
+The foot of the menu lists the batches, one row each with its preset
 (or format), its frame count, and its folder, above a count such as
-"2 sets, 3 frames queued". The bin at a row's end removes that set at
-once, without asking, except the set being exported. The queue
+"2 batches, 3 frames queued". The bin at a row's end removes that batch
+at once, without asking, except the batch being exported. The queue
 survives quitting and restarting, and never runs on its own.
 
 When it runs:
 
-- Sets are sent in the order they were added.
+- Batches are sent in the order they were added.
 - **Stop** on the card, or Esc, stops after the frame in hand. The rest stay
   queued.
 - A frame whose file is not there, such as on an unplugged drive,
@@ -382,7 +382,7 @@ When it runs:
 - A destination folder or a watermark PNG that is not there stops the
   queue, with the reason. Nothing in it is lost.
 - A frame that fails leaves the queue. The status line names it.
-- It does not ask before replacing files: each set uses the **If it
+- It does not ask before replacing files: each batch uses the **If it
   exists** choice it was queued with.
 
 **Clear** empties the whole queue after asking.
@@ -396,12 +396,12 @@ frame it sent.
 Click **EXPORT QUEUE** in Library's left panel to see every queued frame
 as a tile. The tiles are grouped under a heading for each destination,
 such as "JPEG quality 92, long edge 2048, sRGB, to edited beside each
-original", with how many frames go there. Sets whose choices and folder
+original", with how many frames go there. Batches whose choices and folder
 read the same share a heading. A frame queued twice shows twice.
 
 - **Delete**, or **Remove from queue...** in the frame menu, takes
   the selected frames out of the queue after asking. Their files are
-  not touched. A set left with no frames goes. The frames of the set
+  not touched. A batch left with no frames goes. The frames of the batch
   being exported stay.
 - While the queue runs, the frame being written shows a running bar.
 - Double-click a tile, or press **E**, to open the frame as it will

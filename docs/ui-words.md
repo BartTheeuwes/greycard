@@ -27,7 +27,7 @@ The word we use, the words we do not, and what it means.
 | sidecar | XMP (but as a format) | The .gcd beside a file. |
 | look, preset, style | | A LUT or camera-match rendering; saved settings applied at once; the camera's picture style. |
 | profile | | Always qualified: camera, color, lens, monitor, or proof profile. |
-| mask, shape | | A mask holds shapes: Linear, Radial, Brush, Subject, Sky. |
+| mask, shape | | A mask holds shapes: Linear, Radial, Brush, Subject, Background, Sky, Landscape, Object, People, Luminance, Color, Depth. |
 | snapshot, history | | |
 | folder | directory | Any folder, the app's own included. |
 | library, root, archive | | Everything greycard knows; a top folder of it; a root kept as a backup. |
@@ -50,7 +50,7 @@ The word we use, the words we do not, and what it means.
 | Kind | What it is | Members |
 |---|---|---|
 | module | The two workplaces on the left strip | Library, Develop |
-| view | A way of showing frames within a module | Grid, Loupe, Compare, Lightbox, Cull |
+| view | A way of showing frames within a module | Grid, Loupe, Compare, Lightbox |
 | tab | A page of Develop's right panel | Edit, Effects, Film, Masks, Info |
 | tool | Something used on the picture itself | Crop, Retouch, the brush, the droppers |
 | section | A folding band inside a panel, its title in capitals | LIGHT, COLOR, CURVES |
@@ -60,8 +60,8 @@ The word we use, the words we do not, and what it means.
 | menu | Anything that opens over the window | Export menu, Settings, the frame menu |
 
 Never pane, sidebar, sheet, or dialog. In a sentence, Library,
-Develop, Loupe, Compare, and Cull keep their capitals; grid, lightbox,
-and filmstrip are lowercase.
+Develop, Loupe, and Compare keep their capitals; grid, lightbox, and
+filmstrip are lowercase.
 
 ### Verbs
 

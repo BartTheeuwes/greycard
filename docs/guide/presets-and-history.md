@@ -183,7 +183,7 @@ outside greycard, loses it.
 ### Removing a preset
 
 Click the bin at the end of its row, then **Remove**. To get back a
-film preset you removed, open **Settings...** and press **Restore**
+film preset you removed, open **Settings** and press **Restore**
 under **PRESETS**. It puts back only the missing built-in presets and
 leaves yours alone.
 
@@ -374,8 +374,8 @@ version it was copied from).
 instead, for an edit that has nothing to do with the first.
 
 The version's cell sits right after the frame's, with its name on a
-tag at the top left. In the grid, the name under the cell is the
-version's.
+tag at the top left of the picture. In the grid, the name above the
+picture is the file's.
 
 ### What a version shares
 

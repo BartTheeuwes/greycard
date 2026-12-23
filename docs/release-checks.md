@@ -7,10 +7,11 @@ Fifteen minutes a machine, most of it waiting.
 
 ## On each machine
 
-In a checkout of the repository, on the commit to be tagged:
+In a checkout of the repository, on the commit to be tagged, the tip
+of the release's branch (`release-0.15` for 0.15.0):
 
 ```
-git fetch origin && git checkout origin/master
+git fetch origin && git checkout origin/release-0.15
 ```
 
 ### 1. The GPU against the CPU
