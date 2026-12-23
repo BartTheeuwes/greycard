@@ -1538,6 +1538,14 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       Crop closes, the old fill standing in meanwhile. Each crop tried
       also leaves a fill file of about 161 MB that nothing prunes
       (owner held the build 2026-12-22)
+- [ ] The editor crashes inside the model runtime when the card runs
+      out of memory under a generative removal that was let begin: the
+      check passed with 7.7 GiB free for a need of 7.1, another program
+      took memory before the load, and the failed allocation was not
+      survived (seen 2026-12-22 on Linux, WebGPU). Wants room left
+      beyond the need, a check before each model's load, and a refusal
+      that says so; a runtime kept in a process of its own would
+      survive the rest
 
 ### Develop tools and film
 
