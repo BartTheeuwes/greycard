@@ -1533,6 +1533,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       stands
 - [ ] The surface fill (§943) gains nothing over a rippled backdrop,
       where the band does not decide the surface
+- [ ] A Fill whose window the crop cuts is made again at every crop
+      change (§729), about 8 s each on a wide window; make it once when
+      Crop closes, the old fill standing in meanwhile. Each crop tried
+      also leaves a fill file of about 161 MB that nothing prunes
+      (owner held the build 2026-12-22)
 
 ### Develop tools and film
 
