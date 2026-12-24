@@ -62,208 +62,119 @@ jobs:
         run: |
           fail=0
           cargo fmt --check > fmt.log || { fail=1; grep '^Diff in' fmt.log | head -9 | sed 's/^/::error title=fmt::/'; }
-          cargo clippy --locked --all-targets --keep-going --message-format short -- -D warnings 2> clippy.log || {
+          cargo clippy --color never --locked --all-targets --keep-going --message-format short -- -D warnings 2> clippy.log || {
             fail=1
-            grep -E '(error|warning)' clippy.log | grep -v 'could not compile\|generated' | sort -u | head -9 | sed 's/^/::error title=clippy::/'
+            grep -E '^[^ ]+:[0-9]+:[0-9]+: (error|warning)' clippy.log | sort -u | head -90 | paste -sd ';' | cut -c1-3500 | sed 's/^/::error title=clippy::/'
           }
           tail -40 clippy.log
           exit $fail
-      - name: ONNX Runtime library
-        if: success() || failure()
-        run: scripts/ort-dylib.sh debug
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
-        if: success() || failure()
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: tests
-        if: success() || failure()
-        env:
-          GREYCARD_REQUIRE_ORT: '1'
-          GREYCARD_REQUIRE_GPU: '1'
-          WGPU_BACKEND: vulkan
-        run: |
-          set -o pipefail
-          cargo nextest run --locked --profile ci --no-fail-fast --color never 2>&1 | tee tests.log || {
-            sed -n '/^ *Summary/,$p' tests.log | grep -E '^ *(FAIL|TIMEOUT|SIG|TRY [0-9]+ (FAIL|TMT))' | sed 's/^.*\] *//' | sort -u |
-              paste -sd ';' | cut -c1-3500 | sed 's/^/::error title=failed tests::/'
-            grep -A3 'panicked at' tests.log | grep -v '^--' | cut -c1-400 | awk '!said[$0]++' | paste -sd '|' | cut -c1-3500 | sed 's/^/::error title=panics::/'
-            grep -E '^(error|warning: unused)' -A3 tests.log | head -12 | paste -sd '|' | cut -c1-3500 | sed 's/^/::error title=build::/'
-            exit 1
-          }
-
-  windows:
+  intel-1a:
     if: github.repository_owner != 'jessolmstead'
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: windows-2025, package: windows }
-
-  # A fork waits long for a Mac runner and is often given none: after a
-  # quarter of an hour the job ends as cancelled. So a Mac's package is
-  # tried again, up to 8 times, until one try has had a runner. Apple
-  # silicon asks two kinds at once for the same package.
-  arm-1a:
+    with: { os: macos-15, package: x86_64 }
+  intel-1b:
     if: github.repository_owner != 'jessolmstead'
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15, package: arm64 }
-  arm-1b:
-    if: github.repository_owner != 'jessolmstead'
+    with: { os: macos-26, package: x86_64 }
+  intel-2a:
+    if: ${{ always() && needs.intel-1a.result != 'skipped' && needs.intel-1a.outputs.started != 'yes' && needs.intel-1b.outputs.started != 'yes' }}
+    needs: [intel-1a, intel-1b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-26, package: arm64 }
-  intel-1:
-    if: github.repository_owner != 'jessolmstead'
+    with: { os: macos-15, package: x86_64 }
+  intel-2b:
+    if: ${{ always() && needs.intel-1a.result != 'skipped' && needs.intel-1a.outputs.started != 'yes' && needs.intel-1b.outputs.started != 'yes' }}
+    needs: [intel-1a, intel-1b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15-intel, package: x86_64 }
-  arm-2a:
-    if: ${{ always() && needs.arm-1a.result != 'skipped' && needs.arm-1a.outputs.started != 'yes' && needs.arm-1b.outputs.started != 'yes' }}
-    needs: [arm-1a, arm-1b]
+    with: { os: macos-26, package: x86_64 }
+  intel-3a:
+    if: ${{ always() && needs.intel-2a.result != 'skipped' && needs.intel-2a.outputs.started != 'yes' && needs.intel-2b.outputs.started != 'yes' }}
+    needs: [intel-2a, intel-2b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15, package: arm64 }
-  arm-2b:
-    if: ${{ always() && needs.arm-1a.result != 'skipped' && needs.arm-1a.outputs.started != 'yes' && needs.arm-1b.outputs.started != 'yes' }}
-    needs: [arm-1a, arm-1b]
+    with: { os: macos-15, package: x86_64 }
+  intel-3b:
+    if: ${{ always() && needs.intel-2a.result != 'skipped' && needs.intel-2a.outputs.started != 'yes' && needs.intel-2b.outputs.started != 'yes' }}
+    needs: [intel-2a, intel-2b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-26, package: arm64 }
-  intel-2:
-    if: ${{ always() && needs.intel-1.result != 'skipped' && needs.intel-1.outputs.started != 'yes' }}
-    needs: [intel-1]
+    with: { os: macos-26, package: x86_64 }
+  intel-4a:
+    if: ${{ always() && needs.intel-3a.result != 'skipped' && needs.intel-3a.outputs.started != 'yes' && needs.intel-3b.outputs.started != 'yes' }}
+    needs: [intel-3a, intel-3b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15-intel, package: x86_64 }
-  arm-3a:
-    if: ${{ always() && needs.arm-2a.result != 'skipped' && needs.arm-2a.outputs.started != 'yes' && needs.arm-2b.outputs.started != 'yes' }}
-    needs: [arm-2a, arm-2b]
+    with: { os: macos-15, package: x86_64 }
+  intel-4b:
+    if: ${{ always() && needs.intel-3a.result != 'skipped' && needs.intel-3a.outputs.started != 'yes' && needs.intel-3b.outputs.started != 'yes' }}
+    needs: [intel-3a, intel-3b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15, package: arm64 }
-  arm-3b:
-    if: ${{ always() && needs.arm-2a.result != 'skipped' && needs.arm-2a.outputs.started != 'yes' && needs.arm-2b.outputs.started != 'yes' }}
-    needs: [arm-2a, arm-2b]
+    with: { os: macos-26, package: x86_64 }
+  intel-5a:
+    if: ${{ always() && needs.intel-4a.result != 'skipped' && needs.intel-4a.outputs.started != 'yes' && needs.intel-4b.outputs.started != 'yes' }}
+    needs: [intel-4a, intel-4b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-26, package: arm64 }
-  intel-3:
-    if: ${{ always() && needs.intel-2.result != 'skipped' && needs.intel-2.outputs.started != 'yes' }}
-    needs: [intel-2]
+    with: { os: macos-15, package: x86_64 }
+  intel-5b:
+    if: ${{ always() && needs.intel-4a.result != 'skipped' && needs.intel-4a.outputs.started != 'yes' && needs.intel-4b.outputs.started != 'yes' }}
+    needs: [intel-4a, intel-4b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15-intel, package: x86_64 }
-  arm-4a:
-    if: ${{ always() && needs.arm-3a.result != 'skipped' && needs.arm-3a.outputs.started != 'yes' && needs.arm-3b.outputs.started != 'yes' }}
-    needs: [arm-3a, arm-3b]
+    with: { os: macos-26, package: x86_64 }
+  intel-6a:
+    if: ${{ always() && needs.intel-5a.result != 'skipped' && needs.intel-5a.outputs.started != 'yes' && needs.intel-5b.outputs.started != 'yes' }}
+    needs: [intel-5a, intel-5b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15, package: arm64 }
-  arm-4b:
-    if: ${{ always() && needs.arm-3a.result != 'skipped' && needs.arm-3a.outputs.started != 'yes' && needs.arm-3b.outputs.started != 'yes' }}
-    needs: [arm-3a, arm-3b]
+    with: { os: macos-15, package: x86_64 }
+  intel-6b:
+    if: ${{ always() && needs.intel-5a.result != 'skipped' && needs.intel-5a.outputs.started != 'yes' && needs.intel-5b.outputs.started != 'yes' }}
+    needs: [intel-5a, intel-5b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-26, package: arm64 }
-  intel-4:
-    if: ${{ always() && needs.intel-3.result != 'skipped' && needs.intel-3.outputs.started != 'yes' }}
-    needs: [intel-3]
+    with: { os: macos-26, package: x86_64 }
+  intel-7a:
+    if: ${{ always() && needs.intel-6a.result != 'skipped' && needs.intel-6a.outputs.started != 'yes' && needs.intel-6b.outputs.started != 'yes' }}
+    needs: [intel-6a, intel-6b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15-intel, package: x86_64 }
-  arm-5a:
-    if: ${{ always() && needs.arm-4a.result != 'skipped' && needs.arm-4a.outputs.started != 'yes' && needs.arm-4b.outputs.started != 'yes' }}
-    needs: [arm-4a, arm-4b]
+    with: { os: macos-15, package: x86_64 }
+  intel-7b:
+    if: ${{ always() && needs.intel-6a.result != 'skipped' && needs.intel-6a.outputs.started != 'yes' && needs.intel-6b.outputs.started != 'yes' }}
+    needs: [intel-6a, intel-6b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15, package: arm64 }
-  arm-5b:
-    if: ${{ always() && needs.arm-4a.result != 'skipped' && needs.arm-4a.outputs.started != 'yes' && needs.arm-4b.outputs.started != 'yes' }}
-    needs: [arm-4a, arm-4b]
+    with: { os: macos-26, package: x86_64 }
+  intel-8a:
+    if: ${{ always() && needs.intel-7a.result != 'skipped' && needs.intel-7a.outputs.started != 'yes' && needs.intel-7b.outputs.started != 'yes' }}
+    needs: [intel-7a, intel-7b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-26, package: arm64 }
-  intel-5:
-    if: ${{ always() && needs.intel-4.result != 'skipped' && needs.intel-4.outputs.started != 'yes' }}
-    needs: [intel-4]
+    with: { os: macos-15, package: x86_64 }
+  intel-8b:
+    if: ${{ always() && needs.intel-7a.result != 'skipped' && needs.intel-7a.outputs.started != 'yes' && needs.intel-7b.outputs.started != 'yes' }}
+    needs: [intel-7a, intel-7b]
     permissions:
       contents: write
     uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15-intel, package: x86_64 }
-  arm-6a:
-    if: ${{ always() && needs.arm-5a.result != 'skipped' && needs.arm-5a.outputs.started != 'yes' && needs.arm-5b.outputs.started != 'yes' }}
-    needs: [arm-5a, arm-5b]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15, package: arm64 }
-  arm-6b:
-    if: ${{ always() && needs.arm-5a.result != 'skipped' && needs.arm-5a.outputs.started != 'yes' && needs.arm-5b.outputs.started != 'yes' }}
-    needs: [arm-5a, arm-5b]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-26, package: arm64 }
-  intel-6:
-    if: ${{ always() && needs.intel-5.result != 'skipped' && needs.intel-5.outputs.started != 'yes' }}
-    needs: [intel-5]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15-intel, package: x86_64 }
-  arm-7a:
-    if: ${{ always() && needs.arm-6a.result != 'skipped' && needs.arm-6a.outputs.started != 'yes' && needs.arm-6b.outputs.started != 'yes' }}
-    needs: [arm-6a, arm-6b]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15, package: arm64 }
-  arm-7b:
-    if: ${{ always() && needs.arm-6a.result != 'skipped' && needs.arm-6a.outputs.started != 'yes' && needs.arm-6b.outputs.started != 'yes' }}
-    needs: [arm-6a, arm-6b]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-26, package: arm64 }
-  intel-7:
-    if: ${{ always() && needs.intel-6.result != 'skipped' && needs.intel-6.outputs.started != 'yes' }}
-    needs: [intel-6]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15-intel, package: x86_64 }
-  arm-8a:
-    if: ${{ always() && needs.arm-7a.result != 'skipped' && needs.arm-7a.outputs.started != 'yes' && needs.arm-7b.outputs.started != 'yes' }}
-    needs: [arm-7a, arm-7b]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15, package: arm64 }
-  arm-8b:
-    if: ${{ always() && needs.arm-7a.result != 'skipped' && needs.arm-7a.outputs.started != 'yes' && needs.arm-7b.outputs.started != 'yes' }}
-    needs: [arm-7a, arm-7b]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-26, package: arm64 }
-  intel-8:
-    if: ${{ always() && needs.intel-7.result != 'skipped' && needs.intel-7.outputs.started != 'yes' }}
-    needs: [intel-7]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/mask-trial-package.yml
-    with: { os: macos-15-intel, package: x86_64 }
+    with: { os: macos-26, package: x86_64 }

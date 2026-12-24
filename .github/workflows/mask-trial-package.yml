@@ -51,6 +51,15 @@ jobs:
         with:
           toolchain: stable
 
+      # An Intel Mac is seldom free, and Apple silicon runs Intel's Rust:
+      # with it as the toolchain, the scripts below take the host for one.
+      - name: Intel's Rust on Apple silicon
+        if: inputs.package == 'x86_64' && runner.arch == 'ARM64'
+        run: |
+          rustup toolchain install stable-x86_64-apple-darwin --profile minimal --force-non-host
+          echo "RUSTUP_TOOLCHAIN=stable-x86_64-apple-darwin" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN=stable-x86_64-apple-darwin rustc -vV
+
       - name: ONNX Runtime library
         run: |
           if [ "${{ inputs.package }}" = x86_64 ]; then
