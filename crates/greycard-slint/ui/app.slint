@@ -2027,6 +2027,16 @@ export component App inherits Window {
     in-out property <bool> mask-invert: false;
     // The chosen mask's Refine edge, 0 to 1 (`Mask::refine`).
     in-out property <float> mask-refine: 0;
+    // Its Grow / shrink, how far its edge moves out, or under zero in, as
+    // a fraction of the picture's width (`Mask::shift`); its Levels'
+    // two ends, 0 to 1 (`Mask::levels`); and its Fill gaps, the widest
+    // gap filled, a length as the first is (`Mask::gaps`).
+    in-out property <float> mask-shift: 0;
+    in-out property <float> mask-low: 0;
+    in-out property <float> mask-high: 1;
+    in-out property <float> mask-gaps: 0;
+    // Those three shown, under Advanced options.
+    in-out property <bool> mask-advanced: false;
     // The chosen mask's Opacity, 0 to 1 (`Adjustment::opacity`).
     in-out property <float> mask-opacity: 1;
     in-out property <bool> has-feather: false;
@@ -2034,6 +2044,7 @@ export component App inherits Window {
     // The chosen linear's curvature (`mask::Shape::Linear`), the
     // slider's and the wheel's over its middle handle.
     in-out property <float> mask-curvature: 0;
+    in property <bool> object-large: false;
     // The chosen shape's window when it is a luminance or a color
     // range: Oklab lightness 0 to 1; Oklch hue and widths in degrees,
     // chroma in Oklab's units (`mask::Shape`).
@@ -2403,6 +2414,7 @@ export component App inherits Window {
     // again.
     in property <[bool]> shape-failed: [];
     callback retry-shape(int);
+    callback object-model-picked(bool);
     // One per shape: its learned mask is asked for and not yet made,
     // so it draws as nothing for now; and one per mask, while a shape
     // of it waits so.
@@ -3608,6 +3620,9 @@ export component App inherits Window {
     /// The picture's size as an export writes it at Full: the frame
     /// after the crop, in pixels.
     in-out property <int> frame-width: 0;
+    /// The picture's width before the crop, in pixels, at its turn: what
+    /// a mask's lengths are fractions of. 0 before a picture is up.
+    in-out property <int> picture-width: 0;
     in-out property <int> frame-height: 0;
     /// The typed text as a long edge, or 0 when it is not a size.
     pure callback custom-edge(string) -> int;
@@ -7075,10 +7090,17 @@ export component App inherits Window {
                                     target <=> root.target;
                                     mask-invert <=> root.mask-invert;
                                     mask-refine <=> root.mask-refine;
+                                    mask-shift <=> root.mask-shift;
+                                    mask-low <=> root.mask-low;
+                                    mask-high <=> root.mask-high;
+                                    mask-gaps <=> root.mask-gaps;
+                                    mask-advanced <=> root.mask-advanced;
+                                    picture-width: root.picture-width;
                                     mask-opacity <=> root.mask-opacity;
                                     has-feather <=> root.has-feather;
                                     mask-feather <=> root.mask-feather;
                                     mask-curvature <=> root.mask-curvature;
+                                    object-large: root.object-large;
                                     lum-low <=> root.lum-low;
                                     lum-high <=> root.lum-high;
                                     lum-low-feather <=> root.lum-low-feather;
@@ -7110,6 +7132,7 @@ export component App inherits Window {
                                     shape-failed: root.shape-failed;
                                     shape-pending: root.shape-pending;
                                     retry-shape(a) => { root.retry-shape(a); }
+                                    object-model-picked(a) => { root.object-model-picked(a); }
                                     component <=> root.component;
                                     shape-mode <=> root.shape-mode;
                                     placing-into <=> root.placing-into;

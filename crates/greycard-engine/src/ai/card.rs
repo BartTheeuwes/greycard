@@ -203,6 +203,7 @@ impl Drop for WindowLoan {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct CpuChosen {
     pub(super) sam: bool,
+    pub(super) sam_large: bool,
     pub(super) sam3: bool,
     pub(super) subject: bool,
     pub(super) sky: bool,
@@ -820,6 +821,14 @@ impl Ai {
         if chosen.sam && self.sam.as_ref().is_some_and(|s| on_cpu(s.providers().0)) {
             self.sam = None;
         }
+        if chosen.sam_large
+            && self
+                .sam_large
+                .as_ref()
+                .is_some_and(|s| on_cpu(s.providers().0))
+        {
+            self.sam_large = None;
+        }
         if chosen.sam3 && self.sam3.as_ref().is_some_and(|s| on_cpu(s.providers().0)) {
             self.sam3 = None;
         }
@@ -832,12 +841,19 @@ impl Ai {
     }
 
     /// The learned masks' sessions on the card dropped, by each one's
-    /// own provider: SAM's, the People model's, Subject's, and the sky
+    /// own provider: SAM's and its larger sibling's, the People model's, Subject's, and the sky
     /// model's. What they made is kept.
     fn drop_card_masks(&mut self) {
         let on_card = |p: Provider| p != Provider::Cpu;
         if self.sam.as_ref().is_some_and(|s| on_card(s.providers().0)) {
             self.sam = None;
+        }
+        if self
+            .sam_large
+            .as_ref()
+            .is_some_and(|s| on_card(s.providers().0))
+        {
+            self.sam_large = None;
         }
         if self.sam3.as_ref().is_some_and(|s| on_card(s.providers().0)) {
             self.sam3 = None;
@@ -1694,6 +1710,7 @@ impl Ai {
                 depth_short_by_test: _,
             subject,
             sam,
+            sam_large,
             sky,
             scene: _,
             sky_cut: _,
@@ -1724,6 +1741,10 @@ impl Ai {
             preview: _,
             own_curve: _,
             embedding: _,
+            object_views: _,
+            large_views: _,
+            object_legacy: _,
+            object_compare: _,
             sam3,
             presets: _,
             encodings: _,
@@ -1794,6 +1815,7 @@ impl Ai {
         } = self;
         *subject = None;
         *sam = None;
+        *sam_large = None;
         *sky = None;
         *cpu_chosen = CpuChosen::default();
         *fill = None;
@@ -1850,6 +1872,7 @@ impl Ai {
                 depth_short_by_test: _,
             subject,
             sam,
+            sam_large,
             sky,
             scene: _,
             sky_cut: _,
@@ -1880,6 +1903,10 @@ impl Ai {
             preview: _,
             own_curve: _,
             embedding: _,
+            object_views: _,
+            large_views: _,
+            object_legacy: _,
+            object_compare: _,
             sam3,
             presets: _,
             encodings: _,
@@ -1950,6 +1977,7 @@ impl Ai {
         } = self;
         let held = subject.is_some()
             || sam.is_some()
+            || sam_large.is_some()
             || sky.is_some()
             || fill.is_some()
             || remove.is_some()

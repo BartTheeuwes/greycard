@@ -198,6 +198,10 @@ pub fn on_angle_step(anchor: (f32, f32), p: (f32, f32)) -> (f32, f32) {
 /// an eighth of the diagonal, and at half of it by a half.
 pub const MAX_CURVATURE: f32 = 2.0;
 
+fn is_small(large: &bool) -> bool {
+    !large
+}
+
 fn is_straight(curvature: &f32) -> bool {
     *curvature == 0.0
 }
@@ -372,10 +376,15 @@ pub enum Shape {
     /// it has no value of its own.
     Landscape { group: LandscapeGroup },
     /// Things picked out by a model from clicks and boxes. Like a
-    /// brush it has no value of its own.
+    /// brush it has no value of its own. `large` asks the larger of the
+    /// two models, slower and finer at the edge; left out of the
+    /// sidecar where it is not, so one written before it reads and
+    /// writes as it did.
     Object {
         picks: Vec<Pick>,
         boxes: Vec<[Pos; 2]>,
+        #[serde(default, skip_serializing_if = "is_small")]
+        large: bool,
     },
     /// A part of a person, found by a model (greycard-ai's `sam3`)
     /// from a phrase in its table ("iris of the eye", "upper body
@@ -702,7 +711,7 @@ impl Shape {
                     pick.pos = t.pos(pick.pos);
                 }
             }
-            Shape::Object { picks, boxes } => {
+            Shape::Object { picks, boxes, .. } => {
                 for pick in picks {
                     pick.pos = t.pos(pick.pos);
                 }
@@ -993,7 +1002,7 @@ impl Default for Component {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mask {
     /// Its shapes in order; one this build does not know
@@ -1006,16 +1015,76 @@ pub struct Mask {
     /// the default, leaves the mask as its shapes make it, and is left
     /// out of the sidecar, so every sidecar written before it reads
     /// and writes as it did.
-    #[serde(skip_serializing_if = "is_unrefined")]
+    #[serde(skip_serializing_if = "is_nothing")]
     pub refine: f32,
+    /// Grow / shrink: how far the composed mask's edge may move out onto
+    /// what looks like the mask, or, under zero, in off what does not,
+    /// in units of the picture's width as every length of a mask is.
+    /// After Refine edge; nothing is the default and is left out as
+    /// `refine` is.
+    #[serde(skip_serializing_if = "is_nothing")]
+    pub shift: f32,
+    /// Levels: the composed mask's value at and under which it is
+    /// nothing, and the one at and over which it is the whole, what is
+    /// between spread over the rest ([`Mask::leveled`]). After `shift`,
+    /// before `gaps`; 0 and 1, the default, change nothing and are left
+    /// out as `refine` is.
+    #[serde(skip_serializing_if = "is_level")]
+    pub levels: [f32; 2],
+    /// Fill gaps: how wide a gap in the composed mask, flanked by mask,
+    /// is filled, a length as `shift` is. Last of them; nothing is the
+    /// default and is left out as `refine` is.
+    #[serde(skip_serializing_if = "is_nothing")]
+    pub gaps: f32,
 }
 
-fn is_unrefined(v: &f32) -> bool {
+impl Default for Mask {
+    fn default() -> Self {
+        Self {
+            components: Vec::new(),
+            invert: false,
+            refine: 0.0,
+            shift: 0.0,
+            levels: LEVEL,
+            gaps: 0.0,
+        }
+    }
+}
+
+fn is_nothing(v: &f32) -> bool {
     *v == 0.0
 }
 
+/// Levels that change nothing.
+pub const LEVEL: [f32; 2] = [0.0, 1.0];
+
+/// The least there is between the two levels, of 1: a mask's edge keeps
+/// some slope, and the traces a model leaves in open ground are never
+/// the whole.
+pub const LEVELS_APART: f32 = 0.05;
+
+fn is_level(v: &[f32; 2]) -> bool {
+    *v == LEVEL
+}
+
 impl Mask {
-    /// Every shape carried round with a turned picture.
+    /// Whether the mask is reworked once its shapes are composed: its
+    /// edge refined or moved, its values leveled, or its gaps filled.
+    pub fn is_reworked(&self) -> bool {
+        self.refine > 0.0 || self.shift != 0.0 || self.levels != LEVEL || self.gaps > 0.0
+    }
+
+    /// A composed value with Levels on it: nothing up to the low one,
+    /// the whole from the high one, and a line between, the two held
+    /// [`LEVELS_APART`] whatever a file has them at.
+    pub fn leveled(&self, v: f32) -> f32 {
+        let low = self.levels[0].clamp(0.0, 1.0 - LEVELS_APART);
+        let high = self.levels[1].clamp(low + LEVELS_APART, 1.0);
+        ((v - low) / (high - low)).clamp(0.0, 1.0)
+    }
+
+    /// Every shape carried round with a turned picture, and the lengths
+    /// its edge is moved and its gaps are filled by with them.
     pub fn turn(&mut self, t: Turned) {
         if t.is_identity() {
             return;
@@ -1023,6 +1092,8 @@ impl Mask {
         for c in &mut self.components {
             c.shape.turn(t);
         }
+        self.shift *= t.scale();
+        self.gaps *= t.scale();
     }
 }
 
@@ -1054,6 +1125,7 @@ impl Shape {
             "Object" => Shape::Object {
                 picks: Vec::new(),
                 boxes: Vec::new(),
+                large: false,
             },
             "Radial" => Shape::Radial {
                 center: [0.0, 0.0],
@@ -1696,6 +1768,99 @@ mod tests {
         assert_eq!(serde_json::from_str::<Mask>(&json).unwrap(), mask);
     }
 
+    /// Grow / shrink, Levels, and Fill gaps are left out where they
+    /// change nothing as Refine edge is, and set, go round; each alone
+    /// reworks the mask.
+    #[test]
+    fn what_reworks_a_mask_round_trips_and_is_left_out_at_nothing() {
+        let plain = Mask::default();
+        assert!(!plain.is_reworked());
+        let json = serde_json::to_string(&plain).unwrap();
+        for field in ["refine", "shift", "levels", "gaps"] {
+            assert!(!json.contains(field), "{json}");
+        }
+        assert_eq!(serde_json::from_str::<Mask>(&json).unwrap(), plain);
+        let set = |change: fn(&mut Mask)| {
+            let mut mask = Mask::default();
+            change(&mut mask);
+            mask
+        };
+        for (mask, written) in [
+            (set(|m| m.shift = -0.00125), "\"shift\":-0.00125"),
+            (set(|m| m.shift = 0.00125), "\"shift\":0.00125"),
+            (set(|m| m.levels[0] = 0.25), "\"levels\":[0.25,1.0]"),
+            (set(|m| m.levels[1] = 0.75), "\"levels\":[0.0,0.75]"),
+            (set(|m| m.gaps = 0.00125), "\"gaps\":0.00125"),
+        ] {
+            assert!(mask.is_reworked(), "{written}");
+            let json = serde_json::to_string(&mask).unwrap();
+            assert!(json.contains(written), "{json}");
+            assert_eq!(serde_json::from_str::<Mask>(&json).unwrap(), mask);
+        }
+    }
+
+    /// Levels leave nothing and the whole as they are and never put two
+    /// values out of order, whatever a file has them at. The high one
+    /// lowered makes a dark grey the whole, the low one raised makes it
+    /// nothing, and where they start they are no change, to the bit.
+    #[test]
+    fn levels_clear_what_is_faint_and_fill_what_is_nearly_whole() {
+        let at = |low: f32, high: f32| Mask {
+            levels: [low, high],
+            ..Default::default()
+        };
+        let values: Vec<f32> = (0..=255).map(|v| v as f32 / 255.0).collect();
+        for &v in &values {
+            assert_eq!(at(0.0, 1.0).leveled(v), v);
+        }
+        for (low, high) in [
+            (0.0, 0.3),
+            (0.4, 1.0),
+            (0.2, 0.7),
+            (0.5, 0.5),
+            (0.0, 0.0),
+            (1.0, 1.0),
+            (0.8, 0.1),
+            (-3.0, 9.0),
+        ] {
+            let m = at(low, high);
+            assert_eq!((m.leveled(0.0), m.leveled(1.0)), (0.0, 1.0), "{low} {high}");
+            assert!(
+                values
+                    .windows(2)
+                    .all(|w| m.leveled(w[0]) <= m.leveled(w[1])),
+                "{low} {high}"
+            );
+        }
+        assert!(values.iter().all(|&v| at(0.0, 0.6).leveled(v) >= v));
+        assert!(values.iter().all(|&v| at(0.4, 1.0).leveled(v) <= v));
+        assert_eq!(at(0.0, 0.15).leveled(0.2), 1.0, "a dark grey is white");
+        assert_eq!(at(0.25, 1.0).leveled(0.2), 0.0, "or black");
+        assert!((at(0.2, 0.6).leveled(0.4) - 0.5).abs() < 1e-6);
+        assert!(at(0.0, 0.0).leveled(0.004) < 0.1, "a trace is still one");
+    }
+
+    /// A turned picture's mask is moved and filled by as many pixels as
+    /// it was: the width they are measured in is another.
+    #[test]
+    fn a_turn_keeps_a_masks_lengths_in_pixels() {
+        let mut mask = Mask {
+            shift: -20.0 / 6000.0,
+            gaps: 10.0 / 6000.0,
+            ..Default::default()
+        };
+        let is = |mask: &Mask, across: f32| {
+            assert!((mask.shift * across + 20.0).abs() < 1e-3, "{}", mask.shift);
+            assert!((mask.gaps * across - 10.0).abs() < 1e-3, "{}", mask.gaps);
+        };
+        mask.turn(Turned::new(1, 1.5));
+        is(&mask, 4000.0);
+        mask.turn(Turned::new(2, 4000.0 / 6000.0));
+        is(&mask, 4000.0);
+        mask.turn(Turned::new(-1, 4000.0 / 6000.0));
+        is(&mask, 6000.0);
+    }
+
     /// A gradient down a picture four by three, whose diagonal is 1.25
     /// of its width: full to 0.2, half at 0.3, nothing from 0.4.
     fn bent(curvature: f32) -> Shape {
@@ -1884,6 +2049,24 @@ mod tests {
             "adjustments": [{"id": 1, "mask": {"components": [{"shape":
             {"kind": "linear", "from": [0.5, 0.2], "to": [0.5, 0.4]}}]}}]}}"#;
         assert_eq!(read(old), bent(0.0));
+    }
+
+    /// The larger model goes round a sidecar; the smaller writes nothing
+    /// of it, so an Object writes what it did before there was a choice,
+    /// and one from before reads as the smaller's.
+    #[test]
+    fn an_objects_model_round_trips_and_an_old_one_reads_as_small() {
+        let object = |large| Shape::Object {
+            picks: Vec::new(),
+            boxes: vec![[[0.1, 0.1], [0.4, 0.3]]],
+            large,
+        };
+        let old = r#"{"kind":"object","picks":[],"boxes":[[[0.1,0.1],[0.4,0.3]]]}"#;
+        assert_eq!(serde_json::to_string(&object(false)).unwrap(), old);
+        assert_eq!(serde_json::from_str::<Shape>(old).unwrap(), object(false));
+        let text = serde_json::to_string(&object(true)).unwrap();
+        assert!(text.ends_with(r#","large":true}"#), "{text}");
+        assert_eq!(serde_json::from_str::<Shape>(&text).unwrap(), object(true));
     }
 
     #[test]
@@ -2538,6 +2721,7 @@ mod tests {
                             positive: true,
                         }],
                         boxes: vec![[[0.1, 0.1], [0.4, 0.3]]],
+                        large: false,
                     },
                     mode: Mode::Subtract,
                     invert: false,

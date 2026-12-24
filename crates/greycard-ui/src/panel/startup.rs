@@ -1541,7 +1541,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     }
                     .filter(|_| source_known(st))
                     .and_then(|c| match &c.shape {
-                        Shape::Object { picks, boxes } => Some((picks, boxes.as_slice())),
+                        Shape::Object { picks, boxes, .. } => Some((picks, boxes.as_slice())),
                         Shape::Sky { picks } => Some((picks, &[][..])),
                         _ => None,
                     });

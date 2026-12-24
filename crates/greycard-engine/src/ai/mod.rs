@@ -21,8 +21,8 @@ use greycard_ai::sky;
 #[cfg(any(test, feature = "testing"))]
 use greycard_ai::sky::Prior;
 use greycard_ai::{
-    Denoiser, Fill, Model, Prompt, Provider, REMOVE, REMOVE_FAST, Remove, Rgb8, Rgbf, SAM, SAM3,
-    SKY, Sam, Sky, Store, Subject, refine,
+    Denoiser, Fill, Model, Prompt, Provider, REMOVE, REMOVE_FAST, Remove, Rgb8, Rgbf, SAM,
+    SAM_LARGE, SAM3, SKY, Sam, Sky, Store, Subject, refine,
 };
 use greycard_core::develop::noise;
 use greycard_core::develop::retouch::Region;
@@ -33,7 +33,9 @@ use greycard_edit::retouch::FillChoice;
 // below: the develop key takes the same in for an edit with such a
 // mask, so the pictures kept of it are made again too.
 use greycard_edit::brush::{RASTER_WIDTH, Raster, WIDE_RASTER_WIDTH, raster_height, raster_width};
-use greycard_edit::key::{LANDSCAPE_PIPELINE, PART_PIPELINE, PERSON_EDGE, SKY_PIPELINE};
+use greycard_edit::key::{
+    LANDSCAPE_PIPELINE, PART_PIPELINE, PERSON_EDGE, SKY_PIPELINE, object_pipelines,
+};
 use greycard_edit::mask::Shape;
 use greycard_edit::retouch::{Patch, Retouch};
 
@@ -44,6 +46,7 @@ mod fill_disk;
 mod mattes;
 mod memory;
 mod models;
+mod object;
 mod parts;
 mod rasters;
 #[cfg(test)]
@@ -90,6 +93,9 @@ pub struct Ai {
     providers: Vec<Provider>,
     subject: Option<Subject>,
     sam: Option<Sam>,
+    /// SAM's larger sibling, for the Objects that ask for it
+    /// ([`object_model`]); a Sky's outline is `sam`'s alone.
+    sam_large: Option<Sam>,
     sky: Option<Sky>,
     /// The sky's prior and the landscape's groups of base develop
     /// `stamp`, from one model run and one labeling, kept like the
@@ -207,6 +213,21 @@ pub struct Ai {
     /// file's own render, as the window finishes it ([`Ai::frame_curve`]).
     own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
     embedding: Option<(u64, Embedding)>,
+    /// The Object masks' views of the open picture, the whole of it and
+    /// crops, with their embeddings (`greycard_ai::object`). The whole
+    /// one is not `embedding`, which a Sky reads: that one is sampled a
+    /// point a pixel, and a Sky's outline would move with it.
+    object_views: greycard_ai::object::Views<Embedding>,
+    /// The same as `sam_large` sees them, so a switch from one model to
+    /// the other and back embeds nothing again.
+    large_views: greycard_ai::object::Views<Embedding>,
+    /// Object masks are made as they were before `object-2`, for a
+    /// trial of the two (`greycard_edit::key::object_legacy`).
+    object_legacy: bool,
+    /// Where each Object mask made is written beside the one the other
+    /// way makes, for the same trial (`GREYCARD_AI_COMPARE`); nothing is
+    /// then read from or kept in the disk cache for one.
+    object_compare: Option<PathBuf>,
     /// The People model and its phrase table, loaded on the first part.
     sam3: Option<Sam3>,
     presets: Option<Presets>,
@@ -483,6 +504,8 @@ type Given = (Shape, Option<&'static Model>, Option<u64>, Print);
 struct Side {
     preview: Option<(u64, Rgb8, Vec<f32>)>,
     embedding: Option<(u64, Embedding)>,
+    object_views: greycard_ai::object::Views<Embedding>,
+    large_views: greycard_ai::object::Views<Embedding>,
     scene: Option<(u64, Scene, Provider)>,
     sky_cut: Option<SkyCut>,
     subject_matte: Option<(u64, Vec<u8>, Provider)>,
@@ -522,6 +545,7 @@ impl Ai {
             providers: Vec::new(),
             subject: None,
             sam: None,
+            sam_large: None,
             sky: None,
             scene: None,
             sky_cut: None,
@@ -550,6 +574,10 @@ impl Ai {
             preview: None,
             own_curve: None,
             embedding: None,
+            object_views: Default::default(),
+            large_views: Default::default(),
+            object_legacy: greycard_edit::key::object_legacy(),
+            object_compare: object::compare_folder(),
             sam3: None,
             presets: None,
             encodings: Encodings::new(PART_CROPS),
@@ -682,6 +710,8 @@ impl Ai {
             self.own_curve = curve;
             self.preview = None;
             self.embedding = None;
+            self.object_views.clear();
+            self.large_views.clear();
             self.encodings.clear();
             self.people = None;
         }
@@ -757,6 +787,8 @@ impl Ai {
         self.preview = None;
         self.own_curve = None;
         self.embedding = None;
+        self.object_views.clear();
+        self.large_views.clear();
         self.scene = None;
         self.sky_cut = None;
         self.subject_matte = None;
@@ -775,6 +807,8 @@ impl Ai {
         let o = &mut self.other_side;
         std::mem::swap(&mut self.preview, &mut o.preview);
         std::mem::swap(&mut self.embedding, &mut o.embedding);
+        std::mem::swap(&mut self.object_views, &mut o.object_views);
+        std::mem::swap(&mut self.large_views, &mut o.large_views);
         std::mem::swap(&mut self.scene, &mut o.scene);
         std::mem::swap(&mut self.sky_cut, &mut o.sky_cut);
         std::mem::swap(&mut self.subject_matte, &mut o.subject_matte);

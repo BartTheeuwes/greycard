@@ -79,6 +79,17 @@ fn every_slider_scale_matches_its_text() {
             let text = field(body, "text: ").expect("a slider's text");
             let scale = field(body, "scale: ");
             let own = format!("round(root.{value}");
+            // A reading in the picture's pixels, times how many there
+            // are: that property is the scale.
+            let times = text
+                .find(&own)
+                .and_then(|i| text[i + own.len()..].strip_prefix(" * root."))
+                .and_then(|t| t.split(')').next());
+            if let Some(times) = times {
+                assert_eq!(scale, Some(format!("root.{times}").as_str()), "{value}");
+                checked += 1;
+                continue;
+            }
             let factor = text.find(&own).map(|i| {
                 let after = &text[i + own.len()..];
                 match after.strip_prefix(" * ") {
@@ -321,8 +332,15 @@ fn every_slider_takes_its_steps_from_the_table() {
     let table = block(&controls[at + "export global Steps {".len()..]);
     let lines: Vec<&str> = table
         .lines()
-        .filter_map(|l| l.trim().strip_prefix("out property <Nudge> "))
-        .map(|l| l.split(':').next().unwrap())
+        .filter_map(|l| {
+            let l = l.trim();
+            // A line made for the picture's size is a function.
+            l.strip_prefix("out property <Nudge> ").or_else(|| {
+                l.strip_prefix("public pure function ")
+                    .filter(|l| l.contains("-> Nudge"))
+            })
+        })
+        .map(|l| l.split([':', '(']).next().unwrap())
         .collect();
     let mut named = std::collections::BTreeSet::new();
     let mut checked = 0;

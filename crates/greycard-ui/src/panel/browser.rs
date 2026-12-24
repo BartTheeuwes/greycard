@@ -2998,6 +2998,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 target: _,
                 fresh_mask: _,
                 fresh_learned: _,
+                enlarged: _,
+                object_large: _,
                 placing: _,
                 brush_row_cuts: _,
                 choosing: _,

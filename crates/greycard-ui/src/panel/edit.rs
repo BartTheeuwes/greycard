@@ -507,8 +507,8 @@ fn log_checked(st: &mut State) {
 /// ([`step_a_setting`]).
 enum RestWait {
     /// A shape waiting on its download's answer is no step yet:
-    /// declined it goes again (`mask::drop_fresh`), and an undo must
-    /// not bring it back.
+    /// declined it goes again (`mask::drop_fresh`), or back to the model
+    /// it had (`mask::keep_small`), and an undo must not bring it back.
     Shape,
     /// A film's grey match still out: the step waits for it, so the
     /// base it brings is in this step and not the next.
@@ -517,7 +517,9 @@ enum RestWait {
 
 /// What `edit`, the panel's, waits on before it is a step, if anything.
 fn rest_waits(st: &State, edit: &Edit) -> Option<RestWait> {
-    if st.develop.fresh_learned.is_some() && st.sheets.fetch.is_some() {
+    if (st.develop.fresh_learned.is_some() || st.develop.enlarged.is_some())
+        && st.sheets.fetch.is_some()
+    {
         Some(RestWait::Shape)
     } else if crate::panel::film::waits(&edit.film) {
         Some(RestWait::Film)
@@ -1305,6 +1307,26 @@ fn read_lens_blur(app: &App, base: &greycard_edit::LensBlur) -> greycard_edit::L
     }
 }
 
+/// A mask's length from its slider at `moved`, a fraction of the
+/// picture's width. `was` left as it is until the slider moves, whatever
+/// a file has it at; moved to where the slider shows 0 px, it is exactly
+/// nothing, which does nothing at all and is not written.
+fn read_length(app: &App, moved: f32, was: f32) -> f32 {
+    // The slider's own where no picture is up (`pixels-across` in
+    // mask.slint).
+    let across = match app.get_picture_width() {
+        width @ 1.. => width as f32,
+        _ => 6000.0,
+    };
+    if moved == was {
+        was
+    } else if moved.abs() * across < 0.5 {
+        0.0
+    } else {
+        moved
+    }
+}
+
 pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     let mut edit = base.clone();
     // A curve the panel holds in order that `base` has out of order,
@@ -1321,6 +1343,9 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         a.enabled = app.get_adjustment_enabled();
         a.mask.invert = app.get_mask_invert();
         a.mask.refine = app.get_mask_refine().clamp(0.0, 1.0);
+        a.mask.shift = read_length(app, app.get_mask_shift(), a.mask.shift);
+        a.mask.levels = [app.get_mask_low(), app.get_mask_high()].map(|v| v.clamp(0.0, 1.0));
+        a.mask.gaps = read_length(app, app.get_mask_gaps(), a.mask.gaps);
         a.opacity = app.get_mask_opacity().clamp(0.0, 1.0);
         let name = app.get_adjustment_name();
         if !name.trim().is_empty() {
@@ -1344,6 +1369,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
                         *curvature = if moved.abs() < 0.01 { 0.0 } else { moved };
                     }
                 }
+                Shape::Object { large, .. } => *large = app.get_object_large(),
                 _ => {}
             }
             crate::panel::mask::read_range(&mut c.shape, app);
@@ -1737,6 +1763,14 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
         app.set_adjustment_enabled(a.enabled);
         app.set_mask_invert(a.mask.invert);
         app.set_mask_refine(a.mask.refine);
+        app.set_mask_shift(a.mask.shift);
+        app.set_mask_low(a.mask.levels[0]);
+        app.set_mask_high(a.mask.levels[1]);
+        app.set_mask_gaps(a.mask.gaps);
+        // A mask that uses what is under Advanced options shows it.
+        if (a.mask.shift, a.mask.levels, a.mask.gaps) != (0.0, greycard_edit::mask::LEVEL, 0.0) {
+            app.set_mask_advanced(true);
+        }
         app.set_mask_opacity(a.strength());
         app.set_adjustment_name(a.name.as_str().into());
         app.set_target_name(heading_name(&a.name, i).into());

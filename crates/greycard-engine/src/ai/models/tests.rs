@@ -260,6 +260,7 @@ fn an_object_waiting_on_sam_is_not_given_the_subject_model() {
             positive: true,
         }],
         boxes: Vec::new(),
+        large: false,
     };
     let subject = |m: &greycard_ai::Model| m.id == SUBJECT.id;
     assert_eq!(
@@ -392,5 +393,45 @@ fn a_depth_shape_waits_on_the_depth_model() {
     assert_eq!(
         step(&shape, depth, &cpu, &[], &[], true, nothing),
         Some(Step::Ask(&DEPTH))
+    );
+}
+
+/// An Object is asked of the model it names, and offered that one's
+/// download alone: the smaller in the store does not stand in for the
+/// larger, nor the larger for it, and one declined waits.
+#[test]
+fn an_object_asks_for_the_model_it_names() {
+    use greycard_ai::{Provider, SAM, SAM_LARGE};
+    let object = |large| Shape::Object {
+        picks: Vec::new(),
+        boxes: vec![[[0.1, 0.1], [0.4, 0.3]]],
+        large,
+    };
+    let step_of = |large: bool, store: &[&str], declined: &[&'static str]| {
+        step(
+            &object(large),
+            |m| store.contains(&m.id),
+            &[Provider::Cpu],
+            declined,
+            &[],
+            true,
+            |_| false,
+        )
+    };
+    let (small, large) = (SAM.id, SAM_LARGE.id);
+    assert_eq!(step_of(false, &[], &[]), Some(Step::Offer(&SAM, false)));
+    assert_eq!(
+        step_of(false, &[large], &[]),
+        Some(Step::Offer(&SAM, false))
+    );
+    assert_eq!(step_of(false, &[small], &[]), Some(Step::Ask(&SAM)));
+    assert_eq!(
+        step_of(true, &[small], &[]),
+        Some(Step::Offer(&SAM_LARGE, false))
+    );
+    assert_eq!(step_of(true, &[small], &[large]), Some(Step::Wait));
+    assert_eq!(
+        step_of(true, &[small, large], &[]),
+        Some(Step::Ask(&SAM_LARGE))
     );
 }

@@ -43,15 +43,17 @@ editing.
 With a mask chosen, you see, top to bottom:
 
 1. **MASK**, headed with the mask's name: its name field, **Show
-   mask**, **Invert**, **Refine edge**, and **Opacity**, then one row
-   per shape in the mask, the chosen shape's settings when it has
-   any, and **Add a shape**, the buttons that add another shape.
+   mask**, **Invert**, **Refine edge**, **Opacity**, and **Advanced
+   options**, which unfolds **Grow / shrink**, **Levels**, and **Fill
+   gaps**; then one row per shape in the mask, the chosen shape's
+   settings when it has any, and **Add a shape**, the buttons that add
+   another shape.
 2. **The mask's own sliders:** **WHITE BALANCE**, **LIGHT**,
    **COLOR**, **CURVES**, **COLOR MIXER**, **COLOR GRADING**,
    **TINT**, **DETAIL**, and **GRAIN**, each headed with the mask's name
    as you typed it ("Sky 1 · LIGHT").
 
-### Naming, Show mask, Invert, Refine edge, and Opacity
+### Naming, Show mask, Invert, the edge sliders, and Opacity
 
 A mask is named for its first shape ("Subject 1", "Linear 2"). Type
 in the name field to call it something you'll recognize; a name you
@@ -65,8 +67,9 @@ or give it a shape, and while you are drawing a shape.
 The first move of a slider in the mask's own sections turns **Show
 mask** off, so you see the edit rather than the red; reset them and
 it turns back on. A shape's settings, such as **Feather** or a range,
-**Invert**, **Refine edge**, and the brush leave it as it is, since
-those are about the shape.
+**Invert**, **Refine edge**, **Grow / shrink**, **Levels**, **Fill
+gaps**, and the brush leave it as it is, since those are about the
+shape.
 
 **Invert** flips the whole mask: the adjustment then acts everywhere
 the shapes are not.
@@ -98,10 +101,52 @@ picture's size: about 4 pixels a step on a 45 MP frame, so at 1:1 the
 refined edge is that soft at the least. A Sky made at twice the size
 is read at that grid too once it is refined.
 
-**Opacity**, under **Refine edge**, pulls the mask's whole look back:
-at 50%, every slider under the mask does half as much, and the mask
+**Opacity** pulls the mask's whole look back: at 50%, every slider under the mask does half as much, and the mask
 itself, as **Show mask** paints it, is unchanged. It goes with the mask
 in a copy, a paste, a sync, and a preset.
+
+**Advanced options** unfolds three more sliders for the whole mask. They
+stay folded until you open them, or choose a mask that uses one.
+
+**Grow / shrink** moves the mask's edge, and looks at the picture as it
+does. Drag right and the edge moves out, by up to as many pixels as you
+set, but only onto what looks like the part already selected: loose
+hair, whiskers, or the tip of a feather the mask stopped short of. The
+sky behind them looks like the other side of the edge, so it stays out
+however far you drag, and a fine hair is taken by as much of each pixel
+as it covers. Drag left and the edge moves in off what looks like the
+background, which takes away a rim of sky around a tree and leaves the
+tree. Each place along the edge is judged by the colors on its own two
+sides. Where the two look alike, a brown dog on a brown blanket, there
+is nothing to go by, and the edge stays where it is. A longer reach
+finds feathers and hairs farther out, and also more of the background
+that happens to match, so stop where it starts to pick up specks, or
+take those away with a brush.
+
+**Levels** has a dot at each end. Drag the left one in and the faint
+parts of the mask are cleared: whatever is selected less than that is
+not selected at all. Drag the right one in and the nearly full parts
+are filled: whatever is selected more than that is fully selected, so
+at 15% even a dark grey part of the mask turns white. What lies between
+the dots is spread over the whole range. Use the left dot where an AI
+mask leaves a haze over the background, and the right one where it
+finds all of a subject but holds some of it only faintly. It works on
+the whole mask, soft edges included, so the closer the dots, the harder
+the edge.
+
+**Fill gaps** closes breaks in the mask. At 0, the default, the mask is
+followed strictly; at 10 px, a gap of up to 10 pixels with mask on both
+sides of it counts as mask too: a wire across a sky, the slit between
+two brush strokes, a small hole. The outside edge of the mask stays
+where it is, though a notch in it narrower than the setting fills in.
+A gap between the mask and the edge of the picture has mask on one side
+only and stays open. The pixels are the full picture's, whatever the
+zoom, and the gap filled goes with the mask as a share of the picture's
+width when you copy it to a frame of another size.
+
+All three work after **Refine edge**, on the same grid, so the width of
+a gap is exact to about 3 pixels on a 24 MP frame and 4 on a 45 MP one,
+and never less than you asked for.
 
 ### The shapes list
 
@@ -265,6 +310,13 @@ another shape.
 Click **Object**, then click the thing you want, right-click to
 exclude something, or drag a box around it. With an Object shape
 chosen, the button reads **Pick** and adds more clicks to it.
+
+An Object can be found by either of two models, set by **Model** in the
+shape's card. **Small** is the quicker one. **Large** gives crisper
+edges on most pictures and takes longer, and now and then Small does
+better, so it is worth trying both. Large is a download of its own,
+asked for the first time you choose it; the next Object starts with the
+model you last picked.
 
 ### People
 
@@ -522,7 +574,7 @@ first used.
 |---|---|
 | Subject, Background | about 114 MB |
 | Sky, Landscape | about 96 MB, plus the Object model for a finer edge on Sky |
-| Object | about 184 MB |
+| Object | about 184 MB, and about 467 MB more the first time one is set to **Large** |
 | People | about 1.04 GB, plus the Subject model for Whole person's edge |
 | Depth | about 1.34 GB, plus 669 MB more on a Mac |
 

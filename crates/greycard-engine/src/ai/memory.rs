@@ -225,6 +225,8 @@ pub enum MaskModel {
     Sky,
     Subject,
     Sam,
+    /// SAM's larger sibling, for an Object asked of it.
+    SamLarge,
     People,
     Depth,
 }
@@ -244,11 +246,16 @@ pub enum MaskModel {
 /// held before the load: 2.23 GiB at a 3:2 input (504 by 336, 864
 /// tokens) and 2.27 at a square one (504 by 504, about 1.5 times the
 /// tokens), the larger rounded up. A card's run is unmeasured.
+///
+/// SAM large is not measured on a card either: its figure is SAM's and
+/// what its process held over SAM's making the same masks on an Intel
+/// UHD's shared memory, 3.2 GiB to 2.75, twice over.
 const fn mask_peak(model: MaskModel) -> u64 {
     let tenths = match model {
         MaskModel::Sky => 9,
         MaskModel::Subject => 60,
         MaskModel::Sam => 25,
+        MaskModel::SamLarge => 34,
         MaskModel::People => 45,
         MaskModel::Depth => 23,
     };

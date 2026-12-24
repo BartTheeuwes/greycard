@@ -209,8 +209,7 @@ pub fn refine_edge_fast(
 /// One window's linear model from its means: the guide's `m`, the
 /// mask's `p`, the guide's second moments `[rr, rg, rb, gg, gb, bb]`,
 /// and its products with the mask `[rp, gp, bp]`. `[a_r, a_g, a_b,
-/// b]` with a = Σ⁻¹ cov(I, p) and b = p̄ - a·Ī, by the adjugate: Σ is
-/// symmetric and, with `eps` on its diagonal, positive definite.
+/// b]` with a = Σ⁻¹ cov(I, p) and b = p̄ - a·Ī.
 fn model(m: [f32; 3], p: f32, second: [f32; 6], with_p: [f32; 3], eps: f32) -> [f32; 4] {
     let [rr, rg, rb, gg, gb, bb] = second;
     let s00 = rr - m[0] * m[0] + eps;
@@ -224,6 +223,19 @@ fn model(m: [f32; 3], p: f32, second: [f32; 6], with_p: [f32; 3], eps: f32) -> [
         with_p[1] - m[1] * p,
         with_p[2] - m[2] * p,
     ];
+    let a = solve([s00, s01, s02, s11, s12, s22], cov);
+    [
+        a[0],
+        a[1],
+        a[2],
+        p - a[0] * m[0] - a[1] * m[1] - a[2] * m[2],
+    ]
+}
+
+/// Σ⁻¹v for a covariance `[00, 01, 02, 11, 12, 22]`, by the adjugate: Σ
+/// is symmetric and, with an `eps` on its diagonal, positive definite.
+pub(super) fn solve(s: [f32; 6], v: [f32; 3]) -> [f32; 3] {
+    let [s00, s01, s02, s11, s12, s22] = s;
     let i00 = s11 * s22 - s12 * s12;
     let i01 = s02 * s12 - s01 * s22;
     let i02 = s01 * s12 - s02 * s11;
@@ -231,16 +243,10 @@ fn model(m: [f32; 3], p: f32, second: [f32; 6], with_p: [f32; 3], eps: f32) -> [
     let i12 = s01 * s02 - s00 * s12;
     let i22 = s00 * s11 - s01 * s01;
     let det = s00 * i00 + s01 * i01 + s02 * i02;
-    let a = [
-        (i00 * cov[0] + i01 * cov[1] + i02 * cov[2]) / det,
-        (i01 * cov[0] + i11 * cov[1] + i12 * cov[2]) / det,
-        (i02 * cov[0] + i12 * cov[1] + i22 * cov[2]) / det,
-    ];
     [
-        a[0],
-        a[1],
-        a[2],
-        p - a[0] * m[0] - a[1] * m[1] - a[2] * m[2],
+        (i00 * v[0] + i01 * v[1] + i02 * v[2]) / det,
+        (i01 * v[0] + i11 * v[1] + i12 * v[2]) / det,
+        (i02 * v[0] + i12 * v[1] + i22 * v[2]) / det,
     ]
 }
 

@@ -657,6 +657,7 @@ impl Ai {
                 .as_ref()
                 .is_some_and(|(_, d)| web(d.provider()))
             || self.sam.as_ref().is_some_and(|m| pair(m.providers()))
+            || self.sam_large.as_ref().is_some_and(|m| pair(m.providers()))
             || self.sam3.as_ref().is_some_and(|m| pair(m.providers()))
             || self
                 .depth_session
@@ -692,6 +693,9 @@ impl Ai {
         }
         if self.sam.as_ref().is_some_and(|m| pair(m.providers())) {
             self.sam = None;
+        }
+        if self.sam_large.as_ref().is_some_and(|m| pair(m.providers())) {
+            self.sam_large = None;
         }
         if self.sam3.as_ref().is_some_and(|m| pair(m.providers())) {
             self.sam3 = None;

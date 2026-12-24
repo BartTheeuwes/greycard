@@ -321,6 +321,155 @@ fn sam_masks_the_disc_from_a_click_or_a_box() {
     assert!(inside < 0.2);
 }
 
+/// A red disc a fourteenth of a 24 MP frame across, off its middle, with
+/// a bar of its own red running out of it: the new Object mask's edge is
+/// far narrower than the old one's and on the disc's own, from a box or
+/// a click; and a right click on the bar, outside the box, takes the bar
+/// away, where the old mask never heard of it.
+#[test]
+#[ignore]
+fn sam_masks_a_small_object_in_a_crop_of_its_own() {
+    use greycard_ai::object::{self, OnPicture, Tuning, Views};
+    use greycard_ai::{refine, sam::MASK, sam3};
+
+    let Some(store) = store() else { return };
+    let (w, h) = (6000usize, 4000usize);
+    let (cx, cy, r) = (4300.0f32, 1300.0f32, 210.0f32);
+    // The bar: from in the disc out to its right.
+    let bar = |x: f32, y: f32| (cx..cx + 480.0).contains(&x) && (y - cy).abs() < 45.0;
+    let scene = |with_bar: bool| {
+        let mut data = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let on = (px - cx).hypot(py - cy) < r || (with_bar && bar(px, py));
+                // A little texture, so the picture is not flat.
+                let t = ((x * 7 + y * 13) % 11) as u8;
+                data.extend(if on {
+                    [150 + t, 30 + t, 30 + t]
+                } else {
+                    [110 + t, 122 + t, 104 + t]
+                });
+            }
+        }
+        Rgb8::new(w, h, data)
+    };
+    let mut sam = Sam::load(&store, &Provider::available()).expect("load");
+    let raster = (2048usize, 1365usize);
+    let texel = w as f32 / raster.0 as f32;
+    let new = |sam: &mut Sam, picture: &Rgb8, prompts: &[Prompt]| {
+        let mut sight = OnPicture { sam, picture };
+        let t = Tuning::default();
+        let found =
+            object::find(&mut sight, &mut Views::default(), 0, prompts, (w, h), &t).expect("found");
+        assert!(found.report.crops[0].is_some(), "{:?}", found.report);
+        Mask::new(
+            raster.0,
+            raster.1,
+            sam3::draw(&found.pieces, (w, h), raster),
+        )
+    };
+    let old = |sam: &mut Sam, picture: &Rgb8, prompts: &[Prompt]| {
+        let preview = OnPicture { sam, picture }.preview();
+        let e = sam.embed(&preview).expect("embed");
+        let part = |p: &Prompt| match *p {
+            Prompt::Point { x, y, positive } => Prompt::Point {
+                x: x / w as f32,
+                y: y / h as f32,
+                positive,
+            },
+            Prompt::Box { x0, y0, x1, y1 } => Prompt::Box {
+                x0: x0 / w as f32,
+                y0: y0 / h as f32,
+                x1: x1 / w as f32,
+                y1: y1 / h as f32,
+            },
+        };
+        let prompts: Vec<Prompt> = prompts.iter().map(part).collect();
+        let (mask, _) = sam.decode_legacy(&e, &prompts).expect("decode");
+        let (pw, ph) = (preview.width, preview.height);
+        refine(&mask, &preview.luma(), pw, ph, pw / MASK, 1e-3).resampled(raster.0, raster.1)
+    };
+    // The mean distance over the disc's rim, in texels, the mask takes
+    // from a tenth to nine tenths; and how far the half is off the rim.
+    let edge = |m: &Mask| {
+        let (mut wide, mut off, n) = (0.0f32, 0.0f32, 64);
+        for k in 0..n {
+            // Not where the bar leaves it.
+            let a = (0.15 + 0.7 * (k as f32 + 0.5) / n as f32) * std::f32::consts::TAU;
+            let at = |d: f32| {
+                let (x, y) = (cx + (r + d) * a.cos(), cy + (r + d) * a.sin());
+                m.at((x / texel) as usize, (y / texel) as usize)
+            };
+            let steps: Vec<f32> = (-150..150).map(|d| d as f32).collect();
+            wide += steps
+                .iter()
+                .filter(|&&d| (0.1..0.9).contains(&at(d)))
+                .count() as f32;
+            let half = steps.iter().filter(|&&d| at(d) > 0.5).count() as f32 - 150.0;
+            off += half.abs();
+        }
+        (wide / n as f32 / texel, off / n as f32 / texel)
+    };
+    let boxed = Prompt::Box {
+        x0: cx - r - 15.0,
+        y0: cy - r - 15.0,
+        x1: cx + r + 15.0,
+        y1: cy + r + 15.0,
+    };
+    let point = |x, y, positive| Prompt::Point { x, y, positive };
+    let plain = scene(false);
+    for (name, prompts) in [("box", [boxed]), ("click", [point(cx, cy, true)])] {
+        let (before, after) = (
+            edge(&old(&mut sam, &plain, &prompts)),
+            edge(&new(&mut sam, &plain, &prompts)),
+        );
+        println!("{name}: edge old {before:.2?}, new {after:.2?} (texels wide, texels off)");
+        assert!(
+            after.0 < 0.5 * before.0 && after.0 < 4.0,
+            "{name}: {after:?}"
+        );
+        assert!(after.1 < 1.0, "{name}: {after:?}");
+    }
+
+    let barred = scene(true);
+    let on_bar = |m: &Mask| {
+        let y = (cy / texel) as usize;
+        let of = |d: f32| ((cx + r + d) / texel) as usize;
+        let row = &m.data[y * raster.0 + of(60.0)..y * raster.0 + of(240.0)];
+        row.iter().sum::<f32>() / row.len() as f32
+    };
+    let on_disc = |m: &Mask| m.at(((cx - 0.5 * r) / texel) as usize, (cy / texel) as usize);
+    // A box with most of the bar in it, so the mask takes the whole of
+    // it with the disc, and the click on the end that is out of the box.
+    let cut = point(cx + r + 235.0, cy, false);
+    let loose = Prompt::Box {
+        x0: cx - r - 40.0,
+        y0: cy - r - 40.0,
+        x1: cx + r + 200.0,
+        y1: cy + r + 40.0,
+    };
+    let (before, after) = (
+        new(&mut sam, &barred, &[loose]),
+        new(&mut sam, &barred, &[loose, cut]),
+    );
+    let (old_before, old_after) = (
+        old(&mut sam, &barred, &[loose]),
+        old(&mut sam, &barred, &[loose, cut]),
+    );
+    println!(
+        "the bar: old {:.2} then {:.2}, new {:.2} then {:.2}; the disc {:.2}",
+        on_bar(&old_before),
+        on_bar(&old_after),
+        on_bar(&before),
+        on_bar(&after),
+        on_disc(&after)
+    );
+    assert_eq!(old_before, old_after, "the old mask never hears the click");
+    assert!(on_bar(&before) > 0.5, "the bar is in, to be taken away");
+    assert!(on_bar(&after) < 0.1 && on_disc(&after) > 0.9);
+}
+
 /// Fetches whatever of the SAM model is missing from the store at
 /// `GREYCARD_MODELS`: the download and the hash check, live. Set
 /// `GREYCARD_FETCH=1` as well to run it.

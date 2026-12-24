@@ -3,6 +3,16 @@
 //! guided filter (`greycard_core::develop::refine_edge`), and the
 //! result read in place of the shapes wherever the mask is.
 //!
+//! Its Grow / shrink, Levels, and Fill gaps are worked on the same raster
+//! after it: the edge moved onto what looks like the mask or off what
+//! does not (`greycard_core::develop::shift_edge`), the values leveled
+//! (`Mask::leveled`), and the narrow gaps closed
+//! (`greycard_core::develop::close_gaps`). The edge moved is the leveled
+//! mask's, so it starts from the mask as it is seen, and what it takes is
+//! leveled too, so a trace it picks up is cleared like any other. A mask
+//! with any of them and no Refine edge is made into a raster here too,
+//! and not filtered.
+//!
 //! One raster made one way, at the masks' fixed width whatever the
 //! picture's size, and read through the same bilinear on every path:
 //! so the viewport and an export of any size read one refined mask at
@@ -11,7 +21,7 @@
 //! Sky's wide raster is read at it too.
 //!
 //! The picture it is made against is made only for an edit that
-//! refines a mask ([`refines`]), always of the picture from before the
+//! reworks a mask ([`refines`]), always of the picture from before the
 //! Detail section and the sharpen: the one the range shapes read while
 //! that section does something, so a refined window takes in what an
 //! unrefined one does, and a refined edge is the picture's own, with
@@ -19,7 +29,9 @@
 
 use std::sync::Arc;
 
+use greycard_core::develop::close_gaps::close_gaps;
 use greycard_core::develop::refine_edge::refine_edge_fast;
+use greycard_core::develop::shift_edge::shift_edge;
 use greycard_core::image::WorkingImage;
 use greycard_edit::Mask;
 use greycard_edit::brush::{RASTER_WIDTH, Raster, raster_height};
@@ -48,6 +60,16 @@ const EPS: f32 = 9e-4;
 /// its radius across ([`refine_edge_fast`]), never under two texels:
 /// at one, the full grid, the filter takes four times as long.
 const RADIUS_PER_BLOCK: usize = 4;
+/// The squared difference in Oklab, of the picture as shown, under which
+/// Grow / shrink takes two colors for one: about the just noticeable one.
+/// Under [`EPS`]: it tells two sides apart by all of their windows, where
+/// Refine edge asks whether a window has two sides at all.
+const SHIFT_EPS: f32 = 4e-4;
+/// The farthest Grow / shrink moves an edge and the widest gap Fill gaps
+/// fills, in the frame's widths: past the sliders' two hundred pixels
+/// and one on any raw, and what a file with a larger one is held to,
+/// since the work grows with it.
+const MOST_LENGTH: f32 = 0.1;
 
 /// The picture a refined mask is made against: the developed picture
 /// before its sharpen and its geometry (in the masks' own positions),
@@ -153,14 +175,14 @@ pub fn mask_picture(image: &WorkingImage) -> MaskPicture {
     }
 }
 
-/// Whether `edit` refines a mask: an enabled adjustment, with a shape,
-/// whose Refine edge is on. Only then is a picture made to refine
-/// against.
+/// Whether `edit` reworks a mask: an enabled adjustment, with a shape,
+/// whose Refine edge, Grow / shrink, Levels, or Fill gaps does something
+/// (`Mask::is_reworked`). Only then is a picture made to refine against.
 pub fn refines(edit: &greycard_edit::Edit) -> bool {
     edit.adjustments
         .iter()
         .take(crate::finish::MAX_LOCALS)
-        .any(|a| a.enabled && a.mask.refine > 0.0 && !a.mask.is_empty())
+        .any(|a| a.enabled && a.mask.is_reworked() && !a.mask.is_empty())
 }
 
 /// The window's radius in texels for a Refine edge of `amount`, and
@@ -172,6 +194,26 @@ fn radius(amount: f32) -> Option<(usize, usize)> {
     })
 }
 
+/// The texels of the masks' grid a Fill gaps of `gaps` frame widths
+/// fills: every one the gap reaches into, so a gap as wide as asked is
+/// always filled, and one up to a texel wider may be. A hair over a
+/// whole number, from the division that made it a fraction, is that
+/// number.
+fn gap_texels(gaps: f32) -> usize {
+    if gaps > 0.0 {
+        (gaps.min(MOST_LENGTH) * RASTER_WIDTH as f32 - 1e-3).ceil() as usize
+    } else {
+        0
+    }
+}
+
+/// A mask on the masks' grid after its Refine edge and before its Grow /
+/// shrink, Levels, and Fill gaps, 0 to 1 a texel. Those three are worked
+/// on it, so a caller that keeps it makes the mask again at another
+/// setting of them for a fraction of the time.
+#[derive(Clone)]
+pub struct Edged(pub Arc<Vec<f32>>);
+
 /// `mask` refined against `picture`: its shapes composed at every
 /// texel of the masks' grid as the finish composes them at a pixel
 /// (its brushes and learned shapes from `rasters`, its range shapes
@@ -180,8 +222,15 @@ fn radius(amount: f32) -> Option<(usize, usize)> {
 /// guided filter at the mask's Refine edge, its regularizer brought to
 /// the picture shown `stops` over the one made (the baseline and the
 /// exposure: Oklab scales by the gain's cube root, its squares by the
-/// gain to the two thirds). None when the mask is not refined, or the
-/// picture is not this mask's (`MaskPicture::fits`).
+/// gain to the two thirds); then its edge moved, against the picture too,
+/// its values leveled, and its gaps filled. None when the mask is not
+/// reworked, or the picture is not this mask's (`MaskPicture::fits`).
+///
+/// `edged` is what the caller kept of the first half, made from all the
+/// same but the mask's Grow / shrink, Levels, and Fill gaps: it is taken
+/// as it is, and made and left there where there is none.
+// What the mask is made from, each its own thing; one caller.
+#[allow(clippy::too_many_arguments)]
 pub fn refined(
     mask: &Mask,
     rasters: &[Option<RasterRef>],
@@ -190,13 +239,33 @@ pub fn refined(
     aspect: f32,
     exposure: f32,
     stops: f32,
+    edged: &mut Option<Edged>,
 ) -> Option<RasterRef> {
-    let (r, s) = radius(mask.refine)?;
-    if mask.is_empty() || !picture.fits(aspect) {
+    if !mask.is_reworked() || mask.is_empty() || !picture.fits(aspect) {
         return None;
     }
+    let shown = (-2.0 * stops / 3.0).exp2();
+    let edged =
+        edged.get_or_insert_with(|| on_edges(mask, rasters, depth, picture, exposure, shown));
+    Some(worked(mask, edged, picture, shown))
+}
+
+/// `picture` in 32 bits, as the filters read it.
+fn lab(picture: &MaskPicture) -> Vec<[f32; 3]> {
+    picture.lab.par_iter().map(|v| v.map(f16::to_f32)).collect()
+}
+
+/// [`refined`]'s first half: `mask` composed and its Refine edge done, the
+/// picture's differences squared `shown` times as large.
+fn on_edges(
+    mask: &Mask,
+    rasters: &[Option<RasterRef>],
+    depth: Option<&greycard_edit::brush::Raster16>,
+    picture: &MaskPicture,
+    exposure: f32,
+    shown: f32,
+) -> Edged {
     let (w, h) = (picture.width, picture.height);
-    let lab: Vec<[f32; 3]> = picture.lab.par_iter().map(|v| v.map(f16::to_f32)).collect();
     // The range shapes read a texel as `finish::sample` reads a pixel:
     // Oklab at the exposure, which scales all three by the gain's cube
     // root, from the texel's own color.
@@ -209,7 +278,7 @@ pub fn refined(
             let u = (x as f32 + 0.5) / w as f32;
             let v = (y as f32 + 0.5) / h as f32 * picture.aspect;
             let s = reads.then(|| {
-                let [l, a, b] = lab[k].map(|c| c * gain);
+                let [l, a, b] = picture.lab[k].map(|c| c.to_f32() * gain);
                 greycard_edit::mask::Sample { lightness: l, a, b }
             });
             let raster = |i: usize| rasters.get(i).and_then(|r| r.as_ref());
@@ -223,14 +292,30 @@ pub fn refined(
             )
         })
         .collect();
-    let eps = EPS * (-2.0 * stops / 3.0).exp2();
-    let out = refine_edge_fast(&lab, &composed, w, h, r, eps, s);
-    let data = out.iter().map(|v| (v * 255.0).round() as u8).collect();
-    Some(RasterRef(Arc::new(Raster::from_data(
-        picture.aspect,
-        w,
-        data,
-    ))))
+    Edged(Arc::new(match radius(mask.refine) {
+        Some((r, s)) => refine_edge_fast(&lab(picture), &composed, w, h, r, EPS * shown, s),
+        None => composed,
+    }))
+}
+
+/// [`refined`]'s second half: `mask`'s Grow / shrink, Levels, and Fill gaps
+/// worked on `edged`.
+fn worked(mask: &Mask, edged: &Edged, picture: &MaskPicture, shown: f32) -> RasterRef {
+    let (w, h) = (picture.width, picture.height);
+    let reach = mask.shift.clamp(-MOST_LENGTH, MOST_LENGTH) * RASTER_WIDTH as f32;
+    let leveled: Vec<f32> = edged.0.par_iter().map(|&v| mask.leveled(v)).collect();
+    let moved = if reach != 0.0 {
+        let (lab, read) = (lab(picture), |v| mask.leveled(v));
+        shift_edge(&lab, &leveled, w, h, reach, SHIFT_EPS * shown, read)
+    } else {
+        leveled
+    };
+    let values: Vec<u8> = moved
+        .par_iter()
+        .map(|&v| (v * 255.0).round() as u8)
+        .collect();
+    let data = close_gaps(&values, w, h, gap_texels(mask.gaps));
+    RasterRef(Arc::new(Raster::from_data(picture.aspect, w, data)))
 }
 
 #[cfg(test)]
@@ -317,6 +402,7 @@ mod tests {
                 aspect,
                 0.0,
                 0.0,
+                &mut None,
             )
             .map(|r| half_way(&r))
         };
@@ -325,7 +411,19 @@ mod tests {
         assert!(at[0] >= 0.4895 && at[1] > at[0] && at[2] > at[1], "{at:?}");
         assert!(at[2] > 0.495 && at[2] < 0.5, "{at:?}");
         // Not this picture's mask: a frame of another shape.
-        assert!(refined(&right_of(0.49, 0.5), &[None], None, &picture, 1.5, 0.0, 0.0).is_none());
+        assert!(
+            refined(
+                &right_of(0.49, 0.5),
+                &[None],
+                None,
+                &picture,
+                1.5,
+                0.0,
+                0.0,
+                &mut None
+            )
+            .is_none()
+        );
     }
 
     /// The regularizer follows the picture as shown: refined against a
@@ -345,9 +443,9 @@ mod tests {
         };
         let aspect = 400.0 / 600.0;
         let mask = right_of(0.49, 0.6);
-        let shown = refined(&mask, &[None], None, &picture, aspect, 0.0, 3.0).unwrap();
-        let made = refined(&mask, &[None], None, &brighter, aspect, 0.0, 0.0).unwrap();
-        let unshown = refined(&mask, &[None], None, &picture, aspect, 0.0, 0.0).unwrap();
+        let shown = refined(&mask, &[None], None, &picture, aspect, 0.0, 3.0, &mut None).unwrap();
+        let made = refined(&mask, &[None], None, &brighter, aspect, 0.0, 0.0, &mut None).unwrap();
+        let unshown = refined(&mask, &[None], None, &picture, aspect, 0.0, 0.0, &mut None).unwrap();
         let worst = |a: &RasterRef, b: &RasterRef| {
             a.0.data()
                 .iter()
@@ -407,6 +505,184 @@ mod tests {
         assert!(plain == pixels(&edit, &without), "no picture, no refine");
     }
 
+    /// A learned mask of two parts `gap` of the frame's width apart, about
+    /// its middle, each as much as `on`, and nothing between.
+    fn two_parts(gap: f32, on: u8) -> (Mask, Vec<Option<RasterRef>>) {
+        let (w, h) = grid(600, 400);
+        let data = (0..w * h)
+            .map(|k| {
+                let u = ((k % w) as f32 + 0.5) / w as f32;
+                if (u - 0.5).abs() < gap / 2.0 { 0 } else { on }
+            })
+            .collect();
+        let mask = Mask {
+            components: vec![Component {
+                shape: Shape::Subject {},
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let raster = RasterRef(Arc::new(Raster::from_data(400.0 / 600.0, w, data)));
+        (mask, vec![Some(raster)])
+    }
+
+    /// Fill gaps fills what it is asked to and no more: a gap ten pixels
+    /// wide on a frame of 6000 at ten, and one of fifteen left alone;
+    /// at nothing the mask is as strict as its shapes.
+    #[test]
+    fn fill_gaps_fills_a_gap_as_wide_as_asked() {
+        let picture = mask_picture(&two_sides());
+        let px = 1.0 / 6000.0;
+        // The least of the mask along the middle row.
+        let across = |gap: f32, gaps: f32| {
+            let (mut mask, rasters) = two_parts(gap, 255);
+            mask.gaps = gaps;
+            refined(
+                &mask,
+                &rasters,
+                None,
+                &picture,
+                400.0 / 600.0,
+                0.0,
+                0.0,
+                &mut None,
+            )
+            .map(|r| {
+                let row = r.0.height / 2 * r.0.width;
+                *r.0.data()[row..row + r.0.width].iter().min().unwrap()
+            })
+        };
+        assert_eq!(across(10.0 * px, 0.0), None, "nothing asked, none made");
+        assert_eq!(across(10.0 * px, 10.0 * px), Some(255));
+        assert_eq!(across(40.0 * px, 40.0 * px), Some(255));
+        assert_eq!(across(15.0 * px, 10.0 * px), Some(0));
+        assert_eq!(across(40.0 * px, 30.0 * px), Some(0));
+    }
+
+    /// The first half of a mask kept from one setting of its Grow /
+    /// shrink, Levels, and Fill gaps makes the mask another setting
+    /// would have been made from the start.
+    #[test]
+    fn what_is_kept_of_a_mask_makes_it_at_another_setting() {
+        let picture = mask_picture(&two_sides());
+        let aspect = 400.0 / 600.0;
+        let made = |mask: &Mask, edged: &mut Option<Edged>| {
+            refined(mask, &[None], None, &picture, aspect, 0.2, 0.7, edged).expect("reworked")
+        };
+        let mut mask = right_of(0.49, 0.4);
+        let mut edged = None;
+        let plain = made(&mask, &mut edged);
+        let first = edged.clone().expect("kept");
+        for (shift, levels, gaps) in [
+            (0.01, [0.0, 1.0], 0.0),
+            (-0.01, [0.1, 0.8], 0.002),
+            (0.0, [0.3, 0.5], 0.0),
+        ] {
+            (mask.shift, mask.levels, mask.gaps) = (shift, levels, gaps);
+            let kept = made(&mask, &mut edged);
+            assert!(Arc::ptr_eq(&edged.as_ref().unwrap().0, &first.0));
+            assert_eq!(kept.0.data(), made(&mask, &mut None).0.data());
+            assert_ne!(kept.0.data(), plain.0.data());
+        }
+    }
+
+    /// The grid's texels for a gap: every one it reaches into, a whole
+    /// number of them no more than itself, and no more than the most.
+    #[test]
+    fn a_gap_is_every_texel_it_reaches_into() {
+        let texel = 1.0 / RASTER_WIDTH as f32;
+        assert_eq!(gap_texels(0.0), 0);
+        assert_eq!(gap_texels(f32::NAN), 0);
+        assert_eq!(gap_texels(-1.0), 0);
+        assert_eq!(gap_texels(0.1 * texel), 1);
+        for n in 1..=32 {
+            assert_eq!(gap_texels(n as f32 * texel), n);
+            assert_eq!(gap_texels((n as f32 + 0.1) * texel), n + 1);
+        }
+        assert_eq!(gap_texels(5.0), gap_texels(MOST_LENGTH));
+    }
+
+    /// Levels make a dark grey mask the whole or nothing, leave what is
+    /// out out, and are read by the finish as the mask; with Refine edge
+    /// on it is the refined mask that is leveled.
+    #[test]
+    fn levels_move_the_mask_the_finish_reads() {
+        let picture = mask_picture(&two_sides());
+        let aspect = 400.0 / 600.0;
+        let (mask, rasters) = two_parts(0.2, 64);
+        let mut a = Adjustment {
+            id: 1,
+            mask,
+            ..Default::default()
+        };
+        let read = |a: &Adjustment| {
+            let mut local = crate::finish::Local::of(a, aspect, rasters.clone(), None);
+            local.refine(&picture, aspect, 0.0, 0.0, &mut None);
+            [0.1, 0.5, 0.9].map(|u| local.weight_sampled(u, 0.3, None))
+        };
+        let grey = 64.0 / 255.0;
+        assert_eq!(read(&a), [grey, 0.0, grey]);
+        a.mask.levels = [0.0, 0.5];
+        let half = read(&a);
+        assert!((half[0] - grey / 0.5).abs() < 3e-3, "{half:?}");
+        assert_eq!(half[1], 0.0);
+        a.mask.levels = [0.0, 0.2];
+        assert_eq!(read(&a), [1.0, 0.0, 1.0]);
+        a.mask.refine = 0.2;
+        assert_eq!(read(&a), [1.0, 0.0, 1.0], "refined, then leveled");
+        a.mask.levels = [0.3, 1.0];
+        assert_eq!(read(&a), [0.0; 3], "a dark grey cleared");
+    }
+
+    /// Grow / shrink takes a mask short of the picture's edge out to it
+    /// and one over it back, and past it neither way; at less than there
+    /// is to go it stops where it was asked to. Its edge is the leveled
+    /// mask's: a mask too faint to have one grows once Levels fill it.
+    #[test]
+    fn grow_and_shrink_stop_at_the_pictures_edge() {
+        let picture = mask_picture(&two_sides());
+        let aspect = 400.0 / 600.0;
+        let edge = |mask: &Mask, rasters: &[Option<RasterRef>]| {
+            let r = refined(mask, rasters, None, &picture, aspect, 0.0, 0.0, &mut None);
+            half_way(&r.expect("reworked"))
+        };
+        let shifted = |from: f32, shift: f32| {
+            let mut mask = right_of(from, 0.0);
+            mask.shift = shift;
+            edge(&mask, &[])
+        };
+        let texel = 1.0 / RASTER_WIDTH as f32;
+        for by in [0.02, 0.03, 5.0] {
+            let grown = shifted(0.51, by);
+            assert!((grown - 0.5).abs() < 4.0 * texel, "{grown} by {by}");
+            let shrunk = shifted(0.49, -by);
+            assert!((shrunk - 0.5).abs() < 4.0 * texel, "{shrunk} by {by}");
+        }
+        // The right half, held only by a dark grey.
+        let (w, h) = grid(600, 400);
+        let data = (0..w * h)
+            .map(|k| if k % w > w / 2 + 20 { 64 } else { 0 })
+            .collect();
+        let rasters = [Some(RasterRef(Arc::new(Raster::from_data(
+            aspect, w, data,
+        ))))];
+        let mut mask = Mask {
+            components: vec![Component {
+                shape: Shape::Subject {},
+                ..Default::default()
+            }],
+            shift: 0.02,
+            ..Default::default()
+        };
+        let row = |mask: &Mask| {
+            let r = refined(mask, &rasters, None, &picture, aspect, 0.0, 0.0, &mut None).unwrap();
+            r.0.data()[h / 2 * w + w / 2 + 6]
+        };
+        assert_eq!(row(&mask), 0, "no edge to grow from");
+        mask.levels = [0.0, 0.2];
+        assert!(row(&mask) > 240, "{}", row(&mask));
+    }
+
     /// The finish reads a refined mask in place of its shapes: its
     /// invert and its range shapes are in the raster, not read again.
     #[test]
@@ -420,7 +696,7 @@ mod tests {
         };
         a.mask.invert = true;
         let mut local = crate::finish::Local::of(&a, 400.0 / 600.0, vec![None], None);
-        local.refine(&picture, 400.0 / 600.0, 0.0, 0.0);
+        local.refine(&picture, 400.0 / 600.0, 0.0, 0.0, &mut None);
         let r = local.refined.clone().expect("refined");
         for (u, v) in [(0.1, 0.2), (0.49, 0.33), (0.9, 0.6)] {
             assert_eq!(local.weight_sampled(u, v, None), r.0.at(u, v));

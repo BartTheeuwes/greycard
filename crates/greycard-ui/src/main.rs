@@ -1124,6 +1124,8 @@ impl State {
                 target: None,
                 fresh_mask: None,
                 fresh_learned: None,
+                enlarged: None,
+                object_large: false,
                 placing: None,
                 brush_row_cuts: false,
                 choosing: None,

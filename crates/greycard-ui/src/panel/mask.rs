@@ -17,7 +17,7 @@ use greycard_edit::mask::{
 };
 use greycard_edit::retouch::{Method as RetouchMethod, Patch};
 use greycard_edit::{Adjustment, Edit, Look};
-use greycard_render::refine::MaskPicture;
+use greycard_render::refine::{Edged, MaskPicture};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::ai::{Key, prompted};
@@ -286,6 +286,9 @@ pub(crate) struct Placing {
     pub(crate) component: Option<usize>,
     /// An object's press has become a box.
     pub(crate) boxed: bool,
+    /// The press under way is the right button's: a pick that takes
+    /// away, which no travel of the pointer makes a box.
+    pub(crate) right: bool,
     /// Shift at the press, then as each move of the drag reads it: a
     /// linear held to steps of its angle, a radial to a circle.
     pub(crate) held: bool,
@@ -482,6 +485,7 @@ pub(crate) fn show_component(mask: &Mask, app: &App) {
                 Shape::Linear { curvature, .. } => curvature,
                 _ => 0.0,
             });
+            app.set_object_large(matches!(c.shape, Shape::Object { large: true, .. }));
             show_range(&c.shape, app);
             app.set_component_kind(c.shape.name().into());
             app.set_component_heading(component_heading(mask, i).into());
@@ -637,6 +641,7 @@ fn offered_for(shape: &Shape) -> &'static [&'static greycard_ai::Model] {
         }
         Shape::Sky { .. } => &[&greycard_ai::SKY, &greycard_ai::SAM],
         Shape::Landscape { .. } => &[&greycard_ai::SKY],
+        Shape::Object { large: true, .. } => &[&greycard_ai::SAM_LARGE],
         Shape::Object { .. } => &[&greycard_ai::SAM],
         Shape::Part { .. } => &[&greycard_ai::SAM3],
         _ => &[],
@@ -656,6 +661,69 @@ pub(crate) fn take_fresh_for(st: &mut State, model: &greycard_ai::Model) -> Opti
         .and_then(|a| a.mask.components.get(fresh.component))
         .is_some_and(|c| offered_for(&c.shape).iter().any(|m| m.id == model.id));
     ours.then(|| st.develop.fresh_learned.take()).flatten()
+}
+
+/// The chosen Object asked of its larger model or its smaller, from the
+/// Model row in its card, and the next Object with it. The larger not in
+/// the store is asked for even where its download was declined or failed
+/// earlier this session: the press asks for it. Whether it is another
+/// model than the Object had: the caller then says the view changed.
+pub(crate) fn pick_model(st: &mut State, app: &App, large: bool) -> bool {
+    if app.get_object_large() == large {
+        return false;
+    }
+    app.set_object_large(large);
+    st.develop.object_large = large;
+    let id = greycard_ai::SAM_LARGE.id;
+    let missing = |s: &greycard_ai::Store| !s.have(&greycard_ai::SAM_LARGE);
+    st.develop.enlarged = None;
+    if large && st.develop.store.as_ref().is_some_and(missing) {
+        st.sheets.declined.retain(|d| *d != id);
+        st.sheets.fetch_failed.retain(|d| *d != id);
+        let mask = st
+            .develop
+            .target
+            .and_then(|i| st.develop.edit.adjustments.get(i));
+        st.develop.enlarged = mask.map(|a| (a.id, app.get_component().max(0) as usize));
+    }
+    true
+}
+
+/// The download of `model` was declined: where it is the larger one an
+/// Object was just asked of, that Object goes back to the smaller, and so
+/// does the next. Whether one did: the caller then says the view changed.
+pub(crate) fn keep_small(st: &mut State, app: &App, model: &greycard_ai::Model) -> bool {
+    if model.id != greycard_ai::SAM_LARGE.id {
+        return false;
+    }
+    st.develop.object_large = false;
+    let Some((id, component)) = st.develop.enlarged.take() else {
+        return false;
+    };
+    let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    st.develop.edit = edit;
+    let shape = st
+        .develop
+        .edit
+        .adjustments
+        .iter_mut()
+        .find(|a| a.id == id)
+        .and_then(|a| a.mask.components.get_mut(component))
+        .map(|c| &mut c.shape);
+    let Some(Shape::Object { large, .. }) = shape else {
+        return false;
+    };
+    *large = false;
+    show_edit(st, &st.develop.edit, app, st.develop.target);
+    true
+}
+
+/// Whether the next Object starts with the larger model: the one last
+/// picked, and only where it is here, so a new shape never waits on a
+/// download the smaller does not need.
+fn starts_large(st: &State) -> bool {
+    let have = |s: &greycard_ai::Store| s.have(&greycard_ai::SAM_LARGE);
+    st.develop.object_large && st.develop.store.as_ref().is_some_and(have)
 }
 
 /// Whether a shape of `kind` has no model in the store to run on. Not
@@ -1039,6 +1107,11 @@ pub(crate) fn depth_locals(
 pub(crate) struct Refined {
     key: RefinedKey,
     raster: Option<RasterRef>,
+    /// The first half of it, kept for the mask last made alone, some
+    /// eleven megabytes: a drag of its Grow / shrink, Levels, or Fill
+    /// gaps works on it, and the shapes are not composed and refined
+    /// again at every step.
+    edged: Option<Edged>,
 }
 
 /// What a refined mask is made from: the mask (a brush's strokes in
@@ -1073,8 +1146,10 @@ fn learned_of<'a>(local: &'a Local) -> impl Iterator<Item = Option<&'a RasterRef
 
 impl RefinedKey {
     /// Whether `local` refined against `picture` as given would be made
-    /// from what this key says: read off the local, nothing cloned.
-    fn serves(
+    /// from what this key says but for its Grow / shrink, Levels, and
+    /// Fill gaps, which are worked after the rest ([`Edged`]): read off
+    /// the local, nothing cloned.
+    fn serves_edge(
         &self,
         local: &Local,
         picture: &Arc<MaskPicture>,
@@ -1086,7 +1161,7 @@ impl RefinedKey {
             && self.aspect == aspect.to_bits()
             && self.exposure == exposure.to_bits()
             && self.stops == stops.to_bits()
-            && self.mask == local.mask
+            && edged_alike(&self.mask, &local.mask)
             && self.depth == local.depth
             && self.learned.len() == local.mask.components.len()
             && self
@@ -1097,12 +1172,27 @@ impl RefinedKey {
     }
 }
 
-/// The baked `locals` of `edit` refined where their Refine edge is on,
-/// against `picture` (the one on the GPU's, when it is the open frame's
-/// own at its turn), at the global `exposure` and shown `stops` over
-/// the picture as developed: each made again only when what it is made
-/// from changed, so a look slider moved under a refined mask costs
-/// nothing. A mask switched off is refined too, since its overlay can
+/// Whether two masks are the same but for what is worked after their
+/// Refine edge.
+fn edged_alike(a: &Mask, b: &Mask) -> bool {
+    // Every field by name: a new one is the shapes' or is worked after.
+    let Mask {
+        components,
+        invert,
+        refine,
+        shift: _,
+        levels: _,
+        gaps: _,
+    } = a;
+    (components, invert, refine) == (&b.components, &b.invert, &b.refine)
+}
+
+/// The baked `locals` of `edit` reworked where they are
+/// (`Mask::is_reworked`), against `picture` (the one on the GPU's, when
+/// it is the open frame's own at its turn), at the global `exposure` and
+/// shown `stops` over the picture as developed: each made again only
+/// when what it is made from changed, so a look slider moved under a
+/// refined mask costs nothing. A mask switched off is refined too, since its overlay can
 /// still be shown. Without a picture nothing is refined.
 pub(crate) fn refine_locals(
     edit: &Edit,
@@ -1121,18 +1211,22 @@ pub(crate) fn refine_locals(
         .collect();
     refined.retain(|id, _| ids.contains(id));
     for (local, id) in locals.iter_mut().zip(ids) {
-        let Some(picture) = picture.filter(|_| local.mask.refine > 0.0) else {
+        let Some(picture) = picture.filter(|_| local.mask.is_reworked()) else {
             refined.remove(&id);
             continue;
         };
-        if let Some(r) = refined
+        let kept = refined
             .get(&id)
-            .filter(|r| r.key.serves(local, picture, aspect, exposure, stops))
-        {
+            .filter(|r| r.key.serves_edge(local, picture, aspect, exposure, stops));
+        if let Some(r) = kept.filter(|r| r.key.mask == local.mask) {
             local.refined = r.raster.clone();
             continue;
         }
-        local.refine(picture, aspect, exposure, stops);
+        let mut edged = kept.and_then(|r| r.edged.clone());
+        for r in refined.values_mut() {
+            r.edged = None;
+        }
+        local.refine(picture, aspect, exposure, stops, &mut edged);
         let key = RefinedKey {
             mask: local.mask.clone(),
             learned: learned_of(local).map(|r| r.cloned()).collect(),
@@ -1147,6 +1241,7 @@ pub(crate) fn refine_locals(
             Refined {
                 key,
                 raster: local.refined.clone(),
+                edged,
             },
         );
     }
@@ -2382,6 +2477,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 index,
                 component,
                 boxed: false,
+                right: false,
                 held: false,
                 drawn: Vec::new(),
             });
@@ -2495,6 +2591,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             show_failed(&st, &app, &st.develop.edit);
             drop(st);
             app.window().request_redraw();
+        });
+    }
+    // The Model row in an Object's card.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_object_model_picked(move |large| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let moved = pick_model(&mut state.borrow_mut(), &app, large);
+            if moved {
+                app.invoke_view_changed();
+            }
         });
     }
     // A shape's own invert, beside it in its row rather than only in
@@ -2751,11 +2860,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 placing.from = at;
                 placing.boxed = false;
+                placing.right = right;
                 st.develop.placing = Some(placing);
                 app.window().request_redraw();
                 return;
             }
             let mode = placing.mode;
+            let large = starts_large(&st);
             let shape = match &placing.kind {
                 Shape::Linear { .. } => Shape::Linear {
                     from: [at.0, at.1],
@@ -2780,6 +2891,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         positive: !right,
                     }],
                     boxes: Vec::new(),
+                    large,
                 },
                 s @ (Shape::Subject {}
                 | Shape::Background {}
@@ -2821,6 +2933,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             placing.component = Some(which);
             placing.from = at;
             placing.boxed = false;
+            placing.right = right;
             placing.held = app.get_place_shift();
             app.set_component(which as i32);
             st.develop.placing = Some(placing);
@@ -2918,8 +3031,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         stroke.points.push([at.0, at.1]);
                     }
                 }
-                // A press that travels is a box, not a pick.
-                Shape::Object { picks, boxes } => {
+                // A press that travels is a box, not a pick; a right
+                // press stays the pick it made, however the hand moves.
+                Shape::Object { picks, boxes, .. } => {
+                    if placing.right {
+                        return;
+                    }
                     if placing.boxed {
                         if let Some(b) = boxes.last_mut() {
                             b[1] = [at.0, at.1];
@@ -3015,6 +3132,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     placing.drawn.push(last.clone());
                 }
                 placing.boxed = false;
+                placing.right = false;
                 st.develop.placing = Some(placing);
                 drop(st);
                 app.invoke_view_changed();
@@ -3073,7 +3191,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // while it is still exactly as "New mask" left it: no
                 // shape landed (or once did), no look moved, its name
                 // still the placeholder, its own Invert still off, and
-                // its Refine edge and Opacity where they start.
+                // nothing under it moved, Opacity included.
                 // Any one of those is deliberate work on this mask,
                 // never taken back for an unrelated abandoned drag.
                 let id = a.id;
@@ -3081,7 +3199,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     && a.look == Look::default()
                     && a.name == placeholder_name(id)
                     && !a.mask.invert
-                    && a.mask.refine == 0.0
+                    && !a.mask.is_reworked()
                     && a.opacity == 1.0
                     && st.develop.fresh_mask == Some(id);
                 if fresh {

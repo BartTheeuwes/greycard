@@ -3646,6 +3646,7 @@ mod before_versions {
             Shape::Object {
                 picks: vec![pick(0.5, true)],
                 boxes: vec![[[0.1, 0.1], [0.4, 0.6]]],
+                large: true,
             },
             Shape::LUMINANCE,
         ];

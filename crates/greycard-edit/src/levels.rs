@@ -49,6 +49,14 @@ pub const CURVATURE_LEVEL: u32 = 31;
 /// landing.
 pub const PERSPECTIVE_STRENGTH_LEVEL: u32 = 34;
 
+/// The levels of a mask's Grow / shrink, Levels, and Fill gaps: named
+/// numbers, settled at landing.
+pub const SHIFT_LEVEL: u32 = 35;
+pub const MASK_LEVELS_LEVEL: u32 = 36;
+pub const GAPS_LEVEL: u32 = 37;
+/// The level of an Object asked of the larger model.
+pub const OBJECT_LARGE_LEVEL: u32 = 38;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -265,6 +273,44 @@ pub const LEVELS: &[Level] = &[
         level: PERSPECTIVE_STRENGTH_LEVEL,
         name: "geometry.strength",
         holds: |e| e.geometry.strength != crate::geometry::FULL_STRENGTH,
+    },
+    // 2026-12-23: a mask's edge grown or shrunk, the mask switched off
+    // or not. A build at 34 leaves the edge where the shapes have it,
+    // and would drop the setting.
+    Level {
+        level: SHIFT_LEVEL,
+        name: "mask.shift",
+        holds: |e| e.adjustments.iter().any(|a| a.mask.shift != 0.0),
+    },
+    // 2026-12-23: a mask's Levels off where they start, read and dropped
+    // the same way.
+    Level {
+        level: MASK_LEVELS_LEVEL,
+        name: "mask.levels",
+        holds: |e| {
+            e.adjustments
+                .iter()
+                .any(|a| a.mask.levels != crate::mask::LEVEL)
+        },
+    },
+    // 2026-12-23: a mask's gaps filled, read and dropped the same way.
+    Level {
+        level: GAPS_LEVEL,
+        name: "mask.gaps",
+        holds: |e| e.adjustments.iter().any(|a| a.mask.gaps != 0.0),
+    },
+    // 2026-12-24: an Object asked of the larger model, switched off or
+    // not. A build at 37 makes it with the smaller, and would drop the
+    // choice.
+    Level {
+        level: OBJECT_LARGE_LEVEL,
+        name: "Shape::Object.large",
+        holds: |e| {
+            e.adjustments
+                .iter()
+                .flat_map(|a| &a.mask.components)
+                .any(|c| matches!(c.shape, crate::mask::Shape::Object { large: true, .. }))
+        },
     },
 ];
 
@@ -726,6 +772,54 @@ mod tests {
                 };
                 assert_eq!(write_floor([&edit]), CURVATURE_LEVEL);
             }
+        }
+    }
+
+    /// An Object asked of the larger model holds its level, switched off
+    /// or not; one of the smaller holds none.
+    #[test]
+    fn an_object_of_the_larger_model_holds_its_level() {
+        let mut edit = Edit::default();
+        edit.adjustments.push(crate::Adjustment::default());
+        for (large, level) in [(false, VERSION), (true, OBJECT_LARGE_LEVEL)] {
+            for enabled in [true, false] {
+                edit.adjustments[0].mask.components = vec![crate::mask::Component {
+                    shape: crate::mask::Shape::Object {
+                        picks: Vec::new(),
+                        boxes: Vec::new(),
+                        large,
+                    },
+                    enabled,
+                    ..Default::default()
+                }];
+                assert_eq!(write_floor([&edit]), level);
+            }
+        }
+    }
+
+    /// What reworks a mask holds its level, the mask switched off or not,
+    /// and the highest one where several are set; its Refine edge, from
+    /// before the levels, holds none.
+    #[test]
+    fn what_reworks_a_mask_holds_its_level() {
+        let mut edit = Edit::default();
+        edit.adjustments.push(crate::Adjustment::default());
+        edit.adjustments[0].mask.refine = 0.5;
+        assert_eq!(write_floor([&edit]), VERSION);
+        for enabled in [true, false] {
+            let a = &mut edit.adjustments[0];
+            a.enabled = enabled;
+            a.mask.shift = -0.002;
+            assert_eq!(write_floor([&edit]), SHIFT_LEVEL);
+            for levels in [[0.2, 1.0], [0.0, 0.8]] {
+                edit.adjustments[0].mask.levels = levels;
+                assert_eq!(write_floor([&edit]), MASK_LEVELS_LEVEL);
+            }
+            edit.adjustments[0].mask.gaps = 0.002;
+            assert_eq!(write_floor([&edit]), GAPS_LEVEL);
+            let mask = &mut edit.adjustments[0].mask;
+            (mask.shift, mask.levels, mask.gaps) = (0.0, crate::mask::LEVEL, 0.0);
+            assert_eq!(write_floor([&edit]), VERSION);
         }
     }
 

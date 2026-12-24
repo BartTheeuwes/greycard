@@ -243,6 +243,51 @@ pub const SAM: Model = Model {
     ],
 };
 
+/// SAM 2.1 Hiera large: [`SAM`]'s bigger sibling with the same inputs
+/// and answers, for an Object asked of it. Its edges are crisper on
+/// most pictures and its encoder about three times as long; the encoder
+/// is the fp16 export, half the download. A Sky's outline is always
+/// [`SAM`]'s.
+pub const SAM_LARGE: Model = Model {
+    id: "sam2.1-hiera-large-fp16",
+    name: "Segment Anything 2.1 Large (Meta), Hiera large, fp16 image encoder, ONNX export by onnx-community",
+    purpose: "the Object mask with its Model at Large: finer edges, slower to make",
+    kind: Kind::Mask,
+    source: "https://github.com/facebookresearch/sam2 and https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX",
+    license: License {
+        name: "Apache-2.0",
+        url: "https://github.com/facebookresearch/sam2/blob/main/LICENSE",
+    },
+    modified: None,
+    beside: None,
+    files: &[
+        File {
+            name: "vision_encoder_fp16.onnx",
+            url: "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/vision_encoder_fp16.onnx",
+            bytes: 1_106_759,
+            sha256: "fd03090acb1ffff8e2dd8925602a67cb6523904417fceddb9811c67b487d2c37",
+        },
+        File {
+            name: "vision_encoder_fp16.onnx_data",
+            url: "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/vision_encoder_fp16.onnx_data",
+            bytes: 444_268_128,
+            sha256: "582e72fd400e4012cedeb9109b0e7cbe61100bd7b1fe2dcf35a42ff6381fd472",
+        },
+        File {
+            name: "prompt_encoder_mask_decoder.onnx",
+            url: "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/prompt_encoder_mask_decoder.onnx",
+            bytes: 213_114,
+            sha256: "a21b3b09f6e5f5838d630d92a150914ca58f8f58b603b8f53fc32b03da982203",
+        },
+        File {
+            name: "prompt_encoder_mask_decoder.onnx_data",
+            url: "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/prompt_encoder_mask_decoder.onnx_data",
+            bytes: 20_958_208,
+            sha256: "bfdcd4f7ee04298a82fe1aaf1bd7b8edf544d36901e1a886f01892fb915bd63c",
+        },
+    ],
+};
+
 /// The SAM License, which goes with every copy of SAM 3 and of what is
 /// made from it: Meta's copyright line, as its source files carry it,
 /// and the agreement as `facebookresearch/sam3` gives it.
@@ -784,6 +829,7 @@ pub const MODELS: &[Model] = &[
     SUBJECT,
     SUBJECT_WEBGPU,
     SAM,
+    SAM_LARGE,
     SAM3,
     SKY,
     FILL,

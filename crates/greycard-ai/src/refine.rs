@@ -4,7 +4,13 @@
 //! the mask snaps to it; where it is flat the mask is smoothed.
 //!
 //! The filter itself is `greycard_core::guided`: the tone equalizer
-//! wants it too and the engine may not depend on this crate.
+//! wants it too and the engine may not depend on this crate. An Object
+//! mask is held to the picture's color as well ([`refine_color`]), by
+//! `greycard_core::develop::refine_edge`.
+
+use greycard_core::color::{LMS_TO_LAB, SRGB_TO_LMS, apply3, srgb_decode};
+use greycard_core::develop::refine_edge::{refine_edge, refine_edge_fast};
+use rayon::prelude::*;
 
 use crate::image::{Mask, Rgb8};
 
@@ -41,9 +47,78 @@ pub fn refine(
     )
 }
 
+/// From this radius up [`refine_color`]'s window is modeled on a
+/// smaller copy, whose blocks are a quarter of the radius.
+const FAST_FROM: usize = 8;
+
+/// `mask` resampled to `guide`'s size and filtered against its color in
+/// Oklab, with window radius `radius` and regularizer `eps` (in Oklab
+/// units squared): an edge between two colors of one lightness, which
+/// [`refine`]'s luma does not see, holds the mask as a lightness edge
+/// does. Output in 0 to 1.
+pub fn refine_color(mask: &Mask, guide: &Rgb8, radius: usize, eps: f32) -> Mask {
+    let (w, h) = (guide.width, guide.height);
+    let linear: [f32; 256] = std::array::from_fn(|v| srgb_decode(v as f32 / 255.0));
+    let lab: Vec<[f32; 3]> = guide
+        .data
+        .as_chunks::<3>()
+        .0
+        .par_iter()
+        .map(|p| {
+            let lms = apply3(&SRGB_TO_LMS, p.map(|v| linear[v as usize]));
+            apply3(&LMS_TO_LAB, lms.map(f32::cbrt))
+        })
+        .collect();
+    let p = mask.resampled(w, h).data;
+    let out = if radius >= FAST_FROM {
+        refine_edge_fast(&lab, &p, w, h, radius, eps, radius / 4)
+    } else {
+        refine_edge(&lab, &p, w, h, radius, eps)
+    };
+    Mask::new(w, h, out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Red beside a green of the same luma, the mask a ramp over the
+    /// edge between them as wide as two of SAM's cells: the color holds
+    /// the mask to the edge, the luma alone leaves it a ramp, and a
+    /// softer one than it was.
+    #[test]
+    fn a_mask_snaps_to_an_edge_only_the_color_has() {
+        let (w, h) = (64usize, 24usize);
+        let (red, green) = ([200u8, 40, 40], [20u8, 131, 41]);
+        let guide = Rgb8::new(
+            w,
+            h,
+            (0..w * h)
+                .flat_map(|k| if k % w < 32 { red } else { green })
+                .collect(),
+        );
+        let luma = guide.luma();
+        assert!((luma[0] - luma[w - 1]).abs() < 2e-3, "one luma");
+        let ramp = Mask::new(
+            w,
+            h,
+            (0..w * h)
+                .map(|k| (((k % w) as f32 + 0.5 - 28.0) / 8.0).clamp(0.0, 1.0))
+                .collect(),
+        );
+        // How far the mask rises across the edge itself, one texel on
+        // the red to one on the green.
+        let step = |m: &Mask| m.at(32, 12) - m.at(31, 12);
+        let by_luma = refine(&ramp, &luma, w, h, 6, 1e-3);
+        let by_color = refine_color(&ramp, &guide, 6, 9e-4);
+        let was = step(&ramp);
+        assert!(step(&by_luma) < was, "luma {}", step(&by_luma));
+        assert!(step(&by_color) > 4.0 * was, "color {}", step(&by_color));
+        // The fast form holds it too.
+        let wide = refine_color(&ramp, &guide, 8, 9e-4);
+        assert!(step(&wide) > 4.0 * was, "wide {}", step(&wide));
+        assert!(by_color.data.iter().all(|v| (0.0..=1.0).contains(v)));
+    }
 
     #[test]
     fn a_mask_snaps_to_the_guides_edge() {

@@ -144,6 +144,11 @@ impl Ai {
         if !self.disk {
             return None;
         }
+        // A comparison is of masks made now: one read back shows none.
+        let object = matches!(shape, Shape::Object { .. });
+        if object && self.object_compare.is_some() {
+            return None;
+        }
         let file = crate::mask_base::canonical(self.file.as_ref()?);
         let model = match shape {
             Shape::Subject {} | Shape::Background {} => self.subject_model(model)?,
@@ -166,6 +171,14 @@ impl Ai {
         }
         if matches!(shape, Shape::Landscape { .. }) {
             LANDSCAPE_PIPELINE.hash(&mut h);
+        }
+        // The mask as it was before keeps a slot of its own, so neither
+        // is read for the other in a trial of the two.
+        if object {
+            object_pipelines(self.object_legacy).hash(&mut h);
+            if !self.object_legacy {
+                object::object_numbers().hash(&mut h);
+            }
         }
         // Foliage is cut by the sky, whose outline is SAM's once SAM
         // is in, made by the sky's stages: made again when either
@@ -924,55 +937,27 @@ impl Ai {
                 note: None,
             });
         }
-        // SAM's decoder alone runs on a kept embedding.
-        if matches!(shape, Shape::Object { .. })
-            && (self.sam.is_none() || self.embedding.as_ref().is_none_or(|e| e.0 != stamp))
-        {
-            self.mask_room(MaskModel::Sam)?;
-        }
-        let (_, rgb, luma) = self.preview.as_ref().expect("a preview was just made");
-        let (mask, provider) = match shape {
-            Shape::Object { picks, boxes } => {
-                let on = self.mask_providers();
-                if self.sam.is_none() {
-                    self.cpu_chosen.sam = self.mask_cpu;
-                }
-                let sam = match &mut self.sam {
-                    Some(s) => s,
-                    None => self
-                        .sam
-                        .insert(Sam::load(&store, &on).map_err(|e| e.to_string())?),
-                };
-                if self.embedding.as_ref().is_none_or(|e| e.0 != stamp) {
-                    let e = sam.embed(rgb).map_err(|e| e.to_string())?;
-                    self.embedding = Some((stamp, e));
-                }
-                let (_, embedding) = self.embedding.as_ref().expect("just embedded");
-                let aspect = image.height as f32 / image.width as f32;
-                let mut prompts: Vec<Prompt> = picks
-                    .iter()
-                    .map(|p| Prompt::Point {
-                        x: p.pos[0],
-                        y: p.pos[1] / aspect,
-                        positive: p.positive,
-                    })
-                    .collect();
-                prompts.extend(boxes.iter().map(|b| Prompt::Box {
-                    x0: b[0][0].min(b[1][0]),
-                    y0: b[0][1].min(b[1][1]) / aspect,
-                    x1: b[0][0].max(b[1][0]),
-                    y1: b[0][1].max(b[1][1]) / aspect,
-                }));
-                let (mask, _) = sam.decode(embedding, &prompts).map_err(|e| e.to_string())?;
-                (mask, sam.providers().1)
-            }
-            _ => return Err("not a learned shape".into()),
+        let Shape::Object {
+            picks,
+            boxes,
+            large,
+        } = shape
+        else {
+            return Err("not a learned shape".into());
         };
-        // Snapped to the preview's edges, then to the raster's size.
-        let radius = (rgb.width / 256).max(2);
-        let refined = refine(&mask, luma, rgb.width, rgb.height, radius, 1e-3);
-        dump(rgb, &mask, &refined);
-        let data = refined.resampled(width, height).to_u8();
+        let asked = object::Asked {
+            picks,
+            boxes,
+            large: *large,
+        };
+        let on = object::Seen {
+            stamp,
+            frame,
+            image,
+            edit,
+            kind,
+        };
+        let (data, provider) = self.object(on, asked, (width, height), &store)?;
         if let Some(path) = &cached {
             write_raster(path, height, &data);
         }
@@ -1006,6 +991,8 @@ impl Ai {
             let luma = rgb.luma();
             self.preview = Some((stamp, rgb, luma));
             self.embedding = None;
+            self.object_views.clear();
+            self.large_views.clear();
             self.encodings.clear();
             self.people = None;
         }
@@ -1035,6 +1022,19 @@ pub fn region(
     kind: greycard_render::finish::Source,
     rect: sam3::Rect,
 ) -> Rgb8 {
+    region_through(image, edit, &greycard_edit_io::Stores::user(), kind, rect)
+}
+
+/// [`region`], reading what the look names through `loader`: a frame's
+/// own, where the crop is to be the preview's rendering of it whatever
+/// curve that is finished under.
+pub(super) fn region_through(
+    image: &WorkingImage,
+    edit: &Edit,
+    loader: &dyn greycard_edit::Loader,
+    kind: greycard_render::finish::Source,
+    rect: sam3::Rect,
+) -> Rgb8 {
     let x0 = rect.x0.min(image.width.saturating_sub(1));
     let y0 = rect.y0.min(image.height.saturating_sub(1));
     let x1 = rect.x1.clamp(x0 + 1, image.width.max(x0 + 1));
@@ -1046,7 +1046,7 @@ pub fn region(
         let from = ((y0 + y) * image.width + x0) * c;
         crop.data[y * w * c..(y + 1) * w * c].copy_from_slice(&image.data[from..from + w * c]);
     }
-    display(&crop, edit, &greycard_edit_io::Stores::user(), kind, None)
+    display(&crop, edit, loader, kind, None)
 }
 
 /// The global look alone over `image`, in sRGB, at most `long_edge`

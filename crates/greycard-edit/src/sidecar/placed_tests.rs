@@ -64,6 +64,7 @@ pub(crate) fn everything() -> Edit {
                         positive: false,
                     }],
                     boxes: vec![[[0.1, 0.15], [0.3, 0.4]]],
+                    large: false,
                 }),
                 shape(Shape::Part {
                     phrase: "iris of the eye".into(),

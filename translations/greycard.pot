@@ -2881,6 +2881,31 @@ msgstr ""
 msgid "Refine edge"
 msgstr ""
 
+#. Mask: moves its edge out to the right, in to the left
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Grow / shrink"
+msgstr ""
+
+#. Mask: the slider whose two handles are Clear below and Full above
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Levels"
+msgstr ""
+
+#. Mask levels: what is selected less than this is not selected
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Clear below"
+msgstr ""
+
+#. Mask levels: what is selected more than this is fully selected
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Full above"
+msgstr ""
+
+#. Mask: closes breaks in it up to so many pixels wide
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Fill gaps"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "This mask could not be made. Click to try again."
 msgstr ""
@@ -2896,6 +2921,29 @@ msgstr ""
 #. Linear mask: how far the gradient is bent into an arc
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Curvature"
+msgstr ""
+
+#. Object mask: which AI model finds the object, Small or Large
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Model"
+msgstr ""
+
+#. Object mask: the two AI models
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Small"
+msgstr ""
+
+#. Object mask: the two AI models
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Large"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Quicker to make"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Crisper edges on most pictures, and slower to make"
 msgstr ""
 
 #. Luminance range: the fade at the dark end
@@ -6587,6 +6635,10 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the engine's own denoise stands in"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "the Object stays with the small model"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs

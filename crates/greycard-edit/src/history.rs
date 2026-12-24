@@ -806,10 +806,38 @@ fn mask(name: &str, x: &Mask, y: &Mask) -> String {
         } == *b)
             .then(|| switched(b.shape.name(), b.enabled))
     };
-    if x.refine != y.refine && x.invert == y.invert && x.components == y.components {
-        format!("{name}: Refine edge")
+    // What is done to the shapes composed, moved alone.
+    let finish = || {
+        let moved = [
+            (x.refine != y.refine, "Refine edge"),
+            (x.shift != y.shift, "Grow / shrink"),
+            (x.levels != y.levels, "Levels"),
+            (x.gaps != y.gaps, "Fill gaps"),
+        ];
+        let mut moved = moved.into_iter().filter(|m| m.0);
+        let (_, label) = moved.next()?;
+        let alone = moved.next().is_none() && x.invert == y.invert && x.components == y.components;
+        alone.then_some(label)
+    };
+    // An Object asked of its other model, and nothing else.
+    let model = || {
+        let small = |m: &Mask| {
+            let mut all = m.components.clone();
+            for c in &mut all {
+                if let crate::mask::Shape::Object { large, .. } = &mut c.shape {
+                    *large = false;
+                }
+            }
+            all
+        };
+        x.invert == y.invert && x.components != y.components && small(x) == small(y)
+    };
+    if let Some(label) = finish() {
+        format!("{name}: {label}")
     } else if x.invert != y.invert && x.components == y.components {
         format!("{name} mask inverted")
+    } else if model() {
+        format!("{name}: Model")
     } else if x.components.len() == y.components.len()
         && x.invert == y.invert
         && let Some(s) = switched_shape()
@@ -1415,6 +1443,30 @@ mod tests {
         let mut r = e.clone();
         r.adjustments[0].mask.refine = 0.4;
         assert_eq!(describe(&e, &r, &[]), "Linear 1: Refine edge");
+        let mut f = e.clone();
+        f.adjustments[0].mask.levels = [0.0, 0.7];
+        assert_eq!(describe(&e, &f, &[]), "Linear 1: Levels");
+        let mut s = e.clone();
+        s.adjustments[0].mask.shift = 0.002;
+        assert_eq!(describe(&e, &s, &[]), "Linear 1: Grow / shrink");
+        let mut g = e.clone();
+        g.adjustments[0].mask.gaps = 0.002;
+        assert_eq!(describe(&e, &g, &[]), "Linear 1: Fill gaps");
+        assert_eq!(describe(&f, &g, &[]), "Linear 1 mask", "two of them");
+        let object = |large| {
+            let mut e = e.clone();
+            e.adjustments[0].mask.components[0].shape = crate::mask::Shape::Object {
+                picks: Vec::new(),
+                boxes: vec![[[0.1, 0.1], [0.4, 0.3]]],
+                large,
+            };
+            e
+        };
+        assert_eq!(
+            describe(&object(false), &object(true), &[]),
+            "Linear 1: Model"
+        );
+        assert_eq!(describe(&e, &object(true), &[]), "Linear 1 mask");
         let mut o = e.clone();
         o.adjustments[0].opacity = 0.7;
         assert_eq!(describe(&e, &o, &[]), "Linear 1: Opacity");

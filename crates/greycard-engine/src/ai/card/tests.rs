@@ -197,6 +197,7 @@ fn the_engine_lets_go_for_a_mask_before_the_cpu_is_asked() {
 fn a_dropped_cpu_session_clears_the_cpu_choice() {
     let all = CpuChosen {
         sam: true,
+        sam_large: true,
         sam3: true,
         subject: true,
         sky: true,

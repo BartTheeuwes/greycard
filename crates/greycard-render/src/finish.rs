@@ -611,7 +611,8 @@ pub struct Local {
     /// The mask's brushes, one entry per component, painted.
     pub rasters: Vec<Option<RasterRef>>,
     /// The mask refined, read in place of its shapes: made when its
-    /// Refine edge is on and the picture it is made against is there
+    /// Refine edge, Grow / shrink, Levels, or Fill gaps does something
+    /// and the picture it is made against is there
     /// ([`crate::refine::refined`]).
     pub refined: Option<RasterRef>,
     /// The frame's depth map, which its Depth shapes read: set for a
@@ -664,14 +665,16 @@ impl Local {
     /// Its mask refined against `picture`, the picture `aspect` (height
     /// over width) tall, at the global `exposure` and shown `stops`
     /// over the picture as developed (the baseline and the exposure),
-    /// when its Refine edge is on: the one way the viewport and the
-    /// export both make it.
+    /// when it is reworked (`Mask::is_reworked`): the one way the
+    /// viewport and the export both make it. `edged` is what the caller
+    /// kept of it ([`crate::refine::refined`]).
     pub fn refine(
         &mut self,
         picture: &crate::refine::MaskPicture,
         aspect: f32,
         exposure: f32,
         stops: f32,
+        edged: &mut Option<crate::refine::Edged>,
     ) {
         self.refined = crate::refine::refined(
             &self.mask,
@@ -681,8 +684,10 @@ impl Local {
             aspect,
             exposure,
             stops,
+            edged,
         );
     }
+
     /// The mask's value at (u, v), its brushes from their rasters.
     #[cfg(test)]
     pub fn weight(&self, u: f32, v: f32) -> f32 {

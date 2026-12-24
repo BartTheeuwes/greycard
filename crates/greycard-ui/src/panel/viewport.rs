@@ -246,9 +246,10 @@ pub(crate) fn frame_on_show(
     } else {
         edit.geometry.frame(sw, sh, camera)
     };
-    // The picture's size as an export writes it, for the sheet's
-    // arithmetic.
+    // The picture's own width, which a mask's lengths are measured in,
+    // and its size as an export writes it, for the sheet's arithmetic.
     let exported = panel.geometry.frame(sw, sh, camera).size;
+    app.set_picture_width(dw as i32);
     app.set_frame_width(exported.0 as i32);
     app.set_frame_height(exported.1 as i32);
     let size = (frame.size.0 as u32, frame.size.1 as u32);

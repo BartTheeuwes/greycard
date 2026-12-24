@@ -7873,8 +7873,7 @@ mod tests {
                     shape: greycard_edit::mask::Shape::Subject {},
                     ..Default::default()
                 }],
-                invert: false,
-                refine: 0.0,
+                ..Default::default()
             },
             ..Default::default()
         });

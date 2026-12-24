@@ -62,7 +62,10 @@ use crate::{
     camera::ProfileChoice,
     grading::Wheel,
     grain::Grain,
-    levels::{CURVATURE_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL},
+    levels::{
+        CURVATURE_LEVEL, GAPS_LEVEL, MASK_LEVELS_LEVEL, NEGATIVE_LEVEL, OBJECT_LARGE_LEVEL,
+        PERSPECTIVE_STRENGTH_LEVEL, SHIFT_LEVEL,
+    },
     look::LutChoice,
 };
 
@@ -154,6 +157,14 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
     ("enum Demosaic::MimizanBilinear", 33, "variant"),
     ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
+    ("adjustments[].mask.shift", SHIFT_LEVEL, "0.0"),
+    ("adjustments[].mask.levels", MASK_LEVELS_LEVEL, "[0.0,1.0]"),
+    ("adjustments[].mask.gaps", GAPS_LEVEL, "0.0"),
+    (
+        "adjustments[].mask.components[].shape{object}.large",
+        OBJECT_LARGE_LEVEL,
+        "false",
+    ),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -984,6 +995,9 @@ fn mask_tree(m: &Mask) -> Value {
         components => known_components,
         invert,
         refine,
+        shift,
+        levels,
+        gaps,
     })
 }
 
@@ -1040,9 +1054,17 @@ fn shape_tree(s: &Shape) -> Value {
         Shape::Subject {} | Shape::Background {} => tagged(s, []),
         Shape::Sky { picks } => tagged(s, [("picks", list_of(pick_tree)(picks))]),
         Shape::Landscape { group } => tagged(s, [("group", en_of(landscape_group_enum)(group))]),
-        Shape::Object { picks, boxes } => tagged(
+        Shape::Object {
+            picks,
+            boxes,
+            large,
+        } => tagged(
             s,
-            [("picks", list_of(pick_tree)(picks)), ("boxes", leaf(boxes))],
+            [
+                ("picks", list_of(pick_tree)(picks)),
+                ("boxes", leaf(boxes)),
+                ("large", leaf(large)),
+            ],
         ),
         Shape::Part {
             phrase,
@@ -1257,6 +1279,9 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     let a = &mut e.adjustments[0];
     a.opacity = 0.5;
     a.mask.refine = 0.25;
+    a.mask.shift = -0.003;
+    a.mask.levels = [0.15, 0.65];
+    a.mask.gaps = 0.002;
     a.look.tint.enabled = false;
     a.look.light.baseline = Some(0.2);
     a.look.light.tone.midtones = -0.1;
@@ -1280,6 +1305,9 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         }
         if let Shape::Linear { curvature, .. } = &mut c.shape {
             *curvature = -0.6;
+        }
+        if let Shape::Object { large, .. } = &mut c.shape {
+            *large = true;
         }
     }
     let shape = |shape| Component {
@@ -2196,13 +2224,17 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.hot_pixels = HotPixels::Normal;
         e.look_lut.enabled = true;
         e.vignette.center = crate::vignette::MIDDLE;
-        for c in e
-            .adjustments
-            .iter_mut()
-            .flat_map(|a| &mut a.mask.components)
-        {
-            if let Shape::Linear { curvature, .. } = &mut c.shape {
-                *curvature = 0.0;
+        for a in &mut e.adjustments {
+            a.mask.shift = 0.0;
+            a.mask.levels = crate::mask::LEVEL;
+            a.mask.gaps = 0.0;
+            for c in &mut a.mask.components {
+                if let Shape::Linear { curvature, .. } = &mut c.shape {
+                    *curvature = 0.0;
+                }
+                if let Shape::Object { large, .. } = &mut c.shape {
+                    *large = false;
+                }
             }
         }
         // The census's own edit holds the Negative level on its own;

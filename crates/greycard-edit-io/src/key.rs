@@ -12,7 +12,7 @@ use greycard_edit::key::{
     ASPECT_FRAME, CROP_DECIDED, DEPTH_VERSION, DEVELOP_RECIPE, FILM, HIGHLIGHT_FILL,
     HOT_PIXELS_AGGRESSIVE, LANDSCAPE_PIPELINE, LENS_BLUR, LINEAR_RAMP, LOOK_READ, MIDTONES_SHAPE,
     NEGATIVE_CONVERT, NEGATIVE_MEASURE, OUTPUT_SHARPEN, PART_PIPELINE, PERSON_EDGE, Read,
-    SHARPEN_GUIDE, SKY_PIPELINE, WHITES_SHAPE,
+    SHARPEN_GUIDE, SKY_PIPELINE, WHITES_SHAPE, object_legacy, object_pipelines,
 };
 use greycard_edit::{Edit, LensChoice};
 
@@ -205,7 +205,8 @@ pub fn keys_made_under_in(
          {PERSON_EDGE}; {SHARPEN_GUIDE}; {MIDTONES_SHAPE}; {WHITES_SHAPE}; {LINEAR_RAMP}; \
          {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; \
          {HOT_PIXELS_AGGRESSIVE}; {LOOK_READ}; {LENS_BLUR}; {DEPTH_VERSION}; {FILM}; \
-         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {}; {}; {}; lenses {lenses:?}; files {}",
+         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {}; {}; {}; {}; lenses {lenses:?}; files {}",
+        object_pipelines(object_legacy()).join(" "),
         greycard_core::decode::HEADROOM,
         greycard_core::decode::DNG_DECODE,
         greycard_core::decode::SONY_DECODE,

@@ -2285,7 +2285,7 @@ pub fn prompted(shape: &greycard_edit::mask::Shape) -> bool {
         | greycard_edit::mask::Shape::Sky { .. }
         | greycard_edit::mask::Shape::Part { .. } => true,
         greycard_edit::mask::Shape::Landscape { .. } => !shape.is_unknown(),
-        greycard_edit::mask::Shape::Object { picks, boxes } => {
+        greycard_edit::mask::Shape::Object { picks, boxes, .. } => {
             !picks.is_empty() || !boxes.is_empty()
         }
         _ => false,
@@ -3621,6 +3621,19 @@ mod tests {
         let dehaze = |s: &Step| matches!(s, Step::Op(Stage::Dehaze(_)));
         edit.adjustments[0].mask.refine = 0.3;
         assert!(at(&edit, &picture) < at(&edit, &dehaze));
+        // A mask reworked otherwise and not refined wants it as well.
+        edit.adjustments[0].mask.refine = 0.0;
+        let start = edit.adjustments[0].mask.clone();
+        for change in [
+            (|m| m.shift = -0.002) as fn(&mut greycard_edit::Mask),
+            |m| m.levels = [0.0, 0.7],
+            |m| m.gaps = 0.002,
+        ] {
+            change(&mut edit.adjustments[0].mask);
+            assert!(at(&edit, &picture) < at(&edit, &dehaze));
+            edit.adjustments[0].mask = start.clone();
+        }
+        edit.adjustments[0].mask.refine = 0.3;
         let taps = |e: &Edit| {
             stages(e, &Purpose::Viewport, &raw(0), None)
                 .steps

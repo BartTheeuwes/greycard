@@ -288,6 +288,35 @@ pub const LANDSCAPE_PIPELINE: &str = "landscape-2";
 pub const PART_PIPELINE: &str = "part-2";
 /// A whole person's edge, Subject's once a Subject model is in.
 pub const PERSON_EDGE: &str = "person-edge-1";
+/// An Object mask's crops, its clicks' objects, and its edge
+/// (greycard-ai's `object`). 2: a small object looked at in a crop of
+/// its own, a click that takes away heeded outside every box and
+/// taking the part under it, and the edge held to the picture's color,
+/// 2026-12-23. Before it an Object had no version in the key.
+pub const OBJECT_PIPELINE: &str = "object-2";
+/// The Object mask as it was before [`OBJECT_PIPELINE`], for the trial
+/// of the two side by side ([`object_legacy`]).
+pub const OBJECT_LEGACY: &str = "object-legacy";
+
+/// Whether this run makes Object masks as they were before
+/// [`OBJECT_PIPELINE`]: `GREYCARD_OBJECT_LEGACY` set, and not to 0. For
+/// the trial alone; goes with [`OBJECT_LEGACY`] when it is over.
+pub fn object_legacy() -> bool {
+    static LEGACY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LEGACY.get_or_init(|| {
+        std::env::var_os("GREYCARD_OBJECT_LEGACY").is_some_and(|v| !v.is_empty() && v != "0")
+    })
+}
+
+/// The Object mask's stages by version, `legacy` or as they are now.
+pub fn object_pipelines(legacy: bool) -> &'static [&'static str] {
+    if legacy {
+        &[OBJECT_LEGACY]
+    } else {
+        &[OBJECT_PIPELINE]
+    }
+}
+
 /// The frame's depth map: greycard-ai's depth wrapper, its
 /// normalization, its edge, and the neutral picture it is made on.
 /// Raised for any change to those, so every map and every picture
@@ -328,6 +357,7 @@ pub fn mask_pipelines(shape: &Shape) -> &'static [&'static str] {
         Shape::Landscape { .. } => &[LANDSCAPE_PIPELINE],
         Shape::Part { .. } => &[PART_PIPELINE, PERSON_EDGE],
         Shape::Depth { .. } => &[DEPTH_VERSION],
+        Shape::Object { .. } => object_pipelines(object_legacy()),
         _ => &[],
     }
 }
@@ -744,10 +774,10 @@ mod tests {
         assert_eq!(key(&old, None), key(&v10, None));
     }
 
-    /// A mask's Refine edge is another picture: the key moves with it,
-    /// and back with it.
+    /// A mask's Refine edge is another picture, and so is each of what
+    /// reworks it after: the key moves with each, and back with it.
     #[test]
-    fn a_masks_refine_edge_changes_the_key() {
+    fn what_reworks_a_mask_changes_the_key() {
         let mut edit = Edit::default();
         edit.adjustments.push(crate::Adjustment {
             id: 1,
@@ -768,6 +798,22 @@ mod tests {
         assert_ne!(key(&edit, None), refined);
         edit.adjustments[0].mask.refine = 0.0;
         assert_eq!(key(&edit, None), plain);
+        let start = edit.adjustments[0].mask.clone();
+        let mut keys = vec![plain, refined];
+        for change in [
+            (|m| m.shift = 0.002) as fn(&mut crate::Mask),
+            |m| m.shift = -0.002,
+            |m| m.levels = [0.0, 0.7],
+            |m| m.levels = [0.3, 1.0],
+            |m| m.gaps = 0.002,
+        ] {
+            change(&mut edit.adjustments[0].mask);
+            let moved = key(&edit, None);
+            assert!(!keys.contains(&moved), "{:?}", edit.adjustments[0].mask);
+            keys.push(moved);
+            edit.adjustments[0].mask = start.clone();
+        }
+        assert_eq!(key(&edit, None), keys[0]);
     }
 
     /// The sharpen's guide is in the key of an edit whose sharpen reads
@@ -1308,6 +1354,68 @@ mod tests {
             with(Shape::Sky { picks: Vec::new() }).develop_key_with(&[], None),
             with(Shape::Sky { picks: Vec::new() }).develop_key_by(&[], None, |_| Vec::new()),
         );
+    }
+
+    /// An Object mask's version is in the key of an edit with one and of
+    /// no other, and the mask as it was before has a key of its own, so
+    /// neither's pictures are shown for the other's.
+    #[test]
+    fn an_object_mask_s_version_keys_its_edits_alone() {
+        use crate::mask::{Component, Pick, Shape};
+        let with = |shape: Shape| {
+            let mut edit = Edit::default();
+            let mut adjustment = crate::Adjustment::default();
+            adjustment.mask.components.push(Component {
+                shape,
+                ..Component::default()
+            });
+            edit.adjustments.push(adjustment);
+            edit
+        };
+        let object = Shape::Object {
+            picks: vec![Pick {
+                pos: [0.5, 0.25],
+                positive: true,
+            }],
+            boxes: Vec::new(),
+            large: false,
+        };
+        assert_eq!(object_pipelines(false), [OBJECT_PIPELINE]);
+        assert_eq!(object_pipelines(true), [OBJECT_LEGACY]);
+        let key = |edit: &Edit, legacy: Option<bool>| {
+            edit.develop_key_by(&[], None, |shape| {
+                match (shape, legacy) {
+                    (Shape::Object { .. }, Some(legacy)) => object_pipelines(legacy),
+                    (Shape::Object { .. }, None) => &[],
+                    _ => mask_pipelines(shape),
+                }
+                .iter()
+                .map(|v| v.to_string())
+                .collect()
+            })
+        };
+        let edit = with(object);
+        let (now, before) = (key(&edit, Some(false)), key(&edit, Some(true)));
+        assert_ne!(now, before);
+        assert_ne!(now, key(&edit, None), "from before it had a version");
+        assert_ne!(before, key(&edit, None));
+        let mut finer = edit.clone();
+        let c = &mut finer.adjustments[0].mask.components[0];
+        let Shape::Object { large, .. } = &mut c.shape else {
+            unreachable!()
+        };
+        *large = true;
+        assert_ne!(key(&finer, Some(false)), now, "the other model's");
+        if !object_legacy() {
+            assert_eq!(edit.develop_key_with(&[], None), now);
+        }
+        for other in [
+            Edit::default(),
+            with(Shape::Subject {}),
+            with(Shape::Sky { picks: Vec::new() }),
+        ] {
+            assert_eq!(key(&other, Some(false)), key(&other, Some(true)));
+        }
     }
 
     /// The lens blur's op and the depth's version are in the key of an

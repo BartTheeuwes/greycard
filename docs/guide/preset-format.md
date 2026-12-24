@@ -334,10 +334,14 @@ The local `look` can contain `light`, `curves`, `mixer`, `color`,
 
 ### Masks and shapes
 
-A `mask` has an ordered `components` array, an `invert` boolean, and
-`refine` (Refine edge) from `0` to `1`. Each component has `enabled`,
-`invert`, `mode` (`add`, `subtract`, or `intersect`), and a `shape`
-object. A shape's `kind` selects its fields:
+A `mask` has an ordered `components` array, an `invert` boolean,
+`refine` (Refine edge) from `0` to `1`, and, when they change something,
+`shift` (Grow / shrink), `levels` (Levels), and `gaps` (Fill gaps).
+`shift` is how far the edge may move out, or, below `0`, in, and `gaps`
+the widest gap filled, both as a fraction of the picture's width;
+`levels` is two weights from `0` to `1`, `[0, 1]` when absent. Each
+component has `enabled`, `invert`, `mode` (`add`, `subtract`, or
+`intersect`), and a `shape` object. A shape's `kind` selects its fields:
 
 At a picture point, greycard starts with a mask weight of zero and
 combines enabled components in order. With the accumulated weight
@@ -348,7 +352,12 @@ component's `invert` first replaces `s` with `1-s`; the mask's
 recognized shapes remains empty even if inverted. An added,
 non-inverted brush can also cut the accumulated weight, as described
 below. `refine` adjusts the composed edge against the picture with a
-guided filter; it is a setting, not a stored refined raster.
+guided filter; it is a setting, not a stored refined raster. After it,
+`levels` of `[a, b]` turns a weight `w` into `(w - a) / (b - a)`, held
+from `0` to `1`, with `a` and `b` kept at least `0.05` apart; `shift`
+moves the edge that leaves, onto what looks like the mask or off what
+does not; and `gaps` fills what is narrower than it between two parts of
+the mask.
 
 | Kind | Fields |
 |---|---|
@@ -358,7 +367,7 @@ guided filter; it is a setting, not a stored refined raster.
 | `subject`, `background` | No additional fields. |
 | `sky` | `picks`: optional correction clicks. |
 | `landscape` | `group`: `water`, `foliage`, `mountain`, or `building`; other strings are accepted. |
-| `object` | `picks` and `boxes`; each box is a pair of points. |
+| `object` | `picks` and `boxes`; each box is a pair of points; and an optional `large`, `true` for the larger of the two models that find it. |
 | `part` | `phrase`, `route` (`whole`, `eye`, or `mouth`; other strings are accepted), and optional `person`. |
 | `luminance` | `low`, `high`, `low_feather`, `high_feather`, in Oklab lightness. |
 | `color` | Oklab `hue`, `width`, and `hue_feather` in degrees, plus `chroma` and `chroma_feather`. |
@@ -388,7 +397,8 @@ and `refine: 0`. A component defaults to `enabled: true`,
 `[0,1]`. A stroke defaults to no points, `radius: 0.05`,
 `feather: 0.5`, `flow: 1`, and `op: "add"`. A sky's omitted `picks`
 and an omitted `person` are respectively an empty array and `null`.
-An omitted `curvature` is `0`, a straight gradient.
+An omitted `curvature` is `0`, a straight gradient, and an omitted
+`large` is `false`.
 Other shape fields shown in the table are required for that kind; a
 known `kind` missing a required field causes the whole preset to be
 refused. An unknown `kind` reads as an unknown shape and is dropped on
@@ -410,8 +420,11 @@ to `null`, meaning the global settings; their controls run from 0.5 to
 3 pixels and 0 to 0.1. Local `grain.enabled` defaults to `true` and
 `grain.amount` to `0`; amount runs from -1 to 1.
 
-Mask `opacity` (Opacity), `refine` (Refine edge), radial `feather`,
-brush `feather`, and brush `flow` (Opacity) have controls from 0 to 1.
+Mask `opacity` (Opacity), `refine` (Refine edge), `levels` (Levels),
+radial `feather`, brush `feather`, and brush `flow` (Opacity) have
+controls from 0 to 1. Mask `shift` (Grow / shrink) has a control from
+-200 to 200 pixels and `gaps` (Fill gaps) from 0 to 100, each over the
+picture's width in pixels.
 Brush `radius` (Size) runs from 0.002 to 0.5 of the picture width.
 Luminance and depth endpoints run from 0 to 1, with feathers from 0
 to 0.5. Color-mask hue runs from 0 to 360 degrees, width from 0 to
@@ -526,7 +539,7 @@ denoising, and frame metadata are not preset controls.
 | `adjustments[].look.white_balance{kept_relative}` | `mired`, `mode`, `temperature`, `tint` |
 | `adjustments[].look.white_balance{off}` | `mired`, `mode`, `temperature`, `tint` |
 | `adjustments[].look.white_balance{relative}` | `mired`, `mode`, `temperature`, `tint` |
-| `adjustments[].mask` | `components`, `invert`, `refine` |
+| `adjustments[].mask` | `components`, `gaps`, `invert`, `levels`, `refine`, `shift` |
 | `adjustments[].mask.components[]` | `enabled`, `invert`, `mode`, `shape` |
 | `adjustments[].mask.components[].shape{background}` | `kind` |
 | `adjustments[].mask.components[].shape{brush}` | `kind`, `strokes` |
@@ -536,7 +549,7 @@ denoising, and frame metadata are not preset controls.
 | `adjustments[].mask.components[].shape{landscape}` | `group`, `kind` |
 | `adjustments[].mask.components[].shape{linear}` | `curvature`, `from`, `kind`, `to` |
 | `adjustments[].mask.components[].shape{luminance}` | `high`, `high_feather`, `kind`, `low`, `low_feather` |
-| `adjustments[].mask.components[].shape{object}` | `boxes`, `kind`, `picks` |
+| `adjustments[].mask.components[].shape{object}` | `boxes`, `kind`, `large`, `picks` |
 | `adjustments[].mask.components[].shape{object}.picks[]` | `pos`, `positive` |
 | `adjustments[].mask.components[].shape{part}` | `kind`, `person`, `phrase`, `route` |
 | `adjustments[].mask.components[].shape{part}.person` | `at`, `picture`, `signature` |

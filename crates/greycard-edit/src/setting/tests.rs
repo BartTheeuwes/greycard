@@ -292,11 +292,14 @@ fn a_masks_shapes_kept_out_of_its_json_are_found_as_in_it() {
         Box::new(|m| m.mask.components[0].invert = true),
         Box::new(|m| m.mask.components.clear()),
     ];
-    let others: [Change; 6] = [
+    let others: [Change; 9] = [
         Box::new(|_| {}),
         Box::new(|m| m.look.light.exposure = 0.3),
         Box::new(|m| m.mask.invert = true),
         Box::new(|m| m.mask.refine = 0.4),
+        Box::new(|m| m.mask.shift = -0.002),
+        Box::new(|m| m.mask.levels = [0.1, 0.7]),
+        Box::new(|m| m.mask.gaps = 0.002),
         Box::new(|m| m.opacity = 1.0),
         Box::new(|m| m.name = "Painted".into()),
     ];
@@ -314,7 +317,7 @@ fn a_masks_shapes_kept_out_of_its_json_are_found_as_in_it() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 29);
+    assert_eq!(checked, 44);
     // A shape moved is the one setting of the shapes.
     let mut b = a.clone();
     b.adjustments[0].mask.components[0].invert = true;

@@ -3002,6 +3002,7 @@ fn an_export_says_which_learned_mask_it_went_without() {
                     shape: Shape::Object {
                         picks: Vec::new(),
                         boxes: Vec::new(),
+                        large: false,
                     },
                     ..Component::default()
                 },

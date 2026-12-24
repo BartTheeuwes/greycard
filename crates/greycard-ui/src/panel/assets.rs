@@ -2228,7 +2228,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             // The save held back while a shape just added waited
             // (`edit::schedule_save`) is due once any sheet is answered.
-            let waited = st.develop.fresh_learned.is_some();
+            let waited = st.develop.fresh_learned.is_some() || st.develop.enlarged.is_some();
             // That shape, where this answer is about its own model:
             // declined, it goes again. Another download's answer leaves
             // it waiting on its own.
@@ -2239,6 +2239,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 _ => None,
             };
             let mut dropped = false;
+            // The larger model on its way: the Object asked of it waits.
+            if yes && matches!(fetch, Fetch::Model(m) if m.id == greycard_ai::SAM_LARGE.id) {
+                st.develop.enlarged = None;
+            }
             // Answered either way, the lens offer has had its say.
             if fetch == Fetch::Lenses {
                 st.sheets.lenses_wanted = false;
@@ -2290,6 +2294,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         tr!("without the model a fill is left as it was")
                     } else if greycard_ai::tier_of(model).is_some() {
                         tr!("without the model the engine's own denoise stands in")
+                    } else if crate::panel::mask::keep_small(&mut st, &app, model) {
+                        dropped = true;
+                        tr!("the Object stays with the small model")
                     } else if crate::panel::mask::drop_fresh(&mut st, &app, fresh.take(), false) {
                         dropped = true;
                         tr!("without the model the shape is not added")

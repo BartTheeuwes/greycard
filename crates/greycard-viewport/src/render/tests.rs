@@ -1128,7 +1128,7 @@ fn the_shaders_refined_masks_are_the_cpus() {
     locals[3].mask.invert = true;
     for (k, l) in locals.iter_mut().enumerate() {
         l.mask.refine = 0.2 + 0.2 * k as f32;
-        l.refine(&picture, aspect, -0.3, 0.5);
+        l.refine(&picture, aspect, -0.3, 0.5, &mut None);
         assert!(l.refined.is_some(), "local {k} refined");
     }
     let packed = super::locals::locals_gpu(&locals, 8192, None);
@@ -6429,7 +6429,7 @@ impl Rng {
 /// The parts of an edit the parity test draws, a bit each, so a
 /// failing edit can be drawn again with one part left at its
 /// default to see which part the difference is in.
-const PARTS: [&str; 28] = [
+const PARTS: [&str; 31] = [
     "light",
     "light switch",
     "point curves",
@@ -6458,6 +6458,9 @@ const PARTS: [&str; 28] = [
     "local output sharpen",
     "local output sharpen own",
     "local grain",
+    "mask shift",
+    "mask levels",
+    "mask gaps",
 ];
 
 fn part(name: &str) -> u32 {
@@ -7122,6 +7125,24 @@ fn random_case(
         };
         if has("local grain") {
             a.look.grain = grain;
+        }
+    }
+    // Each mask's Grow / shrink, Levels, and Fill gaps, now and then, the
+    // lengths to a fiftieth of the width: the reworked raster stands in
+    // as the refined one does. Drawn last, for the same reason.
+    for a in &mut edit.adjustments {
+        let shift = rng.slider(0.2, -0.02, 0.02, 0.0);
+        let low = rng.slider(0.1, 0.0, 0.5, 0.0);
+        let high = rng.slider(0.1, 0.4, 1.0, 1.0);
+        let gaps = rng.slider(0.2, 0.0, 0.02, 0.0);
+        if has("mask shift") {
+            a.mask.shift = shift;
+        }
+        if has("mask levels") {
+            a.mask.levels = [low, high];
+        }
+        if has("mask gaps") {
+            a.mask.gaps = gaps;
         }
     }
     Case {
@@ -8479,7 +8500,7 @@ fn parity_sweep(seed: u64, ks: &[u64], skip: u32, replay: bool) {
                 let white = (case.source.is_scene()).then_some(&shift);
                 let mut local = Local::of(a, 1.0, rasters.clone(), white);
                 if local.enabled {
-                    local.refine(&picture, aspect, global.light.exposure, stops);
+                    local.refine(&picture, aspect, global.light.exposure, stops, &mut None);
                 }
                 local
             })
@@ -9096,8 +9117,20 @@ fn case_fields(case: &Case, seen: &mut Moved) {
             components,
             invert,
             refine,
+            shift,
+            levels,
+            gaps,
         } = mask;
-        mark_off!(seen, "local.mask", Mask::default(), invert, refine);
+        mark_off!(
+            seen,
+            "local.mask",
+            Mask::default(),
+            invert,
+            refine,
+            shift,
+            levels,
+            gaps
+        );
         for c in components {
             let Component {
                 shape,

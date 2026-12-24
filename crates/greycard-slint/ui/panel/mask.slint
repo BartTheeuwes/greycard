@@ -6,7 +6,7 @@
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme, LabelColumn } from "../theme.slint";
-import { Tips, TipArea, Section, EditSlider, RangeSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys, TextField, MaskModels, DragEdge } from "../controls.slint";
+import { Tips, TipArea, Section, EditSlider, RangeSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys, TextField, MaskModels, DragEdge, Fold } from "../controls.slint";
 
 // A model at work on a mask or a shape, in its row: a throbber where
 // a row's icons are, a quarter of a ring in the accent turning once a
@@ -391,10 +391,22 @@ export component AdjustmentsSection inherits Section {
     in-out property <int> target;
     in-out property <bool> mask-invert;
     in-out property <float> mask-refine;
+    // Fractions of the picture's width, shown in its pixels.
+    in-out property <float> mask-shift;
+    in-out property <float> mask-gaps;
+    in-out property <float> mask-low;
+    in-out property <float> mask-high;
+    // The picture's width in pixels, 0 before one is up.
+    in property <int> picture-width;
+    property <float> pixels-across: root.picture-width > 0 ? root.picture-width : 6000;
+    // Grow / shrink, Levels, and Fill gaps shown, under Advanced options.
+    in-out property <bool> mask-advanced;
     in-out property <float> mask-opacity;
     in-out property <bool> has-feather;
     in-out property <float> mask-feather;
     in-out property <float> mask-curvature;
+    /// The chosen Object is asked of the larger of its two models.
+    in property <bool> object-large;
     in-out property <float> lum-low;
     in-out property <float> lum-high;
     in-out property <float> lum-low-feather;
@@ -429,6 +441,8 @@ export component AdjustmentsSection inherits Section {
     // warning in its row asks for it again.
     in property <[bool]> shape-failed;
     callback retry-shape(int);
+    /// The chosen Object's model picked: the larger or not.
+    callback object-model-picked(bool);
     // One per shape: its learned mask is asked for and not yet made,
     // and a throbber in its row turns until it is.
     in property <[bool]> shape-pending;
@@ -566,6 +580,71 @@ export component AdjustmentsSection inherits Section {
                     scale: 100;
                     text: round(root.mask-opacity * 100) + "%";
                     changed(v) => { root.view-changed(); }
+                }
+                // What is worked on the mask after its Refine edge.
+                advanced-fold := Fold {
+                    // Mask: shows Grow / shrink, Levels, and Fill gaps
+                    title: @tr("Advanced options");
+                    open <=> root.mask-advanced;
+                }
+                if root.mask-advanced: VerticalLayout {
+                    spacing: Theme.space-2;
+                    // The mask's edge moved out onto what looks like it, or
+                    // in off what does not.
+                    shift-slider := EditSlider {
+                        // Mask: moves its edge out to the right, in to the left
+                        label: @tr("Grow / shrink");
+                        label-width: max(84px, LabelColumn.width);
+                        minimum: -200 / root.pixels-across;
+                        maximum: 200 / root.pixels-across;
+                        default: 0;
+                        step: 1 / root.pixels-across;
+                        steps: Steps.pixels(root.pixels-across);
+                        value <=> root.mask-shift;
+                        scale: root.pixels-across;
+                        text: (round(root.mask-shift * root.pixels-across) > 0 ? "+" : "") + round(root.mask-shift * root.pixels-across) + " px";
+                        changed(v) => { root.view-changed(); }
+                    }
+                    // What is faint in the mask cleared, from the left, and
+                    // what is nearly whole made so, from the right.
+                    levels-slider := RangeSlider {
+                        // Mask: the slider whose two handles are Clear below and Full above
+                        label: @tr("Levels");
+                        // Mask levels: what is selected less than this is not selected
+                        low-label: @tr("Clear below");
+                        // Mask levels: what is selected more than this is fully selected
+                        high-label: @tr("Full above");
+                        label-width: max(84px, LabelColumn.width);
+                        minimum: 0;
+                        maximum: 1;
+                        low-default: 0;
+                        high-default: 1;
+                        // As near as `Mask::leveled` lets them.
+                        gap: 0.05;
+                        step: 0.01;
+                        steps: Steps.percent;
+                        low <=> root.mask-low;
+                        high <=> root.mask-high;
+                        scale: 100;
+                        low-text: round(root.mask-low * 100);
+                        high-text: round(root.mask-high * 100) + "%";
+                        changed(low, high) => { root.view-changed(); }
+                    }
+                    // The gaps in the mask up to so many pixels, filled.
+                    gaps-slider := EditSlider {
+                        // Mask: closes breaks in it up to so many pixels wide
+                        label: @tr("Fill gaps");
+                        label-width: max(84px, LabelColumn.width);
+                        minimum: 0;
+                        maximum: 100 / root.pixels-across;
+                        default: 0;
+                        step: 1 / root.pixels-across;
+                        steps: Steps.pixels(root.pixels-across);
+                        value <=> root.mask-gaps;
+                        scale: root.pixels-across;
+                        text: round(root.mask-gaps * root.pixels-across) + " px";
+                        changed(v) => { root.view-changed(); }
+                    }
                 }
             }
         }
@@ -836,11 +915,10 @@ export component AdjustmentsSection inherits Section {
             // The chosen shape's own settings, reached by choosing its
             // row above; its invert is there already, not repeated
             // here. Nothing shown for a shape whose only setting is
-            // its own invert (Brush, Subject, Background, Sky,
-            // Object) — a card with nothing in it but the row's own
+            // its own invert (Brush, Subject, Background, Sky) — a card with nothing in it but the row's own
             // name would say it twice.
             if root.component-kind != ""
-                && (root.has-feather || root.component-kind == "Linear" || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth"): Rectangle {
+                && (root.has-feather || root.component-kind == "Linear" || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth" || root.component-kind == "Object"): Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.base;
                 border-width: 1px;
@@ -867,6 +945,33 @@ export component AdjustmentsSection inherits Section {
                         scale: 100;
                         text: round(root.mask-feather * 100) + "%";
                         changed(v) => { root.view-changed(); }
+                    }
+                    // Which of its two models an Object is asked of: the
+                    // host acts on the choice, and offers the larger's
+                    // download the first time.
+                    if root.component-kind == "Object": HorizontalLayout {
+                        spacing: Theme.space-2;
+                        model-words := Text {
+                            accessible-role: none;
+                            // Object mask: which AI model finds the object, Small or Large
+                            text: @tr("Model");
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Segmented {
+                            // The panel's Tab is the window's: no stop here.
+                            tab-stop: false;
+                            name: model-words.text;
+                            options: ["Small", "Large"];
+                            // Object mask: the two AI models
+                            labels: [@tr("Small"), @tr("Large")];
+                            tips: [@tr("Quicker to make"), @tr("Crisper edges on most pictures, and slower to make")];
+                            picks: false;
+                            current: root.object-large ? "Large" : "Small";
+                            selected(v) => { root.object-model-picked(v == "Large"); }
+                        }
                     }
                     // A linear gradient's bend, -2 to 2 shown as -100 to
                     // +100 (`mask::MAX_CURVATURE`); the wheel over its

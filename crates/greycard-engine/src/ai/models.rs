@@ -223,13 +223,24 @@ pub fn model_with(
         Shape::Sky { .. } => Some(sky_model(have, unavailable)),
         // The sky's prior alone: its labels are the outline.
         Shape::Landscape { .. } if !shape.is_unknown() => Some(&SKY),
-        Shape::Object { .. } => Some(&SAM),
+        Shape::Object { large, .. } => Some(object_model(*large)),
         Shape::Part { .. } => Some(&SAM3),
         // The frame's depth map: made by the worker's own path, not a
         // learned raster's, but its model is waited on, offered, and
         // its runtime offered first, as theirs are.
         Shape::Depth { .. } => Some(&greycard_ai::DEPTH),
         _ => None,
+    }
+}
+
+/// The model an Object is made with: SAM, or its larger sibling where the
+/// shape asks for that one. The mask as it was before `object-2`
+/// (`greycard_edit::key::object_legacy`) knew the one alone.
+pub fn object_model(large: bool) -> &'static Model {
+    if large && !greycard_edit::key::object_legacy() {
+        &SAM_LARGE
+    } else {
+        &SAM
     }
 }
 

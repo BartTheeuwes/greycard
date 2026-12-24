@@ -116,6 +116,18 @@ fn a_look_change_hides_the_overlay_and_a_shape_change_does_not() {
     app.invoke_target_changed(0);
     app.invoke_target_changed(1);
     assert_eq!(app.get_mask_refine(), 0.4, "shown again from the edit");
+    app.set_picture_width(6000);
+    app.set_mask_shift(-20.0 / 6000.0);
+    app.set_mask_low(0.1);
+    app.set_mask_high(0.7);
+    app.set_mask_gaps(10.0 / 6000.0);
+    app.invoke_view_changed();
+    assert!(app.get_show_mask(), "nor do the sliders under it");
+    app.invoke_target_changed(0);
+    app.invoke_target_changed(1);
+    assert_eq!(app.get_mask_shift(), -20.0 / 6000.0);
+    assert_eq!((app.get_mask_low(), app.get_mask_high()), (0.1, 0.7));
+    assert_eq!(app.get_mask_gaps(), 10.0 / 6000.0);
     app.set_exposure(0.5);
     app.invoke_view_changed();
     assert!(!app.get_show_mask(), "a look slider hides it");
@@ -1289,8 +1301,94 @@ fn a_refined_mask_is_made_again_only_when_its_making_moves() {
     let anew = made(&edit, &other, 1.0).expect("refined");
     assert!(!Arc::ptr_eq(&moved.0, &anew.0), "a new picture");
     edit.adjustments[0].mask.refine = 0.0;
+    edit.adjustments[0].mask.gaps = 0.002;
+    let closed = made(&edit, &other, 1.0).expect("filled with no Refine edge");
+    let kept = made(&edit, &other, 1.0).expect("filled");
+    assert!(Arc::ptr_eq(&closed.0, &kept.0), "kept the next frame");
+    edit.adjustments[0].mask.levels = [0.0, 0.5];
+    let leveled = made(&edit, &other, 1.0).expect("leveled");
+    assert!(!Arc::ptr_eq(&closed.0, &leveled.0), "new Levels");
+    edit.adjustments[0].mask.shift = 0.002;
+    let grown = made(&edit, &other, 1.0).expect("grown");
+    assert!(!Arc::ptr_eq(&leveled.0, &grown.0), "a new Grow / shrink");
+    let mask = &mut edit.adjustments[0].mask;
+    (mask.shift, mask.levels, mask.gaps) = (0.0, greycard_edit::mask::LEVEL, 0.0);
     assert!(made(&edit, &other, 1.0).is_none());
     assert!(cache.is_empty());
+}
+
+/// A drag of Grow / shrink, Levels, or Fill gaps works on the first half
+/// of the mask as it was made, any other change makes that again, and it
+/// is kept for the mask last made alone.
+#[test]
+fn a_masks_first_half_is_kept_while_what_follows_it_moves() {
+    let picture = Arc::new(greycard_render::refine::mask_picture(
+        &greycard_core::image::WorkingImage {
+            width: 60,
+            height: 40,
+            data: (0..60 * 40 * 3).map(|k| (k % 7) as f32 / 7.0).collect(),
+        },
+    ));
+    let aspect = 40.0 / 60.0;
+    let mask = Mask {
+        components: vec![greycard_edit::mask::Component {
+            shape: Shape::Linear {
+                from: [0.3, 0.3],
+                to: [0.6, 0.3],
+                curvature: 0.0,
+            },
+            ..Default::default()
+        }],
+        refine: 0.3,
+        ..Default::default()
+    };
+    let mut edit = Edit::default();
+    edit.adjustments = [7, 8]
+        .map(|id| Adjustment {
+            id,
+            mask: mask.clone(),
+            ..Default::default()
+        })
+        .into();
+    let mut cache = HashMap::new();
+    let mut made = |edit: &Edit| {
+        let (mut locals, _) =
+            bake_locals(edit, &mut HashMap::new(), &mut HashMap::new(), aspect, None);
+        refine_locals(
+            edit,
+            &mut locals,
+            &mut cache,
+            Some(&picture),
+            aspect,
+            0.0,
+            0.0,
+        );
+        [7, 8].map(|id| cache[&id].edged.as_ref().map(|e| e.0.clone()))
+    };
+    let [None, Some(first)] = made(&edit) else {
+        panic!("one kept, the last")
+    };
+    let changes: [fn(&mut Mask); 3] = [
+        |m| m.shift = 0.01,
+        |m| m.levels = [0.2, 0.7],
+        |m| m.gaps = 0.002,
+    ];
+    for change in changes {
+        change(&mut edit.adjustments[1].mask);
+        let [None, Some(kept)] = made(&edit) else {
+            panic!("one kept, the last")
+        };
+        assert!(Arc::ptr_eq(&first, &kept));
+    }
+    edit.adjustments[1].mask.refine = 0.6;
+    let [None, Some(anew)] = made(&edit) else {
+        panic!("one kept, the last")
+    };
+    assert!(!Arc::ptr_eq(&first, &anew), "a new Refine edge");
+    edit.adjustments[0].mask.shift = 0.01;
+    let [Some(_), None] = made(&edit) else {
+        panic!("the first mask's now")
+    };
 }
 
 /// A brush baked again with its strokes as they were, while the
@@ -1993,19 +2091,67 @@ fn a_masks_look_touched_before_an_abandoned_first_shape_keeps_the_mask() {
     assert_eq!(st.develop.edit.adjustments[0].look.light.exposure, 1.5);
 }
 
-/// The same abandoned first shape, the mask's Opacity or its Refine
-/// edge moved first: the mask stays, with what was set on it.
+/// Grow / shrink and Fill gaps where they show 0 px are exactly nothing,
+/// so nothing is moved, filled, or written; a length a file has is left
+/// as the file has it until its slider moves, whatever its size.
 #[test]
-fn a_masks_opacity_or_refine_set_before_an_abandoned_first_shape_keeps_the_mask() {
-    for refine in [false, true] {
+fn a_masks_length_under_half_a_pixel_is_nothing() {
+    let app = window(1);
+    app.set_picture_width(6000);
+    let mut edit = Edit::default();
+    edit.adjustments.push(Adjustment {
+        id: 1,
+        ..Default::default()
+    });
+    let read = |app: &App, edit: &Edit| {
+        let mask = &read_edit(app, edit, Some(0)).adjustments[0].mask;
+        (mask.shift, mask.gaps)
+    };
+    let set = |shift: f32, gaps: f32| {
+        app.set_mask_shift(shift);
+        app.set_mask_gaps(gaps);
+    };
+    let px = 1.0 / 6000.0;
+    for shift in [-0.4 * px, 0.4 * px] {
+        set(shift, 0.4 * px);
+        assert_eq!(read(&app, &edit), (0.0, 0.0));
+    }
+    for shift in [-0.6 * px, 0.6 * px] {
+        set(shift, 0.6 * px);
+        assert_eq!(read(&app, &edit), (shift, 0.6 * px));
+    }
+    for (shift, gaps) in [(-0.3 * px, 0.3 * px), (0.3 * px, 0.09), (-0.09, 0.09)] {
+        let mask = &mut edit.adjustments[0].mask;
+        (mask.shift, mask.gaps) = (shift, gaps);
+        set(shift, gaps);
+        assert_eq!(read(&app, &edit), (shift, gaps));
+    }
+}
+
+/// The same abandoned first shape, one of the sliders under the mask
+/// moved first: the mask stays, with what was set on it.
+#[test]
+fn a_mask_setting_moved_before_an_abandoned_first_shape_keeps_the_mask() {
+    let sliders = [
+        "Refine edge",
+        "Grow / shrink",
+        "Clear below",
+        "Full above",
+        "Fill gaps",
+        "Opacity",
+    ];
+    for set in sliders {
         let app = window(1);
         let (state, _worker) = crate::testing::state_for(&app, Vec::new());
         app.set_panel_tab("Masks".into());
         app.invoke_new_mask();
-        if refine {
-            app.set_mask_refine(0.4);
-        } else {
-            app.set_mask_opacity(0.6);
+        match set {
+            "Refine edge" => app.set_mask_refine(0.4),
+            "Grow / shrink" => app.set_mask_shift(-0.002),
+            "Clear below" => app.set_mask_low(0.3),
+            "Full above" => app.set_mask_high(0.7),
+            "Fill gaps" => app.set_mask_gaps(0.002),
+            _ => app.set_mask_opacity(0.6),
         }
         app.invoke_add_shape("Linear".into(), "Add".into());
         app.invoke_place_pressed(300.0, 200.0, false);
@@ -2014,16 +2160,21 @@ fn a_masks_opacity_or_refine_set_before_an_abandoned_first_shape_keeps_the_mask(
         assert_eq!(
             st.develop.edit.adjustments.len(),
             1,
-            "the mask stays: its {} was set",
-            if refine { "Refine edge" } else { "Opacity" }
+            "the mask stays: its {set} was set"
         );
         let a = &st.develop.edit.adjustments[0];
         assert!(a.mask.components.is_empty());
-        if refine {
-            assert_eq!(a.mask.refine, 0.4);
-        } else {
-            assert_eq!(a.opacity, 0.6);
+        let mut want = greycard_edit::Mask::default();
+        let mut opacity = 1.0;
+        match set {
+            "Refine edge" => want.refine = 0.4,
+            "Grow / shrink" => want.shift = -0.002,
+            "Clear below" => want.levels[0] = 0.3,
+            "Full above" => want.levels[1] = 0.7,
+            "Fill gaps" => want.gaps = 0.002,
+            _ => opacity = 0.6,
         }
+        assert_eq!((&a.mask, a.opacity), (&want, opacity));
     }
 }
 
@@ -5925,6 +6076,142 @@ fn a_declined_download_takes_an_object_just_picked_back_out() {
         "without the model the shape is not added"
     );
     crate::testing::remove_scratch(state, &dir);
+}
+
+/// An Object's Model row: Large offers that model's download, once a
+/// press whatever was answered before; declined, the Object is back at
+/// Small with nothing for an undo to find; taken, it is asked of the
+/// larger model once that is here, and back of the smaller by the row.
+/// The next Object starts with the one last picked.
+#[test]
+fn an_objects_model_row_offers_the_larger_model_and_goes_back_if_declined() {
+    use greycard_ai::{SAM, SAM_LARGE};
+    let Some((app, state, dir)) = a_mask_with_no_models("object-large") else {
+        return;
+    };
+    place(state.borrow().develop.store.as_ref().unwrap(), &SAM);
+    let press = || {
+        app.invoke_add_shape("Object".into(), "Add".into());
+        app.invoke_place_pressed(300.0, 200.0, false);
+        app.invoke_place_released();
+    };
+    let shape_at = |i: usize| {
+        let st = state.borrow();
+        st.develop.edit.adjustments[i].mask.components[0]
+            .shape
+            .clone()
+    };
+    let large_at = |i: usize| matches!(shape_at(i), Shape::Object { large: true, .. });
+    press();
+    assert_eq!(app.get_component_kind(), "Object");
+    assert!(!app.get_object_large() && !large_at(0));
+    ask_learned(&app, &state);
+    assert!(!app.get_fetch_open(), "the smaller is here");
+
+    // Not now, twice: each press offers it, and each leaves Small.
+    for _ in 0..2 {
+        app.invoke_object_model_picked(true);
+        assert!(app.get_object_large() && large_at(0));
+        ask_learned(&app, &state);
+        assert!(app.get_fetch_open(), "offered");
+        let offered = state.borrow().sheets.fetch;
+        assert_eq!(offered, Some(crate::Fetch::Model(&SAM_LARGE)));
+        app.invoke_fetch_answered(false);
+        assert!(!app.get_object_large() && !large_at(0), "back at Small");
+        assert_eq!(app.get_status(), "the Object stays with the small model");
+        ask_learned(&app, &state);
+        assert!(!app.get_fetch_open(), "and not offered again by itself");
+    }
+
+    // Download: sent, and asked of it once it is here.
+    app.invoke_object_model_picked(true);
+    ask_learned(&app, &state);
+    app.invoke_fetch_answered(true);
+    assert_eq!(state.borrow().sheets.models.sent, vec![SAM_LARGE.id]);
+    assert!(large_at(0), "waits for it");
+    place(state.borrow().develop.store.as_ref().unwrap(), &SAM_LARGE);
+    crate::panel::deliver::deliver(&app, Outcome::Fetched { model: &SAM_LARGE });
+    ask_learned(&app, &state);
+    let asked = |i: usize| {
+        let st = state.borrow();
+        let id = st.develop.edit.adjustments[i].id;
+        st.develop.asked.get(&(id, 0)).cloned()
+    };
+    assert_eq!(asked(0), Some(shape_at(0)));
+    assert!(large_at(0) && !app.get_fetch_open());
+
+    // The next Object starts there; Small again, and the first keeps its
+    // own.
+    app.invoke_new_mask();
+    press();
+    assert!(large_at(1) && app.get_object_large());
+    app.invoke_object_model_picked(false);
+    assert!(large_at(0) && !large_at(1));
+    ask_learned(&app, &state);
+    assert_eq!(asked(1), Some(shape_at(1)));
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// What is under Advanced options is folded away for a mask that uses
+/// none of it, and shown for one that does.
+#[test]
+fn advanced_options_open_for_a_mask_that_uses_them() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    assert!(!app.get_mask_advanced());
+    let show = |f: &dyn Fn(&mut greycard_edit::mask::Mask)| {
+        app.set_mask_advanced(false);
+        let mut st = state.borrow_mut();
+        let mask = &mut st.develop.edit.adjustments[0].mask;
+        (mask.shift, mask.levels, mask.gaps) = (0.0, greycard_edit::mask::LEVEL, 0.0);
+        f(mask);
+        crate::panel::edit::show_edit(&st, &st.develop.edit, &app, st.develop.target);
+        app.get_mask_advanced()
+    };
+    assert!(!show(&|_| {}));
+    assert!(!show(&|m| m.refine = 0.5), "Refine edge is above it");
+    assert!(show(&|m| m.shift = -0.002));
+    assert!(show(&|m| m.levels = [0.0, 0.8]));
+    assert!(show(&|m| m.gaps = 0.002));
+}
+
+/// A right press on an object takes away where it is, and a hand that
+/// moves in it does not make it a box; a left press that travels still
+/// does, before it and after it.
+#[test]
+fn a_right_press_that_travels_stays_a_pick_that_takes_away() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Object".into(), "Add".into());
+    let object = || {
+        let st = state.borrow();
+        let shape = &st.develop.edit.adjustments[0].mask.components[0].shape;
+        let Shape::Object { picks, boxes, .. } = shape else {
+            panic!("{shape:?}")
+        };
+        let positive: Vec<bool> = picks.iter().map(|p| p.positive).collect();
+        (positive, boxes.len())
+    };
+    let drag = |right: bool| {
+        app.invoke_place_pressed(300.0, 200.0, right);
+        app.invoke_place_dragged(380.0, 260.0);
+        app.invoke_place_dragged(420.0, 300.0);
+        app.invoke_place_released();
+    };
+    // As the shape's first press, and into a shape already there.
+    drag(true);
+    assert_eq!(object(), (vec![false], 0), "the first press");
+    drag(false);
+    assert_eq!(object(), (vec![false], 1), "a left press is a box");
+    drag(true);
+    assert_eq!(object(), (vec![false, false], 1), "a later right press");
+    drag(false);
+    assert_eq!(object(), (vec![false, false], 2), "and a box again");
 }
 
 /// Landscape and People ask for their download before any shape is

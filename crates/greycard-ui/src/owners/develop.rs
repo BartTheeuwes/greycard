@@ -304,6 +304,13 @@ pub(crate) struct Develop {
     /// in the store: the download declined, the shape goes again and
     /// the mask stays.
     pub(crate) fresh_learned: Option<panel::mask::FreshLearned>,
+    /// An Object just asked of its larger model while that one is not in
+    /// the store, by its mask's id and its place there: the download
+    /// declined, it goes back to the smaller.
+    pub(crate) enlarged: Option<(u64, usize)>,
+    /// The model last picked for an Object this session, the larger or
+    /// not: the next Object starts with it.
+    pub(crate) object_large: bool,
     /// A mask shape being drawn in the viewport.
     pub(crate) placing: Option<Placing>,
     /// The brush row was put on Subtract by a brush asked for under
@@ -346,8 +353,8 @@ pub(crate) struct Develop {
     /// The brushes' rasters, by adjustment id and component index,
     /// kept up with their strokes a stamp at a time.
     pub(crate) rasters: HashMap<(u64, usize), Arc<Raster>>,
-    /// The masks refined (Refine edge), by adjustment id, with what
-    /// each was made from: made again only when that changes.
+    /// The masks reworked (`Mask::is_reworked`), by adjustment id, with
+    /// what each was made from: made again only when that changes.
     pub(crate) refined: HashMap<u64, crate::panel::mask::Refined>,
     /// The repair tool in hand, the stroke under way (a patch index),
     /// and a patch's handle being dragged: the patch as grabbed, the

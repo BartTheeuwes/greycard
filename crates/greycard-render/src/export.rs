@@ -1245,7 +1245,7 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {
-                local.refine(p, sh / sw, global.light.exposure, stops);
+                local.refine(p, sh / sw, global.light.exposure, stops, &mut None);
             }
             local
         })

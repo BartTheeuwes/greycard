@@ -976,6 +976,7 @@ fn a_save_leaves_the_view_and_the_hand_alone() {
             index: 0,
             component: None,
             boxed: false,
+            right: false,
             held: false,
             drawn: Vec::new(),
         });
