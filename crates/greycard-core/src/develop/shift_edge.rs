@@ -143,9 +143,9 @@ fn alike(guide: &[[f32; 3]], mask: &[f32], w: usize, h: usize, reach: f32, eps: 
     let sums = summed.plane(|bx, by| {
         let mut sums = [0.0f32; 2 * SIDE];
         for y in by * s..((by + 1) * s).min(h) {
-            for i in y * w + bx * s..y * w + ((bx + 1) * s).min(w) {
+            let row = y * w + bx * s..y * w + ((bx + 1) * s).min(w);
+            for (i, &[l, a, b]) in row.clone().zip(&guide[row]) {
                 let (side, k) = weigh(i);
-                let [l, a, b] = guide[i];
                 let v = [1.0, l, a, b, l * l, l * a, l * b, a * a, a * b, b * b];
                 for (o, v) in sums[side..side + SIDE].iter_mut().zip(v) {
                     *o += k * v;
@@ -419,7 +419,7 @@ mod tests {
     /// part, and the sky between them is not.
     #[test]
     fn hair_is_taken_by_its_part_and_the_sky_between_it_is_not() {
-        let hair = |y: usize| y % 8 == 0;
+        let hair = |y: usize| y.is_multiple_of(8);
         let part = 0.5;
         let guide = picture(|x, y| match x {
             0..80 => 1.0,
