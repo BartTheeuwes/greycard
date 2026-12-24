@@ -11,6 +11,10 @@ on:
       package:
         type: string
         required: true
+    outputs:
+      # Whether a runner took the job, whatever came of it.
+      started:
+        value: ${{ jobs.package.outputs.started }}
 
 permissions:
   contents: read
@@ -30,7 +34,12 @@ jobs:
     defaults:
       run:
         shell: bash
+    outputs:
+      started: ${{ steps.here.outputs.started }}
     steps:
+      - id: here
+        run: echo started=yes >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -75,7 +84,7 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             tar xzf target/dist/greycard-*-macos.tar.gz -C trial --strip-components 1
             cp packaging/trial/* trial/
-            rm trial/build-here.sh
+            rm trial/build-here.sh trial/install.sh trial/uninstall.sh trial/README.md
             sed -i '' "s|@REPO@|$GITHUB_REPOSITORY|g; s|@SHA@|$GITHUB_SHA|g" \
               trial/Update.command "trial/READ ME.txt"
             chmod +x trial/*.command
