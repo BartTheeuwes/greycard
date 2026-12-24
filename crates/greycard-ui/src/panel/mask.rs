@@ -673,6 +673,10 @@ pub(crate) fn pick_model(st: &mut State, app: &App, large: bool) -> bool {
         return false;
     }
     app.set_object_large(large);
+    // The edit has it at once, as every press of the mask's own does: a
+    // mask is asked for, and its model offered, for a shape it holds.
+    let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    st.develop.edit = edit;
     st.develop.object_large = large;
     let id = greycard_ai::SAM_LARGE.id;
     let missing = |s: &greycard_ai::Store| !s.have(&greycard_ai::SAM_LARGE);

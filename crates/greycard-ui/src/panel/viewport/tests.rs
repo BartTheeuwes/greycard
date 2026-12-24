@@ -4410,7 +4410,9 @@ fn the_masks_menus_hand_the_keys_back() {
     use std::cell::RefCell;
     let app = window(3);
     app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 1200.0));
+        // Tall enough for a menu to open under its button: one lifted
+        // over the pointer would start at the entry under it.
+        .set_size(slint::LogicalSize::new(1500.0, 1500.0));
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     {
         let mut st = state.borrow_mut();

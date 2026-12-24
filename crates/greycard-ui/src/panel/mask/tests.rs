@@ -1342,14 +1342,15 @@ fn a_masks_first_half_is_kept_while_what_follows_it_moves() {
         refine: 0.3,
         ..Default::default()
     };
-    let mut edit = Edit::default();
-    edit.adjustments = [7, 8]
-        .map(|id| Adjustment {
-            id,
-            mask: mask.clone(),
-            ..Default::default()
-        })
-        .into();
+    let both = [7, 8].map(|id| Adjustment {
+        id,
+        mask: mask.clone(),
+        ..Default::default()
+    });
+    let mut edit = Edit {
+        adjustments: both.into(),
+        ..Default::default()
+    };
     let mut cache = HashMap::new();
     let mut made = |edit: &Edit| {
         let (mut locals, _) =
