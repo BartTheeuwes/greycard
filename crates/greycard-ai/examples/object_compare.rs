@@ -12,8 +12,8 @@
 //!
 //! The new mask's numbers can be tried without a build: `--scale`,
 //! `--min-crop`, `--max-crop`, `--max-area`, `--radius MIN,MAX`,
-//! `--eps`, `--sharpen`, `--agree`, `--most-taken`, and `--gone`, each
-//! over its constant in `greycard_ai::object`.
+//! `--eps`, `--sharpen`, `--agree`, `--near`, `--most-taken`, and
+//! `--gone`, each over its constant in `greycard_ai::object`.
 //!
 //! The models are the editor's, or those of the store `GREYCARD_MODELS`
 //! names. For the trial of the two masks: goes when it is over.
@@ -62,6 +62,7 @@ fn main() {
             "--eps" => t.eps = one(&mut args),
             "--sharpen" => t.sharpen = one(&mut args),
             "--agree" => t.agree = one(&mut args),
+            "--near" => t.near = one(&mut args),
             "--most-taken" => t.most_taken = one(&mut args),
             "--gone" => t.gone = one(&mut args),
             _ if a.starts_with("--") => {

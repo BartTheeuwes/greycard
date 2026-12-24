@@ -292,8 +292,10 @@ pub const PERSON_EDGE: &str = "person-edge-1";
 /// (greycard-ai's `object`). 2: a small object looked at in a crop of
 /// its own, a click that takes away heeded outside every box and
 /// taking the part under it, and the edge held to the picture's color,
-/// 2026-12-23. Before it an Object had no version in the key.
-pub const OBJECT_PIPELINE: &str = "object-2";
+/// 2026-12-23. 3: a click takes the whole of a thing over a part the
+/// model rates all but alike, 2026-12-24. Before 2 an Object had no
+/// version in the key.
+pub const OBJECT_PIPELINE: &str = "object-3";
 /// The Object mask as it was before [`OBJECT_PIPELINE`], for the trial
 /// of the two side by side ([`object_legacy`]).
 pub const OBJECT_LEGACY: &str = "object-legacy";

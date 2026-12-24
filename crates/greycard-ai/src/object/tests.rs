@@ -432,13 +432,26 @@ fn the_answer_taken_heeds_the_clicks() {
     ];
     let add = point(0.1, 0.5, true);
     let cut = point(0.6, 0.5, false);
-    let score =
-        |prompts: &[Prompt], prior: Option<&[f32]>| best(&three, prompts, prior).unwrap().score;
+    let score = |prompts: &[Prompt], prior: Option<&[f32]>| {
+        best(&three, prompts, prior, 0.0).unwrap().score
+    };
     assert_eq!(score(&[add], None), 0.95);
     assert_eq!(score(&[add, cut], None), 0.8);
     let before = answer(0, 62, 0.0).logits;
     assert_eq!(score(&[add, cut], Some(&before)), 0.7);
-    assert!(best(&[], &[add], None).is_none());
+    assert!(best(&[], &[add], None, 0.0).is_none());
+
+    // Rated all but alike, the larger; not one that heeds less.
+    let parts = [
+        answer(0, 60, 0.95),
+        answer(0, 100, 0.9),
+        answer(0, 200, 0.7),
+    ];
+    let taken = |prompts: &[Prompt], near: f32| best(&parts, prompts, None, near).unwrap().score;
+    assert_eq!(taken(&[add], 0.0), 0.95);
+    assert_eq!(taken(&[add], NEAR), 0.9);
+    assert_eq!(taken(&[add], 0.3), 0.7);
+    assert_eq!(taken(&[add, cut], 0.3), 0.9);
 
     // What is under a click: the best rated that has the click, has no
     // click that adds, and leaves the object standing.
@@ -452,6 +465,42 @@ fn the_answer_taken_heeds_the_clicks() {
     assert_eq!(taken(0.5), Some(0.9));
     assert_eq!(taken(0.3), Some(0.6));
     assert_eq!(taken(0.1), None);
+}
+
+/// Of a part and the whole rated all but alike, a click takes the whole;
+/// a box has said how much is meant, and takes the better rated.
+#[test]
+fn a_click_takes_the_whole_of_a_thing_and_a_box_what_it_is_round() {
+    struct PartOrWhole;
+    impl Sight for PartOrWhole {
+        type Embedding = ();
+        fn picture(&mut self, _: Option<Rect>) -> Rgb8 {
+            Rgb8::new(30, 20, vec![90; 30 * 20 * 3])
+        }
+        fn embed(&mut self, _: &Rgb8) -> Result<()> {
+            Ok(())
+        }
+        fn answers(&mut self, _: &(), _: &[Prompt]) -> Result<Vec<Answer>> {
+            let to = |x: usize, score| Answer {
+                logits: (0..MASK * MASK)
+                    .map(|k| if k % MASK < x { 6.0 } else { -6.0 })
+                    .collect(),
+                score,
+            };
+            Ok(vec![to(MASK / 4, 0.95), to(MASK / 2, 0.9)])
+        }
+    }
+    let covered = |prompt: Prompt| {
+        let (frame, tuning) = ((600, 400), Tuning::default());
+        let mut views = Views::default();
+        let found = find(&mut PartOrWhole, &mut views, 1, &[prompt], frame, &tuning);
+        let (_, data) = raster(&found.expect("found"), frame);
+        data.iter().sum::<f32>() / data.len() as f32
+    };
+    let click = covered(point(60.0, 200.0, true));
+    let round = covered(boxed([0.0, 0.0, 150.0, 400.0]));
+    assert!((click - 0.5).abs() < 0.02, "{click}");
+    assert!((round - 0.25).abs() < 0.02, "{round}");
 }
 
 #[test]

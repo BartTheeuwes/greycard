@@ -66,6 +66,16 @@ pub const SHARPEN: f32 = 1.5;
 /// The least the crop's answer must overlap what was found on the whole
 /// frame (intersection over union) to stand for it.
 pub const AGREE: f32 = 0.4;
+/// How near the best rating another answer to clicks alone may be rated
+/// for the larger of them to be taken. One click is on a part, on what
+/// that is a part of, and on the whole thing, and the model often rates
+/// the three all but alike. Set on 40 pictures with a true outline and
+/// then tried on 60 others, five clicks each: the mask came a good deal
+/// nearer the outline for 11 of the 300 clicks and further for 1 by the
+/// smaller model, 14 and 1 by the larger. The outlines are of whole
+/// things, so this does not say what it costs someone after a part, who
+/// has the box and the clicks that take away.
+pub const NEAR: f32 = 0.08;
 /// The most of a mask a click that takes away may take with the part of
 /// it found under the click ([`part`]).
 pub const MOST_TAKEN: f32 = 0.6;
@@ -89,6 +99,7 @@ pub struct Tuning {
     pub eps: f32,
     pub sharpen: f32,
     pub agree: f32,
+    pub near: f32,
     pub most_taken: f32,
     pub gone: f32,
 }
@@ -105,6 +116,7 @@ impl Default for Tuning {
             eps: EPS,
             sharpen: SHARPEN,
             agree: AGREE,
+            near: NEAR,
             most_taken: MOST_TAKEN,
             gone: GONE,
         }
@@ -417,7 +429,10 @@ fn look<S: Sight>(
     let answers = sight.answers(&view.embedding, &prompts)?;
     run.decodes += 1;
     let adding: Vec<Prompt> = prompts.iter().copied().filter(adds).collect();
-    let mut answer = best(&answers, &adding, prior)
+    // A box says how much is meant.
+    let boxed = prompts.iter().any(|p| matches!(p, Prompt::Box { .. }));
+    let near = if boxed { 0.0 } else { tuning.near };
+    let mut answer = best(&answers, &adding, prior, near)
         .ok_or_else(|| Error::Shape("no answers".into()))?
         .clone();
     for p in &prompts {
@@ -443,7 +458,7 @@ fn look<S: Sight>(
     }
     // A click with no part of its own under it: an answer that goes with
     // more of the clicks, if the model gave one.
-    if let Some(other) = best(&answers, &prompts, prior)
+    if let Some(other) = best(&answers, &prompts, prior, near)
         && heeded(other, &prompts) > heeded(&answer, &prompts)
     {
         answer = other.clone();
@@ -506,18 +521,24 @@ fn heeded(a: &Answer, prompts: &[Prompt]) -> usize {
 
 /// The answer that goes with the most of the clicks in `prompts`; of
 /// those alike, the one most like `prior` where there is one, else the
-/// one the model rates best.
+/// largest of those the model rates within `near` of the best.
 fn best<'a>(
     answers: &'a [Answer],
     prompts: &[Prompt],
     prior: Option<&[f32]>,
+    near: f32,
 ) -> Option<&'a Answer> {
-    let rate = |a: &Answer| prior.map_or(a.score, |p| overlap(&a.logits, p));
-    answers
-        .iter()
-        .map(|a| (heeded(a, prompts), rate(a), a))
-        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
-        .map(|(_, _, a)| a)
+    let most = answers.iter().map(|a| heeded(a, prompts)).max()?;
+    let alike = || answers.iter().filter(|a| heeded(a, prompts) == most);
+    if let Some(prior) = prior {
+        let like = |a: &Answer| overlap(&a.logits, prior);
+        return alike().max_by(|a, b| like(a).total_cmp(&like(b)));
+    }
+    let top = alike().map(|a| a.score).max_by(f32::total_cmp)?;
+    let size = |a: &Answer| a.logits.iter().filter(|&&l| l > 0.0).count();
+    alike()
+        .filter(|a| a.score >= top - near)
+        .max_by(|a, b| size(a).cmp(&size(b)).then(a.score.total_cmp(&b.score)))
 }
 
 /// The crop an object of box `about` (the frame's pixels) is looked at

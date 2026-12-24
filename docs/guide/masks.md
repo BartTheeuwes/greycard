@@ -309,7 +309,9 @@ another shape.
 
 Click **Object**, then click the thing you want, right-click to
 exclude something, or drag a box around it. With an Object shape
-chosen, the button reads **Pick** and adds more clicks to it.
+chosen, the button reads **Pick** and adds more clicks to it. A click
+leans toward the whole of a thing: for a part of it, drag a box around
+that part, or right-click the rest.
 
 An Object can be found by either of two models, set by **Model** in the
 shape's card. **Small** is the quicker one. **Large** gives crisper
