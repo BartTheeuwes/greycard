@@ -86,7 +86,7 @@ jobs:
           cargo nextest run --locked --profile ci --no-fail-fast --color never 2>&1 | tee tests.log || {
             sed -n '/^ *Summary/,$p' tests.log | grep -E '^ *(FAIL|TIMEOUT|SIG|TRY [0-9]+ (FAIL|TMT))' | sed 's/^.*\] *//' | sort -u |
               paste -sd ';' | cut -c1-3500 | sed 's/^/::error title=failed tests::/'
-            grep -A2 'panicked at' tests.log | grep -v '^--' | paste -sd '|' | cut -c1-3500 | sed 's/^/::error title=panics::/'
+            grep -A3 'panicked at' tests.log | grep -v '^--' | cut -c1-400 | awk '!said[$0]++' | paste -sd '|' | cut -c1-3500 | sed 's/^/::error title=panics::/'
             grep -E '^(error|warning: unused)' -A3 tests.log | head -12 | paste -sd '|' | cut -c1-3500 | sed 's/^/::error title=build::/'
             exit 1
           }

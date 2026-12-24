@@ -915,8 +915,9 @@ export component AdjustmentsSection inherits Section {
             // The chosen shape's own settings, reached by choosing its
             // row above; its invert is there already, not repeated
             // here. Nothing shown for a shape whose only setting is
-            // its own invert (Brush, Subject, Background, Sky) — a card with nothing in it but the row's own
-            // name would say it twice.
+            // its own invert (Brush, Subject, Background, Sky) — a
+            // card with nothing in it but the row's own name would say
+            // it twice.
             if root.component-kind != ""
                 && (root.has-feather || root.component-kind == "Linear" || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth" || root.component-kind == "Object"): Rectangle {
                 border-radius: Theme.radius-md;

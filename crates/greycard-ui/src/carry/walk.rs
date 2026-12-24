@@ -844,9 +844,9 @@ fn every_panel_choice_is_off_the_walk_in_the_source() {
             panic!("a choice in {file}, on neither list: {body}");
         }
     }
-    // The Negative section's film-type choice is one more, and the lens
-    // section's another.
-    assert_eq!(panel, 24, "the panel's choices");
+    // The Negative section's film-type choice is one more, the lens
+    // section's another, and an Object's model another.
+    assert_eq!(panel, 25, "the panel's choices");
     assert!(uses.len() > panel + 20, "{} choices in all", uses.len());
 }
 

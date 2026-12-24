@@ -32,6 +32,8 @@ export component Fold inherits Rectangle {
             animate transform-rotation { duration: 120ms; easing: ease-out; }
         }
         Text {
+            // The fold says it to a screen reader.
+            accessible-role: none;
             text: root.title;
             font-size: Theme.font-xs;
             color: head.has-hover ? Theme.text : Theme.text-secondary;

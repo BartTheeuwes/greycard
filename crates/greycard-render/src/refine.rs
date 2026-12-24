@@ -569,7 +569,9 @@ mod tests {
         let made = |mask: &Mask, edged: &mut Option<Edged>| {
             refined(mask, &[None], None, &picture, aspect, 0.2, 0.7, edged).expect("reworked")
         };
-        let mut mask = right_of(0.49, 0.4);
+        // Its edge well inside the light side, so there is as much like it
+        // to grow onto as to shrink off.
+        let mut mask = right_of(0.6, 0.4);
         let mut edged = None;
         let plain = made(&mask, &mut edged);
         let first = edged.clone().expect("kept");
