@@ -1,0 +1,22 @@
+greycard: a trial of new Object masks (Mac)
+Built from @REPO@, commit @SHA@. Not an official greycard release.
+
+1. Put copies of a few photos in the "photos" folder here. It is made
+   the first time you open the trial. Use copies: an edit made with the
+   trial's new settings opens read-only in an older greycard.
+2. Double-click "1 New masks". Quit greycard before opening another one.
+
+What to try
+- Masks, Object: draw a box, or click. Right-click takes a part away.
+- Model, Small or Large, in the Object's card. The first time you choose
+  Large, greycard offers its download (about 467 MB).
+- Under Advanced options: Grow / shrink, Levels, and Fill gaps.
+
+Old against new
+- "2 Old masks" makes Object masks the way greycard made them before, on
+  the same photos and edits.
+- "3 Old beside new" makes both for every Object mask, and puts the last
+  one's pictures in "compared". Open side_by_side.png first.
+
+"Update" fetches the newest build and keeps your photos and models.
+To remove the trial, delete this folder.
