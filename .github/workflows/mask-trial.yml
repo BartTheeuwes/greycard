@@ -167,7 +167,7 @@ jobs:
             codesign --verify --deep --strict trial/greycard.app
             trial/greycard.app/Contents/MacOS/greycard --version
             COPYFILE_DISABLE=1 tar czf "out/greycard-mask-trial-${{ matrix.package }}.tar.gz" -C trial .
-            tar tzf "out/greycard-mask-trial-${{ matrix.package }}.tar.gz" | head -40
+            tar tzf "out/greycard-mask-trial-${{ matrix.package }}.tar.gz"
           else
             cp target/dist/greycard-*-windows.zip out/greycard-mask-trial-windows.zip
           fi
@@ -187,8 +187,11 @@ jobs:
           printf '%s\n\n%s\n' \
             "Builds of the branch $GITHUB_REF_NAME for its author to try new Object masks. Not an official greycard release; those are at https://github.com/jessolmstead/greycard/releases." \
             "Last built from $GITHUB_SHA." > notes.md
+          # The tag is pushed by hand, once: this job's token may not make
+          # one on a commit that adds a workflow. Two jobs may both find no
+          # release; the second's create fails and its upload still lands.
           gh release view mask-trial >/dev/null 2>&1 ||
-            gh release create mask-trial --prerelease --target "$GITHUB_SHA" \
+            gh release create mask-trial --verify-tag --prerelease --latest=false \
               --title "Object mask trial (unofficial)" --notes-file notes.md || true
           for try in 1 2 3; do
             gh release upload mask-trial out/* --clobber && break

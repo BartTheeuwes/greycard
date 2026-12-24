@@ -5,6 +5,7 @@ Built from @REPO@, commit @SHA@. Not an official greycard release.
    the first time you open the trial. Use copies: an edit made with the
    trial's new settings opens read-only in an older greycard.
 2. Double-click "1 New masks". Quit greycard before opening another one.
+   If it asks whether to download every model now, choose "As needed".
 
 What to try
 - Masks, Object: draw a box, or click. Right-click takes a part away.
