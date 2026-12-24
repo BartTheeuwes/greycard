@@ -1,0 +1,130 @@
+# One package of the Object mask trial, on one kind of runner:
+# mask-trial.yml calls this once a try.
+name: Mask trial package
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      package:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  package:
+    name: ${{ inputs.package }} on ${{ inputs.os }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 150
+    # For the last step's upload alone; nothing else is given the token.
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Static lcms2
+        run: echo "LCMS2_STATIC=1" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: ONNX Runtime library
+        run: |
+          if [ "${{ inputs.package }}" = x86_64 ]; then
+            scripts/ort-intel-mac.sh release
+          else
+            scripts/ort-dylib.sh release
+          fi
+
+      - name: Build
+        run: cargo build --locked --release -p greycard-ui -p greycard-cli
+
+      - name: cargo-about from the cache
+        id: cargo-about
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-about
+            ~/.cargo/bin/cargo-about.exe
+          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install cargo-about
+        if: steps.cargo-about.outputs.cache-hit != 'true'
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
+
+      - name: Package
+        run: scripts/package.sh
+
+      - name: The trial's folder
+        run: |
+          mkdir trial out
+          if [ "$RUNNER_OS" = macOS ]; then
+            tar xzf target/dist/greycard-*-macos.tar.gz -C trial --strip-components 1
+            cp packaging/trial/* trial/
+            rm trial/build-here.sh
+            sed -i '' "s|@REPO@|$GITHUB_REPOSITORY|g; s|@SHA@|$GITHUB_SHA|g" \
+              trial/Update.command "trial/READ ME.txt"
+            chmod +x trial/*.command
+            codesign --verify --deep --strict trial/greycard.app
+            trial/greycard.app/Contents/MacOS/greycard --version
+            COPYFILE_DISABLE=1 tar czf "out/greycard-mask-trial-${{ inputs.package }}.tar.gz" -C trial .
+            tar tzf "out/greycard-mask-trial-${{ inputs.package }}.tar.gz"
+          else
+            cp target/dist/greycard-*-windows.zip out/greycard-mask-trial-windows.zip
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: greycard-mask-trial-${{ inputs.package }}-${{ inputs.os }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Under the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          printf '%s\n\n%s\n' \
+            "Builds of the branch $GITHUB_REF_NAME for its author to try new Object masks. Not an official greycard release; those are at https://github.com/jessolmstead/greycard/releases." \
+            "Last built from $GITHUB_SHA." > notes.md
+          # The tag is pushed by hand, once: this job's token may not make
+          # one on a commit that adds a workflow. Two jobs may both find no
+          # release; the second's create fails and its upload still lands.
+          gh release view mask-trial >/dev/null 2>&1 ||
+            gh release create mask-trial --verify-tag --prerelease --latest=false \
+              --title "Object mask trial (unofficial)" --notes-file notes.md || true
+          for try in 1 2 3; do
+            gh release upload mask-trial out/* --clobber && break
+            [ "$try" = 3 ] && exit 1
+            sleep 20
+          done
+          gh release edit mask-trial --prerelease --notes-file notes.md
+
+      # The two Object models by the app's own fetch, from where the
+      # window would fetch them, each held to its hash.
+      - name: The Object models download
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            bin=trial/greycard.app/Contents/MacOS/greycard
+          else
+            bin=target/release/greycard.exe
+          fi
+          export XDG_CACHE_HOME="$RUNNER_TEMP/cache"
+          "$bin" models --fetch sam2.1-hiera-small-fp32
+          "$bin" models --fetch sam2.1-hiera-large-fp16
+          "$bin" models
