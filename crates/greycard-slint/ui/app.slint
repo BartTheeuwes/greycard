@@ -2129,6 +2129,10 @@ export component App inherits Window {
     // The chosen linear's curvature (`mask::Shape::Linear`), the
     // slider's and the wheel's over its middle handle.
     in-out property <float> mask-curvature: 0;
+    // The chosen Object's, Subject's, or Background's Fine edges
+    // (`mask::Shape::Object`), and the switch pressed.
+    in property <bool> mask-fine: false;
+    callback mask-fine-picked(bool);
     // The chosen shape's window when it is a luminance or a color
     // range: Oklab lightness 0 to 1; Oklch hue and widths in degrees,
     // chroma in Oklab's units (`mask::Shape`).
@@ -7462,6 +7466,8 @@ export component App inherits Window {
                                     has-feather <=> root.has-feather;
                                     mask-feather <=> root.mask-feather;
                                     mask-curvature <=> root.mask-curvature;
+                                    mask-fine: root.mask-fine;
+                                    mask-fine-picked(a) => { root.mask-fine-picked(a); }
                                     lum-low <=> root.lum-low;
                                     lum-high <=> root.lum-high;
                                     lum-low-feather <=> root.lum-low-feather;

@@ -588,7 +588,7 @@ fn an_open_carries_the_shapes_the_window_would_ask_for() {
         id: 4,
         mask: Mask {
             components: vec![
-                shape(Shape::Subject {}, true),
+                shape(Shape::Subject { fine: false }, true),
                 shape(Shape::Sky { picks: Vec::new() }, true),
                 shape(Shape::Sky { picks: Vec::new() }, false),
             ],
@@ -602,7 +602,7 @@ fn an_open_carries_the_shapes_the_window_would_ask_for() {
         // SAM declined: the Sky is the sky model's alone, in the store.
         st.sheets.declined = vec![greycard_ai::SAM.id];
         assert!(matches!(
-            step_now(&st, &Shape::Subject {}),
+            step_now(&st, &Shape::Subject { fine: false }),
             Some(Step::Offer(..))
         ));
         let asks = asks_at_open(&st, &edit);
@@ -1614,7 +1614,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
     let raster = |v: u8| Arc::new(Raster::from_data(1.5, 16, vec![v; 16 * 11]));
     let made = |v: u8| Outcome::Mask {
         key: (id, 0),
-        shape: Shape::Subject {},
+        shape: Shape::Subject { fine: true },
         file: None,
         raster: raster(v),
         provider: Some("CPU"),
@@ -1626,7 +1626,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
         .borrow_mut()
         .develop
         .asked
-        .insert((id, 0), Shape::Subject {});
+        .insert((id, 0), Shape::Subject { fine: true });
     assert!(app.get_show_mask(), "shown from the ask");
     crate::panel::deliver::deliver(&app, made(200));
     assert!(app.get_show_mask(), "found: shown still");
@@ -1636,7 +1636,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
             .borrow_mut()
             .develop
             .asked
-            .insert((id, 0), Shape::Subject {});
+            .insert((id, 0), Shape::Subject { fine: true });
         if by_slider {
             app.set_exposure(0.5);
             app.invoke_view_changed();
@@ -1653,7 +1653,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
             .borrow_mut()
             .develop
             .asked
-            .insert((id, 0), Shape::Subject {});
+            .insert((id, 0), Shape::Subject { fine: true });
         crate::panel::deliver::deliver(&app, made(200));
         assert!(!app.get_show_mask(), "no edit, turned off since: off");
     }
@@ -1662,7 +1662,9 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
     // Asked again after a reopen: not shown either.
     {
         let mut st = state.borrow_mut();
-        st.develop.asked.insert((id, 0), Shape::Subject {});
+        st.develop
+            .asked
+            .insert((id, 0), Shape::Subject { fine: true });
         st.develop.quiet.insert((id, 0));
     }
     crate::panel::deliver::deliver(&app, made(9));
@@ -1670,7 +1672,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
     assert!(state.borrow().develop.quiet.is_empty());
     let st = state.borrow();
     let (shape, held) = &st.develop.learned[&(id, 0)];
-    assert_eq!(*shape, Shape::Subject {});
+    assert_eq!(*shape, Shape::Subject { fine: true });
     assert!(held.data().iter().all(|&v| v == 9));
 }
 
@@ -1691,7 +1693,7 @@ fn every_open_asks_for_the_learned_rasters_again() {
         enabled: true,
         mask: greycard_edit::mask::Mask {
             components: vec![greycard_edit::mask::Component {
-                shape: Shape::Subject {},
+                shape: Shape::Subject { fine: false },
                 ..Default::default()
             }],
             invert: false,
@@ -1706,11 +1708,13 @@ fn every_open_asks_for_the_learned_rasters_again() {
         st.develop.learned.insert(
             (1, 0),
             (
-                Shape::Subject {},
+                Shape::Subject { fine: false },
                 Arc::new(Raster::from_data(1.5, 16, vec![9; 16 * 11])),
             ),
         );
-        st.develop.asked.insert((2, 0), Shape::Subject {});
+        st.develop
+            .asked
+            .insert((2, 0), Shape::Subject { fine: false });
     };
     let open = |st: &mut State, version: Option<&str>| {
         st.cells[0].version = version.map(Arc::from);
@@ -1738,7 +1742,7 @@ fn every_open_asks_for_the_learned_rasters_again() {
     assert!(wants.is_empty());
     assert_eq!(
         reasks_due(st),
-        vec![((1, 0), Shape::Subject {})],
+        vec![((1, 0), Shape::Subject { fine: false })],
         "asked again"
     );
     // Switched off at the reopen: not asked for yet, and not let go.
@@ -1747,10 +1751,13 @@ fn every_open_asks_for_the_learned_rasters_again() {
     assert!(st.develop.reasks.contains(&(1, 0)));
     // On again: asked for then.
     st.develop.edit.adjustments[0].mask.components[0].enabled = true;
-    assert_eq!(reasks_due(st), vec![((1, 0), Shape::Subject {})]);
+    assert_eq!(
+        reasks_due(st),
+        vec![((1, 0), Shape::Subject { fine: false })]
+    );
     // Sent as held: quiet. The user's own ask after, of a new shape
     // for the key, is not; nor one sent while it was still due.
-    mask_sent(st, (1, 0), &Shape::Subject {});
+    mask_sent(st, (1, 0), &Shape::Subject { fine: false });
     assert!(st.develop.reasks.is_empty());
     assert!(st.develop.quiet.contains(&(1, 0)));
     let sky = Shape::Sky { picks: Vec::new() };
@@ -1770,7 +1777,7 @@ fn every_open_asks_for_the_learned_rasters_again() {
         1.5,
         None,
     );
-    assert_eq!(wants, vec![((1, 0), Shape::Subject {})]);
+    assert_eq!(wants, vec![((1, 0), Shape::Subject { fine: false })]);
 }
 
 /// A refined mask is made once and kept while nothing it is made
@@ -2889,7 +2896,7 @@ fn duplicate_mask_lands_below_as_one_step() {
         let mut st = state.borrow_mut();
         let a = &mut st.develop.edit.adjustments[0];
         a.mask.components.push(Component {
-            shape: Shape::Subject {},
+            shape: Shape::Subject { fine: false },
             ..Default::default()
         });
         a.name = "Subject 1".into();
@@ -2897,7 +2904,7 @@ fn duplicate_mask_lands_below_as_one_step() {
         let raster = Arc::new(Raster::from_data(1.5, 4, vec![9; 24]));
         st.develop
             .learned
-            .insert((1, 0), (Shape::Subject {}, raster));
+            .insert((1, 0), (Shape::Subject { fine: false }, raster));
     }
     app.invoke_target_changed(1);
     app.invoke_new_mask();
@@ -6752,6 +6759,314 @@ fn a_mask_with_no_models(name: &str) -> Option<(App, Rc<Shared>, crate::testing:
     Some((app, state, dir))
 }
 
+/// An Object's Fine edges: on to begin with, the Subject model its edge is
+/// from offered beside the first, once; declined, the Object keeps the
+/// switch and is a mask still, and the next is not asked about. Switched
+/// off, it is asked for again without, and on, offered again, once a
+/// press. The next Object starts as the switch was last left.
+#[test]
+fn an_objects_fine_edges_are_on_and_their_model_offered_once() {
+    use greycard_ai::SAM;
+    let Some((app, state, dir)) = a_mask_with_no_models("object-fine") else {
+        return;
+    };
+    place(state.borrow().develop.store.as_ref().unwrap(), &SAM);
+    let press = || {
+        app.invoke_add_shape("Object".into(), "Add".into());
+        app.invoke_place_pressed(300.0, 200.0, false);
+        app.invoke_place_released();
+    };
+    let shape_at = |i: usize| {
+        let st = state.borrow();
+        st.develop.edit.adjustments[i].mask.components[0]
+            .shape
+            .clone()
+    };
+    let fine_at = |i: usize| matches!(shape_at(i), Shape::Object { fine: true, .. });
+    let asked = |i: usize| {
+        let st = state.borrow();
+        let id = st.develop.edit.adjustments[i].id;
+        st.develop.asked.get(&(id, 0)).cloned()
+    };
+    press();
+    assert!(app.get_mask_fine() && fine_at(0));
+    ask_learned(&app, &state);
+    assert_eq!(asked(0), Some(shape_at(0)), "asked for all the same");
+    assert!(app.get_fetch_open(), "the edge's model is offered");
+    app.invoke_fetch_answered(false);
+    assert!(fine_at(0));
+    app.invoke_new_mask();
+    press();
+    ask_learned(&app, &state);
+    assert_eq!(asked(1), Some(shape_at(1)));
+    assert!(fine_at(1) && !app.get_fetch_open(), "declined once");
+    app.invoke_delete_adjustment();
+    app.invoke_target_changed(1);
+    app.invoke_mask_fine_picked(false);
+    ask_learned(&app, &state);
+    assert_eq!(asked(0), Some(shape_at(0)));
+    assert!(!app.get_fetch_open(), "SAM's own edge needs no other model");
+
+    for _ in 0..2 {
+        app.invoke_mask_fine_picked(true);
+        assert!(app.get_mask_fine() && fine_at(0));
+        ask_learned(&app, &state);
+        assert_eq!(asked(0), Some(shape_at(0)), "asked for all the same");
+        assert!(app.get_fetch_open(), "the edge's model is offered");
+        app.invoke_fetch_answered(false);
+        assert!(fine_at(0), "and the switch stays");
+        ask_learned(&app, &state);
+        assert!(!app.get_fetch_open(), "not offered again by itself");
+        app.invoke_mask_fine_picked(false);
+        assert!(!app.get_mask_fine() && !fine_at(0));
+        ask_learned(&app, &state);
+        assert_eq!(asked(0), Some(shape_at(0)));
+        assert!(!app.get_fetch_open());
+    }
+
+    app.invoke_mask_fine_picked(true);
+    app.invoke_new_mask();
+    press();
+    assert!(fine_at(1) && app.get_mask_fine());
+    app.invoke_mask_fine_picked(false);
+    assert!(fine_at(0) && !fine_at(1), "the first keeps its own");
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The sheet offering an Object's edge its model does not open under a box
+/// still being drawn, though the mask is asked for on the way: it opens as
+/// the button is let go. A click that only takes away offers nothing, then
+/// or later.
+#[test]
+fn an_objects_edge_is_offered_as_the_button_is_let_go() {
+    let Some((app, state, dir)) = a_mask_with_no_models("object-fine-box") else {
+        return;
+    };
+    place(
+        state.borrow().develop.store.as_ref().unwrap(),
+        &greycard_ai::SAM,
+    );
+    app.invoke_add_shape("Object".into(), "Add".into());
+    app.invoke_place_pressed(300.0, 200.0, true);
+    app.invoke_place_released();
+    assert!(!state.borrow().sheets.edge_offer_due, "nothing to find yet");
+    app.invoke_mask_fine_picked(true);
+    assert!(!state.borrow().sheets.edge_offer_due);
+
+    app.invoke_place_pressed(300.0, 200.0, false);
+    ask_learned(&app, &state);
+    app.invoke_place_dragged(420.0, 320.0);
+    ask_learned(&app, &state);
+    assert_eq!(state.borrow().develop.asked.len(), 1);
+    assert!(!app.get_fetch_open(), "the box is still being drawn");
+    app.invoke_place_released();
+    assert!(app.get_fetch_open(), "the edge's model is offered");
+    assert!(!state.borrow().sheets.edge_offer_due);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A new Subject and Background have fine edges, with nothing offered for
+/// them beside the model they are made by; switched off, the one chosen is
+/// asked for again without, the next starts so, and an Object's own switch
+/// is left alone. One of an edit made before there was a choice shows the
+/// switch off, and is not changed by being looked at.
+#[test]
+fn a_subjects_fine_edges_are_on_until_switched_off() {
+    let Some((app, state, dir)) = a_mask_with_no_models("subject-fine") else {
+        return;
+    };
+    let store = |m| place(state.borrow().develop.store.as_ref().unwrap(), m);
+    store(&greycard_ai::SUBJECT);
+    store(&greycard_ai::SUBJECT_WEBGPU);
+    let shape_at = |i: usize, c: usize| {
+        let st = state.borrow();
+        st.develop.edit.adjustments[i].mask.components[c]
+            .shape
+            .clone()
+    };
+    let asked = |c: usize| {
+        let st = state.borrow();
+        let id = st.develop.edit.adjustments[0].id;
+        st.develop.asked.get(&(id, c)).cloned()
+    };
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    assert_eq!(shape_at(0, 0), Shape::Subject { fine: true });
+    assert!(app.get_mask_fine());
+    ask_learned(&app, &state);
+    assert_eq!(asked(0), Some(Shape::Subject { fine: true }));
+    assert!(!app.get_fetch_open());
+
+    app.invoke_mask_fine_picked(false);
+    assert_eq!(shape_at(0, 0), Shape::Subject { fine: false });
+    ask_learned(&app, &state);
+    assert_eq!(asked(0), Some(Shape::Subject { fine: false }));
+    app.invoke_add_shape("Background".into(), "Subtract".into());
+    assert_eq!(shape_at(0, 1), Shape::Background { fine: false });
+    assert!(state.borrow().develop.object_fine);
+    app.invoke_mask_fine_picked(true);
+    state.borrow_mut().develop.object_fine = false;
+    app.invoke_mask_fine_picked(true);
+    assert_eq!(shape_at(0, 1), Shape::Background { fine: true });
+    assert_eq!(shape_at(0, 0), Shape::Subject { fine: false });
+    assert!(
+        !state.borrow().develop.object_fine,
+        "an Object's is its own"
+    );
+
+    app.set_component(0);
+    let mask = state.borrow().develop.edit.adjustments[0].mask.clone();
+    show_component(&mask, &app);
+    assert!(!app.get_mask_fine());
+    let st = state.borrow();
+    let read = read_edit(&app, &st.develop.edit, st.develop.target);
+    assert_eq!(read, st.develop.edit);
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The card of an Object, a Subject, and a Background has the Fine edges
+/// switch, as the shape has it, and a press gives the shape the other. A
+/// Sky's has none.
+#[test]
+fn the_fine_edges_switch_is_on_the_cards_of_three_shapes() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(1);
+    // Tall enough for the shape's card: what is past the panel's foot is
+    // not found.
+    app.window()
+        .set_size(slint::LogicalSize::new(1400.0, 2000.0));
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    let fine_at = || {
+        let st = state.borrow();
+        match st.develop.edit.adjustments[0].mask.components[0].shape {
+            Shape::Object { fine, .. } | Shape::Subject { fine } | Shape::Background { fine } => {
+                Some(fine)
+            }
+            _ => None,
+        }
+    };
+    for kind in ["Object", "Subject", "Background", "Sky"] {
+        {
+            let mut st = state.borrow_mut();
+            st.develop.edit.adjustments[0].mask.components = vec![Component {
+                shape: Shape::of_kind(kind),
+                ..Component::default()
+            }];
+            show_edit(&st, &st.develop.edit, &app, Some(0));
+        }
+        crate::testing::settle(&app);
+        let switch = || ElementHandle::find_by_accessible_label(&app, "Fine edges").next();
+        if kind == "Sky" {
+            assert!(switch().is_none(), "{kind}");
+            continue;
+        }
+        let checked = || switch().expect(kind).accessible_checked();
+        assert_eq!((checked(), fine_at()), (Some(false), Some(false)), "{kind}");
+        for on in [true, false] {
+            switch().expect(kind).invoke_accessible_default_action();
+            assert_eq!((checked(), fine_at()), (Some(on), Some(on)), "{kind}");
+        }
+    }
+}
+
+/// The mask before its finer edge is drawn and still waited for: the ask
+/// stays out, a copy of its mask asks for its own, and should the ask fail
+/// it is made again. The answer takes its place. One for a shape since
+/// changed is let go.
+#[test]
+fn a_mask_so_far_is_drawn_and_still_waited_for() {
+    let object = |x: f32| Shape::Object {
+        boxes: vec![[[x, 0.2], [0.6, 0.6]]],
+        picks: Vec::new(),
+        fine: true,
+    };
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let key = (7, 0);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.edit.adjustments.push(greycard_edit::Adjustment {
+            id: key.0,
+            mask: greycard_edit::Mask {
+                components: vec![Component {
+                    shape: object(0.1),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        st.develop.asked.insert(key, object(0.1));
+    }
+    let so_far = |shape: Shape| {
+        crate::panel::deliver::deliver(
+            &app,
+            Outcome::MaskSoFar {
+                key,
+                shape,
+                file: None,
+                raster: Arc::new(Raster::from_data(1.5, 4, vec![9; 24])),
+            },
+        );
+    };
+    // What is drawn of each mask, a texel of it, and what is wanted.
+    let drawn = || {
+        let mut st = state.borrow_mut();
+        let edit = st.develop.edit.clone();
+        let (locals, wants) = crate::panel::mask::bake_drawn(&mut st, &edit, 1.5, None);
+        let texels: Vec<_> = locals
+            .iter()
+            .map(|l| l.rasters[0].as_ref().map(|r| r.0.data()[0]))
+            .collect();
+        (texels, wants)
+    };
+    let wanted = |id: u64| ((id, 0), object(0.1));
+    so_far(object(0.3));
+    assert_eq!(drawn(), (vec![None], vec![wanted(7)]), "another shape's");
+    so_far(object(0.1));
+    assert_eq!(drawn(), (vec![Some(9)], vec![wanted(7)]));
+    assert_eq!(state.borrow().develop.asked.get(&key), Some(&object(0.1)));
+
+    app.invoke_mask_duplicated(0);
+    let copy = state.borrow().develop.edit.adjustments[1].id;
+    assert_eq!(
+        drawn(),
+        (vec![Some(9), None], vec![wanted(7), wanted(copy)])
+    );
+
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::MaskFailed {
+            key,
+            shape: object(0.1),
+            file: None,
+            message: "the card is lost".into(),
+        },
+    );
+    failed_ask_again(&mut state.borrow_mut());
+    assert!(!state.borrow().develop.asked.contains_key(&key));
+    assert_eq!(drawn().1[0], wanted(7), "asked for again");
+
+    state.borrow_mut().develop.asked.insert(key, object(0.1));
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::Mask {
+            key,
+            shape: object(0.1),
+            file: None,
+            raster: Arc::new(Raster::from_data(1.5, 4, vec![200; 24])),
+            provider: None,
+            seconds: 0.0,
+            note: None,
+            part: None,
+        },
+    );
+    assert_eq!(drawn(), (vec![Some(200), None], vec![wanted(copy)]));
+    assert!(state.borrow().develop.so_far.is_empty());
+}
+
 /// An Object's first pick with its model not downloaded, and the
 /// download declined: the shape goes again as a Subject does, and the
 /// picker is put down with it.
@@ -8411,7 +8726,7 @@ fn a_learned_shapes_pin_follows_its_raster() {
         st.develop.image_size = (400, 300);
         st.develop.zoom = 1.0;
         let a = &mut st.develop.edit.adjustments[0];
-        a.mask.components[0].shape = Shape::Subject {};
+        a.mask.components[0].shape = Shape::Subject { fine: false };
         a.id
     };
     // What the model found: one column, at the left or at the right.
@@ -8426,7 +8741,7 @@ fn a_learned_shapes_pin_follows_its_raster() {
         let mut st = state.borrow_mut();
         st.develop
             .learned
-            .insert((id, 0), (Shape::Subject {}, found(col)));
+            .insert((id, 0), (Shape::Subject { fine: false }, found(col)));
         let st = &*st;
         show_shape(st, &app, &st.develop.edit);
         app.global::<crate::MasksState>()
@@ -8576,7 +8891,7 @@ fn a_shape_is_pending_while_its_mask_is_asked_and_unanswered() {
     let app = window(1);
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
     let mut st = state.borrow_mut();
-    let subject = Shape::Subject {};
+    let subject = Shape::Subject { fine: false };
     let sky = Shape::Sky { picks: Vec::new() };
     assert!(!pending(&st, (1, 0), &subject), "not asked");
     assert!(!finding(&st));
@@ -8617,7 +8932,10 @@ fn every_depth_shape_is_pending_while_the_map_is_asked() {
     st.develop.asked.insert((1, 0), Shape::DEPTH);
     assert!(pending(&st, (1, 0), &Shape::DEPTH));
     assert!(pending(&st, (2, 0), &far), "asked by another shape");
-    assert!(!pending(&st, (2, 1), &Shape::Subject {}), "not a Depth");
+    assert!(
+        !pending(&st, (2, 1), &Shape::Subject { fine: false }),
+        "not a Depth"
+    );
     st.develop.masks_failed.insert((1, 0), (Shape::DEPTH, None));
     assert!(!pending(&st, (2, 0), &far), "the map failed");
 }
@@ -8651,7 +8969,10 @@ fn a_preset_with_a_far_brush_point_bakes_in_time() {
 #[test]
 fn a_waiting_shapes_ask_follows_it_up_a_row() {
     let (app, state, _worker) = three_shapes();
-    let (subject, sky) = (Shape::Subject {}, Shape::Sky { picks: Vec::new() });
+    let (subject, sky) = (
+        Shape::Subject { fine: false },
+        Shape::Sky { picks: Vec::new() },
+    );
     let id = {
         let mut st = state.borrow_mut();
         let a = &mut st.develop.edit.adjustments[0];
@@ -8688,7 +9009,10 @@ fn a_waiting_shapes_ask_follows_it_up_a_row() {
 #[test]
 fn an_ask_from_the_row_a_waiting_shape_left_has_it_asked_for_again() {
     let (_app, state, _worker) = three_shapes();
-    let (subject, sky) = (Shape::Subject {}, Shape::Sky { picks: Vec::new() });
+    let (subject, sky) = (
+        Shape::Subject { fine: false },
+        Shape::Sky { picks: Vec::new() },
+    );
     let mut st = state.borrow_mut();
     let st = &mut *st;
     let id = {
@@ -8716,7 +9040,7 @@ fn an_ask_from_the_row_a_waiting_shape_left_has_it_asked_for_again() {
 #[test]
 fn an_answer_lets_go_an_ask_whose_shape_is_gone_from_its_row() {
     let (_app, state, _worker) = three_shapes();
-    let subject = Shape::Subject {};
+    let subject = Shape::Subject { fine: false };
     let mut st = state.borrow_mut();
     let st = &mut *st;
     let id = {
@@ -8738,7 +9062,7 @@ fn a_mask_deleted_while_it_waits_leaves_nothing_waiting() {
     {
         let d = &mut state.borrow_mut().develop;
         let id = d.edit.adjustments[0].id;
-        d.asked.insert((id, 1), Shape::Subject {});
+        d.asked.insert((id, 1), Shape::Subject { fine: false });
         d.sent_from.insert((id, 1), (id, 0));
     }
     assert!(finding(&state.borrow()));
@@ -8757,7 +9081,7 @@ fn a_first_shape_taken_back_leaves_the_next_adding() {
     let key = {
         let d = &mut state.borrow_mut().develop;
         let a = &mut d.edit.adjustments[0];
-        a.mask.components[0].shape = Shape::Subject {};
+        a.mask.components[0].shape = Shape::Subject { fine: false };
         a.mask.components[1].mode = Mode::Intersect;
         let key = (a.id, 0);
         d.tried.insert(key, None);
@@ -8768,7 +9092,7 @@ fn a_first_shape_taken_back_leaves_the_next_adding() {
         &mut state.borrow_mut(),
         &app,
         key,
-        &Shape::Subject {}
+        &Shape::Subject { fine: false }
     ));
     assert_eq!(joins(&state)[0].1, Mode::Add);
 }
@@ -8782,7 +9106,7 @@ fn a_learned_shape_that_finds_nothing_is_taken_out_again() {
     let id = state.borrow().develop.edit.adjustments[0].id;
     app.invoke_add_shape("Subject".into(), "Add".into());
     assert_eq!(joins(&state).len(), 4);
-    let subject = Shape::Subject {};
+    let subject = Shape::Subject { fine: true };
     assert!(
         !retract(&mut state.borrow_mut(), &app, (id, 2), &subject),
         "not a shape just added"
@@ -8850,7 +9174,7 @@ fn an_empty_answer_leaves_the_tool_in_hand() {
             other => panic!("not the brush: {other:?}"),
         }
     };
-    let subject = Shape::Subject {};
+    let subject = Shape::Subject { fine: true };
 
     // Another mask's, which moves up as the Subject's mask goes.
     let (app, state, _worker, key) = a_subject_then_a_stroke_begun();
@@ -8916,7 +9240,7 @@ fn an_undo_or_a_redo_never_leaves_the_brush_on_another_shape() {
         app.invoke_place_released();
         rest();
     };
-    let subject = Shape::Subject {};
+    let subject = Shape::Subject { fine: true };
 
     // A shape of the same mask, above the brush.
     let (app, state, _worker) = three_shapes();
@@ -8952,7 +9276,7 @@ fn an_undo_or_a_redo_never_leaves_the_brush_on_another_shape() {
     app.invoke_add_shape("Subject".into(), "Add".into());
     for x in [300.0, 400.0] {
         app.invoke_stop_placing();
-        app.set_component(3);
+        app.invoke_component_changed(3);
         app.invoke_add_shape("Brush".into(), "Add".into());
         stroke(&app, x);
     }
@@ -8999,7 +9323,7 @@ fn a_step_keeps_the_brush_only_on_its_own_row() {
             strokes: vec![stroke],
         })
     };
-    let subject = || of(Shape::Subject {});
+    let subject = || of(Shape::Subject { fine: false });
     let mask = |id: u64, components: Vec<Component>| Adjustment {
         id,
         mask: Mask {
@@ -9298,7 +9622,7 @@ fn a_mask_with_a_tool_in_hand_stays_when_its_shape_finds_nothing() {
         &mut state.borrow_mut(),
         &app,
         (id, 0),
-        &Shape::Subject {}
+        &Shape::Subject { fine: true }
     ));
     assert_eq!(app.get_placing(), "Linear");
     assert_eq!(state.borrow().develop.target, Some(1));
@@ -9329,7 +9653,7 @@ fn an_empty_answer_leaves_the_chosen_shape_chosen() {
                 to: [0.1, 0.6],
                 curvature: 0.0,
             };
-            a.mask.components[1].shape = Shape::Subject {};
+            a.mask.components[1].shape = Shape::Subject { fine: false };
             let key = (a.id, 1);
             st.develop.tried.insert(key, None);
             app.set_component(chosen);
@@ -9344,7 +9668,7 @@ fn an_empty_answer_leaves_the_chosen_shape_chosen() {
             &mut state.borrow_mut(),
             &app,
             key,
-            &Shape::Subject {}
+            &Shape::Subject { fine: false }
         ));
         if drags {
             app.invoke_mask_dragged(0, 30.0, 20.0, false, false);
@@ -9384,7 +9708,7 @@ fn a_mask_worked_on_stays_when_its_shape_finds_nothing() {
             &mut state.borrow_mut(),
             &app,
             (id, 0),
-            &Shape::Subject {}
+            &Shape::Subject { fine: true }
         ));
         let st = state.borrow();
         let mask = st.develop.edit.adjustments.get(1);

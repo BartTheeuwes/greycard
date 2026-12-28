@@ -223,8 +223,8 @@ impl ShapeGpu {
                 b: [0.0; 4],
             },
             Shape::Brush { .. }
-            | Shape::Subject {}
-            | Shape::Background {}
+            | Shape::Subject { .. }
+            | Shape::Background { .. }
             | Shape::Sky { .. }
             | Shape::Landscape { .. }
             | Shape::Object { .. }
@@ -857,7 +857,7 @@ mod tests {
         let mask = Mask {
             components: vec![
                 Component {
-                    shape: Shape::Subject {},
+                    shape: Shape::Subject { fine: false },
                     ..Default::default()
                 },
                 Component {
@@ -995,7 +995,7 @@ mod tests {
                 baked: Baked::of(&Look::default()),
                 mask: Mask {
                     components: vec![Component {
-                        shape: Shape::Subject {},
+                        shape: Shape::Subject { fine: false },
                         ..Default::default()
                     }],
                     invert: false,

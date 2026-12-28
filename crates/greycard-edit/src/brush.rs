@@ -907,7 +907,7 @@ mod tests {
         assert_eq!(raster_width(&sky, (7000, 14001)), RASTER_WIDTH);
         // No other shape, a Foliage the sky cuts among them.
         for shape in [
-            Shape::Subject {},
+            Shape::Subject { fine: false },
             Shape::Landscape {
                 group: LandscapeGroup::Foliage,
             },

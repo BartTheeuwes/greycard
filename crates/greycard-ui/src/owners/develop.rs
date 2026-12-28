@@ -323,6 +323,11 @@ pub(crate) struct Develop {
     /// in the store: the download declined, the shape goes again and
     /// the mask stays.
     pub(crate) fresh_learned: Option<panel::mask::FreshLearned>,
+    /// Whether the Object last switched this session has fine edges: the
+    /// next starts so, and the first with them.
+    pub(crate) object_fine: bool,
+    /// The same of a Subject and a Background.
+    pub(crate) subject_fine: bool,
     /// A mask shape being drawn in the viewport.
     pub(crate) placing: Option<Placing>,
     /// The brush row was put on Subtract by a brush asked for under
@@ -432,6 +437,10 @@ pub(crate) struct Develop {
     /// The learned masks' rasters as the worker made them, with the
     /// shape each was made for.
     pub(crate) learned: HashMap<Key, (Shape, Arc<Raster>)>,
+    /// The Objects' masks before their finer edge is drawn, the ask for
+    /// each still out: drawn meanwhile (`panel::mask::so_far_locals`),
+    /// and apart from `learned`, which holds only what was answered.
+    pub(crate) so_far: HashMap<Key, (Shape, Arc<Raster>)>,
     /// The copy open's depth map as the worker last made it for what
     /// the copy wants (`panel::mask::depth_held`), which every Depth
     /// shape on it reads; let go with `learned`.

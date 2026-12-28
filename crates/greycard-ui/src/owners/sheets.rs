@@ -65,14 +65,15 @@ pub(crate) struct Sheets {
     /// The generative remove's model has been offered this session,
     /// on choosing Fill: it is not offered there again.
     pub(crate) remove_offered: bool,
-    /// The Subject model declined this session as a Whole person's
-    /// edge: not offered for it again.
+    /// The Subject model declined this session as an Object's or a Whole
+    /// person's edge: not offered for it again.
     pub(crate) edge_declined: bool,
-    /// A Whole person was just asked for from the People menu: the
-    /// Subject model its edge runs may be offered once, beside it.
-    /// Never for one loaded from a sidecar or pasted.
+    /// A Whole person was just asked for from the People menu, or an
+    /// Object with fine edges begun or given them: the Subject model its
+    /// edge runs may be offered once, beside it. Never for one loaded
+    /// from a sidecar or pasted.
     pub(crate) edge_offer_due: bool,
-    /// A Whole person has been made with Subject's edge this session,
+    /// One of the two has been made with Subject's edge this session,
     /// so the worker has the Subject model loaded: the first such run
     /// says on the status line that it loads it.
     pub(crate) edge_loaded: bool,

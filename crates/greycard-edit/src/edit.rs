@@ -1547,7 +1547,7 @@ mod tests {
         use mask::{Component, Shape};
         let mut edit = Edit::default();
         for (id, name, shape) in [
-            (1, "Subject 1", Shape::Subject {}),
+            (1, "Subject 1", Shape::Subject { fine: false }),
             (4, "Lamp", Shape::LUMINANCE),
         ] {
             let mut look = Look::default();

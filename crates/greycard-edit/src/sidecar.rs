@@ -3756,14 +3756,15 @@ mod before_versions {
             Shape::Brush {
                 strokes: vec![stroke(138, Op::Add), stroke(1, Op::Add), stroke(0, Op::Add)],
             },
-            Shape::Subject {},
-            Shape::Background {},
+            Shape::Subject { fine: false },
+            Shape::Background { fine: false },
             Shape::Sky {
                 picks: vec![pick(0.2, true), pick(0.7, false)],
             },
             Shape::Object {
                 picks: vec![pick(0.5, true)],
                 boxes: vec![[[0.1, 0.1], [0.4, 0.6]]],
+                fine: true,
             },
             Shape::LUMINANCE,
         ];

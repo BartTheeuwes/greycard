@@ -2296,16 +2296,18 @@ pub fn quarters(turn: u8) -> Option<Orientation> {
     }
 }
 
-/// Whether the shape has anything for a model to go on.
+/// Whether the shape has anything for a model to go on: an Object, a box
+/// or a click that adds, since clicks that take away have nothing to take
+/// from alone (`greycard_ai::sam::objects`).
 pub fn prompted(shape: &greycard_edit::mask::Shape) -> bool {
     match shape {
-        greycard_edit::mask::Shape::Subject {}
-        | greycard_edit::mask::Shape::Background {}
+        greycard_edit::mask::Shape::Subject { .. }
+        | greycard_edit::mask::Shape::Background { .. }
         | greycard_edit::mask::Shape::Sky { .. }
         | greycard_edit::mask::Shape::Part { .. } => true,
         greycard_edit::mask::Shape::Landscape { .. } => !shape.is_unknown(),
-        greycard_edit::mask::Shape::Object { picks, boxes } => {
-            !picks.is_empty() || !boxes.is_empty()
+        greycard_edit::mask::Shape::Object { picks, boxes, .. } => {
+            picks.iter().any(|p| p.positive) || !boxes.is_empty()
         }
         _ => false,
     }
@@ -4807,7 +4809,7 @@ mod tests {
         let mut edit = Edit::default();
         let mut a = Adjustment::default();
         a.mask.components.push(greycard_edit::mask::Component {
-            shape: Shape::Subject {},
+            shape: Shape::Subject { fine: false },
             ..Default::default()
         });
         edit.adjustments.push(a);
@@ -4953,7 +4955,8 @@ mod tests {
         assert!(same(&wide, &wider), "Structure's amount");
         assert!(same(&masked(0.0, 0.0), &masked(0.0, 0.3)), "a refined edge");
         let mut subject = masked(0.0, 0.0);
-        subject.adjustments[0].mask.components[0].shape = greycard_edit::mask::Shape::Subject {};
+        subject.adjustments[0].mask.components[0].shape =
+            greycard_edit::mask::Shape::Subject { fine: false };
         assert!(
             stages(&subject, &Purpose::Viewport, &facts, None)
                 .steps

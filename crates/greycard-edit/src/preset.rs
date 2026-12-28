@@ -2649,7 +2649,7 @@ mod tests {
         use crate::mask::{Component, Shape};
         let mut edit = Edit::default();
         edit.light.exposure = 1.0;
-        for (id, shape) in [(2, Shape::Subject {}), (5, Shape::skin())] {
+        for (id, shape) in [(2, Shape::Subject { fine: false }), (5, Shape::skin())] {
             let mut look = crate::Look::default();
             look.light.exposure = -0.5;
             edit.adjustments.push(crate::Adjustment {

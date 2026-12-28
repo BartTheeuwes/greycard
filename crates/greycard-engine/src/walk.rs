@@ -8308,7 +8308,7 @@ pub(crate) mod tests {
             id: 11,
             mask: greycard_edit::mask::Mask {
                 components: vec![greycard_edit::mask::Component {
-                    shape: greycard_edit::mask::Shape::Subject {},
+                    shape: greycard_edit::mask::Shape::Subject { fine: false },
                     ..Default::default()
                 }],
                 invert: false,

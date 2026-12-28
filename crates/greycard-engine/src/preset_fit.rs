@@ -232,7 +232,7 @@ mod tests {
         let raw = dir.join("IMG_0001.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 43}, "current": {"version": 43, "light": {"exposure": 0.5}}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 44}, "current": {"version": 44, "light": {"exposure": 0.5}}}"#;
         std::fs::write(&path, newer).unwrap();
         let mut sidecar = Sidecar::load_as_file(&raw).unwrap().unwrap();
         let mut edit = greycard_edit::Edit::default();

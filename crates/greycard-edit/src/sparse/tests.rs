@@ -346,7 +346,7 @@ fn golden_edits_now() -> Vec<(&'static str, Edit)> {
                 mired: 5.0,
                 tint: 0.0,
             },
-            Shape::Background {},
+            Shape::Background { fine: false },
         ),
         local(
             LocalWhite::Off,
@@ -371,7 +371,7 @@ fn golden_edits_now() -> Vec<(&'static str, Edit)> {
     // A mask's Output sharpen at its own Radius and Threshold, past the
     // old top of +100; and one with its Radius alone.
     let mut e = exposed(0.1);
-    let mut own = local(LocalWhite::Off, Shape::Background {});
+    let mut own = local(LocalWhite::Off, Shape::Background { fine: false });
     own.look.detail.output_sharpen = 1.5;
     own.look.detail.output_sharpen_radius = Some(2.5);
     own.look.detail.output_sharpen_threshold = Some(0.0);
@@ -385,7 +385,7 @@ fn golden_edits_now() -> Vec<(&'static str, Edit)> {
     // with its share kept.
     let mut e = exposed(0.1);
     e.grain.amount = 0.4;
-    let mut taken = local(LocalWhite::Off, Shape::Background {});
+    let mut taken = local(LocalWhite::Off, Shape::Background { fine: false });
     taken.look.grain.amount = -1.0;
     let mut kept = local(LocalWhite::Off, Shape::Sky { picks: vec![] });
     kept.id = 2;

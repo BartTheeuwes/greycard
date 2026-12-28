@@ -186,7 +186,7 @@ fn an_export_runs_with_no_display_and_its_exit_code_says_how_it_went() {
                 name: "Person".into(),
                 mask: greycard_edit::mask::Mask {
                     components: vec![greycard_edit::mask::Component {
-                        shape: greycard_edit::mask::Shape::Subject {},
+                        shape: greycard_edit::mask::Shape::Subject { fine: false },
                         ..Default::default()
                     }],
                     invert: false,
@@ -364,7 +364,7 @@ fn without_onnx_runtime_the_editor_runs_and_says_why() {
                 name: "Sky".into(),
                 mask: greycard_edit::mask::Mask {
                     components: vec![greycard_edit::mask::Component {
-                        shape: greycard_edit::mask::Shape::Subject {},
+                        shape: greycard_edit::mask::Shape::Subject { fine: false },
                         ..Default::default()
                     }],
                     invert: false,

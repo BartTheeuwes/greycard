@@ -79,8 +79,8 @@ fn place_of(st: &State, id: u64, c: usize, shape: &Shape) -> Option<(f32, f32)> 
         | Shape::Depth { .. }
         | Shape::FillFrame {}
         | Shape::Unknown => None,
-        Shape::Subject {}
-        | Shape::Background {}
+        Shape::Subject { .. }
+        | Shape::Background { .. }
         | Shape::Sky { .. }
         | Shape::Landscape { .. }
         | Shape::Object { .. }
@@ -107,8 +107,8 @@ fn icon_of(shape: &Shape) -> PinIcon {
         Shape::Linear { .. } => PinIcon::Linear,
         Shape::Radial { .. } => PinIcon::Radial,
         Shape::Brush { .. } => PinIcon::Brush,
-        Shape::Subject {} => PinIcon::Subject,
-        Shape::Background {} => PinIcon::Background,
+        Shape::Subject { .. } => PinIcon::Subject,
+        Shape::Background { .. } => PinIcon::Background,
         Shape::Sky { .. } => PinIcon::Sky,
         Shape::Landscape { .. } => PinIcon::Landscape,
         Shape::Object { .. } => PinIcon::Object,

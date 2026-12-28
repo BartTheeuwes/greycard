@@ -795,7 +795,7 @@ pub fn draw(pieces: &[Piece], size: (usize, usize), raster: (usize, usize)) -> V
 
 /// `mask` at (fx, fy) in its pixel centers' coordinates, bilinearly,
 /// held to its edge.
-fn sample(mask: &Mask, fx: f32, fy: f32) -> f32 {
+pub(crate) fn sample(mask: &Mask, fx: f32, fy: f32) -> f32 {
     let fx = fx.clamp(0.0, (mask.width - 1) as f32);
     let fy = fy.clamp(0.0, (mask.height - 1) as f32);
     let (x0, y0) = (fx as usize, fy as usize);
@@ -1436,7 +1436,7 @@ fn others(found: &Found, faces: &[Instance], who: &Person, own: &Mask) -> Vec<bo
 /// Each cell's distance, in cells, to the nearest cell `on` (nought on
 /// one): a two-pass chamfer over the eight neighbors, steps of one and
 /// √2. With no cell on, every distance is infinite.
-fn cells_to(on: &[bool], w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn cells_to(on: &[bool], w: usize, h: usize) -> Vec<f32> {
     const D: f32 = std::f32::consts::SQRT_2;
     let mut d: Vec<f32> = on
         .iter()

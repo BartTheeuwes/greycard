@@ -5,6 +5,8 @@
 //! provider runs whole and the CPU runs to the same answer (notes,
 //! "BiRefNet on WebGPU"). [`model_for`] picks between them.
 
+pub mod fine;
+
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 

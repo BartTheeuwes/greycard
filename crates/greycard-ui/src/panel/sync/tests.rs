@@ -2709,7 +2709,7 @@ fn a_pasted_subject_mask_is_made_for_each_frame_and_never_shared() {
     let raster = |fill: u8| Arc::new(Raster::from_data(1.5, 4, vec![fill; 24]));
     let made = |file: &PathBuf, fill: u8| crate::worker::Outcome::Mask {
         key: (1, 0),
-        shape: Shape::Subject {},
+        shape: Shape::Subject { fine: false },
         file: Some(file.clone()),
         raster: raster(fill),
         provider: None,
@@ -2744,7 +2744,7 @@ fn a_pasted_subject_mask_is_made_for_each_frame_and_never_shared() {
             enabled: true,
             mask: Mask {
                 components: vec![Component {
-                    shape: Shape::Subject {},
+                    shape: Shape::Subject { fine: false },
                     ..Default::default()
                 }],
                 invert: false,
@@ -3066,7 +3066,7 @@ fn two_frames() -> (App, Rc<Shared>, Rc<Worker>) {
         let mut own = Edit::default();
         own.light.tone.shadows = -0.5;
         own.detail.texture = 0.2;
-        own.adjustments = vec![mask(1, "Mine 1", Shape::Subject {})];
+        own.adjustments = vec![mask(1, "Mine 1", Shape::Subject { fine: false })];
         st.sidecars[2].record(own);
     }
     app.invoke_select(0);
@@ -3076,7 +3076,7 @@ fn two_frames() -> (App, Rc<Shared>, Rc<Worker>) {
     app.set_detail_dehaze(0.4);
     state.borrow_mut().develop.edit.adjustments = vec![
         mask(1, "Sky 1", Shape::Sky { picks: Vec::new() }),
-        mask(2, "Face 2", Shape::Subject {}),
+        mask(2, "Face 2", Shape::Subject { fine: false }),
     ];
     (app, state, worker)
 }
@@ -3335,7 +3335,7 @@ fn a_mask_copied_alone_joins_the_selection_and_the_open_frame() {
         assert_eq!(got.adjustments[1].id, 2);
         assert_eq!(
             got.adjustments[1].mask.components[0].shape,
-            Shape::Subject {},
+            Shape::Subject { fine: false },
             "the subject to be found on this frame"
         );
         assert_eq!(got.light.tone.shadows, -0.5, "its own look kept");
@@ -3473,7 +3473,7 @@ fn a_masks_output_sharpen_travels_with_its_mask() {
 fn paste_mask_leaves_a_frame_at_the_most_masks_as_it_is() {
     let (app, state, _worker) = two_frames();
     let full: Vec<_> = (1..=MAX_LOCALS as u64)
-        .map(|id| mask(id, &format!("Mine {id}"), Shape::Subject {}))
+        .map(|id| mask(id, &format!("Mine {id}"), Shape::Subject { fine: false }))
         .collect();
     {
         let mut st = state.borrow_mut();
@@ -4496,7 +4496,7 @@ fn a_middle_click_onto_the_open_frame_under_the_crop_and_a_mask_does_as_a_paste(
         let mut st = state.borrow_mut();
         let mut own = Edit::default();
         own.geometry.crop = Some(crop);
-        own.adjustments = vec![mask(1, "Sky 1", Shape::Subject {})];
+        own.adjustments = vec![mask(1, "Sky 1", Shape::Subject { fine: false })];
         st.sidecars[0].record(own);
     }
     own_edit(&state, 1, -1.0, 0.0);

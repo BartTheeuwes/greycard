@@ -469,7 +469,7 @@ fn a_tall_frames_raster_goes_up_within_every_devices_textures() {
         baked: Baked::of(&greycard_edit::Look::default()),
         mask: Mask {
             components: vec![Component {
-                shape: Shape::Subject {},
+                shape: Shape::Subject { fine: false },
                 mode: Mode::Add,
                 ..Default::default()
             }],

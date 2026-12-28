@@ -359,10 +359,10 @@ guided filter; it is a setting, not a stored refined raster.
 | `linear` | `from` and `to`: two points defining the gradient; and an optional `curvature`, usually from `-2` to `2`, that bends it into a parabola (`0`, the default, is straight). |
 | `radial` | `center`, `radius` (two radii), `angle` in degrees, and `feather` from `0` to `1`. |
 | `brush` | `strokes`: an ordered array of brush strokes. |
-| `subject`, `background` | No additional fields. |
+| `subject`, `background` | An optional `fine`, `true` for fine edges. |
 | `sky` | `picks`: optional correction clicks. |
 | `landscape` | `group`: `water`, `foliage`, `mountain`, or `building`; other strings are accepted. |
-| `object` | `picks` and `boxes`; each box is a pair of points. |
+| `object` | `picks` and `boxes`; each box is a pair of points; and an optional `fine`, `true` for fine edges. |
 | `part` | `phrase`, `route` (`whole`, `eye`, or `mouth`; other strings are accepted), and optional `person`. |
 | `luminance` | `low`, `high`, `low_feather`, `high_feather`, in Oklab lightness. |
 | `color` | Oklab `hue`, `width`, and `hue_feather` in degrees, plus `chroma` and `chroma_feather`. |
@@ -393,7 +393,8 @@ and `refine: 0`. A component defaults to `enabled: true`,
 `[0,1]`. A stroke defaults to no points, `radius: 0.05`,
 `feather: 0.5`, `flow: 1`, and `op: "add"`. A sky's omitted `picks`
 and an omitted `person` are respectively an empty array and `null`.
-An omitted `curvature` is `0`, a straight gradient.
+An omitted `curvature` is `0`, a straight gradient, and an omitted
+`fine` is `false`.
 Other shape fields shown in the table are required for that kind; a
 known `kind` missing a required field causes the whole preset to be
 refused. An unknown `kind` reads as an unknown shape and is dropped on
@@ -462,7 +463,7 @@ The resulting raster is not stored in the preset.
 
 #### A background or other learned mask
 
-A Background shape is stored as just:
+A Background shape with its Fine edges off is stored as just:
 
 ```json
 {"kind": "background"}
@@ -541,7 +542,7 @@ the mask, or the picture.
 | `adjustments[].look.white_balance{relative}` | `mired`, `mode`, `temperature`, `tint` |
 | `adjustments[].mask` | `components`, `invert`, `refine` |
 | `adjustments[].mask.components[]` | `enabled`, `invert`, `mode`, `shape` |
-| `adjustments[].mask.components[].shape{background}` | `kind` |
+| `adjustments[].mask.components[].shape{background}` | `fine`, `kind` |
 | `adjustments[].mask.components[].shape{brush}` | `kind`, `strokes` |
 | `adjustments[].mask.components[].shape{brush}.strokes[]` | `feather`, `flow`, `op`, `points`, `radius` |
 | `adjustments[].mask.components[].shape{color}` | `chroma`, `chroma_feather`, `hue`, `hue_feather`, `kind`, `width` |
@@ -550,7 +551,7 @@ the mask, or the picture.
 | `adjustments[].mask.components[].shape{landscape}` | `group`, `kind` |
 | `adjustments[].mask.components[].shape{linear}` | `curvature`, `from`, `kind`, `to` |
 | `adjustments[].mask.components[].shape{luminance}` | `high`, `high_feather`, `kind`, `low`, `low_feather` |
-| `adjustments[].mask.components[].shape{object}` | `boxes`, `kind`, `picks` |
+| `adjustments[].mask.components[].shape{object}` | `boxes`, `fine`, `kind`, `picks` |
 | `adjustments[].mask.components[].shape{object}.picks[]` | `pos`, `positive` |
 | `adjustments[].mask.components[].shape{part}` | `kind`, `person`, `phrase`, `route` |
 | `adjustments[].mask.components[].shape{part}.person` | `at`, `picture`, `signature` |
@@ -558,7 +559,7 @@ the mask, or the picture.
 | `adjustments[].mask.components[].shape{radial}` | `angle`, `center`, `feather`, `kind`, `radius` |
 | `adjustments[].mask.components[].shape{sky}` | `kind`, `picks` |
 | `adjustments[].mask.components[].shape{sky}.picks[]` | `pos`, `positive` |
-| `adjustments[].mask.components[].shape{subject}` | `kind` |
+| `adjustments[].mask.components[].shape{subject}` | `fine`, `kind` |
 | `bw` | `enabled`, `strength`, `weights` |
 | `camera` | `look_table`, `profile`, `tone_curve` |
 | `color` | `enabled`, `saturation`, `vibrance` |

@@ -215,7 +215,7 @@ pub fn model_with(
     match shape {
         // A Background runs the same Subject model and takes one
         // minus its matte; it waits on, and is offered, the same file.
-        Shape::Subject {} | Shape::Background {} => Some(greycard_ai::subject::pick(
+        Shape::Subject { .. } | Shape::Background { .. } => Some(greycard_ai::subject::pick(
             providers.contains(&Provider::WebGpu),
             have,
             |m| unavailable.contains(&m.id),
@@ -281,7 +281,7 @@ pub fn step(
             model,
             model.id == greycard_ai::SUBJECT_WEBGPU.id && have(&greycard_ai::SUBJECT),
         )
-    } else if matches!(shape, Shape::Subject {} | Shape::Background {})
+    } else if matches!(shape, Shape::Subject { .. } | Shape::Background { .. })
         && have(&greycard_ai::SUBJECT)
     {
         // Nothing to offer right now (another sheet is up, a fetch is
@@ -298,14 +298,14 @@ pub fn step(
     })
 }
 
-/// The Subject model to offer beside a Whole person being asked for:
-/// its edge is Subject's matte (`sam3::find`), but the People run never
-/// waits on it. `may_offer`: the sheet is free, the Whole person was
-/// just asked for from the People menu (not loaded or pasted), and the
-/// edge offer was not declined this session. None for any other shape,
-/// without `may_offer`, with either Subject file in the store, or with
-/// the file `step` would pick for a Subject declined or failed to fetch
-/// this session.
+/// The Subject model to offer beside a Whole person or an Object being
+/// asked for: its edge is Subject's matte (`takes_subject_edge`), but
+/// its own run never waits on it. `may_offer`: the sheet is free, the
+/// shape was just asked for from the People menu or clicked (not loaded
+/// or pasted), and the edge offer was not declined this session. None
+/// for any other shape, without `may_offer`, with either Subject file in
+/// the store, or with the file `step` would pick for a Subject declined
+/// or failed to fetch this session.
 pub fn edge_offer(
     shape: &Shape,
     have: impl Fn(&greycard_ai::Model) -> bool + Copy,
@@ -324,7 +324,7 @@ pub fn edge_offer(
         return None;
     }
     match step(
-        &Shape::Subject {},
+        &Shape::Subject { fine: false },
         have,
         providers,
         declined,

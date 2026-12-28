@@ -413,7 +413,7 @@ mod tests {
             id: 1,
             mask: Mask {
                 components: vec![Component {
-                    shape: Shape::Subject {},
+                    shape: Shape::Subject { fine: false },
                     ..Component::default()
                 }],
                 ..Mask::default()
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(
             e.to_string(),
             format!(
-                "{}: read-only: made with a newer greycard (it asks for schema 43 to write \
+                "{}: read-only: made with a newer greycard (it asks for schema 44 to write \
                  it), so Fine Grain was not applied",
                 raw.display()
             )
@@ -489,9 +489,9 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&d);
     }
 
-    /// A sidecar a build at schema 43 wrote, past this build's write
+    /// A sidecar a build at schema 44 wrote, past this build's write
     /// floor.
-    const NEWER: &str = r#"{"floors": {"read": 10, "write": 43}, "current": {"version": 43, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
+    const NEWER: &str = r#"{"floors": {"read": 10, "write": 44}, "current": {"version": 44, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
 
     /// `--import` refuses a name the store has and says how to
     /// replace it, tries every file whatever is refused, and fails at

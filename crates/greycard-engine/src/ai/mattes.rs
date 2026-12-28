@@ -16,7 +16,7 @@ pub(super) type SkyCut = (
 /// minus every byte. Any other shape reads it unchanged; the CPU
 /// reference the composed Background is checked against.
 pub(super) fn background_or_not(shape: &Shape, base: &[u8]) -> Vec<u8> {
-    if matches!(shape, Shape::Background {}) {
+    if matches!(shape, Shape::Background { .. }) {
         base.iter().map(|&v| 255 - v).collect()
     } else {
         base.to_vec()
@@ -55,23 +55,28 @@ impl Ai {
     pub fn forget_subject(&mut self) {
         self.subject = None;
         self.cpu_chosen.subject = false;
+        self.subject_look = None;
         self.subject_matte = None;
+        self.subject_fine = None;
+        self.other_side.subject_look = None;
         self.other_side.subject_matte = None;
-        // A Whole person made without Subject's edge is made again.
+        self.other_side.subject_fine = None;
+        // A Whole person or an Object made without Subject's edge is made
+        // again.
         self.cache.retain(|_, (s, _, _)| !takes_subject_edge(s));
         self.retouched
             .retain(|_, (s, _, _, _)| !takes_subject_edge(s));
     }
 
-    /// The Subject model a Whole person's edge would run: the one
-    /// loaded, else the file the store and the providers pick, else
+    /// The Subject model a Whole person's or an Object's edge would run:
+    /// the one loaded, else the file the store and the providers pick, else
     /// whichever of the two the store has; none with neither.
     pub(super) fn subject_in_store(&self) -> Option<&'static Model> {
         if let Some(s) = &self.subject {
             return Some(s.model());
         }
         let store = self.store.as_ref()?;
-        model_for(&Shape::Subject {}, Some(store), &[])
+        model_for(&Shape::Subject { fine: false }, Some(store), &[])
             .filter(|m| store.have(m))
             .or_else(|| {
                 [&greycard_ai::SUBJECT, &greycard_ai::SUBJECT_WEBGPU]
@@ -80,12 +85,56 @@ impl Ai {
             })
     }
 
+    /// Subject, `model` loaded if none is, with the card asked for room
+    /// for a run.
+    pub(super) fn subject_for(
+        &mut self,
+        model: &'static Model,
+        store: &Store,
+    ) -> Result<&mut Subject, String> {
+        self.mask_room(MaskModel::Subject)?;
+        if self.subject.is_none() {
+            self.cpu_chosen.subject = self.mask_cpu;
+            let on = self.mask_providers();
+            let loaded = Subject::load_model(store, model, &on).map_err(|e| e.to_string())?;
+            self.subject = Some(loaded);
+        }
+        Ok(self.subject.as_mut().expect("just loaded"))
+    }
+
+    /// The Subject model's first look at base develop `stamp`, and the
+    /// provider it ran on: the one kept when it is this develop's, else
+    /// a run of `model`, kept there after. A Subject and a Background,
+    /// with fine edges or without, and a Whole person on one picture
+    /// share the one run.
+    fn subject_look(
+        &mut self,
+        stamp: u64,
+        model: &'static Model,
+        store: &Store,
+    ) -> Result<(greycard_ai::Mask, Provider), String> {
+        if let Some((s, look, provider)) = &self.subject_look
+            && *s == stamp
+        {
+            return Ok((look.clone(), *provider));
+        }
+        self.subject_for(model, store)?;
+        let Ai {
+            subject, preview, ..
+        } = self;
+        let (_, rgb, _) = preview.as_ref().expect("a preview is made before a mask");
+        let subject = subject.as_mut().expect("just loaded");
+        let look = subject.mask(rgb).map_err(|e| e.to_string())?;
+        let provider = subject.provider();
+        self.subject_look = Some((stamp, look.clone(), provider));
+        Ok((look, provider))
+    }
+
     /// The Subject matte of base develop `stamp` at the raster's size
-    /// (`raster`, as turned), as a Subject shape makes it, and the
-    /// provider it ran on: the one kept in `subject_matte` when it is
-    /// this develop's, else a run of `model`, kept there after. A
-    /// Subject, a Background and a Whole person on one picture cost
-    /// the model one run.
+    /// (`raster`, as turned), as a Subject shape without fine edges
+    /// makes it, and the provider it ran on: the one kept in
+    /// `subject_matte` when it is this develop's, else made of the
+    /// model's look, and kept there after.
     pub(super) fn subject_base(
         &mut self,
         stamp: u64,
@@ -98,28 +147,47 @@ impl Ai {
         {
             return Ok((base.clone(), *provider));
         }
-        self.mask_room(MaskModel::Subject)?;
-        let providers = &self.mask_providers();
-        if self.subject.is_none() {
-            self.cpu_chosen.subject = self.mask_cpu;
-        }
-        let Ai {
-            subject, preview, ..
-        } = self;
-        let (_, rgb, luma) = preview.as_ref().expect("a preview is made before a mask");
-        let subject = match subject {
-            Some(s) => s,
-            None => subject
-                .insert(Subject::load_model(store, model, providers).map_err(|e| e.to_string())?),
-        };
-        let mask = subject.mask(rgb).map_err(|e| e.to_string())?;
-        let provider = subject.provider();
-        let radius = (rgb.width / 256).max(2);
-        let refined = refine(&mask, luma, rgb.width, rgb.height, radius, 1e-3);
-        dump(rgb, &mask, &refined);
+        let (look, provider) = self.subject_look(stamp, model, store)?;
+        let (_, rgb, luma) = self.preview.as_ref().expect("looked at");
+        let refined = greycard_ai::subject::fine::plain(&look, rgb, luma);
+        dump(rgb, &look, &refined);
         let base = refined.resampled(raster.0, raster.1).to_u8();
         self.subject_matte = Some((stamp, base.clone(), provider));
         Ok((base, provider))
+    }
+
+    /// [`Ai::subject_base`] with fine edges (greycard-ai's
+    /// `subject::fine`), kept in `subject_fine`; and whether it is whole.
+    /// It is not where the second look of a small subject could not be
+    /// taken: it is a mask still, of the first alone, and neither kept
+    /// here nor to be kept on disk as the one asked for.
+    pub(super) fn subject_finely(
+        &mut self,
+        on: object::Seen,
+        raster: (usize, usize),
+        model: &'static Model,
+        store: &Store,
+    ) -> Result<(Vec<u8>, Provider, bool), String> {
+        if let Some((s, base, provider)) = &self.subject_fine
+            && *s == on.stamp
+        {
+            return Ok((base.clone(), *provider, true));
+        }
+        let start = Instant::now();
+        let (look, provider) = self.subject_look(on.stamp, model, store)?;
+        let looked = start.elapsed().as_secs_f64();
+        let (mask, failed) = self.finely(on, &look, raster, model, store)?;
+        tracing::info!(
+            "a subject with fine edges: the look {looked:.3}s, the edges {:.3}s",
+            start.elapsed().as_secs_f64() - looked
+        );
+        let base = mask.to_u8();
+        if let Some(why) = &failed {
+            tracing::warn!("the Subject was not looked at again: {}", why.why);
+        } else {
+            self.subject_fine = Some((on.stamp, base.clone(), provider));
+        }
+        Ok((base, provider, failed.is_none()))
     }
 
     /// Subject's matte for a Whole person on base develop `stamp` made
@@ -154,7 +222,7 @@ impl Ai {
             .filter(|(s, _, _)| *s == stamp)
             .map(|(_, base, _)| base.clone());
         let on_disk = || {
-            let path = self.cached_path(&Shape::Subject {}, Some(model), turn)?;
+            let path = self.cached_path(&Shape::Subject { fine: false }, Some(model), turn)?;
             read_raster(&path, raster.0, raster.1)
         };
         let base = match kept.or_else(on_disk) {
@@ -166,7 +234,9 @@ impl Ai {
                         why: format!("Subject did not run ({e})"),
                         failed: true,
                     })?;
-                if let Some(path) = self.cached_path(&Shape::Subject {}, Some(model), turn) {
+                if let Some(path) =
+                    self.cached_path(&Shape::Subject { fine: false }, Some(model), turn)
+                {
                     write_raster(&path, raster.1, &base);
                 }
                 base
@@ -195,8 +265,8 @@ impl Ai {
                 &group.label().to_lowercase(),
                 self.file.as_deref(),
             )),
-            Shape::Subject {} => Some(none_found_note("subject", self.file.as_deref())),
-            Shape::Background {} => Some(none_found_note("background", self.file.as_deref())),
+            Shape::Subject { .. } => Some(none_found_note("subject", self.file.as_deref())),
+            Shape::Background { .. } => Some(none_found_note("background", self.file.as_deref())),
             Shape::Part { phrase, .. } => Some(none_found_note(
                 &greycard_edit::mask::part_of(phrase)
                     .map_or(phrase.as_str(), |p| p.label)

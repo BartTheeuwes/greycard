@@ -879,7 +879,7 @@ fn parts_on_real_frames() {
                 b.meta.source,
                 b.turn,
                 (1, PARTS.len() + 2),
-                &Shape::Subject {},
+                &Shape::Subject { fine: false },
                 None,
             )
             .unwrap();
@@ -1017,7 +1017,7 @@ fn parts_on_real_frames() {
                 g.meta.source,
                 g.turn,
                 (9, group.len() + 1),
-                &Shape::Subject {},
+                &Shape::Subject { fine: false },
                 None,
             )
             .unwrap();

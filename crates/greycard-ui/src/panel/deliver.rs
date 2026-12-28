@@ -1565,8 +1565,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             part,
         } => {
             let mut st = state.borrow_mut();
-            // A Whole person run with Subject's edge: the worker has
-            // Subject loaded.
+            // A Whole person or an Object run with Subject's edge: the
+            // worker has Subject loaded.
             if crate::ai::takes_subject_edge(&shape) && provider.is_some() && note.is_none() {
                 st.sheets.edge_loaded = true;
             }
@@ -1659,6 +1659,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // The find's red is up already where its mask has no edit
             // (`mask::shape_landed`, at the ask). Show mask turned off
             // since, by a slider or by hand, stays off as it lands.
+            st.develop.so_far.remove(&key);
             st.develop.learned.insert(key, (shape, raster));
             // A sky the gate did not find is said every time, cached or
             // not: the empty mask is the answer, not a failure.
@@ -1743,6 +1744,23 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 crate::panel::parts_all::landed(&mut state.borrow_mut(), app, batch, frame, found);
             if landed == crate::panel::parts_all::Landed::Open {
                 app.invoke_view_changed();
+            }
+        }
+        // Shown while the finer edge is drawn: the ask is still out, and
+        // its own answer says the find.
+        Outcome::MaskSoFar {
+            key,
+            shape,
+            file,
+            raster,
+        } => {
+            let mut st = state.borrow_mut();
+            if masks_file(&st, file.as_deref())
+                && st.develop.asked.get(&key) == Some(&shape)
+                && crate::panel::mask::holds(&st, key, &shape)
+            {
+                st.develop.so_far.insert(key, (shape, raster));
+                app.window().request_redraw();
             }
         }
         // The card short of a learned mask asked for: it runs on the
@@ -1941,8 +1959,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // so the next Subject mask picks up the new choice rather
             // than running on the session's first one until restart.
             if model.id == greycard_ai::SUBJECT.id || model.id == greycard_ai::SUBJECT_WEBGPU.id {
-                // A Whole person made meanwhile with SAM's edge is
-                // asked for again, for Subject's.
+                // A Whole person or an Object made meanwhile with SAM's
+                // edge is asked for again, for Subject's.
                 st.develop
                     .learned
                     .retain(|_, (s, _)| !crate::ai::takes_subject_edge(s));

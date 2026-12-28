@@ -325,6 +325,26 @@ pub(super) type Wanted = (
     Option<PathBuf>,
 );
 
+/// Whether nobody waits for the mask of `shape` at `key` any more: another
+/// frame is being opened, or the key is asked for in another shape. Not
+/// where that is this Object with more told of it, which is made from
+/// this one's.
+pub(super) fn no_longer(q: &Queue, key: Key, shape: &Shape) -> bool {
+    let goes_on = |now: &Shape| match (shape, now) {
+        (
+            Shape::Object { picks, boxes, fine },
+            Shape::Object {
+                picks: more_picks,
+                boxes: more_boxes,
+                fine: f,
+            },
+        ) => fine == f && more_picks.starts_with(picks) && more_boxes.starts_with(boxes),
+        (was, now) => was == now,
+    };
+    matches!(q.develop, Some(Job::Open { .. }))
+        || q.masks.iter().any(|(k, s, ..)| *k == key && !goes_on(s))
+}
+
 /// The learned components the panel was given a raster of that the
 /// develop of `edit` on `base` asks for again: those whose Fill patches
 /// it changed, at once, and those it gave another base (a white
@@ -656,5 +676,65 @@ pub(super) fn guide_with(
     match picture {
         Some(p) => Arc::new(b.guide.with_picture(Some(p))),
         None => b.guide.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mask being made is let go for another asked in its place, or
+    /// for another frame, and not for one that goes on from it.
+    #[test]
+    fn a_mask_is_let_go_only_for_one_that_does_not_go_on_from_it() {
+        let object = |picks: usize, boxes: usize, fine: bool| Shape::Object {
+            picks: (0..picks)
+                .map(|i| greycard_edit::mask::Pick {
+                    pos: [0.1 * i as f32, 0.5],
+                    positive: true,
+                })
+                .collect(),
+            boxes: vec![[[0.1, 0.1], [0.5, 0.5]]; boxes],
+            fine,
+        };
+        let key = (7, 0);
+        let gone = |was: Shape, asked: &[(Key, Shape)]| {
+            let mut q = Queue::default();
+            for (k, s) in asked {
+                q.masks.push_back((*k, s.clone(), None, None));
+            }
+            no_longer(&q, key, &was)
+        };
+        let clicked = object(1, 0, true);
+        assert!(!gone(clicked.clone(), &[]));
+        // The press that was the start of a box.
+        assert!(gone(clicked.clone(), &[(key, object(0, 1, true))]));
+        assert!(gone(clicked.clone(), &[(key, object(1, 0, false))]));
+        assert!(gone(
+            clicked.clone(),
+            &[(key, Shape::Subject { fine: false })]
+        ));
+        // One more click or box, the same again, and another mask's.
+        assert!(!gone(clicked.clone(), &[(key, object(2, 0, true))]));
+        assert!(!gone(clicked.clone(), &[(key, object(1, 1, true))]));
+        assert!(!gone(clicked.clone(), &[(key, clicked.clone())]));
+        assert!(!gone(clicked.clone(), &[((8, 0), object(0, 1, true))]));
+        // A click taken back is another mask.
+        assert!(gone(object(2, 0, true), &[(key, clicked.clone())]));
+
+        let opening = Queue {
+            develop: Some(Job::Open {
+                path: "b.cr3".into(),
+                version: None,
+                edit: Edit::default(),
+                generation: 2,
+                seed_blend: false,
+                turn: 0,
+                stance_known: false,
+                learned: Vec::new(),
+            }),
+            ..Queue::default()
+        };
+        assert!(no_longer(&opening, key, &clicked));
     }
 }

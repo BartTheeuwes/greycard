@@ -1102,6 +1102,7 @@ pub(crate) fn turn_frames(
     // before. They are cheap beside a mask in the wrong place.
     st.develop.rasters.clear();
     st.develop.learned.clear();
+    st.develop.so_far.clear();
     st.develop.depth = None;
     st.develop.lens_depth = None;
     st.develop.lens_depth_pending = false;
@@ -3145,6 +3146,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 target: _,
                 fresh_mask: _,
                 fresh_learned: _,
+                object_fine: _,
+                subject_fine: _,
                 placing: _,
                 brush_row_cuts: _,
                 choosing: _,
@@ -3178,6 +3181,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 guiding: _,
                 guide_kept: _,
                 learned: _,
+                so_far: _,
                 depth: _,
                 depth_in_store: _,
                 asked: _,

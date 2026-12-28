@@ -456,6 +456,9 @@ export component AdjustmentsSection inherits Section {
     in-out property <bool> has-feather;
     in-out property <float> mask-feather;
     in-out property <float> mask-curvature;
+    // The chosen Object, Subject, or Background has fine edges.
+    in property <bool> mask-fine;
+    callback mask-fine-picked(bool);
     in-out property <float> lum-low;
     in-out property <float> lum-high;
     in-out property <float> lum-low-feather;
@@ -897,11 +900,10 @@ export component AdjustmentsSection inherits Section {
             // The chosen shape's own settings, reached by choosing its
             // row above; its invert is there already, not repeated
             // here. Nothing shown for a shape whose only setting is
-            // its own invert (Brush, Subject, Background, Sky,
-            // Object) — a card with nothing in it but the row's own
-            // name would say it twice.
+            // its own invert (Brush, Sky) — a card with nothing in it
+            // but the row's own name would say it twice.
             if root.component-kind != ""
-                && (root.has-feather || root.component-kind == "Linear" || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth"): Rectangle {
+                && (root.has-feather || root.component-kind == "Linear" || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth" || root.component-kind == "Object" || root.component-kind == "Subject" || root.component-kind == "Background"): Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.base;
                 border-width: 1px;
@@ -944,6 +946,22 @@ export component AdjustmentsSection inherits Section {
                         scale: 50;
                         text: (root.mask-curvature >= 0 ? "+" : "") + round(root.mask-curvature * 50);
                         changed(v) => { root.view-changed(); }
+                    }
+                    if root.component-kind == "Object": Toggle {
+                        // Object mask: the edge found again by the Subject model
+                        label: @tr("Fine edges");
+                        tip: @tr("Finds hair, branches, and the gaps between them; slower to make");
+                        checked: root.mask-fine;
+                        follows: true;
+                        toggled => { root.mask-fine-picked(!root.mask-fine); }
+                    }
+                    if root.component-kind == "Subject" || root.component-kind == "Background": Toggle {
+                        // Subject or Background mask: a crisper outline, hair drawn from the picture
+                        label: @tr("Fine edges");
+                        tip: @tr("A crisp outline, with single hairs kept; slower to make");
+                        checked: root.mask-fine;
+                        follows: true;
+                        toggled => { root.mask-fine-picked(!root.mask-fine); }
                     }
                     // A luminance window: the lightness it takes in full, from
                     // Low to High, and how far past each it fades to nothing.

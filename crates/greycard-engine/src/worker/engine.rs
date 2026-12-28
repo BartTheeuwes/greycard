@@ -2835,6 +2835,25 @@ pub(super) fn run(
                     opened_path.clone(),
                     status,
                 );
+                if matches!(shape, Shape::Object { .. }) {
+                    let (told, file) = (deliver.clone(), opened_path.clone());
+                    let (of, wanted, asks) = (shape.clone(), shape.clone(), queue.clone());
+                    ai.set_on_the_way(Some(crate::ai::OnTheWay {
+                        so_far: Box::new(move |raster| {
+                            told(Outcome::MaskSoFar {
+                                key,
+                                shape: of.clone(),
+                                file: file.clone(),
+                                raster: Arc::new(raster),
+                            })
+                        }),
+                        stop: Box::new(move || {
+                            let q = asks.0.lock().expect("worker queue");
+                            super::masks::no_longer(&q, key, &wanted)
+                        }),
+                    }));
+                }
+                let asked = shape.clone();
                 let outcome = match &base {
                     // The frame's depth map, under its made fills.
                     Some(b) if shape.is_depth() => {
@@ -2918,7 +2937,15 @@ pub(super) fn run(
                     },
                 };
                 open_frame_masks_done(&mut ai);
-                deliver(outcome);
+                // One stopped for another asked in its place failed at
+                // nothing: the other answers.
+                let stopped = matches!(outcome, Outcome::MaskFailed { .. })
+                    && super::masks::no_longer(&lock.lock().expect("worker queue"), key, &asked);
+                if stopped {
+                    tracing::info!("mask: the {} mask at {key:?} stopped", asked.name());
+                } else {
+                    deliver(outcome);
+                }
                 // A mask the card was short of, made on the CPU: given
                 // back across the worker's models, so the next run
                 // finds the room.
@@ -3974,6 +4001,7 @@ fn open_frame_masks_done(ai: &mut Ai) {
     ai.set_card_release(None);
     ai.set_fill_wanted(None);
     ai.set_on_cpu(None);
+    ai.set_on_the_way(None);
 }
 
 /// What the open frame's learned masks, removals, and learned denoiser,

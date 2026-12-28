@@ -133,7 +133,7 @@ fn a_subject_under_a_patch_is_made_again_on_the_retouched_picture() {
     let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
     ai.providers = vec![Provider::Cpu];
     ai.forget(Some(PathBuf::from("open.CR3")));
-    let shape = Shape::Subject {};
+    let shape = Shape::Subject { fine: false };
     let key = (1, 0);
     let model = Some(&greycard_ai::SUBJECT);
     let image = WorkingImage::new(200, 100);
@@ -240,7 +240,7 @@ fn after_a_reopen_the_ask_again_finds_a_fill_drawn_after() {
     let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::Cpu]);
     let file = PathBuf::from("open.CR3");
     ai.forget(Some(file.clone()));
-    let shape = Shape::Subject {};
+    let shape = Shape::Subject { fine: false };
     let key = (1, 0);
     let image = WorkingImage::new(200, 100);
     let edit = Edit::default();
@@ -299,7 +299,7 @@ fn a_shape_not_made_again_is_not_asked_again_each_develop() {
     let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
     ai.providers = vec![Provider::Cpu];
     ai.forget(Some(PathBuf::from("open.CR3")));
-    let shape = Shape::Subject {};
+    let shape = Shape::Subject { fine: false };
     let key = (1, 0);
     let image = WorkingImage::new(200, 100);
     let edit = Edit::default();
@@ -391,7 +391,7 @@ fn a_panic_on_the_retouched_picture_leaves_the_bases_slot_in_use() {
     let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
     ai.providers = vec![Provider::Cpu];
     ai.forget(Some(PathBuf::from("open.CR3")));
-    let shape = Shape::Subject {};
+    let shape = Shape::Subject { fine: false };
     let key = (1, 0);
     let image = WorkingImage::new(200, 100);
     let edit = Edit::default();
@@ -439,6 +439,58 @@ fn a_panic_on_the_retouched_picture_leaves_the_bases_slot_in_use() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A Subject with fine edges and one without are two masks, in memory and
+/// on disk: neither is read for the other, the plain one's slot is the one
+/// it had, and a Background with fine edges is one minus the fine one.
+#[test]
+fn a_subject_with_fine_edges_is_a_mask_of_its_own() {
+    let dir = crate::testing::scratch_dir("subject-fine-slots");
+    let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    ai.forget(Some(PathBuf::from("frame.CR3")));
+    ai.print = Print::test(1);
+    let model = Some(&greycard_ai::SUBJECT);
+    let slot = |shape: &Shape| ai.cached_path(shape, model, 0).expect("a slot");
+    let slots = [
+        slot(&Shape::Subject { fine: false }),
+        slot(&Shape::Subject { fine: true }),
+        slot(&Shape::Background { fine: false }),
+        slot(&Shape::Background { fine: true }),
+    ];
+    for (i, a) in slots.iter().enumerate() {
+        assert!(!slots[..i].contains(a), "{slots:?}");
+    }
+
+    ai.disk = false;
+    let plain = vec![200u8; RASTER_WIDTH * RASTER_WIDTH];
+    let fine = vec![90u8; RASTER_WIDTH * RASTER_WIDTH];
+    ai.subject_matte = Some((5, plain, Provider::Cpu));
+    ai.subject_fine = Some((5, fine, Provider::Cpu));
+    let image = WorkingImage::new(4, 4);
+    let edit = Edit::default();
+    for (n, shape, value) in [
+        (0, Shape::Subject { fine: true }, 90),
+        (1, Shape::Subject { fine: false }, 200),
+        (2, Shape::Background { fine: true }, 165),
+        (3, Shape::Background { fine: false }, 55),
+    ] {
+        let made = ai.raster(
+            Base::stamped(5),
+            &image,
+            &edit,
+            greycard_render::finish::Source::SCENE,
+            0,
+            (1, n),
+            &shape,
+            None,
+        );
+        let made = made.expect("the mask kept, no model needed");
+        assert!(made.raster.data().iter().all(|v| *v == value), "{shape:?}");
+    }
+    ai.forget_subject();
+    assert!(ai.subject_fine.is_none() && ai.subject_look.is_none());
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A Background reads the Subject matte the model made, one minus
 /// it, byte for byte — the CPU reference the composed Background
 /// is checked against — and the model runs once for the pair:
@@ -469,7 +521,7 @@ fn a_background_is_one_minus_the_shared_subject_matte_and_costs_it_nothing() {
             greycard_render::finish::Source::SCENE,
             0,
             (1, 0),
-            &Shape::Background {},
+            &Shape::Background { fine: false },
             None,
         )
         .expect("the shared matte, no store or model needed");
@@ -490,7 +542,7 @@ fn a_background_is_one_minus_the_shared_subject_matte_and_costs_it_nothing() {
             greycard_render::finish::Source::SCENE,
             0,
             (1, 1),
-            &Shape::Subject {},
+            &Shape::Subject { fine: false },
             None,
         )
         .expect("the same shared matte");
@@ -505,7 +557,7 @@ fn a_background_is_one_minus_the_shared_subject_matte_and_costs_it_nothing() {
         greycard_render::finish::Source::SCENE,
         0,
         (1, 2),
-        &Shape::Background {},
+        &Shape::Background { fine: false },
         None,
     );
     assert!(stale.is_err(), "no store to make a fresh matte from");
@@ -540,7 +592,7 @@ fn a_subject_raster_is_cached_under_the_model_step_chose_not_a_fresh_guess() {
     ai.file = Some(PathBuf::from("open.CR3"));
     ai.print = Print::test(1);
     ai.providers = vec![Provider::WebGpu, Provider::Cpu];
-    let shape = Shape::Subject {};
+    let shape = Shape::Subject { fine: false };
 
     // The cache slot depends on which model is named: an install
     // that declines the rewrite must not land on its slot by
@@ -638,11 +690,11 @@ fn an_empty_sky_says_no_sky_was_found_and_the_cache_follows_sam() {
     // does not.
     let none = Raster::from_data(1.0, 4, vec![0; 16]);
     let said = |shape: &Shape| ai.empty_note(shape, &none).unwrap_or_default();
-    assert!(said(&Shape::Subject {}).starts_with("no subject found in "));
-    assert!(said(&Shape::Background {}).starts_with("no background found in "));
+    assert!(said(&Shape::Subject { fine: false }).starts_with("no subject found in "));
+    assert!(said(&Shape::Background { fine: false }).starts_with("no background found in "));
     assert!(said(&Shape::of_kind("Part:teeth")).contains(" found in "));
     assert_eq!(ai.empty_note(&Shape::of_kind("Object"), &none), None);
-    assert_eq!(ai.empty_note(&Shape::Subject {}, &some), None);
+    assert_eq!(ai.empty_note(&Shape::Subject { fine: false }, &some), None);
 
     // SAM arrives: another slot.
     for f in SAM.files {
@@ -900,7 +952,7 @@ fn a_wide_frames_sky_is_kept_in_a_slot_of_its_own() {
         Shape::Landscape {
             group: greycard_edit::mask::LandscapeGroup::Water,
         },
-        Shape::Subject {},
+        Shape::Subject { fine: false },
     ] {
         assert_eq!(
             slot(&ai, &shape, (11648, 8736)),

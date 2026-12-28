@@ -1507,6 +1507,9 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
                         *curvature = if moved.abs() < 0.01 { 0.0 } else { moved };
                     }
                 }
+                Shape::Object { fine, .. }
+                | Shape::Subject { fine }
+                | Shape::Background { fine } => *fine = app.get_mask_fine(),
                 _ => {}
             }
             crate::panel::mask::read_range(&mut c.shape, app);

@@ -22,7 +22,7 @@ use greycard_ai::sky;
 use greycard_ai::sky::Prior;
 use greycard_ai::{
     Denoiser, Fill, Model, Prompt, Provider, REMOVE, REMOVE_FAST, Remove, Rgb8, Rgbf, SAM, SAM3,
-    SKY, Sam, Sky, Store, Subject, refine,
+    SKY, Sam, Sky, Store, Subject,
 };
 use greycard_core::develop::noise;
 use greycard_core::develop::retouch::Region;
@@ -33,7 +33,9 @@ use greycard_edit::retouch::FillChoice;
 // below: the develop key takes the same in for an edit with such a
 // mask, so the pictures kept of it are made again too.
 use greycard_edit::brush::{RASTER_WIDTH, Raster, WIDE_RASTER_WIDTH, raster_height, raster_width};
-use greycard_edit::key::{LANDSCAPE_PIPELINE, PART_PIPELINE, PERSON_EDGE, SKY_PIPELINE};
+use greycard_edit::key::{
+    LANDSCAPE_PIPELINE, OBJECT_PIPELINE, PART_PIPELINE, PERSON_EDGE, SKY_PIPELINE,
+};
 use greycard_edit::mask::Shape;
 use greycard_edit::retouch::{Patch, Retouch};
 
@@ -46,6 +48,7 @@ mod fill_mark;
 mod mattes;
 mod memory;
 mod models;
+mod object;
 mod parts;
 mod rasters;
 #[cfg(test)]
@@ -61,6 +64,7 @@ pub use fill_mark::let_go_of_fill_marks;
 pub use mattes::*;
 pub use memory::*;
 pub use models::*;
+pub use object::OnTheWay;
 pub use parts::*;
 pub use rasters::*;
 pub use unified::*;
@@ -218,6 +222,11 @@ pub struct Ai {
     /// file's own render, as the window finishes it ([`Ai::frame_curve`]).
     own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
     embedding: Option<(u64, Embedding)>,
+    /// The Object masks' views of the open picture, the whole of it and
+    /// crops, with their embeddings (`greycard_ai::object`). The whole
+    /// one is not `embedding`, which a Sky reads: that one is sampled a
+    /// point a pixel, and a Sky's outline would move with it.
+    object_views: greycard_ai::object::Views<Embedding>,
     /// The People model and its phrase table, loaded on the first part.
     sam3: Option<Sam3>,
     presets: Option<Presets>,
@@ -335,8 +344,13 @@ pub struct Ai {
     /// is carried along so a hit here still says where its run
     /// happened and still turns Show mask on, as an actual run does.
     subject_matte: Option<(u64, Vec<u8>, Provider)>,
-    /// A Whole person keeps SAM's edge whatever the store has: for a
-    /// test to set the two edges side by side.
+    /// The same with fine edges, for a Subject and a Background that ask
+    /// for them.
+    subject_fine: Option<(u64, Vec<u8>, Provider)>,
+    /// The model's own answer both are made of, at its own size.
+    subject_look: Option<(u64, greycard_ai::Mask, Provider)>,
+    /// A Whole person and an Object keep SAM's edge whatever the store
+    /// has: for a test to set the two edges side by side.
     #[cfg(any(test, feature = "testing"))]
     pub sams_edge_only: bool,
     /// How many times the sky model has run for a scene: for a test
@@ -460,6 +474,8 @@ pub struct Ai {
     /// Told before a learned mask's run on the CPU for the card's
     /// memory ([`Ai::set_on_cpu`]).
     on_cpu: Option<OnCpu>,
+    /// The next Object's calls on its way ([`Ai::set_on_the_way`]).
+    on_the_way: Option<object::OnTheWay>,
     /// This job's learned masks run on the CPU: the card was short of
     /// them after it was given back and the engine let go of what it
     /// could ([`Ai::mask_room`]). Cleared with the shorts.
@@ -516,9 +532,12 @@ type Given = (Shape, Option<&'static Model>, Option<u64>, Print);
 struct Side {
     preview: Option<(u64, Rgb8, Vec<f32>)>,
     embedding: Option<(u64, Embedding)>,
+    object_views: greycard_ai::object::Views<Embedding>,
     scene: Option<(u64, Scene, Provider)>,
     sky_cut: Option<SkyCut>,
     subject_matte: Option<(u64, Vec<u8>, Provider)>,
+    subject_fine: Option<(u64, Vec<u8>, Provider)>,
+    subject_look: Option<(u64, greycard_ai::Mask, Provider)>,
     people: Option<(u64, Vec<sam3::Person>)>,
     parts_view: Option<PartsView>,
 }
@@ -589,6 +608,7 @@ impl Ai {
             preview: None,
             own_curve: None,
             embedding: None,
+            object_views: Default::default(),
             sam3: None,
             presets: None,
             encodings: Encodings::new(PART_CROPS),
@@ -629,6 +649,8 @@ impl Ai {
             // Never in a test build, whichever constructor it uses.
             quiet_fetch: !cfg!(any(test, feature = "testing")),
             subject_matte: None,
+            subject_fine: None,
+            subject_look: None,
             #[cfg(any(test, feature = "testing"))]
             sams_edge_only: false,
             #[cfg(any(test, feature = "testing"))]
@@ -678,6 +700,7 @@ impl Ai {
             card_release: None,
             fill_wanted: None,
             on_cpu: None,
+            on_the_way: None,
             mask_cpu: false,
             stepped_down: false,
             cpu_chosen: CpuChosen::default(),
@@ -730,6 +753,7 @@ impl Ai {
             self.own_curve = curve;
             self.preview = None;
             self.embedding = None;
+            self.object_views.clear();
             self.encodings.clear();
             self.people = None;
         }
@@ -805,9 +829,12 @@ impl Ai {
         self.preview = None;
         self.own_curve = None;
         self.embedding = None;
+        self.object_views.clear();
         self.scene = None;
         self.sky_cut = None;
         self.subject_matte = None;
+        self.subject_fine = None;
+        self.subject_look = None;
         self.encodings.clear();
         self.people = None;
         self.parts_view = None;
@@ -823,9 +850,12 @@ impl Ai {
         let o = &mut self.other_side;
         std::mem::swap(&mut self.preview, &mut o.preview);
         std::mem::swap(&mut self.embedding, &mut o.embedding);
+        std::mem::swap(&mut self.object_views, &mut o.object_views);
         std::mem::swap(&mut self.scene, &mut o.scene);
         std::mem::swap(&mut self.sky_cut, &mut o.sky_cut);
         std::mem::swap(&mut self.subject_matte, &mut o.subject_matte);
+        std::mem::swap(&mut self.subject_fine, &mut o.subject_fine);
+        std::mem::swap(&mut self.subject_look, &mut o.subject_look);
         std::mem::swap(&mut self.people, &mut o.people);
         std::mem::swap(&mut self.parts_view, &mut o.parts_view);
         self.encodings.clear();

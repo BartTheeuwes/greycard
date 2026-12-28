@@ -442,15 +442,15 @@ pub(crate) fn npu_declined() -> String {
     tr!("without OpenVINO the learned denoiser stays on the GPU")
 }
 
-/// The status line once the Subject model is declined for a Whole
-/// person's edge.
+/// The status line once the Subject model is declined for an Object's or
+/// a Whole person's edge.
 pub(crate) fn edge_declined() -> String {
-    tr!("Whole person keeps its coarser edge without the Subject model")
+    tr!("Object and Whole person keep their coarser edge without the Subject model")
 }
 
-/// Open the model sheet for the Subject file `model`, for a Whole
-/// person's finer edge: the mask is made meanwhile with the coarser
-/// one, and the sheet says so.
+/// Open the model sheet for the Subject file `model`, for an Object's or
+/// a Whole person's finer edge: the mask is made meanwhile with the
+/// coarser one, and the sheet says so.
 pub(crate) fn offer_edge(st: &mut State, app: &App, model: &'static greycard_ai::Model) {
     // The runtime first where it can be fetched; the edge's own offer
     // once it lands.
@@ -464,8 +464,8 @@ pub(crate) fn offer_edge(st: &mut State, app: &App, model: &'static greycard_ai:
     st.sheets.fetch = Some(Fetch::Edge(model));
     app.set_fetch_note(
         tr!(
-            "For a Whole person's finer edge, hair against the sky; the mask is made \
-             meanwhile with a coarser one. {note}",
+            "For a finer edge on Object and Whole person, hair and branches against the sky; \
+             the mask is made meanwhile with a coarser one. {note}",
             note = model_note(model)
         )
         .into(),

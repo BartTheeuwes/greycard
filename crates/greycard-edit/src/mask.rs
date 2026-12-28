@@ -200,6 +200,10 @@ pub fn on_angle_step(anchor: (f32, f32), p: (f32, f32)) -> (f32, f32) {
 /// an eighth of the diagonal, and at half of it by a half.
 pub const MAX_CURVATURE: f32 = 2.0;
 
+fn is_off(on: &bool) -> bool {
+    !on
+}
+
 fn is_straight(curvature: &f32) -> bool {
     *curvature == 0.0
 }
@@ -345,8 +349,14 @@ pub enum Shape {
     /// It has no value of its own; `Mask::at_with` is given one.
     Brush { strokes: Vec<Stroke> },
     /// The picture's subject, found by a model (greycard-ai). Like a
-    /// brush it has no value of its own.
-    Subject {},
+    /// brush it has no value of its own. `fine` has its outline crisp and
+    /// its hair drawn from the picture (greycard-ai's `subject::fine`),
+    /// left out of the sidecar where it is not asked for, as an Object's
+    /// is: a mask made before it is the mask it was.
+    Subject {
+        #[serde(default, skip_serializing_if = "is_off")]
+        fine: bool,
+    },
     /// Everything the Subject model does not call the subject: one
     /// minus its matte, from the same run (greycard-ui's `ai` shares
     /// it, so a mask with both costs one model call rather than two).
@@ -354,7 +364,10 @@ pub enum Shape {
     /// model that finds the true background — rather than the
     /// subject's complement — can fill it without touching the
     /// schema. Like a brush it has no value of its own.
-    Background {},
+    Background {
+        #[serde(default, skip_serializing_if = "is_off")]
+        fine: bool,
+    },
     /// The picture's sky, found by a model (greycard-ai's `sky`), and
     /// nothing on a picture with none. `picks` are clicks that correct
     /// it: on sky it missed, or (not positive) on what is not sky.
@@ -374,10 +387,15 @@ pub enum Shape {
     /// it has no value of its own.
     Landscape { group: LandscapeGroup },
     /// Things picked out by a model from clicks and boxes. Like a
-    /// brush it has no value of its own.
+    /// brush it has no value of its own. `fine` has the edge from the
+    /// Subject model, hair, branches, and the gaps between them
+    /// (greycard-ai's `object::edge`), left out of the sidecar where it is
+    /// not asked for, so one written before it reads and writes as it did.
     Object {
         picks: Vec<Pick>,
         boxes: Vec<[Pos; 2]>,
+        #[serde(default, skip_serializing_if = "is_off")]
+        fine: bool,
     },
     /// A part of a person, found by a model (greycard-ai's `sam3`)
     /// from a phrase in its table ("iris of the eye", "upper body
@@ -695,8 +713,8 @@ impl Shape {
                     stroke.turn(t);
                 }
             }
-            Shape::Subject {}
-            | Shape::Background {}
+            Shape::Subject { .. }
+            | Shape::Background { .. }
             | Shape::Luminance { .. }
             | Shape::Color { .. }
             | Shape::Depth { .. }
@@ -708,7 +726,7 @@ impl Shape {
                     pick.pos = t.pos(pick.pos);
                 }
             }
-            Shape::Object { picks, boxes } => {
+            Shape::Object { picks, boxes, .. } => {
                 for pick in picks {
                     pick.pos = t.pos(pick.pos);
                 }
@@ -1048,8 +1066,8 @@ impl Shape {
             "Brush" => Self::Brush {
                 strokes: Vec::new(),
             },
-            "Subject" => Shape::Subject {},
-            "Background" => Shape::Background {},
+            "Subject" => Shape::Subject { fine: false },
+            "Background" => Shape::Background { fine: false },
             "Luminance" => Shape::LUMINANCE,
             "Color" => Shape::skin(),
             "Depth" => Shape::DEPTH,
@@ -1061,6 +1079,7 @@ impl Shape {
             "Object" => Shape::Object {
                 picks: Vec::new(),
                 boxes: Vec::new(),
+                fine: false,
             },
             "Radial" => Shape::Radial {
                 center: [0.0, 0.0],
@@ -1085,8 +1104,8 @@ impl Shape {
     pub fn handles(&self) -> Vec<(f32, f32)> {
         match *self {
             Shape::Brush { .. }
-            | Shape::Subject {}
-            | Shape::Background {}
+            | Shape::Subject { .. }
+            | Shape::Background { .. }
             | Shape::Sky { .. }
             | Shape::Landscape { .. }
             | Shape::Object { .. }
@@ -1165,8 +1184,8 @@ impl Shape {
                 x * x + y * y <= 1.0
             }
             Shape::Brush { .. }
-            | Shape::Subject {}
-            | Shape::Background {}
+            | Shape::Subject { .. }
+            | Shape::Background { .. }
             | Shape::Sky { .. }
             | Shape::Landscape { .. }
             | Shape::Object { .. }
@@ -1183,8 +1202,8 @@ impl Shape {
     pub fn dragged(&self, handle: usize, p: (f32, f32)) -> Self {
         match *self {
             Shape::Brush { .. }
-            | Shape::Subject {}
-            | Shape::Background {}
+            | Shape::Subject { .. }
+            | Shape::Background { .. }
             | Shape::Sky { .. }
             | Shape::Landscape { .. }
             | Shape::Object { .. }
@@ -1420,8 +1439,8 @@ impl Shape {
             Shape::Linear { .. } => "Linear",
             Shape::Radial { .. } => "Radial",
             Shape::Brush { .. } => "Brush",
-            Shape::Subject {} => "Subject",
-            Shape::Background {} => "Background",
+            Shape::Subject { .. } => "Subject",
+            Shape::Background { .. } => "Background",
             Shape::Sky { .. } => "Sky",
             Shape::Landscape { group } => group.label(),
             Shape::Object { .. } => "Object",
@@ -1466,8 +1485,8 @@ impl Shape {
         matches!(
             self,
             Shape::Brush { .. }
-                | Shape::Subject {}
-                | Shape::Background {}
+                | Shape::Subject { .. }
+                | Shape::Background { .. }
                 | Shape::Sky { .. }
                 | Shape::Landscape { .. }
                 | Shape::Object { .. }
@@ -1479,8 +1498,8 @@ impl Shape {
     pub fn is_learned(&self) -> bool {
         matches!(
             self,
-            Shape::Subject {}
-                | Shape::Background {}
+            Shape::Subject { .. }
+                | Shape::Background { .. }
                 | Shape::Sky { .. }
                 | Shape::Landscape { .. }
                 | Shape::Object { .. }
@@ -1498,8 +1517,8 @@ impl Shape {
     pub fn at(&self, u: f32, v: f32, aspect: f32) -> f32 {
         match *self {
             Shape::Brush { .. }
-            | Shape::Subject {}
-            | Shape::Background {}
+            | Shape::Subject { .. }
+            | Shape::Background { .. }
             | Shape::Sky { .. }
             | Shape::Landscape { .. }
             | Shape::Object { .. }
@@ -1690,7 +1709,7 @@ mod tests {
     fn refine_edge_round_trips_and_an_old_mask_reads_as_unrefined() {
         let mut mask = Mask {
             components: vec![Component {
-                shape: Shape::Subject {},
+                shape: Shape::Subject { fine: false },
                 ..Default::default()
             }],
             ..Default::default()
@@ -1945,7 +1964,7 @@ mod tests {
 
     #[test]
     fn a_shape_without_handles_has_no_body() {
-        assert!(!Shape::Subject {}.on_body((0.5, 0.5), 1.0));
+        assert!(!Shape::Subject { fine: false }.on_body((0.5, 0.5), 1.0));
         assert!(
             !Shape::Brush {
                 strokes: Vec::new()
@@ -2561,12 +2580,46 @@ mod tests {
         assert_eq!(Mask::default().at(0.5, 0.5), 0.0);
     }
 
+    /// Fine edges go round a sidecar; without them a shape writes nothing
+    /// of it, as it did before there was a choice, and one from before
+    /// reads as the plain one.
+    #[test]
+    fn fine_edges_round_trip_and_an_old_shape_reads_as_plain() {
+        let object = |fine| Shape::Object {
+            picks: Vec::new(),
+            boxes: vec![[[0.1, 0.1], [0.4, 0.3]]],
+            fine,
+        };
+        let asked = r#""picks":[],"boxes":[[[0.1,0.1],[0.4,0.3]]]"#;
+        for (kind, rest, plain, fine) in [
+            ("object", format!(",{asked}"), object(false), object(true)),
+            (
+                "subject",
+                String::new(),
+                Shape::Subject { fine: false },
+                Shape::Subject { fine: true },
+            ),
+            (
+                "background",
+                String::new(),
+                Shape::Background { fine: false },
+                Shape::Background { fine: true },
+            ),
+        ] {
+            for (shape, end) in [(plain, "}"), (fine, r#","fine":true}"#)] {
+                let text = format!(r#"{{"kind":"{kind}"{rest}{end}"#);
+                assert_eq!(serde_json::to_string(&shape).unwrap(), text);
+                assert_eq!(serde_json::from_str::<Shape>(&text).unwrap(), shape);
+            }
+        }
+    }
+
     #[test]
     fn learned_shapes_take_their_value_from_the_caller_and_round_trip() {
         let mask = Mask {
             components: vec![
                 Component {
-                    shape: Shape::Subject {},
+                    shape: Shape::Subject { fine: false },
                     mode: Mode::Add,
                     invert: false,
                     enabled: true,
@@ -2578,6 +2631,7 @@ mod tests {
                             positive: true,
                         }],
                         boxes: vec![[[0.1, 0.1], [0.4, 0.3]]],
+                        fine: false,
                     },
                     mode: Mode::Subtract,
                     invert: false,
@@ -2670,13 +2724,19 @@ mod tests {
     /// later model can fill it differently without a schema change.
     #[test]
     fn a_background_is_learned_and_round_trips_on_its_own_kind() {
-        let background = Shape::Background {};
+        let background = Shape::Background { fine: false };
         assert!(background.is_raster() && background.is_learned());
         assert!(background.handles().is_empty());
         assert_eq!(background.at(0.5, 0.5, 1.0), 0.0);
         assert_eq!(background.name(), "Background");
-        assert_eq!(Shape::of_kind("Background"), Shape::Background {});
-        assert_ne!(Shape::Background {}, Shape::Subject {});
+        assert_eq!(
+            Shape::of_kind("Background"),
+            Shape::Background { fine: false }
+        );
+        assert_ne!(
+            Shape::Background { fine: false },
+            Shape::Subject { fine: false }
+        );
         let json = serde_json::to_string(&background).unwrap();
         assert_eq!(json, r#"{"kind":"background"}"#);
         assert_eq!(serde_json::from_str::<Shape>(&json).unwrap(), background);

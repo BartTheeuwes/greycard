@@ -9,7 +9,7 @@ use super::*;
 fn a_subject_turns_to_the_original_when_the_gpu_model_cannot_be_had() {
     use greycard_ai::{Provider, SUBJECT, SUBJECT_WEBGPU};
     let gpu = [Provider::WebGpu, Provider::Cpu];
-    let shape = Shape::Subject {};
+    let shape = Shape::Subject { fine: false };
     let nothing = |_: &greycard_ai::Model| false;
     // Nothing in the store yet: the record cannot say the original
     // failed on WebGPU, since it has never been tried.
@@ -77,7 +77,7 @@ fn a_subject_turns_to_the_original_when_the_gpu_model_cannot_be_had() {
 fn a_subject_already_in_the_store_offers_the_rewrite_when_it_falls_back() {
     use greycard_ai::{Provider, SUBJECT, SUBJECT_WEBGPU};
     let gpu = [Provider::WebGpu, Provider::Cpu];
-    let shape = Shape::Subject {};
+    let shape = Shape::Subject { fine: false };
     let original = |m: &greycard_ai::Model| m.id == SUBJECT.id;
     let failed_on_webgpu = |_: &greycard_ai::Model| true;
 
@@ -118,14 +118,14 @@ fn a_subject_already_in_the_store_offers_the_rewrite_when_it_falls_back() {
 /// A Background wants exactly what a Subject want does: the same
 /// model, the same fallback to the store's own original when
 /// nothing can be offered this round. Before this was fixed,
-/// `step` only recognized `Shape::Subject {}` for that fallback,
+/// `step` only recognized `Shape::Subject` for that fallback,
 /// so a Background waited on an offer that was not coming while a
 /// Subject in the same mask already ran.
 #[test]
 fn a_background_falls_back_to_the_original_exactly_as_a_subject_does() {
     use greycard_ai::{Provider, SUBJECT, SUBJECT_WEBGPU};
     let gpu = [Provider::WebGpu, Provider::Cpu];
-    let shape = Shape::Background {};
+    let shape = Shape::Background { fine: false };
     let original = |m: &greycard_ai::Model| m.id == SUBJECT.id;
     let failed_on_webgpu = |_: &greycard_ai::Model| true;
 
@@ -260,6 +260,7 @@ fn an_object_waiting_on_sam_is_not_given_the_subject_model() {
             positive: true,
         }],
         boxes: Vec::new(),
+        fine: false,
     };
     let subject = |m: &greycard_ai::Model| m.id == SUBJECT.id;
     assert_eq!(
@@ -286,7 +287,7 @@ fn an_object_waiting_on_sam_is_not_given_the_subject_model() {
 fn an_unattended_subject_runs_the_original_the_store_has() {
     use greycard_ai::{Provider, SUBJECT, SUBJECT_WEBGPU};
     let gpu = [Provider::WebGpu, Provider::Cpu];
-    let shape = Shape::Subject {};
+    let shape = Shape::Subject { fine: false };
     let original = |m: &Model| m.id == SUBJECT.id;
     let failed_on_webgpu = |_: &Model| true;
     assert_eq!(
@@ -351,6 +352,35 @@ fn a_landscape_shape_waits_on_the_prior_alone() {
     };
     assert_eq!(model_with(&later, |_: &Model| true, &cpu, &[], no), None);
     assert!(!prompted(&later));
+}
+
+/// An Object is asked for with a box or a click that adds. Clicks that
+/// take away have nothing to take from alone.
+#[test]
+fn an_object_of_right_clicks_alone_asks_for_nothing() {
+    use greycard_edit::mask::Pick;
+    let object = |adds: &[bool], boxed: bool| {
+        let mut shape = Shape::of_kind("Object");
+        if let Shape::Object { picks, boxes, .. } = &mut shape {
+            picks.extend(adds.iter().map(|&positive| Pick {
+                pos: [0.5, 0.5],
+                positive,
+            }));
+            boxes.extend(boxed.then_some([[0.2, 0.2], [0.6, 0.6]]));
+        }
+        shape
+    };
+    for (adds, boxed, asks) in [
+        (&[][..], false, false),
+        (&[false], false, false),
+        (&[false, false], false, false),
+        (&[false, true], false, true),
+        (&[true], false, true),
+        (&[false], true, true),
+        (&[], true, true),
+    ] {
+        assert_eq!(prompted(&object(adds, boxed)), asks, "{adds:?} {boxed}");
+    }
 }
 
 /// A Depth shape waits on, and is offered, the depth model as a

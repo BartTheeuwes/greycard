@@ -293,6 +293,17 @@ pub const LANDSCAPE_PIPELINE: &str = "landscape-2";
 pub const PART_PIPELINE: &str = "part-2";
 /// A whole person's edge, Subject's once a Subject model is in.
 pub const PERSON_EDGE: &str = "person-edge-1";
+/// An Object mask's crops, its clicks' objects, and its edge
+/// (greycard-ai's `object`). 2: a small object looked at in a crop of its
+/// own, a click that takes away heeded outside every box, each click after
+/// the first prompt changing the one place it is in, and the edge held to
+/// the picture's color, or drawn from Subject's matte with fine edges,
+/// 2026-12-28. Before 2 an Object had no version in the key.
+pub const OBJECT_PIPELINE: &str = "object-2";
+/// A Subject's and a Background's fine edges (greycard-ai's
+/// `subject::fine`): a second look at a small subject, and hair drawn from
+/// the picture. The plain mask has no version, and keeps the key it had.
+pub const SUBJECT_FINE: &str = "subject-fine-1";
 /// The frame's depth map: greycard-ai's depth wrapper, its
 /// normalization, its edge, and the neutral picture it is made on.
 /// Raised for any change to those, so every map and every picture
@@ -333,6 +344,8 @@ pub fn mask_pipelines(shape: &Shape) -> &'static [&'static str] {
         Shape::Landscape { .. } => &[LANDSCAPE_PIPELINE],
         Shape::Part { .. } => &[PART_PIPELINE, PERSON_EDGE],
         Shape::Depth { .. } => &[DEPTH_VERSION],
+        Shape::Object { .. } => &[OBJECT_PIPELINE],
+        Shape::Subject { fine: true } | Shape::Background { fine: true } => &[SUBJECT_FINE],
         _ => &[],
     }
 }
@@ -759,7 +772,7 @@ mod tests {
             id: 1,
             mask: crate::Mask {
                 components: vec![crate::mask::Component {
-                    shape: Shape::Subject {},
+                    shape: Shape::Subject { fine: false },
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -1314,6 +1327,48 @@ mod tests {
             with(Shape::Sky { picks: Vec::new() }).develop_key_with(&[], None),
             with(Shape::Sky { picks: Vec::new() }).develop_key_by(&[], None, |_| Vec::new()),
         );
+    }
+
+    /// An Object's version is in the key of an edit with one, and fine
+    /// edges are another picture; a plain Subject or Background keeps the
+    /// key it had before there was a choice.
+    #[test]
+    fn an_object_and_fine_edges_are_keyed_by_their_versions() {
+        use crate::Adjustment;
+        use crate::mask::{Component, Shape};
+        let object = |fine| Shape::Object {
+            picks: Vec::new(),
+            boxes: vec![[[0.1, 0.1], [0.4, 0.3]]],
+            fine,
+        };
+        let (object_now, fine_now): (&[_], &[_]) = (&[OBJECT_PIPELINE], &[SUBJECT_FINE]);
+        for (plain, fine, versions) in [
+            (object(false), object(true), [object_now, object_now]),
+            (
+                Shape::Subject { fine: false },
+                Shape::Subject { fine: true },
+                [&[], fine_now],
+            ),
+            (
+                Shape::Background { fine: false },
+                Shape::Background { fine: true },
+                [&[], fine_now],
+            ),
+        ] {
+            assert_eq!([&plain, &fine].map(mask_pipelines), versions);
+            let with = |shape: Shape| {
+                let mut edit = Edit::default();
+                let mut a = Adjustment::default();
+                a.look.light.exposure = 1.0;
+                a.mask.components.push(Component {
+                    shape,
+                    ..Component::default()
+                });
+                edit.adjustments.push(a);
+                edit.develop_key_with(&[], None)
+            };
+            assert_ne!(with(plain), with(fine));
+        }
     }
 
     /// The lens blur's op and the depth's version are in the key of an

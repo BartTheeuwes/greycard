@@ -704,7 +704,8 @@ pub(super) struct PartMade {
     pub(super) edgeless: Option<Edgeless>,
 }
 
-/// Why a Whole person kept SAM's edge rather than taking Subject's.
+/// Why a Whole person or an Object kept SAM's edge rather than taking
+/// Subject's.
 #[derive(Debug)]
 pub(super) struct Edgeless {
     pub(super) why: String,
@@ -714,13 +715,25 @@ pub(super) struct Edgeless {
 }
 
 /// Whether `shape` is a Whole person, whose edge is Subject's matte
-/// inside the person's region (`sam3::find`), so whose raster changes
-/// when a Subject model arrives.
+/// inside the person's region (`sam3::find`), or an Object with fine
+/// edges, which are its matte of the part of the picture the object is in
+/// (greycard-ai's `object::edge`), so whose raster changes when a
+/// Subject model arrives.
 pub fn takes_subject_edge(shape: &Shape) -> bool {
+    match shape {
+        Shape::Part { phrase, route, .. } => {
+            *route == greycard_edit::mask::Route::Whole && phrase == sam3::PERSON
+        }
+        Shape::Object { fine, .. } => *fine,
+        _ => false,
+    }
+}
+
+/// Whether `shape` is a Subject or a Background with fine edges.
+pub fn has_fine_subject(shape: &Shape) -> bool {
     matches!(
         shape,
-        Shape::Part { phrase, route: greycard_edit::mask::Route::Whole, .. }
-            if phrase == sam3::PERSON
+        Shape::Subject { fine: true } | Shape::Background { fine: true }
     )
 }
 

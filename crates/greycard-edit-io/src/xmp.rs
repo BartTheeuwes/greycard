@@ -4792,7 +4792,7 @@ mod tests {
             id: 1,
             mask: Mask {
                 components: vec![Component {
-                    shape: Shape::Subject {},
+                    shape: Shape::Subject { fine: false },
                     ..Component::default()
                 }],
                 ..Mask::default()

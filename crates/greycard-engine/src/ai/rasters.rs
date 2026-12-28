@@ -107,7 +107,7 @@ impl Ai {
             .as_ref()
             .map(|s| s.model())
             .or(model)
-            .or_else(|| unattended(&Shape::Subject {}, self.store.as_ref(), &[]))
+            .or_else(|| unattended(&Shape::Subject { fine: false }, self.store.as_ref(), &[]))
     }
 
     /// Where a made raster for `shape` on the open file lives on disk:
@@ -146,7 +146,7 @@ impl Ai {
         }
         let file = crate::mask_base::canonical(self.file.as_ref()?);
         let model = match shape {
-            Shape::Subject {} | Shape::Background {} => self.subject_model(model)?,
+            Shape::Subject { .. } | Shape::Background { .. } => self.subject_model(model)?,
             Shape::Sky { .. } | Shape::Landscape { .. } => &SKY,
             _ => model_for(shape, self.store.as_ref(), &[])?,
         };
@@ -167,6 +167,21 @@ impl Ai {
         if matches!(shape, Shape::Landscape { .. }) {
             LANDSCAPE_PIPELINE.hash(&mut h);
         }
+        // The plain one keeps the slot it had.
+        if has_fine_subject(shape) {
+            greycard_ai::subject::fine::numbers().hash(&mut h);
+        }
+        let object = matches!(shape, Shape::Object { .. });
+        if object {
+            OBJECT_PIPELINE.hash(&mut h);
+            object::object_numbers().hash(&mut h);
+            // Fine edges asked for before the model was here: made again
+            // with them, as a Whole person is.
+            if takes_subject_edge(shape) {
+                object::edge_number().hash(&mut h);
+                self.subject_in_store().is_some().hash(&mut h);
+            }
+        }
         // Foliage is cut by the sky, whose outline is SAM's once SAM
         // is in, made by the sky's stages: made again when either
         // changes, as a sky is.
@@ -180,7 +195,7 @@ impl Ai {
             store.have(&SAM).hash(&mut h);
         }
         // Made again with Subject's edge once a Subject model is in.
-        if takes_subject_edge(shape) {
+        if !object && takes_subject_edge(shape) {
             PERSON_EDGE.hash(&mut h);
             self.subject_in_store().is_some().hash(&mut h);
         }
@@ -763,8 +778,14 @@ impl Ai {
         // the shared matte is still returned, so the status line and
         // Show mask react as they do to an actual run rather than
         // going quiet the way a plain cache hit does.
-        if matches!(shape, Shape::Subject {} | Shape::Background {})
-            && let Some((s, base, provider)) = &self.subject_matte
+        let fine = has_fine_subject(shape);
+        let kept = if fine {
+            &self.subject_fine
+        } else {
+            &self.subject_matte
+        };
+        if matches!(shape, Shape::Subject { .. } | Shape::Background { .. })
+            && let Some((s, base, provider)) = kept
             && *s == stamp
         {
             let data = background_or_not(shape, base);
@@ -910,13 +931,26 @@ impl Ai {
             });
         }
         let start = Instant::now();
-        if matches!(shape, Shape::Subject {} | Shape::Background {}) {
+        if matches!(shape, Shape::Subject { .. } | Shape::Background { .. }) {
             let chosen = self
                 .subject_model(model)
                 .ok_or("no Subject model to load")?;
-            let (base, provider) = self.subject_base(stamp, (width, height), chosen, &store)?;
+            let size = (width, height);
+            let (base, provider, whole) = if fine {
+                let on = object::Seen {
+                    stamp,
+                    frame,
+                    image,
+                    edit,
+                    kind,
+                };
+                self.subject_finely(on, size, chosen, &store)?
+            } else {
+                let (base, provider) = self.subject_base(stamp, size, chosen, &store)?;
+                (base, provider, true)
+            };
             let data = background_or_not(shape, &base);
-            if let Some(path) = &cached {
+            if let Some(path) = cached.as_ref().filter(|_| whole) {
                 write_raster(path, height, &data);
             }
             let raster = Arc::new(Raster::from_data(aspect, width, data));
@@ -930,67 +964,47 @@ impl Ai {
                 part: None,
             });
         }
-        // SAM's decoder alone runs on a kept embedding.
-        if matches!(shape, Shape::Object { .. })
-            && (self.sam.is_none() || self.embedding.as_ref().is_none_or(|e| e.0 != stamp))
-        {
-            self.mask_room(MaskModel::Sam)?;
-        }
-        let (_, rgb, luma) = self.preview.as_ref().expect("a preview was just made");
-        let (mask, provider) = match shape {
-            Shape::Object { picks, boxes } => {
-                let on = self.mask_providers();
-                if self.sam.is_none() {
-                    self.cpu_chosen.sam = self.mask_cpu;
-                }
-                let sam = match &mut self.sam {
-                    Some(s) => s,
-                    None => self
-                        .sam
-                        .insert(Sam::load(&store, &on).map_err(|e| e.to_string())?),
-                };
-                if self.embedding.as_ref().is_none_or(|e| e.0 != stamp) {
-                    let e = sam.embed(rgb).map_err(|e| e.to_string())?;
-                    self.embedding = Some((stamp, e));
-                }
-                let (_, embedding) = self.embedding.as_ref().expect("just embedded");
-                let aspect = image.height as f32 / image.width as f32;
-                let mut prompts: Vec<Prompt> = picks
-                    .iter()
-                    .map(|p| Prompt::Point {
-                        x: p.pos[0],
-                        y: p.pos[1] / aspect,
-                        positive: p.positive,
-                    })
-                    .collect();
-                prompts.extend(boxes.iter().map(|b| Prompt::Box {
-                    x0: b[0][0].min(b[1][0]),
-                    y0: b[0][1].min(b[1][1]) / aspect,
-                    x1: b[0][0].max(b[1][0]),
-                    y1: b[0][1].max(b[1][1]) / aspect,
-                }));
-                let (mask, _) = sam.decode(embedding, &prompts).map_err(|e| e.to_string())?;
-                (mask, sam.providers().1)
-            }
-            _ => return Err("not a learned shape".into()),
+        let Shape::Object { picks, boxes, fine } = shape else {
+            return Err("not a learned shape".into());
         };
-        // Snapped to the preview's edges, then to the raster's size.
-        let radius = (rgb.width / 256).max(2);
-        let refined = refine(&mask, luma, rgb.width, rgb.height, radius, 1e-3);
-        dump(rgb, &mask, &refined);
-        let data = refined.resampled(width, height).to_u8();
-        if let Some(path) = &cached {
+        let asked = object::Asked {
+            picks,
+            boxes,
+            fine: *fine,
+        };
+        let on = object::Seen {
+            stamp,
+            frame,
+            image,
+            edit,
+            kind,
+        };
+        let (data, provider, edgeless) = self.object(on, asked, (width, height), &store)?;
+        let seconds = start.elapsed().as_secs_f64();
+        // One whose Subject failed to run is kept only here, as a Whole
+        // person's is.
+        if let Some(path) = &cached
+            && !edgeless.as_ref().is_some_and(|e| e.failed)
+        {
             write_raster(path, height, &data);
         }
         let raster = Arc::new(Raster::from_data(aspect, width, data));
         self.cache
             .insert((key, turn), (shape.clone(), self.print, raster.clone()));
+        let note = edgeless.map(|e| {
+            tracing::info!("the Object keeps SAM's edge: {}", e.why);
+            format!(
+                "object found on {} in {seconds:.2} s, with a coarser edge: {}",
+                provider.label(),
+                e.why
+            )
+        });
         Ok(Made {
             raster,
             provider: Some(provider),
-            seconds: start.elapsed().as_secs_f64(),
+            seconds,
             part: None,
-            note: None,
+            note,
         })
     }
 
@@ -1012,6 +1026,7 @@ impl Ai {
             let luma = rgb.luma();
             self.preview = Some((stamp, rgb, luma));
             self.embedding = None;
+            self.object_views.clear();
             self.encodings.clear();
             self.people = None;
         }
@@ -1041,6 +1056,19 @@ pub fn region(
     kind: greycard_render::finish::Source,
     rect: sam3::Rect,
 ) -> Rgb8 {
+    region_through(image, edit, &greycard_edit_io::Stores::user(), kind, rect)
+}
+
+/// [`region`], reading what the look names through `loader`: a frame's
+/// own, where the crop is to be the preview's rendering of it whatever
+/// curve that is finished under.
+pub(super) fn region_through(
+    image: &WorkingImage,
+    edit: &Edit,
+    loader: &dyn greycard_edit::Loader,
+    kind: greycard_render::finish::Source,
+    rect: sam3::Rect,
+) -> Rgb8 {
     let x0 = rect.x0.min(image.width.saturating_sub(1));
     let y0 = rect.y0.min(image.height.saturating_sub(1));
     let x1 = rect.x1.clamp(x0 + 1, image.width.max(x0 + 1));
@@ -1052,7 +1080,7 @@ pub fn region(
         let from = ((y0 + y) * image.width + x0) * c;
         crop.data[y * w * c..(y + 1) * w * c].copy_from_slice(&image.data[from..from + w * c]);
     }
-    display(&crop, edit, &greycard_edit_io::Stores::user(), kind, None)
+    display(&crop, edit, loader, kind, None)
 }
 
 /// The global look alone over `image`, in sRGB, at most `long_edge`

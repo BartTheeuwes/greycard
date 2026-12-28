@@ -77,6 +77,10 @@ pub const HARMONY_LEVEL: u32 = 41;
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
 
+/// The level of fine edges on a Subject, a Background, or an Object: a
+/// named number, settled at landing.
+pub const FINE_EDGES_LEVEL: u32 = 43;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -350,6 +354,27 @@ pub const LEVELS: &[Level] = &[
                 || e.adjustments
                     .iter()
                     .any(|a| a.look.grading.harmony.is_some())
+        },
+    },
+    // 2026-12-28: a Subject, a Background, or an Object with fine edges,
+    // the shape switched off or not. A build at 42 leaves the edge as it
+    // was before there was a choice, and would drop it.
+    Level {
+        level: FINE_EDGES_LEVEL,
+        name: "Shape::{Subject, Background, Object}.fine",
+        holds: |e| {
+            use crate::mask::Shape::{Background, Object, Subject};
+            e.adjustments
+                .iter()
+                .flat_map(|a| &a.mask.components)
+                .any(|c| {
+                    matches!(
+                        c.shape,
+                        Subject { fine: true }
+                            | Background { fine: true }
+                            | Object { fine: true, .. }
+                    )
+                })
         },
     },
 ];
@@ -949,6 +974,32 @@ mod tests {
         for enabled in [true, false] {
             edit.adjustments[0].mask.components[0].enabled = enabled;
             assert_eq!(write_floor([&edit]), FILL_FRAME_LEVEL);
+        }
+    }
+
+    /// A Subject, a Background, or an Object with fine edges holds its
+    /// level, switched off or not, and the plain one none.
+    #[test]
+    fn fine_edges_hold_their_level() {
+        use crate::mask::Shape;
+        let mut edit = Edit::default();
+        edit.adjustments.push(crate::Adjustment::default());
+        for (fine, level) in [(false, VERSION), (true, FINE_EDGES_LEVEL)] {
+            let object = Shape::Object {
+                picks: Vec::new(),
+                boxes: Vec::new(),
+                fine,
+            };
+            for shape in [Shape::Subject { fine }, Shape::Background { fine }, object] {
+                for enabled in [true, false] {
+                    edit.adjustments[0].mask.components = vec![crate::mask::Component {
+                        shape: shape.clone(),
+                        enabled,
+                        ..Default::default()
+                    }];
+                    assert_eq!(write_floor([&edit]), level, "{shape:?}");
+                }
+            }
         }
     }
 

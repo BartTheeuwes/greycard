@@ -770,6 +770,15 @@ pub enum Outcome {
         /// A Part made empty, its person not settled on this picture.
         part: Option<crate::ai::Unresolved>,
     },
+    /// An Object's mask with SAM's edge, as far as it is while Subject
+    /// draws the finer one: to show until its `Mask` or `MaskFailed`,
+    /// which still comes.
+    MaskSoFar {
+        key: Key,
+        shape: Shape,
+        file: Option<PathBuf>,
+        raster: Arc<Raster>,
+    },
     /// Mask generation failed for `shape` at `key` on `file` (`None` if no
     /// frame was open).
     MaskFailed {

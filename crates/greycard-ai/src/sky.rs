@@ -258,7 +258,7 @@ pub fn letterbox(image: &Rgb8) -> Letterbox {
 /// Three-channel interleaved `src` (`w` × `h`) resized to `nw` × `nh`
 /// by a triangle filter as wide as the scale when shrinking: bilinear
 /// with antialiasing, separable, rows then columns.
-fn resize_triangle(src: &[f32], w: usize, h: usize, nw: usize, nh: usize) -> Vec<f32> {
+pub(crate) fn resize_triangle(src: &[f32], w: usize, h: usize, nw: usize, nh: usize) -> Vec<f32> {
     let taps = |from: usize, to: usize| -> Vec<(usize, Vec<f32>)> {
         let scale = from as f32 / to as f32;
         let support = scale.max(1.0);

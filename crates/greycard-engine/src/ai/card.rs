@@ -2557,6 +2557,7 @@ impl Ai {
             preview: _,
             own_curve: _,
             embedding: _,
+            object_views: _,
             sam3,
             presets: _,
             encodings: _,
@@ -2573,6 +2574,8 @@ impl Ai {
             disk: _,
             quiet_fetch: _,
             subject_matte: _,
+            subject_fine: _,
+            subject_look: _,
             #[cfg(any(test, feature = "testing"))]
                 sams_edge_only: _,
             #[cfg(any(test, feature = "testing"))]
@@ -2616,6 +2619,7 @@ impl Ai {
             card_release: _,
             fill_wanted: _,
             on_cpu: _,
+            on_the_way: _,
             mask_cpu: _,
             stepped_down: _,
             cpu_chosen,
@@ -2724,6 +2728,7 @@ impl Ai {
             preview: _,
             own_curve: _,
             embedding: _,
+            object_views: _,
             sam3,
             presets: _,
             encodings: _,
@@ -2740,6 +2745,8 @@ impl Ai {
             disk: _,
             quiet_fetch: _,
             subject_matte: _,
+            subject_fine: _,
+            subject_look: _,
             #[cfg(any(test, feature = "testing"))]
                 sams_edge_only: _,
             #[cfg(any(test, feature = "testing"))]
@@ -2783,6 +2790,7 @@ impl Ai {
             card_release: _,
             fill_wanted: _,
             on_cpu: _,
+            on_the_way: _,
             mask_cpu: _,
             stepped_down: _,
             cpu_chosen: _,

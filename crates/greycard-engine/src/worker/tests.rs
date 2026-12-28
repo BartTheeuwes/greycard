@@ -3001,13 +3001,14 @@ fn an_export_says_which_learned_mask_it_went_without() {
         mask: greycard_edit::mask::Mask {
             components: vec![
                 Component {
-                    shape: Shape::Subject {},
+                    shape: Shape::Subject { fine: false },
                     ..Component::default()
                 },
                 Component {
                     shape: Shape::Object {
                         picks: Vec::new(),
                         boxes: Vec::new(),
+                        fine: false,
                     },
                     ..Component::default()
                 },
@@ -3024,7 +3025,7 @@ fn an_export_says_which_learned_mask_it_went_without() {
         enabled: false,
         mask: greycard_edit::mask::Mask {
             components: vec![Component {
-                shape: Shape::Subject {},
+                shape: Shape::Subject { fine: false },
                 ..Component::default()
             }],
             invert: false,
@@ -3036,7 +3037,7 @@ fn an_export_says_which_learned_mask_it_went_without() {
         name: "Shape off".into(),
         mask: greycard_edit::mask::Mask {
             components: vec![Component {
-                shape: Shape::Subject {},
+                shape: Shape::Subject { fine: false },
                 enabled: false,
                 ..Component::default()
             }],
@@ -5911,14 +5912,17 @@ fn a_mask_asked_again_leaves_a_queued_ask_of_the_same_key() {
     super::engine::ask_again(
         &lock,
         vec![
-            ((1, 0), Shape::Subject {}, None),
-            ((2, 0), Shape::Subject {}, None),
+            ((1, 0), Shape::Subject { fine: false }, None),
+            ((2, 0), Shape::Subject { fine: false }, None),
         ],
         None,
     );
     let q = lock.lock().unwrap();
     let queued: Vec<_> = q.masks.iter().map(|(k, s, ..)| (*k, s.clone())).collect();
-    assert_eq!(queued, vec![((1, 0), sky), ((2, 0), Shape::Subject {})]);
+    assert_eq!(
+        queued,
+        vec![((1, 0), sky), ((2, 0), Shape::Subject { fine: false })]
+    );
 }
 
 /// The models see the base: the mask cache's reduced develop of an
@@ -6175,7 +6179,7 @@ fn edit_without_its_models() -> Edit {
         name: "Face".into(),
         mask: greycard_edit::mask::Mask {
             components: vec![Component {
-                shape: Shape::Subject {},
+                shape: Shape::Subject { fine: false },
                 ..Component::default()
             }],
             invert: false,
@@ -9702,7 +9706,7 @@ fn a_mask_made_again_under_a_fill_comes_before_the_first_picture() {
     use greycard_edit::mask::Component;
     let (dir, paths) = dngs("mask-under-fill", &["filled.dng", "other.dng"], 128, 96);
     let store = greycard_ai::Store::at(dir.join("models"));
-    let shape = Shape::Background {};
+    let shape = Shape::Background { fine: false };
     let model = &greycard_ai::SUBJECT;
     let mut edit = Edit::default();
     edit.adjustments.push(greycard_edit::Adjustment {

@@ -317,7 +317,7 @@ fn a_turned_base_is_not_served_the_unturned_raster() {
     ai.set_store_by_test(Store::at(dir.join("models")));
     ai.file = Some(PathBuf::from("square.CR3"));
     ai.print = Print::test(1);
-    let shape = Shape::Subject {};
+    let shape = Shape::Subject { fine: false };
     let model = Some(&greycard_ai::SUBJECT);
     let flat = ai.cached_path(&shape, model, 0).expect("a path");
     assert_eq!(ai.cached_path(&shape, model, 4), Some(flat.clone()));

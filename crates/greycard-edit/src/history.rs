@@ -1070,10 +1070,26 @@ fn mask(name: &str, x: &Mask, y: &Mask) -> String {
         } == *b)
             .then(|| switched(b.shape.name(), b.enabled))
     };
+    // The fine edges of a shape switched, and nothing else.
+    let fine_edges = || {
+        let plain = |m: &Mask| {
+            let mut m = m.clone();
+            for c in &mut m.components {
+                use crate::mask::Shape::{Background, Object, Subject};
+                if let Subject { fine } | Background { fine } | Object { fine, .. } = &mut c.shape {
+                    *fine = false;
+                }
+            }
+            m
+        };
+        plain(x) == plain(y)
+    };
     if x.refine != y.refine && x.invert == y.invert && x.components == y.components {
         format!("{name}: Refine edge")
     } else if x.invert != y.invert && x.components == y.components {
         format!("{name} mask inverted")
+    } else if fine_edges() {
+        format!("{name}: Fine edges")
     } else if x.components.len() == y.components.len()
         && x.invert == y.invert
         && let Some(s) = switched_shape()
@@ -1855,6 +1871,13 @@ mod tests {
         let mut r = e.clone();
         r.adjustments[0].mask.refine = 0.4;
         assert_eq!(describe(&e, &r, &[]), "Linear 1: Refine edge");
+        let subject = |fine| {
+            let mut e = e.clone();
+            e.adjustments[0].mask.components[0].shape = crate::mask::Shape::Subject { fine };
+            e
+        };
+        let said = describe(&subject(false), &subject(true), &[]);
+        assert_eq!(said, "Linear 1: Fine edges");
         let mut o = e.clone();
         o.adjustments[0].opacity = 0.7;
         assert_eq!(describe(&e, &o, &[]), "Linear 1: Opacity");

@@ -1229,7 +1229,7 @@ fn wide_rasters_beside_narrow_ones_are_the_cpus() {
     let locals = vec![
         with(Shape::Brush { strokes }, &brush),
         with(Shape::Sky { picks: Vec::new() }, &sky),
-        with(Shape::Subject {}, &subject),
+        with(Shape::Subject { fine: false }, &subject),
         with(Shape::Sky { picks: Vec::new() }, &other_sky),
     ];
     let gpu_locals = super::locals::locals_gpu(&locals, 8192, None);
@@ -6832,7 +6832,10 @@ fn random_mask(
                 // A learned shape, its raster there or, now and
                 // then, still on its way.
                 let there = !rng.chance(0.2);
-                (Shape::Subject {}, there.then(|| learned.clone()))
+                (
+                    Shape::Subject { fine: false },
+                    there.then(|| learned.clone()),
+                )
             }
             // The panel's ranges: low and high 0 to 1, their
             // fades 0 to 0.5 (`mask.slint`).
@@ -9181,14 +9184,14 @@ fn case_fields(case: &Case, seen: &mut Moved) {
                 Shape::Linear { .. } => "linear",
                 Shape::Radial { .. } => "radial",
                 Shape::Brush { .. } => "brush",
-                Shape::Subject {} => "subject",
+                Shape::Subject { .. } => "subject",
                 Shape::Luminance { .. } => "luminance",
                 Shape::Color { .. } => "color",
                 Shape::Depth { .. } => "depth",
                 // Not drawn: `a_fill_frame_is_the_cpus` holds it.
                 Shape::FillFrame {} => "fill frame",
                 // Rasters read as Subject's is, not drawn.
-                Shape::Background {}
+                Shape::Background { .. }
                 | Shape::Sky { .. }
                 | Shape::Landscape { .. }
                 | Shape::Object { .. }
