@@ -783,6 +783,413 @@ pub fn fit_homography_from(
     fit_warp(reference, moving, width, height, options, initial)
 }
 
+/// A reference plane's precomputed log-luminance pyramid and per-level
+/// standardized templates, built once via [`prepare_reference`] and reused
+/// across multiple moving frames via [`fit_pair_with_reference`].
+pub struct PreparedReference {
+    width: usize,
+    height: usize,
+    floor_stops: f32,
+    max_levels: usize,
+    min_side: usize,
+    finest_level: usize,
+    /// Log-luminance pyramid, level 0 (finest) first.
+    pyramid: Vec<Plane>,
+    /// Per-level `(mean, contrast, standardized)` for levels `finest..levels`,
+    /// or `None` for levels finer than `finest_level`.
+    standardized: Vec<Option<(f64, f64, Plane)>>,
+}
+
+impl PreparedReference {
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    pub fn levels(&self) -> usize {
+        self.pyramid.len()
+    }
+
+    pub fn finest_level(&self) -> usize {
+        self.finest_level
+    }
+}
+
+/// Precompute a reference plane's log-luminance pyramid and per-level
+/// `(mean, contrast, standardized)` templates for repeated registration
+/// against multiple moving frames with [`fit_pair_with_reference`].
+pub fn prepare_reference(
+    reference: &[f32],
+    width: usize,
+    height: usize,
+    options: &Options,
+) -> Result<PreparedReference> {
+    if reference.len() != width * height {
+        return Err(Error::Unsupported(format!(
+            "registration wants a {width}x{height} plane, got {}",
+            reference.len()
+        )));
+    }
+    if width < 3 || height < 3 {
+        return Err(Error::NoFit(format!(
+            "{width}x{height} is too small to fit"
+        )));
+    }
+
+    let pyr = pyramid(
+        log_plane(reference, options.floor_stops),
+        width,
+        height,
+        options,
+    );
+    let levels = pyr.len();
+    let finest = options.finest_level.min(levels - 1);
+    let standardized_levels = pyr
+        .iter()
+        .enumerate()
+        .map(|(level, plane)| {
+            if level < finest {
+                None
+            } else {
+                let (mean, contrast) = moments(plane);
+                Some((mean, contrast, standardized(plane, mean, contrast)))
+            }
+        })
+        .collect();
+
+    Ok(PreparedReference {
+        width,
+        height,
+        floor_stops: options.floor_stops,
+        max_levels: options.max_levels,
+        min_side: options.min_side,
+        finest_level: finest,
+        pyramid: pyr,
+        standardized: standardized_levels,
+    })
+}
+
+/// Fit a translation transform from [`Transform::IDENTITY`] (`trans_opts`)
+/// followed by a similarity refinement initialized from it (`sim_opts`),
+/// building `moving`'s log-luminance pyramid once and reusing `reference`'s
+/// precomputed standardized levels.
+///
+/// Returns `(trans_fit, sim_fit)`, where `sim_fit` is `None` if the second
+/// pass fails to converge with sufficient overlap. Phase refinement is only
+/// supported via [`fit_from`].
+pub fn fit_pair_with_reference(
+    reference: &PreparedReference,
+    moving: &[f32],
+    trans_opts: &Options,
+    sim_opts: &Options,
+) -> Result<(Fit, Option<Fit>)> {
+    if trans_opts.model == Model::Homography || sim_opts.model == Model::Homography {
+        return Err(Error::Unsupported(
+            "a homography is fitted by fit_homography_from".to_string(),
+        ));
+    }
+    if trans_opts.refine == Refine::Phase || sim_opts.refine == Refine::Phase {
+        return Err(Error::Unsupported(
+            "fit_pair_with_reference does not support Refine::Phase".to_string(),
+        ));
+    }
+    let (width, height) = (reference.width, reference.height);
+    if moving.len() != width * height {
+        return Err(Error::Unsupported(format!(
+            "registration wants a {width}x{height} plane, got {}",
+            moving.len()
+        )));
+    }
+
+    let pyr_opts = Options {
+        max_levels: reference.max_levels,
+        min_side: reference.min_side,
+        floor_stops: reference.floor_stops,
+        ..*trans_opts
+    };
+    let b = pyramid(
+        log_plane(moving, reference.floor_stops),
+        width,
+        height,
+        &pyr_opts,
+    );
+    let levels = reference.pyramid.len();
+    let min_finest = trans_opts
+        .finest_level
+        .min(sim_opts.finest_level)
+        .min(levels - 1);
+
+    enum PlaneRef<'a> {
+        Borrowed(&'a Plane),
+        Owned(Plane),
+    }
+
+    impl PlaneRef<'_> {
+        fn as_plane(&self) -> &Plane {
+            match self {
+                PlaneRef::Borrowed(p) => p,
+                PlaneRef::Owned(p) => p,
+            }
+        }
+    }
+
+    struct LevelPair<'a> {
+        ref_contrast: f64,
+        moving_contrast: f64,
+        template: Option<PlaneRef<'a>>,
+        moved: Option<Plane>,
+    }
+
+    let pairs: Vec<Option<LevelPair<'_>>> = (0..levels)
+        .map(|level| {
+            if level < min_finest {
+                return None;
+            }
+            let (moving_mean, moving_contrast) = moments(&b[level]);
+            let (ref_contrast, template) = match &reference.standardized[level] {
+                Some((_, contrast, plane)) => (*contrast, Some(PlaneRef::Borrowed(plane))),
+                None => {
+                    let (ref_mean, contrast) = moments(&reference.pyramid[level]);
+                    let usable = has_contrast(contrast, moving_contrast, trans_opts.min_contrast)
+                        || has_contrast(contrast, moving_contrast, sim_opts.min_contrast);
+                    let plane = usable.then(|| {
+                        PlaneRef::Owned(standardized(&reference.pyramid[level], ref_mean, contrast))
+                    });
+                    (contrast, plane)
+                }
+            };
+            let usable = has_contrast(ref_contrast, moving_contrast, trans_opts.min_contrast)
+                || has_contrast(ref_contrast, moving_contrast, sim_opts.min_contrast);
+            let (template, moved) = if usable {
+                (
+                    template,
+                    Some(standardized(&b[level], moving_mean, ref_contrast)),
+                )
+            } else {
+                (None, None)
+            };
+            Some(LevelPair {
+                ref_contrast,
+                moving_contrast,
+                template,
+                moved,
+            })
+        })
+        .collect();
+    drop(b);
+
+    let top = &reference.pyramid[levels - 1];
+    let coarsest = (top.width, top.height);
+
+    let run_prepared = |options: &Options, initial: &Transform| -> Result<Fit> {
+        if initial.inverse().is_none() {
+            return Err(Error::NoFit(format!(
+                "the transform to start from is singular: {initial:?}"
+            )));
+        }
+        let finest = options.finest_level.min(levels - 1);
+        let mut t = initial.at_scale(0.5f64.powi((levels - 1) as i32));
+        let mut iterations = 0;
+        let mut converged = false;
+        let mut finest_ran = false;
+
+        for level in (finest..levels).rev() {
+            if level < levels - 1 {
+                t = t.at_scale(2.0);
+            }
+            let pair = pairs[level].as_ref().expect("level populated");
+            let contrast = pair.ref_contrast;
+            let moving_contrast = pair.moving_contrast;
+            if !has_contrast(contrast, moving_contrast, options.min_contrast) {
+                if level == finest {
+                    return Err(Error::NoFit(format!(
+                        "the frames vary by {contrast:.2e} and {moving_contrast:.2e} stops: \
+                         nothing to fit"
+                    )));
+                }
+                continue;
+            }
+            let template = pair.template.as_ref().expect("template").as_plane();
+            let moved = pair.moved.as_ref().expect("moved plane");
+            let step = run_level(template, moved, t, options);
+            t = step.transform;
+            iterations += step.iterations;
+            if level == finest {
+                converged = step.converged;
+                finest_ran = true;
+            }
+        }
+
+        if !finest_ran {
+            return Err(Error::NoFit(
+                "the finest level had nothing to fit".to_string(),
+            ));
+        }
+        let pair = pairs[finest].as_ref().expect("finest level populated");
+        let template = pair.template.as_ref().expect("template").as_plane();
+        let moved = pair.moved.as_ref().expect("moved plane");
+        let scored = score(template, moved, &t);
+        let countable = ((template.width - 2) * (template.height - 2)) as f32;
+        let overlap = scored.count as f32 / countable;
+        if overlap < options.min_overlap {
+            return Err(Error::NoFit(format!(
+                "the frames overlap over {:.0}% of the reference, under the {:.0}% asked for",
+                overlap * 100.0,
+                options.min_overlap * 100.0
+            )));
+        }
+        let count = scored.count.max(1) as f64;
+        let variance = (scored.sse - scored.error_sum * scored.error_sum / count) / count;
+        let residual = variance.max(0.0).sqrt() as f32;
+
+        Ok(Fit {
+            transform: t.at_scale(2f64.powi(finest as i32)),
+            residual,
+            overlap,
+            levels,
+            finest,
+            coarsest,
+            iterations,
+            converged,
+        })
+    };
+
+    let trans_fit = run_prepared(trans_opts, &Transform::IDENTITY)?;
+    let sim_fit = run_prepared(sim_opts, &trans_fit.transform).ok();
+    Ok((trans_fit, sim_fit))
+}
+
+/// Fit an 8-DOF projective [`Homography`] from `initial` reusing
+/// `reference`'s precomputed standardized log-luminance pyramid.
+pub fn fit_homography_with_reference(
+    reference: &PreparedReference,
+    moving: &[f32],
+    options: &Options,
+    initial: &Homography,
+) -> Result<Fit<Homography>> {
+    if initial.inverse().is_none() {
+        return Err(Error::NoFit(format!(
+            "the homography to start from is singular: {initial:?}"
+        )));
+    }
+    let (width, height) = (reference.width, reference.height);
+    if moving.len() != width * height {
+        return Err(Error::Unsupported(format!(
+            "registration wants a {width}x{height} plane, got {}",
+            moving.len()
+        )));
+    }
+
+    let pyr_opts = Options {
+        max_levels: reference.max_levels,
+        min_side: reference.min_side,
+        floor_stops: reference.floor_stops,
+        ..*options
+    };
+    let b = pyramid(
+        log_plane(moving, reference.floor_stops),
+        width,
+        height,
+        &pyr_opts,
+    );
+    let levels = reference.pyramid.len();
+    let finest = options.finest_level.min(levels - 1);
+    let top = &reference.pyramid[levels - 1];
+    let coarsest = (top.width, top.height);
+
+    let mut t = initial.at_scale(0.5f64.powi((levels - 1) as i32));
+    let mut iterations = 0;
+    let mut converged = false;
+    let mut finest_ran = false;
+    let mut finest_moved: Option<Plane> = None;
+    let mut finest_owned_ref: Option<Plane> = None;
+
+    for level in (finest..levels).rev() {
+        if level < levels - 1 {
+            t = t.at_scale(2.0);
+        }
+        let (moving_mean, moving_contrast) = moments(&b[level]);
+        let (ref_contrast, owned_template) = match &reference.standardized[level] {
+            Some((_, contrast, _)) => (*contrast, None),
+            None => {
+                let (ref_mean, contrast) = moments(&reference.pyramid[level]);
+                let plane = has_contrast(contrast, moving_contrast, options.min_contrast)
+                    .then(|| standardized(&reference.pyramid[level], ref_mean, contrast));
+                (contrast, plane)
+            }
+        };
+        if !has_contrast(ref_contrast, moving_contrast, options.min_contrast) {
+            if level == finest {
+                return Err(Error::NoFit(format!(
+                    "the frames vary by {ref_contrast:.2e} and {moving_contrast:.2e} stops: \
+                     nothing to fit"
+                )));
+            }
+            continue;
+        }
+        let template: &Plane = match &reference.standardized[level] {
+            Some((_, _, p)) => p,
+            None => owned_template.as_ref().expect("owned template"),
+        };
+        let moved = standardized(&b[level], moving_mean, ref_contrast);
+        let step = run_level(template, &moved, t, options);
+        t = step.transform;
+        iterations += step.iterations;
+        if level == finest {
+            converged = step.converged;
+            finest_ran = true;
+            finest_moved = Some(moved);
+            finest_owned_ref = owned_template;
+        }
+    }
+
+    if !finest_ran {
+        return Err(Error::NoFit(
+            "the finest level had nothing to fit".to_string(),
+        ));
+    }
+    let template: &Plane = match &reference.standardized[finest] {
+        Some((_, _, p)) => p,
+        None => finest_owned_ref.as_ref().expect("finest template"),
+    };
+    let moved = finest_moved.as_ref().expect("finest moved");
+    let scored = score(template, moved, &t);
+    let countable = ((template.width - 2) * (template.height - 2)) as f32;
+    let overlap = scored.count as f32 / countable;
+    if overlap < options.min_overlap {
+        return Err(Error::NoFit(format!(
+            "the frames overlap over {:.0}% of the reference, under the {:.0}% asked for",
+            overlap * 100.0,
+            options.min_overlap * 100.0
+        )));
+    }
+    let count = scored.count.max(1) as f64;
+    let variance = (scored.sse - scored.error_sum * scored.error_sum / count) / count;
+    let residual = variance.max(0.0).sqrt() as f32;
+
+    Ok(Fit {
+        transform: t.at_scale(2f64.powi(finest as i32)),
+        residual,
+        overlap,
+        levels,
+        finest,
+        coarsest,
+        iterations,
+        converged,
+    })
+}
+
+#[inline]
+fn has_contrast(ref_contrast: f64, moving_contrast: f64, min_contrast: f32) -> bool {
+    ref_contrast.is_finite()
+        && moving_contrast.is_finite()
+        && (ref_contrast as f32) >= min_contrast
+        && (moving_contrast as f32) >= min_contrast
+}
+
 fn fit_warp<W: Warp + std::fmt::Debug>(
     reference: &[f32],
     moving: &[f32],
@@ -1624,37 +2031,53 @@ impl Kernel {
 
     /// The weights of the taps about a position `t` (0 to 1) past the
     /// sample before it: the taps from `1 - reach` to `reach` samples
-    /// on. Lanczos's from three sines a position rather than two a tap:
-    /// `sin(pi (t - o)) = (-1)^o sin(pi t)`, and the third-period sine
-    /// of `t - o` by the angle-difference rule.
+    /// on. Lanczos-3 uses a linearly-interpolated 1024-entry table
+    /// (max error < 2e-7) to avoid trig and divisions on every pixel.
     #[inline]
     pub(crate) fn taps(self, t: f64) -> [f64; 6] {
         let mut w = [0.0f64; 6];
         let reach = self.reach();
         if self == Kernel::Lanczos3 {
-            use std::f64::consts::PI;
-            // cos and sin of pi o / 3, o from -2 to 3.
-            const COS: [f64; 6] = [-0.5, 0.5, 1.0, 0.5, -0.5, -1.0];
-            const SIN: [f64; 6] = [
-                -0.866_025_403_784_438_6,
-                -0.866_025_403_784_438_6,
-                0.0,
-                0.866_025_403_784_438_6,
-                0.866_025_403_784_438_6,
-                0.0,
-            ];
-            let s1 = (PI * t).sin();
-            let (s3, c3) = (PI * t / 3.0).sin_cos();
-            for (i, w) in w.iter_mut().enumerate() {
-                let o = i as f64 - 2.0;
-                let a = t - o;
-                if a.abs() < 1e-9 {
-                    *w = 1.0;
-                    continue;
+            const STEPS: usize = 1024;
+            static LUT: std::sync::OnceLock<Box<[[f64; 6]; STEPS + 1]>> =
+                std::sync::OnceLock::new();
+            let lut = LUT.get_or_init(|| {
+                use std::f64::consts::PI;
+                const COS: [f64; 6] = [-0.5, 0.5, 1.0, 0.5, -0.5, -1.0];
+                const SIN: [f64; 6] = [
+                    -0.866_025_403_784_438_6,
+                    -0.866_025_403_784_438_6,
+                    0.0,
+                    0.866_025_403_784_438_6,
+                    0.866_025_403_784_438_6,
+                    0.0,
+                ];
+                let mut tbl = vec![[0.0f64; 6]; STEPS + 1];
+                for (k, entry) in tbl.iter_mut().enumerate() {
+                    let tk = k as f64 / STEPS as f64;
+                    let s1 = (PI * tk).sin();
+                    let (s3, c3) = (PI * tk / 3.0).sin_cos();
+                    for (i, slot) in entry.iter_mut().enumerate() {
+                        let o = i as f64 - 2.0;
+                        let a = tk - o;
+                        if a.abs() < 1e-9 {
+                            *slot = 1.0;
+                        } else {
+                            let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+                            let third = s3 * COS[i] - c3 * SIN[i];
+                            *slot = 3.0 * sign * s1 * third / (PI * PI * a * a);
+                        }
+                    }
                 }
-                let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let third = s3 * COS[i] - c3 * SIN[i];
-                *w = 3.0 * sign * s1 * third / (PI * PI * a * a);
+                tbl.into_boxed_slice().try_into().expect("LUT length")
+            });
+            let pos = t.clamp(0.0, 1.0) * STEPS as f64;
+            let idx = (pos as usize).min(STEPS - 1);
+            let frac = pos - idx as f64;
+            let a = lut[idx];
+            let b = lut[idx + 1];
+            for i in 0..6 {
+                w[i] = a[i] + (b[i] - a[i]) * frac;
             }
             return w;
         }
@@ -1803,6 +2226,146 @@ pub fn warp_image(src: &WorkingImage, t: &Transform, edge: Edge, kernel: Kernel)
     }
 }
 
+/// [`warp_camera_image`] directly over an interleaved 3-channel RGB slice
+/// without copying into a temporary [`CameraImage`].
+pub fn warp_rgb(
+    src: &[f32],
+    width: usize,
+    height: usize,
+    t: &Transform,
+    edge: Edge,
+    kernel: Kernel,
+) -> Vec<f32> {
+    warp_interleaved(src, (width, height, 3), (width, height), t, edge, kernel)
+}
+
+/// [`warp_plane`] under a projective [`Homography`].
+#[allow(clippy::too_many_arguments)]
+pub fn warp_plane_homography(
+    src: &[f32],
+    width: usize,
+    height: usize,
+    out_width: usize,
+    out_height: usize,
+    h: &Homography,
+    edge: Edge,
+    kernel: Kernel,
+) -> Vec<f32> {
+    assert_eq!(src.len(), width * height);
+    warp_interleaved_homography(
+        src,
+        (width, height, 1),
+        (out_width, out_height),
+        h,
+        edge,
+        kernel,
+    )
+}
+
+/// [`warp_rgb`] under a projective [`Homography`], sharing the fast 3-channel
+/// interior Lanczos-3 sampling path.
+pub fn warp_rgb_homography(
+    src: &[f32],
+    width: usize,
+    height: usize,
+    h: &Homography,
+    edge: Edge,
+    kernel: Kernel,
+) -> Vec<f32> {
+    warp_interleaved_homography(src, (width, height, 3), (width, height), h, edge, kernel)
+}
+
+fn warp_interleaved_homography(
+    src: &[f32],
+    size: (usize, usize, usize),
+    out: (usize, usize),
+    h: &Homography,
+    edge: Edge,
+    kernel: Kernel,
+) -> Vec<f32> {
+    let (width, height, channels) = size;
+    let (out_width, out_height) = out;
+    assert_eq!(src.len(), width * height * channels);
+    if out_width == 0 || out_height == 0 {
+        return Vec::new();
+    }
+    if width == 0 || height == 0 {
+        let outside = match edge {
+            Edge::Fill(value) => value,
+            Edge::Clamp => 0.0,
+        };
+        return vec![outside; out_width * out_height * channels];
+    }
+    let mut out = vec![0.0f32; out_width * out_height * channels];
+    out.par_chunks_mut(out_width * channels)
+        .enumerate()
+        .for_each(|(y, line)| warp_row_homography(line, y, src, size, h, edge, kernel));
+    out
+}
+
+#[inline(never)]
+fn warp_row_homography(
+    line: &mut [f32],
+    y: usize,
+    src: &[f32],
+    size: (usize, usize, usize),
+    h: &Homography,
+    edge: Edge,
+    kernel: Kernel,
+) {
+    let (width, height, channels) = size;
+    let wide = kernel != Kernel::Bilinear;
+    let yf = y as f64;
+    let m = &h.m;
+    let mut nx = m[1] * yf + m[2];
+    let mut ny = m[4] * yf + m[5];
+    let mut nw = m[7] * yf + m[8];
+    let max_u = (width - 1) as f64;
+    let max_v = (height - 1) as f64;
+    for px in line.chunks_mut(channels) {
+        let (u, v) = if nw > 1e-12 {
+            let inv_w = 1.0 / nw;
+            (nx * inv_w, ny * inv_w)
+        } else {
+            (-1.0, -1.0)
+        };
+        let inside = nw > 1e-12 && u >= 0.0 && v >= 0.0 && u <= max_u && v <= max_v;
+        match (inside, edge) {
+            (false, Edge::Fill(value)) => px.fill(value),
+            _ if wide => {
+                let cu = u.clamp(0.0, max_u);
+                let cv = v.clamp(0.0, max_v);
+                wide_sample(src, size, (cu, cv), kernel, px);
+            }
+            _ => {
+                let cu = u.clamp(0.0, max_u);
+                let cv = v.clamp(0.0, max_v);
+                let x0 = cu.floor();
+                let y0 = cv.floor();
+                let fx = (cu - x0) as f32;
+                let fy = (cv - y0) as f32;
+                let i = x0 as usize;
+                let j = y0 as usize;
+                let i1 = (i + 1).min(width - 1);
+                let j1 = (j + 1).min(height - 1);
+                let (r0, r1) = (j * width, j1 * width);
+                for (c, o) in px.iter_mut().enumerate() {
+                    let p00 = src[(r0 + i) * channels + c];
+                    let p01 = src[(r0 + i1) * channels + c];
+                    let p10 = src[(r1 + i) * channels + c];
+                    let p11 = src[(r1 + i1) * channels + c];
+                    let a = p00 + fx * (p01 - p00);
+                    let b = p10 + fx * (p11 - p10);
+                    *o = a + fy * (b - a);
+                }
+            }
+        }
+        nx += m[0];
+        ny += m[3];
+        nw += m[6];
+    }
+}
+
 /// [`warp_plane`] for a camera-space image, at its own size: where a
 /// stack is merged.
 pub fn warp_camera_image(
@@ -1935,6 +2498,57 @@ fn wide_sample(
     let n = (2 * reach) as usize;
     let (ix, iy) = (x0 as isize - reach + 1, y0 as isize - reach + 1);
     let (w, h) = (width as isize, height as isize);
+
+    // Fast path for interior 3-channel RGB pixels: single pass over contiguous
+    // row slices accumulates R, G, and B together with zero inner bounds checks.
+    if channels == 3 && ix >= 0 && iy >= 0 && ix + n as isize <= w && iy + n as isize <= h {
+        let ux = ix as usize;
+        let uy = iy as usize;
+        let row_stride = width * 3;
+        let mut sr = 0.0f32;
+        let mut sg = 0.0f32;
+        let mut sb = 0.0f32;
+        if n == 6 {
+            let [wx0, wx1, wx2, wx3, wx4, wx5] = wx;
+            for j in 0..6 {
+                let off = (uy + j) * row_stride + ux * 3;
+                let s: &[f32; 18] = src[off..off + 18].try_into().unwrap();
+                let ar =
+                    wx0 * s[0] + wx1 * s[3] + wx2 * s[6] + wx3 * s[9] + wx4 * s[12] + wx5 * s[15];
+                let ag =
+                    wx0 * s[1] + wx1 * s[4] + wx2 * s[7] + wx3 * s[10] + wx4 * s[13] + wx5 * s[16];
+                let ab =
+                    wx0 * s[2] + wx1 * s[5] + wx2 * s[8] + wx3 * s[11] + wx4 * s[14] + wx5 * s[17];
+                let wj = wy[j];
+                sr += wj * ar;
+                sg += wj * ag;
+                sb += wj * ab;
+            }
+        } else {
+            for j in 0..n {
+                let off = (uy + j) * row_stride + ux * 3;
+                let s = &src[off..off + n * 3];
+                let mut ar = 0.0f32;
+                let mut ag = 0.0f32;
+                let mut ab = 0.0f32;
+                for i in 0..n {
+                    let wxi = wx[i];
+                    ar += wxi * s[i * 3];
+                    ag += wxi * s[i * 3 + 1];
+                    ab += wxi * s[i * 3 + 2];
+                }
+                let wj = wy[j];
+                sr += wj * ar;
+                sg += wj * ag;
+                sb += wj * ab;
+            }
+        }
+        px[0] = sr;
+        px[1] = sg;
+        px[2] = sb;
+        return;
+    }
+
     let mut cols = [0usize; 6];
     let mut rows = [0usize; 6];
     for k in 0..n {

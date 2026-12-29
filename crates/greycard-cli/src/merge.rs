@@ -35,6 +35,9 @@ pub(crate) enum MergeKind {
     /// asked; 2 when it was written but went without something, each
     /// said; 1 when nothing was written
     Pano(PanoArgs),
+    /// Merge a handheld burst into one cleaner, lower-noise 1x linear DNG
+    /// (`<first>-denoise.dng`) via demosaic-free anisotropic kernel splatting.
+    Denoise(DenoiseArgs),
     /// Make a merged file again from the recipe it keeps: its frames
     /// found beside it by name and checked against the hashes it keeps,
     /// and merged as they were, with the same options and in the same
@@ -84,6 +87,28 @@ pub(crate) struct PanoArgs {
 }
 
 #[derive(Args)]
+pub(crate) struct DenoiseArgs {
+    /// The burst's frames: raw files of one body and one size
+    #[arg(required = true, num_args = 2..)]
+    frames: Vec<PathBuf>,
+    /// The frame the others are aligned onto, counting from 0; sharpest
+    /// frame without one
+    #[arg(long, value_name = "N")]
+    reference: Option<usize>,
+    /// Where the merge goes, a .dng; without one, beside the first
+    /// frame and named after it
+    #[arg(long, short, value_name = "OUT.dng")]
+    out: Option<PathBuf>,
+    /// What to do when the file is there already
+    #[arg(long, value_name = "WHAT", default_value = "increment",
+          value_parser = common::on_exists_named)]
+    on_exists: OnExists,
+    /// Disable GPU acceleration (run purely on CPU)
+    #[arg(long)]
+    cpu: bool,
+}
+
+#[derive(Args)]
 pub(crate) struct HdrArgs {
     /// The bracket's frames: raw files of one body and one size
     #[arg(required = true, num_args = 2..)]
@@ -119,6 +144,7 @@ pub(crate) fn run(kind: MergeKind) -> Result<u8> {
     match kind {
         MergeKind::Hdr(args) => hdr(args),
         MergeKind::Pano(args) => pano(args),
+        MergeKind::Denoise(args) => denoise(args),
         MergeKind::Again(args) => again(args),
     }
 }
@@ -166,6 +192,26 @@ fn pano(args: PanoArgs) -> Result<u8> {
     Ok(said_pano(&report))
 }
 
+fn denoise(args: DenoiseArgs) -> Result<u8> {
+    dng_only(args.out.as_ref())?;
+    let mut bopts = greycard_core::merge::burst::BurstOptions::clean_1x();
+    bopts.reference = args.reference;
+    let options = merge::burst::Options {
+        burst: bopts,
+        out: args.out,
+        on_exists: args.on_exists,
+        use_gpu: !args.cpu,
+        ..Default::default()
+    };
+    let report = merge::burst::burst(
+        &args.frames,
+        &greycard_edit::Edit::default(),
+        &options,
+        &said,
+    )?;
+    Ok(said_burst(&report))
+}
+
 fn again(args: AgainArgs) -> Result<u8> {
     dng_only(args.out.as_ref())?;
     let overrides = merge::Overrides {
@@ -183,7 +229,50 @@ fn again(args: AgainArgs) -> Result<u8> {
         merge::Again::Hdr(report) => said_hdr(&report),
         merge::Again::Pano(report) => said_pano(&report),
         merge::Again::Stack(report) => said_stack(&report),
+        merge::Again::Burst(report) => said_burst(&report),
     })
+}
+
+fn said_burst(report: &merge::burst::Report) -> u8 {
+    let backend = if report.gpu { "gpu" } else { "cpu" };
+    println!(
+        "frames        {} at {}x{} -> {}x{} ({:.1}x, {}, {}, {backend})",
+        report.frames.len(),
+        report.width,
+        report.height,
+        report.output_width,
+        report.output_height,
+        report.scale,
+        report.alignment,
+        report.fusion,
+    );
+    for (i, f) in report.frames.iter().enumerate() {
+        let role = if i == report.reference {
+            "the reference".to_string()
+        } else {
+            let rob = f
+                .mean_robustness
+                .map(|r| format!(", robustness {r:.2}"))
+                .unwrap_or_default();
+            format!("sharpness {:.4}, moved {:.2} px{rob}", f.sharpness, f.moved)
+        };
+        println!("  {:<24}  {role}", f.name);
+    }
+    println!(
+        "effective     {:.2} frames; headroom {:.2} stops; noise S {:.3e}, O {:.3e}",
+        report.effective_frames,
+        report.headroom_stops,
+        report.noise_profile[0],
+        report.noise_profile[1]
+    );
+    for (name, s) in &report.seconds {
+        println!("time          {name}: {s:.2} s");
+    }
+    for w in &report.warnings {
+        println!("note          {w}");
+    }
+    println!("wrote         {}", report.out.display());
+    if report.warnings.is_empty() { 0 } else { 2 }
 }
 
 /// A focus stack made again, its report on the standard output, to its

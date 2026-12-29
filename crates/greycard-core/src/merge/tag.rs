@@ -12,6 +12,7 @@
 //! as before, with no recipe.
 
 use super::Noise;
+use super::burst::{AlignmentMode, FusionMode};
 use super::pano::{Axis, Canvas, Kernel, Model, Projection, Rect, of_quaternion, quaternion};
 use crate::develop::lens::{ChromaticAberration, Distortion, LensCorrection, Scale, Vignetting};
 use crate::register::{Homography, Transform};
@@ -19,7 +20,7 @@ use crate::register::{Homography, Transform};
 /// What a merge of ours says of itself.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Tag {
-    /// The kind of merge: `hdr`, `pano`, or `stack`.
+    /// The kind of merge: `hdr`, `pano`, `stack`, or `denoise`.
     pub kind: String,
     /// The frames' file names, in the order given.
     pub frames: Vec<String>,
@@ -102,6 +103,42 @@ pub enum Geometry {
     Pano(Box<Laid>),
     /// A focus stack's.
     Stack(Stacked),
+    /// A computational burst merge's (`Merge to denoise` and future burst modes).
+    Burst(BurstRecipe),
+}
+
+/// One frame's placement inside a [`BurstRecipe`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BurstPlaced {
+    /// Exposure relative to the reference (`1.0` for uniform denoise bursts).
+    pub exposure: f64,
+    /// Frame weight (`1.0` for uniform bursts).
+    pub weight: f32,
+    /// Global transform onto the reference; `None` for identity.
+    pub shift: Option<Transform>,
+    /// Optional 8-DOF homography onto the reference on large handheld pans.
+    pub homography: Option<Homography>,
+}
+
+/// A computational burst merge as saved in `DNGPrivateData` (`merge=burst`).
+///
+/// Designed for forward and backward compatibility:
+/// - Writes explicit `scale`, `alignment`, `fusion`, `tile-size`, and
+///   `robustness` facts so future burst modes (`hdr-burst`, `super-res-2x`,
+///   etc.) share the same `merge=burst` kind without a breaking schema bump.
+/// - Unknown keys or unsupported values (e.g. a future `fusion=tile-wiener`
+///   or `scale=2` opened in this build) fail recipe parsing cleanly into
+///   `Tag::unread` while preserving the file's headroom and metadata.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BurstRecipe {
+    pub scale: f32,
+    pub alignment: AlignmentMode,
+    pub fusion: FusionMode,
+    pub tile_size: usize,
+    pub robustness: f32,
+    pub sharp_motion_guard: bool,
+    pub allow_homography: bool,
+    pub frames: Vec<BurstPlaced>,
 }
 
 /// A focus stack as merged: the core's options it ran with, and where
@@ -462,6 +499,33 @@ impl Recipe {
                     }
                 }
             }
+            Geometry::Burst(burst) => {
+                fact("scale", burst.scale.to_string());
+                fact("alignment", burst.alignment.name().into());
+                fact("fusion", burst.fusion.name().into());
+                fact("tile-size", burst.tile_size.to_string());
+                fact("robustness", burst.robustness.to_string());
+                fact(
+                    "sharp-motion-guard",
+                    u8::from(burst.sharp_motion_guard).to_string(),
+                );
+                fact(
+                    "homography-align",
+                    u8::from(burst.allow_homography).to_string(),
+                );
+                for (k, f) in burst.frames.iter().enumerate() {
+                    fact("exposure", format!("{k} {}", f.exposure));
+                    if (f.weight - 1.0).abs() > 1e-6 {
+                        fact("weight", format!("{k} {}", f.weight));
+                    }
+                    if let Some(t) = f.shift {
+                        fact("shift", format!("{k} {}", join(&t.m)));
+                    }
+                    if let Some(h) = f.homography {
+                        fact("homography", format!("{k} {}", join(&h.m)));
+                    }
+                }
+            }
         }
     }
 }
@@ -475,6 +539,9 @@ struct Read {
     /// The first recipe fact that did not read: the recipe is dropped,
     /// the rest of the tag kept.
     broken: Option<String>,
+    /// First unrecognized non-header fact (checked by `burst` recipes so a
+    /// future option like `extend-dr=1` is never silently ignored on replay).
+    unknown: Option<String>,
     ca: Option<String>,
     denoise: Option<Option<String>>,
     noise: Option<Noise>,
@@ -497,6 +564,14 @@ struct Read {
     uncompressed: bool,
     reconstructed: bool,
     spill: Option<bool>,
+    scale: Option<f32>,
+    alignment: Option<AlignmentMode>,
+    fusion: Option<FusionMode>,
+    tile_size: Option<usize>,
+    robustness: Option<f32>,
+    sharp_motion_guard: Option<bool>,
+    allow_homography: Option<bool>,
+    weights: Vec<(usize, f32)>,
 }
 
 /// One value a frame, in the frames' order: none unless each of the
@@ -603,7 +678,57 @@ impl Read {
                     })
                 })
                 .is_some(),
-            _ => return false,
+            "scale" => numbers::<1, f32>(value, ' ')
+                .filter(|[s]| (*s - 1.0).abs() <= 1e-4)
+                .map(|[s]| self.scale = Some(s))
+                .is_some(),
+            "alignment" => AlignmentMode::named(value)
+                .map(|a| self.alignment = Some(a))
+                .is_some(),
+            "fusion" => FusionMode::named(value)
+                .map(|f| self.fusion = Some(f))
+                .is_some(),
+            "tile-size" => value
+                .parse::<usize>()
+                .ok()
+                .filter(|&t| (8..=64).contains(&t) && t.is_power_of_two())
+                .map(|t| self.tile_size = Some(t))
+                .is_some(),
+            "robustness" => numbers::<1, f32>(value, ' ')
+                .filter(|[r]| *r > 0.0)
+                .map(|[r]| self.robustness = Some(r))
+                .is_some(),
+            "sharp-motion-guard" => match value {
+                "0" => {
+                    self.sharp_motion_guard = Some(false);
+                    true
+                }
+                "1" => {
+                    self.sharp_motion_guard = Some(true);
+                    true
+                }
+                _ => false,
+            },
+            "homography-align" => match value {
+                "0" => {
+                    self.allow_homography = Some(false);
+                    true
+                }
+                "1" => {
+                    self.allow_homography = Some(true);
+                    true
+                }
+                _ => false,
+            },
+            "weight" => of_frame::<1>(value)
+                .map(|(k, [w])| self.weights.push((k, w as f32)))
+                .is_some(),
+            _ => {
+                if self.unknown.is_none() {
+                    self.unknown = Some(format!("{key}={value}"));
+                }
+                return false;
+            }
         };
         self.seen = true;
         if !ok && self.broken.is_none() {
@@ -705,6 +830,49 @@ impl Read {
                     uncompressed: self.uncompressed,
                     reconstructed: self.reconstructed,
                     spill: self.spill,
+                })
+            }
+            "denoise" => {
+                if let Some(fact) = self.unknown {
+                    return Err(fact);
+                }
+                let exposures = each(self.exposures, n).ok_or_else(|| every("exposure"))?;
+                let mut frames: Vec<BurstPlaced> = exposures
+                    .into_iter()
+                    .map(|exposure| BurstPlaced {
+                        exposure,
+                        weight: 1.0,
+                        shift: None,
+                        homography: None,
+                    })
+                    .collect();
+                for (k, w) in self.weights {
+                    frames
+                        .get_mut(k)
+                        .ok_or_else(|| format!("weight={k} past the frames"))?
+                        .weight = w;
+                }
+                for (k, t) in self.shifts {
+                    frames
+                        .get_mut(k)
+                        .ok_or_else(|| format!("shift={k} past the frames"))?
+                        .shift = Some(t);
+                }
+                for (k, m) in self.homographies {
+                    frames
+                        .get_mut(k)
+                        .ok_or_else(|| format!("homography={k} past the frames"))?
+                        .homography = Some(Homography { m });
+                }
+                Geometry::Burst(BurstRecipe {
+                    scale: self.scale.ok_or_else(|| one("scale"))?,
+                    alignment: self.alignment.ok_or_else(|| one("alignment"))?,
+                    fusion: self.fusion.ok_or_else(|| one("fusion"))?,
+                    tile_size: self.tile_size.ok_or_else(|| one("tile-size"))?,
+                    robustness: self.robustness.ok_or_else(|| one("robustness"))?,
+                    sharp_motion_guard: self.sharp_motion_guard.unwrap_or(true),
+                    allow_homography: self.allow_homography.unwrap_or(true),
+                    frames,
                 })
             }
             k => return Err(format!("merge={k}")),
@@ -1137,6 +1305,91 @@ mod tests {
         let bare = full.replace("selectivity=2\n", "");
         let back = Tag::parse(bare.as_bytes()).unwrap();
         assert_eq!(back.unread.as_deref(), Some("no selectivity="));
+    }
+
+    /// A `merge=denoise` recipe round-trips cleanly and rejects unknown future
+    /// keys or unsupported modes into `unread` without losing the tag header
+    /// (`headroom`, `ca_measured()`, frame list).
+    #[test]
+    fn burst_recipe_round_trips_and_rejects_unknown_future_facts() {
+        let tag = Tag {
+            kind: "denoise".into(),
+            frames: vec!["A.CR3".into(), "B.CR3".into()],
+            reference: 0,
+            headroom_stops: 0.5,
+            lens_corrected: false,
+            denoised: false,
+            heads: vec![Some("0f".repeat(32)), Some("1e".repeat(32))],
+            wholes: vec![None, None],
+            unread: None,
+            recipe: Some(Recipe {
+                ca: "once".into(),
+                denoise: None,
+                noise: None,
+                deghost: None,
+                kernel: None,
+                geometry: Geometry::Burst(BurstRecipe {
+                    scale: 1.0,
+                    alignment: AlignmentMode::TileFlow,
+                    fusion: FusionMode::KernelSplat,
+                    tile_size: 16,
+                    robustness: 1.0,
+                    sharp_motion_guard: true,
+                    allow_homography: true,
+                    frames: vec![
+                        BurstPlaced {
+                            exposure: 1.0,
+                            weight: 1.0,
+                            shift: Some(Transform::IDENTITY),
+                            homography: None,
+                        },
+                        BurstPlaced {
+                            exposure: 1.0,
+                            weight: 1.0,
+                            shift: Some(Transform {
+                                m: [1.0, 0.0, 1.25, 0.0, 1.0, -0.5],
+                            }),
+                            homography: None,
+                        },
+                    ],
+                }),
+            }),
+        };
+        let bytes = tag.to_bytes();
+        assert_eq!(Tag::parse(&bytes), Some(tag.clone()));
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.starts_with("greycard\0merge=denoise\n"), "{text:?}");
+
+        // Future key (e.g. from a later HDR or super-res PR) must not be
+        // silently ignored on replay, yet must keep header facts intact.
+        let future_key = format!("{text}extend-dr=1\n");
+        let parsed = Tag::parse(future_key.as_bytes()).unwrap();
+        assert_eq!(parsed.kind, "denoise");
+        assert_eq!(parsed.headroom_stops, 0.5);
+        assert!(parsed.ca_measured());
+        assert_eq!(parsed.recipe, None);
+        assert!(
+            parsed
+                .unread
+                .as_deref()
+                .is_some_and(|u| u.contains("extend-dr")),
+            "unread={:?}",
+            parsed.unread
+        );
+
+        // Future fusion mode value degrades the same way.
+        let future_fusion = text.replace("fusion=kernel-splat\n", "fusion=tile-wiener\n");
+        let parsed = Tag::parse(future_fusion.as_bytes()).unwrap();
+        assert_eq!(parsed.headroom_stops, 0.5);
+        assert!(parsed.ca_measured());
+        assert_eq!(parsed.recipe, None);
+        assert!(parsed.unread.is_some());
+
+        // Future scale=2 degrades the same way on 1x-only builds.
+        let future_scale = text.replace("scale=1\n", "scale=2\n");
+        let parsed = Tag::parse(future_scale.as_bytes()).unwrap();
+        assert_eq!(parsed.recipe, None);
+        assert!(parsed.unread.is_some());
     }
 
     /// A rotation kept as its quaternion comes back within rounding,

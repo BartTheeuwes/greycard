@@ -29,6 +29,7 @@
 //! Nothing here is ported from another project.
 
 pub mod blend;
+pub mod burst;
 pub mod features;
 pub mod ghost;
 pub mod pano;
@@ -36,7 +37,9 @@ pub mod seam;
 mod tag;
 
 pub use ghost::{Ghosts, Judge};
-pub use tag::{Geometry, Laid, Placed, Recipe, Registration, Stacked, Tag};
+pub use tag::{
+    BurstPlaced, BurstRecipe, Geometry, Laid, Placed, Recipe, Registration, Stacked, Tag,
+};
 
 use rayon::prelude::*;
 

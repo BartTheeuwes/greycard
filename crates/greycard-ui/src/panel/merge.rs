@@ -33,7 +33,7 @@ use std::rc::Rc;
 use crate::tr;
 use greycard_edit::{Edit, Learned, Line, Placement, Sidecar};
 use greycard_edit_io::on_disk::Fresh;
-use greycard_engine::merge::{self, Options, Step, focus, pano};
+use greycard_engine::merge::{self, Options, Step, burst, focus, pano};
 use greycard_library::collections::Reference;
 use slint::ComponentHandle;
 
@@ -75,6 +75,8 @@ pub(crate) enum Kind {
     Pano,
     /// A focus stack: the CLI's defaults, as `focus::Options` has them.
     Focus,
+    /// A 1x burst denoise merge (`clean-1x`).
+    Denoise,
 }
 
 /// One merge asked: of frames chosen, or a merged file made again.
@@ -369,6 +371,9 @@ fn job_name(job: &Job) -> String {
             Kind::Focus => {
                 tr!("Merge {n} frame to a focus stack" | "Merge {n} frames to a focus stack" % n)
             }
+            Kind::Denoise => {
+                tr!("Merge {n} frame to denoise" | "Merge {n} frames to denoise" % n)
+            }
         },
         // Jobs list: a merged file made again from its frames
         Job::Again(_) => tr!("Merge {n} frame again" | "Merge {n} frames again" % n),
@@ -579,6 +584,28 @@ impl Merge {
                             r.learned_skipped,
                         )
                     }
+                    Kind::Denoise => {
+                        let first_edit = edit_of(0)?;
+                        let options = burst::Options {
+                            out: Some(burst::default_output(&named, "-denoise")),
+                            ca: merge::CaFits::Once.under(&first_edit.edit),
+                            ..burst::Options::default()
+                        };
+                        let r = burst::burst(&self.files, &first_edit.edit, &options, &progress)?;
+                        let ref_edit = if r.reference == 0 {
+                            first_edit
+                        } else {
+                            edit_of(r.reference)?
+                        };
+                        (
+                            r.out,
+                            r.headroom_stops,
+                            r.seconds,
+                            r.warnings,
+                            ref_edit.made(burst::edit_for_denoise),
+                            None,
+                        )
+                    }
                     Kind::Hdr => {
                         let edit = &edit_of(merge::reference_of(&self.files, None)?)?;
                         let r = merge::hdr(
@@ -776,6 +803,10 @@ impl Remerge {
                 merge::Again::Stack(r) => {
                     frames = r.names.len();
                     (r.out, r.warnings, r.seconds, r.learned_skipped)
+                }
+                merge::Again::Burst(r) => {
+                    frames = r.frames.len();
+                    (r.out, r.warnings, r.seconds, None)
                 }
             };
             for w in &warnings {
@@ -1168,7 +1199,7 @@ pub(crate) fn indexed(state: &Rc<Shared>, app: &App) {
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-    for kind in [Kind::Hdr, Kind::Pano, Kind::Focus] {
+    for kind in [Kind::Hdr, Kind::Pano, Kind::Focus, Kind::Denoise] {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app_weak.clone());
         let asked = move || {
             let Some(app) = app_weak.upgrade() else {
@@ -1184,6 +1215,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             Kind::Hdr => app.on_merge_hdr(asked),
             Kind::Pano => app.on_merge_pano(asked),
             Kind::Focus => app.on_merge_focus(asked),
+            Kind::Denoise => app.on_merge_denoise(asked),
         }
     }
     app.on_merge_again(move || {

@@ -15,6 +15,7 @@
 //! HDR both run [`hdr`]; neither has a merge of its own. The panorama
 //! is [`pano`]'s, and the focus stack [`focus`]'s.
 
+pub mod burst;
 pub mod focus;
 pub mod pano;
 
@@ -1072,6 +1073,7 @@ pub enum Again {
     Hdr(Report),
     Pano(Box<pano::Report>),
     Stack(Box<focus::Report>),
+    Burst(Box<burst::Report>),
 }
 
 /// What [`again`] says of a file written before its recipe was kept.
@@ -1196,7 +1198,8 @@ impl Mosaics {
 /// again with its frames denoised: [`frames_of`] finds them, and the
 /// learned denoiser takes them ([`take_learned`]).
 pub fn can_denoise_again(file: &Path, tag: &merge::Tag) -> bool {
-    !crate::ai::learned_off_card()
+    tag.kind != "denoise"
+        && !crate::ai::learned_off_card()
         && frames_of(file, tag).is_ok_and(|(_, frames)| take_learned(&frames).is_ok())
 }
 
@@ -1346,6 +1349,30 @@ pub fn again(
             progress,
         )
         .map(|r| Again::Stack(Box::new(r))),
+        Geometry::Burst(recipe) => burst::burst_of(
+            &Files(&frames),
+            &out,
+            edit,
+            &burst::Options {
+                burst: greycard_core::merge::burst::BurstOptions {
+                    scale: recipe.scale,
+                    alignment: recipe.alignment,
+                    fusion: recipe.fusion,
+                    reference: Some(tag.reference),
+                    tile_size: recipe.tile_size,
+                    robustness: recipe.robustness,
+                    sharp_motion_guard: recipe.sharp_motion_guard,
+                    allow_homography: recipe.allow_homography,
+                },
+                out: Some(out.clone()),
+                on_exists,
+                ca,
+                placed: Some(recipe.frames),
+                ..burst::Options::default()
+            },
+            progress,
+        )
+        .map(|r| Again::Burst(Box::new(r))),
     }
 }
 

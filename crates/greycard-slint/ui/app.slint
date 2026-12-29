@@ -439,6 +439,8 @@ export component App inherits Window {
     callback merge-pano();
     /// Merge to Focus stack: the frames chosen merged sharp everywhere.
     callback merge-focus();
+    /// Merge to denoise: a burst merged to reduce noise at 1x resolution.
+    callback merge-denoise();
     /// The menu's Copy settings: the frame right-clicked, where Ctrl+C
     /// copies the frame on screen.
     callback menu-copy();
@@ -5214,6 +5216,7 @@ export component App inherits Window {
         else if (what == "hdr") { root.merge-hdr(); }
         else if (what == "panorama") { root.merge-pano(); }
         else if (what == "focus") { root.merge-focus(); }
+        else if (what == "denoise") { root.merge-denoise(); }
         else if (what == "time-shift") { root.time-shift-asked(); }
         else if (what == "full-screen") { root.full-screen-toggled(); }
         else if (what == "proof") { root.proofing = !root.proofing; root.proof-changed(); }
@@ -5618,6 +5621,10 @@ export component App inherits Window {
                 MenuItem {
                     title: @tr("Merge to focus stack");
                     activated => { root.menu-picked("focus"); }
+                }
+                MenuItem {
+                    title: @tr("Merge to denoise");
+                    activated => { root.menu-picked("denoise"); }
                 }
             }
         }
@@ -10770,6 +10777,7 @@ export component App inherits Window {
         merge-hdr => { root.merge-hdr(); root.menu-done(); }
         merge-pano => { root.merge-pano(); root.menu-done(); }
         merge-focus => { root.merge-focus(); root.menu-done(); }
+        merge-denoise => { root.merge-denoise(); root.menu-done(); }
         // The Delete key's own path; the sheet takes the focus itself,
         // as the export's does.
         delete => {

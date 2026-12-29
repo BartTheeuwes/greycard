@@ -52,6 +52,8 @@ macro_rules! with_halves {
 }
 
 mod amaze;
+mod burst_splat;
+mod burst_tileflow;
 mod ca;
 mod ca_xtrans;
 mod defringe;
@@ -80,6 +82,8 @@ mod wgsl_layout;
 mod xtrans;
 mod xtrans_blend;
 
+pub use burst_splat::GpuSplatAccumulator;
+pub use burst_tileflow::GpuTileFlow;
 pub use denoise::DenoiseTerms;
 pub use film::FilmTables;
 pub use film_frame::{FilmPasses, FilmRate, FilmStage};
@@ -448,6 +452,10 @@ pub struct Context {
     /// The viewport's picture's shrink before a read back, built on its
     /// first use.
     shrink: OnceLock<std::result::Result<shrink::Pipelines, String>>,
+    /// The burst kernel-splat pipeline, built on its first use.
+    burst_splat: OnceLock<std::result::Result<burst_splat::Pipelines, String>>,
+    /// The burst TileFlow alignment pipelines, built on their first use.
+    burst_tileflow: OnceLock<std::result::Result<burst_tileflow::Pipelines, String>>,
     /// The film's whole print's measured speed.
     film_frame_pace: pace::Learned,
     /// The most bytes the last film print held ([`Context::film_print_held`]).
@@ -609,6 +617,8 @@ impl Context {
             film: OnceLock::new(),
             film_frame: OnceLock::new(),
             shrink: OnceLock::new(),
+            burst_splat: OnceLock::new(),
+            burst_tileflow: OnceLock::new(),
             film_frame_pace: pace::Learned::default(),
             film_print_held: std::sync::atomic::AtomicU64::new(0),
             film_rate: film_frame::FilmRate::default(),

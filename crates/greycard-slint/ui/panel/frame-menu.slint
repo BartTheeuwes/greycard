@@ -182,6 +182,8 @@ export component FrameMenu inherits Rectangle {
     callback merge-pano();
     /// Merge to Focus stack, the same.
     callback merge-focus();
+    /// Merge to denoise, the same.
+    callback merge-denoise();
     /// Whether the menu was opened over a filmstrip thumbnail, so it
     /// also offers the Filmstrip appearance submenu.
     in property <bool> from-strip;
@@ -317,6 +319,10 @@ export component FrameMenu inherits Rectangle {
         if !root.queue && root.count > 1: PopItem {
             text: @tr("Merge to focus stack");
             activated => { root.merge-focus(); }
+        }
+        if !root.queue && root.count > 1: PopItem {
+            text: @tr("Merge to denoise");
+            activated => { root.merge-denoise(); }
         }
         if root.can-stack || root.stack > 0 || !root.queue: PopLine { }
         PopItem {
