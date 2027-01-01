@@ -147,10 +147,12 @@ pub trait Sight {
     fn matte(&mut self, _picture: &Rgb8) -> Result<Option<Mask>> {
         Ok(None)
     }
-    /// `piece` is the object at hand with SAM's edge, and its finer one is
-    /// asked of Subject next, which takes longer than all before it: what
-    /// there is to show meanwhile.
-    fn so_far(&mut self, _piece: &Piece) {}
+    /// `pieces` are the object at hand, the last of them with SAM's edge,
+    /// and its finer one is asked of Subject next, which takes longer than
+    /// all before it: what there is to show meanwhile. `whole` where every
+    /// prompt is in them and in the objects made before, and only that
+    /// edge is to come.
+    fn so_far(&mut self, _pieces: &[Piece], _whole: bool) {}
     /// An object is made, these its pieces.
     fn made(&mut self, _pieces: &[Piece]) {}
 }
@@ -293,7 +295,9 @@ impl<E> Views<E> {
 /// What a run did and what it took, in seconds.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
-    /// The crop each object was made in, none for the whole frame.
+    /// The crop each thing was found in, none for the whole frame: one an
+    /// object, and one for each larger thing clicked after its first. What a
+    /// click found missing is here with the crop of the thing it is about.
     pub crops: Vec<Option<Rect>>,
     /// The encoder's runs: none where every view was kept.
     pub encodes: usize,
@@ -304,9 +308,10 @@ pub struct Report {
     pub refine: f64,
     /// The clicks with nothing under them for them to change.
     pub unheeded: usize,
-    /// Subject's runs for the edge, those the edge was taken from in the
-    /// end, and what they and the edge took.
+    /// Subject's runs for the edge, the edges asked for and those taken in
+    /// the end, and what they took.
     pub looks: usize,
+    pub edges: usize,
     pub edged: usize,
     pub edge: f64,
 }
@@ -366,8 +371,9 @@ pub fn find<S: Sight>(
         report: Report::default(),
         seen: None,
     };
-    for object in &asked {
-        let pieces = clicks::made(sight, views, key, object, frame, tuning, &mut found)?;
+    for (i, object) in asked.iter().enumerate() {
+        let last = i + 1 == asked.len();
+        let pieces = clicks::made(sight, views, key, object, last, frame, tuning, &mut found)?;
         sight.made(&pieces);
         found.pieces.extend(pieces);
     }
@@ -400,11 +406,15 @@ fn refined<S: Sight>(
     Ok((Piece { rect, mask }, (guide.clone(), said)))
 }
 
-/// `piece`, one object's mask, with its edge from Subject's matte; none
-/// where there is no model for one or it did not see the object.
+/// `piece`, one thing's mask, with its edge from Subject's matte; none
+/// where there is no model for one or it did not see the thing, or left
+/// out the place `clicked`. It is put to the pieces of `to`, whose other
+/// half is [`Sight::so_far`]'s `whole`.
 fn edged<S: Sight>(
     sight: &mut S,
     piece: &Piece,
+    clicked: Option<[f32; 2]>,
+    to: (&[Piece], bool),
     frame: (usize, usize),
     run: &mut Report,
 ) -> Result<Option<Piece>> {
@@ -414,7 +424,10 @@ fn edged<S: Sight>(
     let Some(rect) = edge::about(piece, frame) else {
         return Ok(None);
     };
-    sight.so_far(piece);
+    let mut so_far = to.0.to_vec();
+    so_far.push(piece.clone());
+    sight.so_far(&so_far, to.1);
+    run.edges += 1;
     let t = Instant::now();
     let (rect, picture) = shown(sight, rect, frame);
     run.render += t.elapsed().as_secs_f64();
@@ -424,6 +437,7 @@ fn edged<S: Sight>(
         *looks += 1;
         sight.matte(p)
     })?;
+    let held = held.filter(|p| clicked.is_none_or(|[x, y]| clicks::value(p, x, y) >= 0.5));
     run.edge += t.elapsed().as_secs_f64();
     run.edged += usize::from(held.is_some());
     Ok(held)

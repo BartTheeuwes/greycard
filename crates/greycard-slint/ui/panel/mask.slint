@@ -1371,7 +1371,7 @@ export component AdjustmentsSection inherits Section {
                     if root.component-kind == "Subject" || root.component-kind == "Background": Toggle {
                         // Subject or Background mask: a crisper outline, hair drawn from the picture
                         label: @tr("Fine edges");
-                        tip: @tr("A crisp outline, with single hairs kept; slower to make");
+                        tip: @tr("Draws a crisp outline and keeps single hairs; slower to make");
                         checked: root.mask-fine;
                         follows: true;
                         toggled => { root.mask-fine-picked(!root.mask-fine); }

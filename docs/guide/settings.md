@@ -567,6 +567,8 @@ session to the next:
   ([Culling mode](culling.md#culling-mode))
 - the grid's sort order, for each kind of view
   ([Sort order](library.md#sort-order))
+- **Fine edges**, for new Objects, and for new Subjects and Backgrounds
+  ([Masks](masks.md))
 
 ## Where greycard keeps its files
 

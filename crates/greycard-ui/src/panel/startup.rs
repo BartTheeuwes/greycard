@@ -940,6 +940,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         crate::panel::crop::take_settings(&mut st, &remembered);
         st.develop.fill_choice =
             greycard_edit::retouch::FillChoice::from_name(&remembered.fill_choice);
+        crate::panel::mask::take_settings(&mut st, &remembered);
         st
     }));
     app.set_compare_tiles(ModelRc::from(state.borrow().culling.compare_tiles.clone()));
@@ -2977,6 +2978,8 @@ fn merged(
         crop_overlay,
         crop_overlay_turn,
         fill_choice,
+        object_fine,
+        subject_fine,
         ui_scale,
         keys,
         settings_category,
@@ -3089,6 +3092,8 @@ fn merged(
     settings.crop_overlay = crop_overlay;
     settings.crop_overlay_turn = crop_overlay_turn;
     settings.fill_choice = fill_choice;
+    settings.object_fine = object_fine;
+    settings.subject_fine = subject_fine;
     settings.ui_scale = ui_scale;
     settings.keys = keys;
     settings.settings_category = settings_category;
@@ -3582,6 +3587,9 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // Written as the Fill's choice is made, in the panel or the
         // Settings sheet.
         fill_choice: String::new(),
+        // Written as a card's Fine edges switch is flipped.
+        object_fine: false,
+        subject_fine: false,
         // Written as the Settings sheet's row is chosen; the system's
         // own scale from what the window saw, by the caller.
         ui_scale: 100,

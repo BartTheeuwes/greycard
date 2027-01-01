@@ -788,6 +788,9 @@ pub enum Outcome {
         shape: Shape,
         file: Option<PathBuf>,
         raster: Arc<Raster>,
+        /// All that was asked for is in it, but for that edge. One that is
+        /// not may have less in it than the mask last made there.
+        whole: bool,
     },
     /// Mask generation failed for `shape` at `key` on `file` (`None` if no
     /// frame was open).

@@ -336,13 +336,13 @@ the opacity.
 is everything the Subject mask leaves out. Neither needs drawing: one
 click makes it. A mask with both costs one run of the model.
 
-**Fine edges**, in the shape's card, is on for a new one. It gives solid
-things a crisp outline, and tells loose hair and fur from what is behind
-them by color. A subject that is small in the frame gets a second, closer
-look, which takes a few seconds longer. Turn it off for the softer
-outline a Subject had before; a mask you made earlier keeps that one until
-you turn Fine edges on. Each shape has its own switch, and the next new one
-starts as you last left it.
+**Fine edges**, in the shape's settings, is off to start. Turned on, it
+gives solid things a crisp outline, and tells loose hair and fur from
+what is behind them by color. A subject that is small in the frame gets
+a second, closer look, which takes a few seconds longer. The mask you
+have stays up meanwhile. Each shape has its own switch. How you leave it
+is remembered: the next new Subject or Background starts the same way,
+also after you restart greycard.
 
 ### Sky
 
@@ -387,22 +387,28 @@ box around that part, or right-click the rest.
 
 Each click after the first changes the place it is on and leaves the
 rest of the mask alone. Click a piece that is missing, a gap that was
-cut out by mistake, or a second, smaller thing to add it; right-click a
-piece that should not be there to take it off. Drag a box around a second
-thing that is larger than the first. Where a click gets nothing, because
-the model sees nothing of its own there, a box around the piece may, or
-paint it in with a **Brush**.
+cut out by mistake, or a second thing, small or large, to add it;
+right-click a piece that should not be there to take it off. On
+something a later click added, up to about a third of the mask, a
+right-click takes off all of it, and another click there brings it
+back; for a part of it, subtract a **Brush**. The mask you have stays
+up until the new one is ready. Where a click brings in too much, such
+as the person behind a bag, undo it. Then, or where a click gets
+nothing, drag a box around the piece, or paint it in with a **Brush**.
 
-**Fine edges**, in the shape's card, is on for a new Object. It draws the
-outline again with the **Subject** model, from a close look at the part of
-the picture the object is in, and finds twigs, hair, and the sky between
-branches, which the Object model alone fills over. It takes a few
-seconds longer. If you do not have the Subject model yet, it is offered at
-your first Object; without it the outline stays as the Object model drew
-it, and so it does where the Subject model cannot make out the object.
-Now and then it cuts out something that belongs, a dark window or a side
-in the shade: click that piece to have it back, or turn Fine edges off
-for the plainer outline.
+**Fine edges**, in the shape's settings, is off to start. Turned on, it
+draws the outline again with the **Subject** model, from a close look at
+the part of the picture the object is in, and finds twigs, hair, and the
+sky between branches, which the Object model alone fills over. It does
+the same for each piece a later click adds. It takes a few seconds
+longer each time. How you leave the switch is remembered for the next
+new Object, also after you restart greycard. If you do not have the
+Subject model yet, it is offered when you turn Fine edges on, and once
+each time you start greycard while it stays on; without it the outline
+stays as the Object model drew it, and so it does where the Subject
+model cannot make out the object. Now and then it cuts out something
+that belongs, a dark window or a side in the shade: click that piece to
+have it back, or turn Fine edges off for the plainer outline.
 
 ### People
 

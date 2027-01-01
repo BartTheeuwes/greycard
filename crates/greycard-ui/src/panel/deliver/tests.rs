@@ -4096,13 +4096,13 @@ fn a_learned_mask_follows_its_frame_s_file() {
         .borrow_mut()
         .develop
         .asked
-        .insert((id, 0), Shape::Subject { fine: true });
+        .insert((id, 0), Shape::Subject { fine: false });
     let to = std::path::PathBuf::from("/nowhere/moved/IMG_0000.CR3");
     state.borrow_mut().move_file(0, to.clone());
     assert_eq!(state.borrow().develop.learned_of.as_ref(), Some(&to));
     let made = |file: &std::path::Path, v: u8| Outcome::Mask {
         key: (id, 0),
-        shape: Shape::Subject { fine: true },
+        shape: Shape::Subject { fine: false },
         file: Some(file.to_path_buf()),
         raster: Arc::new(Raster::from_data(1.5, 16, vec![v; 16 * 11])),
         provider: Some("CPU"),
@@ -4179,7 +4179,7 @@ fn every_earlier_path_of_the_frame_is_its_for_the_visit() {
     );
     let made = |file: &std::path::Path, v: u8| Outcome::Mask {
         key: (id, 0),
-        shape: Shape::Subject { fine: true },
+        shape: Shape::Subject { fine: false },
         file: Some(file.to_path_buf()),
         raster: Arc::new(Raster::from_data(1.5, 16, vec![v; 16 * 11])),
         provider: Some("CPU"),
@@ -4388,12 +4388,12 @@ fn a_failed_learned_mask_is_asked_again_after_a_develop_lands() {
     // As `ask_for` sends it.
     let ask = |state: &Rc<Shared>| {
         let mut st = state.borrow_mut();
-        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject { fine: true });
-        st.develop.asked.insert(key, Shape::Subject { fine: true });
+        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject { fine: false });
+        st.develop.asked.insert(key, Shape::Subject { fine: false });
     };
     let failed = || Outcome::MaskFailed {
         key,
-        shape: Shape::Subject { fine: true },
+        shape: Shape::Subject { fine: false },
         file: None,
         message: "nothing developed yet".into(),
     };
@@ -4451,7 +4451,7 @@ fn a_failed_learned_mask_is_asked_again_after_a_develop_lands() {
         &app,
         Outcome::Mask {
             key,
-            shape: Shape::Subject { fine: true },
+            shape: Shape::Subject { fine: false },
             file: file(),
             raster: Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11])),
             provider: Some("CPU"),
@@ -4486,12 +4486,12 @@ fn a_mask_found_is_said_only_when_the_user_asked_for_it() {
     let key = (state.borrow().develop.edit.adjustments[0].id, 0);
     let ask = |state: &Rc<Shared>| {
         let mut st = state.borrow_mut();
-        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject { fine: true });
-        st.develop.asked.insert(key, Shape::Subject { fine: true });
+        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject { fine: false });
+        st.develop.asked.insert(key, Shape::Subject { fine: false });
     };
     let made = || Outcome::Mask {
         key,
-        shape: Shape::Subject { fine: true },
+        shape: Shape::Subject { fine: false },
         file: state.borrow().develop.learned_of.clone(),
         raster: Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11])),
         provider: Some("WebGPU"),
@@ -4527,7 +4527,7 @@ fn a_mask_found_is_said_only_when_the_user_asked_for_it() {
         .borrow_mut()
         .develop
         .opened_shapes
-        .insert(key, Shape::Background { fine: true });
+        .insert(key, Shape::Background { fine: false });
     app.set_status("developed".into());
     deliver(&app, made());
     assert_eq!(app.get_status().as_str(), found, "a shape changed");
@@ -4791,12 +4791,12 @@ fn a_mask_failed_on_every_try_is_flagged_in_its_row_and_asked_again_from_it() {
     let key = (state.borrow().develop.edit.adjustments[0].id, 0);
     let ask = |state: &Rc<Shared>| {
         let mut st = state.borrow_mut();
-        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject { fine: true });
-        st.develop.asked.insert(key, Shape::Subject { fine: true });
+        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject { fine: false });
+        st.develop.asked.insert(key, Shape::Subject { fine: false });
     };
     let failed = || Outcome::MaskFailed {
         key,
-        shape: Shape::Subject { fine: true },
+        shape: Shape::Subject { fine: false },
         file: None,
         message: "out of memory on the card".into(),
     };
@@ -4805,7 +4805,7 @@ fn a_mask_failed_on_every_try_is_flagged_in_its_row_and_asked_again_from_it() {
         let on = {
             let st = state.borrow();
             show_failed(&st, &app, &st.develop.edit);
-            failed_for_good(&st, key, &Shape::Subject { fine: true })
+            failed_for_good(&st, key, &Shape::Subject { fine: false })
         };
         let shown = app.get_shape_failed().iter().collect::<Vec<_>>();
         assert_eq!(shown, vec![on], "the row as the state");
@@ -4860,7 +4860,7 @@ fn a_mask_failed_on_every_try_is_flagged_in_its_row_and_asked_again_from_it() {
         &app,
         Outcome::Mask {
             key,
-            shape: Shape::Subject { fine: true },
+            shape: Shape::Subject { fine: false },
             file,
             raster: Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11])),
             provider: Some("CPU"),
@@ -4890,7 +4890,7 @@ fn a_raster_landing_clears_a_mask_failed_for_good() {
     let key = (state.borrow().develop.edit.adjustments[0].id, 0);
     {
         let mut st = state.borrow_mut();
-        st.develop.asked.insert(key, Shape::Subject { fine: true });
+        st.develop.asked.insert(key, Shape::Subject { fine: false });
         st.develop
             .mask_tries
             .insert(key, (MASK_TRIES - 1, String::new()));
@@ -4899,12 +4899,12 @@ fn a_raster_landing_clears_a_mask_failed_for_good() {
         &app,
         Outcome::MaskFailed {
             key,
-            shape: Shape::Subject { fine: true },
+            shape: Shape::Subject { fine: false },
             file: None,
             message: "out of memory on the card".into(),
         },
     );
-    let failed = || failed_for_good(&state.borrow(), key, &Shape::Subject { fine: true });
+    let failed = || failed_for_good(&state.borrow(), key, &Shape::Subject { fine: false });
     assert!(!failed(), "a try left");
     state
         .borrow_mut()
@@ -4917,7 +4917,7 @@ fn a_raster_landing_clears_a_mask_failed_for_good() {
         &app,
         Outcome::Mask {
             key,
-            shape: Shape::Subject { fine: true },
+            shape: Shape::Subject { fine: false },
             file,
             raster: Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11])),
             provider: Some("CPU"),
@@ -4950,14 +4950,14 @@ fn a_mask_asked_again_from_its_row_that_fails_is_flagged_at_once() {
     let key = (state.borrow().develop.edit.adjustments[0].id, 1);
     {
         let mut st = state.borrow_mut();
-        st.develop.asked.insert(key, Shape::Subject { fine: true });
+        st.develop.asked.insert(key, Shape::Subject { fine: false });
         st.develop
             .mask_tries
             .insert(key, (MASK_TRIES, String::new()));
     }
     let failed = || Outcome::MaskFailed {
         key,
-        shape: Shape::Subject { fine: true },
+        shape: Shape::Subject { fine: false },
         file: None,
         message: "out of memory on the card".into(),
     };
@@ -4972,8 +4972,8 @@ fn a_mask_asked_again_from_its_row_that_fails_is_flagged_at_once() {
     assert_eq!(rows(&state), vec![false, false], "the warning gone");
     {
         let mut st = state.borrow_mut();
-        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject { fine: true });
-        st.develop.asked.insert(key, Shape::Subject { fine: true });
+        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject { fine: false });
+        st.develop.asked.insert(key, Shape::Subject { fine: false });
     }
     app.set_status("".into());
     deliver(&app, failed());
@@ -5010,7 +5010,7 @@ fn a_shape_still_waiting_lands_after_the_one_above_is_taken_out() {
         let a = &st.develop.edit.adjustments[0];
         (a.id, a.mask.components[0].shape.clone())
     };
-    let subject = Shape::Subject { fine: true };
+    let subject = Shape::Subject { fine: false };
     {
         let mut st = state.borrow_mut();
         st.develop.asked = [((id, 0), sky.clone()), ((id, 1), subject.clone())].into();
@@ -5115,7 +5115,7 @@ fn an_empty_answer_takes_out_only_a_shape_not_yet_found() {
             &app,
             Outcome::Mask {
                 key: (id, 0),
-                shape: Shape::Subject { fine: true },
+                shape: Shape::Subject { fine: false },
                 file,
                 raster: Arc::new(Raster::from_data(1.5, 16, vec![v; 16 * 11])),
                 provider: Some("CPU"),
@@ -5131,7 +5131,7 @@ fn an_empty_answer_takes_out_only_a_shape_not_yet_found() {
     let ask_again = || {
         let mut st = state.borrow_mut();
         let key = (st.develop.edit.adjustments[0].id, 0);
-        st.develop.asked.insert(key, Shape::Subject { fine: true });
+        st.develop.asked.insert(key, Shape::Subject { fine: false });
         key
     };
     ask_again();
@@ -5142,7 +5142,7 @@ fn an_empty_answer_takes_out_only_a_shape_not_yet_found() {
     let key = ask_again();
     {
         let mut st = state.borrow_mut();
-        st.develop.opened_shapes = [(key, Shape::Subject { fine: true })].into();
+        st.develop.opened_shapes = [(key, Shape::Subject { fine: false })].into();
         st.develop.sought.clear();
         st.window.toasts = Default::default();
     }
@@ -5349,19 +5349,19 @@ fn a_removed_shape_row_takes_its_records_and_the_rows_after_keep_theirs() {
         let mut st = state.borrow_mut();
         st.develop
             .asked
-            .insert((id, 0), Shape::Subject { fine: true });
+            .insert((id, 0), Shape::Subject { fine: false });
         st.develop
             .mask_tries
             .insert((id, 0), (MASK_TRIES, String::new()));
         st.develop
             .asked
-            .insert((id, 1), Shape::Subject { fine: true });
+            .insert((id, 1), Shape::Subject { fine: false });
     }
     deliver(
         &app,
         Outcome::MaskFailed {
             key: (id, 0),
-            shape: Shape::Subject { fine: true },
+            shape: Shape::Subject { fine: false },
             file: None,
             message: "out of memory on the card".into(),
         },
@@ -5371,7 +5371,7 @@ fn a_removed_shape_row_takes_its_records_and_the_rows_after_keep_theirs() {
         &app,
         Outcome::Mask {
             key: (id, 1),
-            shape: Shape::Subject { fine: true },
+            shape: Shape::Subject { fine: false },
             file,
             raster: raster.clone(),
             provider: Some("CPU"),

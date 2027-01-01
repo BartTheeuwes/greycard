@@ -45,8 +45,10 @@ pub(super) fn edge_number() -> u32 {
 /// What an Object being made calls on its way, which the worker hands
 /// over for the open frame's ([`Ai::set_on_the_way`]).
 pub struct OnTheWay {
-    /// Given the mask with SAM's edge while Subject draws its finer one.
-    pub so_far: Box<dyn Fn(Raster) + Send>,
+    /// Given the mask with SAM's edge while Subject draws its finer one,
+    /// and whether all that was asked for is in it but that edge
+    /// ([`Sight::so_far`]).
+    pub so_far: Box<dyn Fn(Raster, bool) + Send>,
     /// Whether the mask is wanted no more: asked before each run of a
     /// model that takes long.
     pub stop: Box<dyn Fn() -> bool + Send>,
@@ -135,17 +137,17 @@ impl Sight for Looking<'_> {
         }
     }
 
-    fn so_far(&mut self, piece: &Piece) {
+    fn so_far(&mut self, now: &[Piece], whole: bool) {
         let Some(o) = &self.on_the_way else {
             return;
         };
         let mut pieces = self.made.clone();
-        pieces.push(piece.clone());
+        pieces.extend_from_slice(now);
         let (w, h) = self.size;
         let frame = self.on.frame;
         let mask = greycard_ai::Mask::new(w, h, sam3::draw(&pieces, frame, self.size));
         let aspect = frame.1 as f32 / frame.0.max(1) as f32;
-        (o.so_far)(Raster::from_data(aspect, w, mask.to_u8()));
+        (o.so_far)(Raster::from_data(aspect, w, mask.to_u8()), whole);
     }
 
     fn made(&mut self, pieces: &[Piece]) {
@@ -298,7 +300,7 @@ impl Ai {
             report.edge,
             report.looks,
             report.edged,
-            report.crops.len(),
+            report.edges,
             report.unheeded,
             start.elapsed().as_secs_f64(),
         );

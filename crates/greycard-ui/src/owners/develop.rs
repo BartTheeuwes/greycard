@@ -329,8 +329,9 @@ pub(crate) struct Develop {
     /// in the store: the download declined, the shape goes again and
     /// the mask stays.
     pub(crate) fresh_learned: Option<panel::mask::FreshLearned>,
-    /// Whether the Object last switched this session has fine edges: the
-    /// next starts so, and the first with them.
+    /// Whether the next Object starts with fine edges: as the switch in
+    /// one's card was last left, in this run or an earlier one
+    /// (`settings.object_fine`), and off before any.
     pub(crate) object_fine: bool,
     /// The same of a Subject and a Background.
     pub(crate) subject_fine: bool,

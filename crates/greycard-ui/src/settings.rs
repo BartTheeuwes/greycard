@@ -488,6 +488,11 @@ pub struct Settings {
     /// (`FillChoice`), as last chosen in the panel or the Settings
     /// sheet; empty until one is, for the machine's default.
     pub fill_choice: String,
+    /// Whether the next new Object starts with fine edges, as the switch
+    /// in one's card was last left, and the same of a Subject and a
+    /// Background. Off by default. Written as the switch is flipped.
+    pub object_fine: bool,
+    pub subject_fine: bool,
     /// The interface's scale, percent of the system's own: 50 to 300
     /// (`window_fit::scale`), clamped when read. Applied at the next
     /// start; written as it is typed.
@@ -1376,6 +1381,8 @@ impl Default for Settings {
             crop_overlay: "Thirds".into(),
             crop_overlay_turn: 0,
             fill_choice: String::new(),
+            object_fine: false,
+            subject_fine: false,
             ui_scale: 100,
             ui_scale_system: 0.0,
             keys: std::collections::BTreeMap::new(),
@@ -2313,6 +2320,8 @@ mod tests {
             crop_overlay: "Golden spiral".into(),
             crop_overlay_turn: 3,
             fill_choice: "Fast".into(),
+            object_fine: true,
+            subject_fine: true,
             ui_scale: 150,
             ui_scale_system: 1.25,
             keys: [("crop".to_string(), "Ctrl+R".to_string())]

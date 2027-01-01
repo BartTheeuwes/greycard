@@ -310,8 +310,11 @@ pub const PERSON_EDGE: &str = "person-edge-1";
 /// own, a click that takes away heeded outside every box, each click after
 /// the first prompt changing the one place it is in, and the edge held to
 /// the picture's color, or drawn from Subject's matte with fine edges,
-/// 2026-12-28. Before 2 an Object had no version in the key.
-pub const OBJECT_PIPELINE: &str = "object-2";
+/// 2026-12-28. Before 2 an Object had no version in the key. 3: a click
+/// that adds, among clicks alone, begins a thing of its own where what it is
+/// on is too large for a change, and what a click finds missing has the
+/// finer edge too, 2026-12-31.
+pub const OBJECT_PIPELINE: &str = "object-3";
 /// A Subject's and a Background's fine edges (greycard-ai's
 /// `subject::fine`): a second look at a small subject, and hair drawn from
 /// the picture. The plain mask has no version, and keeps the key it had.

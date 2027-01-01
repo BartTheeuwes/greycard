@@ -1609,14 +1609,25 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             let key = crate::panel::mask::answer_row(&mut st, key, &shape);
             // Made for a shape the open frame's edit does not hold
-            // (changed since, or another frame's): nothing to draw it
-            // for, and no find to say.
+            // (changed since, or another frame's): no find to say, and
+            // nothing to draw it for but the same shape clicked on since,
+            // until its own mask is made.
             if !crate::panel::mask::holds(&st, key, &shape) {
+                let asked = st.develop.asked.get(&key) == Some(&shape);
+                let name = shape.name();
+                let drawn = crate::panel::mask::landed_late(&mut st, key, shape, raster);
                 tracing::debug!(
-                    "mask: a {} raster at {key:?} is of no shape the open edit holds; let go",
-                    shape.name()
+                    "mask: a {name} raster at {key:?} is of no shape the open edit holds; {}",
+                    if drawn {
+                        "drawn until its own is made"
+                    } else {
+                        "let go"
+                    }
                 );
-                if st.develop.asked.get(&key) == Some(&shape) {
+                if drawn {
+                    app.window().request_redraw();
+                }
+                if asked {
                     st.develop.asked.remove(&key);
                     st.develop.quiet.remove(&key);
                     st.develop.sent_from.remove(&key);
@@ -1782,20 +1793,17 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 app.invoke_view_changed();
             }
         }
-        // Shown while the finer edge is drawn: the ask is still out, and
-        // its own answer says the find.
         Outcome::MaskSoFar {
             key,
             shape,
             file,
             raster,
+            whole,
         } => {
             let mut st = state.borrow_mut();
             if masks_file(&st, file.as_deref())
-                && st.develop.asked.get(&key) == Some(&shape)
-                && crate::panel::mask::holds(&st, key, &shape)
+                && crate::panel::mask::landed_so_far(&mut st, key, shape, raster, whole)
             {
-                st.develop.so_far.insert(key, (shape, raster));
                 app.window().request_redraw();
             }
         }

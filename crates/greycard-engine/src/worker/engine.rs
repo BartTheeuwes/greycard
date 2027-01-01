@@ -3024,12 +3024,13 @@ pub(super) fn run(
                     let (told, file) = (deliver.clone(), opened_path.clone());
                     let (of, wanted, asks) = (shape.clone(), shape.clone(), queue.clone());
                     ai.set_on_the_way(Some(crate::ai::OnTheWay {
-                        so_far: Box::new(move |raster| {
+                        so_far: Box::new(move |raster, whole| {
                             told(Outcome::MaskSoFar {
                                 key,
                                 shape: of.clone(),
                                 file: file.clone(),
                                 raster: Arc::new(raster),
+                                whole,
                             })
                         }),
                         stop: Box::new(move || {

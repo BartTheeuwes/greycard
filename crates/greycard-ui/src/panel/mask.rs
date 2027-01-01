@@ -805,20 +805,28 @@ pub(crate) fn take_fresh_for(st: &mut State, model: &greycard_ai::Model) -> Opti
     ours.then(|| st.develop.fresh_learned.take()).flatten()
 }
 
+/// The settings file's two on fine edges, on the state: read at launch.
+pub(crate) fn take_settings(st: &mut State, kept: &crate::settings::Settings) {
+    st.develop.object_fine = kept.object_fine;
+    st.develop.subject_fine = kept.subject_fine;
+}
+
 /// The chosen Object, Subject, or Background given fine edges or its
 /// plainer ones, from the switch in its card, and the next of its kind
-/// with it. The Subject model an Object's are from not in the store is
-/// offered once the mask is asked for, even where it was declined earlier
-/// this session: the press asks for it.
+/// with it, this session and the next. The Subject model an Object's are
+/// from not in the store is offered once the mask is asked for, even where
+/// it was declined earlier this session: the press asks for it.
 pub(crate) fn pick_fine(st: &mut State, app: &App, fine: bool) {
     app.set_mask_fine(fine);
     let edit = read_edit(app, &st.develop.edit, st.develop.target);
     st.develop.edit = edit;
     if app.get_component_kind() != "Object" {
         st.develop.subject_fine = fine;
+        crate::panel::crop::keep_in_file(st, |s| s.subject_fine = fine);
         return;
     }
     st.develop.object_fine = fine;
+    crate::panel::crop::keep_in_file(st, |s| s.object_fine = fine);
     if fine {
         st.sheets.edge_declined = false;
         if let Some(index) = st.develop.target {
@@ -1059,9 +1067,97 @@ pub(crate) struct MaskDrag {
     held: bool,
 }
 
+/// Whether the mask made for `was` stays drawn while the one for `now`, in
+/// its place, is made: the same Object with a click or a box more or less,
+/// and any shape with its fine edges switched. An Object is the same one
+/// while its first click is, or its first box.
+fn stays_up(was: &Shape, now: &Shape) -> bool {
+    fn same<T: PartialEq>(a: &[T], b: &[T]) -> bool {
+        a.first().is_some_and(|a| b.first() == Some(a))
+    }
+    match (was, now) {
+        (
+            Shape::Object {
+                picks: p, boxes: b, ..
+            },
+            Shape::Object {
+                picks: q, boxes: c, ..
+            },
+        ) => same(p, q) || same(b, c),
+        (Shape::Subject { .. }, Shape::Subject { .. })
+        | (Shape::Background { .. }, Shape::Background { .. }) => true,
+        _ => false,
+    }
+}
+
+/// Whether a mask is drawn at `key` while the one for `shape` is made: the
+/// one last made there, or made so far ([`stays_up`]).
+fn last_is_up(st: &State, key: Key, shape: &Shape) -> bool {
+    let up = |(was, _): &(Shape, _)| was != shape && stays_up(was, shape);
+    let d = &st.develop;
+    d.learned.get(&key).is_some_and(up) || d.so_far.get(&key).is_some_and(up)
+}
+
+/// The shape at `key` of `edit`.
+fn shape_in(edit: &Edit, key: Key) -> Option<&Shape> {
+    let of = edit.adjustments.iter().find(|a| a.id == key.0)?;
+    of.mask.components.get(key.1).map(|c| &c.shape)
+}
+
+/// What the shape at `key` of the open edit is by now, where a mask made for
+/// what it was, `shape`, is drawn until its own is made ([`stays_up`]).
+fn stands_in(st: &State, key: Key, shape: &Shape) -> Option<Shape> {
+    let now = shape_in(&st.develop.edit, key)?;
+    let made = st.develop.learned.get(&key).is_some_and(|(s, _)| s == now);
+    (!made && prompted(now) && stays_up(shape, now)).then(|| now.clone())
+}
+
+/// A mask landed for a shape clicked on since: drawn until the one for the
+/// shape as it is now is made. Says whether it is.
+pub(crate) fn landed_late(st: &mut State, key: Key, shape: Shape, raster: Arc<Raster>) -> bool {
+    let Some(now) = stands_in(st, key, &shape) else {
+        return false;
+    };
+    if !raster.data().iter().any(|&v| v > 0) {
+        return false;
+    }
+    let d = &mut st.develop;
+    // What is there of the shape as it is now is ahead of it.
+    if d.so_far.get(&key).is_some_and(|(s, _)| *s != now) {
+        d.so_far.remove(&key);
+    }
+    d.learned.insert(key, (shape, raster));
+    true
+}
+
+/// A mask as far as it is made: shown while the finer edge is drawn, as the
+/// ask is still out, and its own answer says the find. One with only some of
+/// the clicks in it (not `whole`) is not, over the mask before the last of
+/// them; and one of a shape clicked on since is, where nothing else is up.
+/// Says whether it is.
+pub(crate) fn landed_so_far(
+    st: &mut State,
+    key: Key,
+    shape: Shape,
+    raster: Arc<Raster>,
+    whole: bool,
+) -> bool {
+    let shown = if st.develop.asked.get(&key) == Some(&shape) && holds(st, key, &shape) {
+        whole || !last_is_up(st, key, &shape)
+    } else {
+        stands_in(st, key, &shape)
+            .is_some_and(|now| !st.develop.so_far.contains_key(&key) && !last_is_up(st, key, &now))
+    };
+    if shown {
+        st.develop.so_far.insert(key, (shape, raster));
+    }
+    shown
+}
+
 /// The adjustments baked for the viewport, their brushes' rasters
 /// from `rasters`, brought up to their strokes, their learned masks
-/// from `learned` where made for the shape as it is; a raster no
+/// from `learned` where made for the shape as it is, or for what it was
+/// until the new one is made ([`stays_up`]); a raster no
 /// shape has any more is dropped. Also the learned shapes still
 /// wanting their raster. `white` is what their own white balances are
 /// made matrices from (`panel::color::local_white_shift`).
@@ -1089,7 +1185,7 @@ pub(crate) fn bake_locals(
                         live.insert((a.id, i));
                         return match learned.get(&(a.id, i)) {
                             Some((s, r)) if *s == c.shape => Some(RasterRef(r.clone())),
-                            _ => {
+                            last => {
                                 // A shape switched off is not worth a
                                 // model's seconds; one it already has
                                 // is kept, so the switch comes back
@@ -1097,7 +1193,10 @@ pub(crate) fn bake_locals(
                                 if c.enabled && prompted(&c.shape) {
                                     wants.push(((a.id, i), c.shape.clone()));
                                 }
-                                None
+                                last.filter(|(was, _)| {
+                                    prompted(&c.shape) && stays_up(was, &c.shape)
+                                })
+                                .map(|(_, r)| RasterRef(r.clone()))
                             }
                         };
                     }
@@ -1155,9 +1254,16 @@ impl HeldMasks {
 /// lets them go (`learned_for`). Another file's, or none, keep nothing.
 pub(crate) fn hold_masks(st: &mut State, file: Option<&Path>) {
     let d = &mut st.develop;
+    let held = d.held.as_ref();
+    let off = |key: &Key, shape: &Shape| {
+        let failed = d.masks_failed.get(key).map(|(s, _)| s);
+        failed.is_some_and(|s| s != shape && held.and_then(|e| shape_in(e, *key)) == Some(s))
+    };
     d.held_masks = if file.is_some() && d.learned_of.as_deref() == file {
         let mut learned = d.learned.clone();
         learned.extend(d.so_far.clone());
+        // Not one that is off the picture (`failed_locals`).
+        learned.retain(|key, (shape, _)| !off(key, shape));
         HeldMasks {
             learned,
             rasters: HashMap::new(),
@@ -1175,20 +1281,40 @@ pub(crate) fn held_let_go(st: &mut State) {
 }
 
 /// The masks as far as they are made (`develop.so_far`) into `locals`,
-/// each where its shape's own is still wanted: it stays in `wants`, so
-/// whatever becomes of that ask, the one drawn is never taken for its
-/// answer. Those wanted no more are let go.
+/// each where its shape's own is still wanted, or that of what its shape is
+/// by now ([`stays_up`]): it stays in `wants`, so whatever becomes of that
+/// ask, the one drawn is never taken for its answer. Those wanted no more
+/// are let go.
 fn so_far_locals(
     edit: &Edit,
     locals: &mut [Local],
     so_far: &mut HashMap<Key, (Shape, Arc<Raster>)>,
     wants: &[(Key, Shape)],
 ) {
-    so_far.retain(|key, (shape, _)| wants.iter().any(|(k, s)| k == key && s == shape));
+    so_far.retain(|key, (was, _)| {
+        let wanted = |(k, s): &(Key, Shape)| k == key && (s == was || stays_up(was, s));
+        wants.iter().any(wanted)
+    });
     for (a, local) in edit.adjustments.iter().zip(locals) {
         for (i, raster) in local.rasters.iter_mut().enumerate() {
             if let Some((_, made)) = so_far.get(&(a.id, i)) {
                 *raster = Some(RasterRef(made.clone()));
+            }
+        }
+    }
+}
+
+/// A mask made for what a shape was is taken off `locals` where the one for
+/// what it is now failed: nothing is on its way there, and an export has no
+/// such mask. It is up again while the new one is tried again.
+fn failed_locals(edit: &Edit, locals: &mut [Local], d: &crate::owners::Develop) {
+    for (a, local) in edit.adjustments.iter().zip(locals) {
+        for (i, c) in a.mask.components.iter().enumerate() {
+            let key = (a.id, i);
+            let own = |of: Option<&(Shape, Arc<Raster>)>| of.is_some_and(|(s, _)| *s == c.shape);
+            let failed = d.masks_failed.get(&key).is_some_and(|f| f.0 == c.shape);
+            if failed && !own(d.learned.get(&key)) && !own(d.so_far.get(&key)) {
+                local.rasters[i] = None;
             }
         }
     }
@@ -1222,6 +1348,7 @@ pub(crate) fn bake_drawn(
     let d = &mut st.develop;
     let (mut locals, mut wants) = bake_locals(edit, &mut d.rasters, &mut d.learned, aspect, white);
     so_far_locals(edit, &mut locals, &mut d.so_far, &wants);
+    failed_locals(edit, &mut locals, d);
     wants.extend(depth_locals(edit, &mut locals, depth.as_ref()));
     // A shape with no model to make it, or whose model failed, leaves
     // the picture alone where it would have decided, as in an export.
@@ -1685,7 +1812,8 @@ pub(crate) fn show_failed(st: &State, app: &App, edit: &Edit) {
 
 /// Whether the mask of `shape` at `key` is asked of the worker and not
 /// yet answered: its model is at work, and until it answers the shape
-/// draws as nothing, or as an Object's mask so far. Not one that failed, which its row's warning says;
+/// draws as nothing, as the mask last made for it ([`stays_up`]), or as an
+/// Object's mask so far. Not one that failed, which its row's warning says;
 /// nor a quiet ask, a raster drawn meanwhile asked for again or a try
 /// again of one that failed, which the user is shown nothing of.
 ///

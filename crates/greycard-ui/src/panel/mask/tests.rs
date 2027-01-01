@@ -1843,7 +1843,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
     let raster = |v: u8| Arc::new(Raster::from_data(1.5, 16, vec![v; 16 * 11]));
     let made = |v: u8| Outcome::Mask {
         key: (id, 0),
-        shape: Shape::Subject { fine: true },
+        shape: Shape::Subject { fine: false },
         file: None,
         raster: raster(v),
         provider: Some("CPU"),
@@ -1855,7 +1855,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
         .borrow_mut()
         .develop
         .asked
-        .insert((id, 0), Shape::Subject { fine: true });
+        .insert((id, 0), Shape::Subject { fine: false });
     assert!(app.get_show_mask(), "shown from the ask");
     crate::panel::deliver::deliver(&app, made(200));
     assert!(app.get_show_mask(), "found: shown still");
@@ -1865,7 +1865,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
             .borrow_mut()
             .develop
             .asked
-            .insert((id, 0), Shape::Subject { fine: true });
+            .insert((id, 0), Shape::Subject { fine: false });
         if by_slider {
             app.set_exposure(0.5);
             app.invoke_view_changed();
@@ -1882,7 +1882,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
             .borrow_mut()
             .develop
             .asked
-            .insert((id, 0), Shape::Subject { fine: true });
+            .insert((id, 0), Shape::Subject { fine: false });
         crate::panel::deliver::deliver(&app, made(200));
         assert!(!app.get_show_mask(), "no edit, turned off since: off");
     }
@@ -1893,7 +1893,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
         let mut st = state.borrow_mut();
         st.develop
             .asked
-            .insert((id, 0), Shape::Subject { fine: true });
+            .insert((id, 0), Shape::Subject { fine: false });
         st.develop.quiet.insert((id, 0));
     }
     crate::panel::deliver::deliver(&app, made(9));
@@ -1901,7 +1901,7 @@ fn a_subject_made_again_for_a_patch_replaces_the_one_held() {
     assert!(state.borrow().develop.quiet.is_empty());
     let st = state.borrow();
     let (shape, held) = &st.develop.learned[&(id, 0)];
-    assert_eq!(*shape, Shape::Subject { fine: true });
+    assert_eq!(*shape, Shape::Subject { fine: false });
     assert!(held.data().iter().all(|&v| v == 9));
 }
 
@@ -7472,13 +7472,13 @@ fn a_mask_with_no_models(name: &str) -> Option<(App, Rc<Shared>, crate::testing:
     Some((app, state, dir))
 }
 
-/// An Object's Fine edges: on to begin with, the Subject model its edge is
-/// from offered beside the first, once; declined, the Object keeps the
-/// switch and is a mask still, and the next is not asked about. Switched
-/// off, it is asked for again without, and on, offered again, once a
-/// press. The next Object starts as the switch was last left.
+/// An Object's Fine edges: off to begin with, and no other model offered
+/// for it. Switched on, the Object is asked for again with them, and the
+/// Subject model they are from is offered, once a press; declined, the
+/// Object keeps the switch and is a mask still. The next Object starts as
+/// the switch was last left, and is not asked about again.
 #[test]
-fn an_objects_fine_edges_are_on_and_their_model_offered_once() {
+fn an_objects_fine_edges_start_off_and_offer_their_model_once() {
     use greycard_ai::SAM;
     let Some((app, state, dir)) = a_mask_with_no_models("object-fine") else {
         return;
@@ -7502,6 +7502,11 @@ fn an_objects_fine_edges_are_on_and_their_model_offered_once() {
         st.develop.asked.get(&(id, 0)).cloned()
     };
     press();
+    assert!(!app.get_mask_fine() && !fine_at(0));
+    ask_learned(&app, &state);
+    assert_eq!(asked(0), Some(shape_at(0)));
+    assert!(!app.get_fetch_open(), "SAM's own edge needs no other model");
+    app.invoke_mask_fine_picked(true);
     assert!(app.get_mask_fine() && fine_at(0));
     ask_learned(&app, &state);
     assert_eq!(asked(0), Some(shape_at(0)), "asked for all the same");
@@ -7578,13 +7583,13 @@ fn an_objects_edge_is_offered_as_the_button_is_let_go() {
     crate::testing::remove_scratch(state, &dir);
 }
 
-/// A new Subject and Background have fine edges, with nothing offered for
-/// them beside the model they are made by; switched off, the one chosen is
-/// asked for again without, the next starts so, and an Object's own switch
-/// is left alone. One of an edit made before there was a choice shows the
+/// A new Subject and Background have no fine edges; switched on, the one
+/// chosen is asked for again with them, nothing offered beside the model it
+/// is made by, the next starts so, and an Object's own switch is left
+/// alone. One of an edit made before there was a choice shows the
 /// switch off, and is not changed by being looked at.
 #[test]
-fn a_subjects_fine_edges_are_on_until_switched_off() {
+fn a_subjects_fine_edges_are_off_until_switched_on() {
     let Some((app, state, dir)) = a_mask_with_no_models("subject-fine") else {
         return;
     };
@@ -7603,29 +7608,32 @@ fn a_subjects_fine_edges_are_on_until_switched_off() {
         st.develop.asked.get(&(id, c)).cloned()
     };
     app.invoke_add_shape("Subject".into(), "Add".into());
+    assert_eq!(shape_at(0, 0), Shape::Subject { fine: false });
+    assert!(!app.get_mask_fine());
+    ask_learned(&app, &state);
+    assert_eq!(asked(0), Some(Shape::Subject { fine: false }));
+
+    app.invoke_mask_fine_picked(true);
     assert_eq!(shape_at(0, 0), Shape::Subject { fine: true });
-    assert!(app.get_mask_fine());
     ask_learned(&app, &state);
     assert_eq!(asked(0), Some(Shape::Subject { fine: true }));
     assert!(!app.get_fetch_open());
-
-    app.invoke_mask_fine_picked(false);
-    assert_eq!(shape_at(0, 0), Shape::Subject { fine: false });
-    ask_learned(&app, &state);
-    assert_eq!(asked(0), Some(Shape::Subject { fine: false }));
     app.invoke_add_shape("Background".into(), "Subtract".into());
-    assert_eq!(shape_at(0, 1), Shape::Background { fine: false });
-    assert!(state.borrow().develop.object_fine);
-    app.invoke_mask_fine_picked(true);
-    state.borrow_mut().develop.object_fine = false;
-    app.invoke_mask_fine_picked(true);
     assert_eq!(shape_at(0, 1), Shape::Background { fine: true });
-    assert_eq!(shape_at(0, 0), Shape::Subject { fine: false });
     assert!(
         !state.borrow().develop.object_fine,
         "an Object's is its own"
     );
+    state.borrow_mut().develop.object_fine = true;
+    app.invoke_mask_fine_picked(false);
+    assert_eq!(shape_at(0, 1), Shape::Background { fine: false });
+    assert_eq!(shape_at(0, 0), Shape::Subject { fine: true });
+    assert!(state.borrow().develop.object_fine);
 
+    state.borrow_mut().develop.edit.adjustments[0]
+        .mask
+        .components[0]
+        .shape = Shape::Subject { fine: false };
     app.set_component(0);
     let mask = state.borrow().develop.edit.adjustments[0].mask.clone();
     show_component(&mask, &app);
@@ -7634,6 +7642,55 @@ fn a_subjects_fine_edges_are_on_until_switched_off() {
     let read = read_edit(&app, &st.develop.edit, st.develop.target);
     assert_eq!(read, st.develop.edit);
     drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The Fine edges switch as it was last left is in the settings file at
+/// once, an Object's apart from a Subject's and a Background's, and the
+/// next launch's first shape starts so. A file from before it has both off.
+#[test]
+fn the_fine_edges_switch_is_kept_for_the_next_launch() {
+    use crate::settings::Settings;
+    let Some((app, state, dir)) = a_mask_with_no_models("fine-kept") else {
+        return;
+    };
+    let file = dir.join("settings.json");
+    state.borrow_mut().window.settings_file = Some(file.clone());
+    let kept = || {
+        let s = Settings::load_from(&file);
+        (s.object_fine, s.subject_fine)
+    };
+    assert_eq!(kept(), (false, false));
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    app.invoke_mask_fine_picked(true);
+    assert_eq!(kept(), (false, true));
+    app.invoke_add_shape("Object".into(), "Add".into());
+    app.invoke_place_pressed(300.0, 200.0, false);
+    app.invoke_place_released();
+    app.invoke_mask_fine_picked(true);
+    assert_eq!(kept(), (true, true));
+    app.invoke_mask_fine_picked(false);
+    assert_eq!(kept(), (false, true), "off is kept as on is");
+    app.invoke_mask_fine_picked(true);
+
+    // The next launch reads the file, and its first shapes have them.
+    let Some((app2, state2, dir2)) = a_mask_with_no_models("fine-kept-next") else {
+        return;
+    };
+    take_settings(&mut state2.borrow_mut(), &Settings::load_from(&file));
+    app2.invoke_add_shape("Background".into(), "Add".into());
+    app2.invoke_add_shape("Object".into(), "Add".into());
+    app2.invoke_place_pressed(300.0, 200.0, false);
+    app2.invoke_place_released();
+    {
+        let st = state2.borrow();
+        let shapes = &st.develop.edit.adjustments[0].mask.components;
+        assert_eq!(shapes[0].shape, Shape::Background { fine: true });
+        assert!(matches!(shapes[1].shape, Shape::Object { fine: true, .. }));
+    }
+    let old: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!((old.object_fine, old.subject_fine), (false, false));
+    crate::testing::remove_scratch(state2, &dir2);
     crate::testing::remove_scratch(state, &dir);
 }
 
@@ -7721,6 +7778,7 @@ fn a_mask_so_far_is_drawn_and_still_waited_for() {
                 shape,
                 file: None,
                 raster: Arc::new(Raster::from_data(1.5, 4, vec![9; 24])),
+                whole: false,
             },
         );
     };
@@ -7778,6 +7836,218 @@ fn a_mask_so_far_is_drawn_and_still_waited_for() {
     );
     assert_eq!(drawn(), (vec![Some(200), None], vec![wanted(copy)]));
     assert!(state.borrow().develop.so_far.is_empty());
+}
+
+/// While one more click of an Object is worked out, the mask before it stays
+/// drawn, still waited for; so it does where a click is taken back or drawn
+/// on into a box, and where the fine edges are switched. The mask so far
+/// takes its place only with every click in it. Another Object in its place
+/// draws nothing of it, and nor does one whose new mask failed for good.
+#[test]
+fn the_last_mask_stays_until_the_new_one_is_ready() {
+    let pick = |x: f32| greycard_edit::mask::Pick {
+        pos: [x, 0.3],
+        positive: true,
+    };
+    let object = |picks: &[f32], boxed: bool, fine: bool| Shape::Object {
+        picks: picks.iter().map(|x| pick(*x)).collect(),
+        boxes: boxed
+            .then_some([[0.1, 0.1], [0.2, 0.2]])
+            .into_iter()
+            .collect(),
+        fine,
+    };
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let key = (7, 0);
+    state
+        .borrow_mut()
+        .develop
+        .edit
+        .adjustments
+        .push(greycard_edit::Adjustment {
+            id: key.0,
+            mask: greycard_edit::Mask {
+                components: vec![Component::default()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    let raster = |v: u8| Arc::new(Raster::from_data(1.5, 4, vec![v; 24]));
+    // The shape as it is now, and asked for; what is drawn of it, a texel,
+    // and whether it is still wanted.
+    let now = |shape: &Shape| {
+        let mut st = state.borrow_mut();
+        st.develop.edit.adjustments[0].mask.components[0].shape = shape.clone();
+        let edit = st.develop.edit.clone();
+        let (locals, wants) = crate::panel::mask::bake_drawn(&mut st, &edit, 1.5, None);
+        st.develop.asked.insert(key, shape.clone());
+        let texel = locals[0].rasters[0].as_ref().map(|r| r.0.data()[0]);
+        (texel, wants.iter().any(|(_, s)| s == shape))
+    };
+    let made = |shape: &Shape, v: u8| {
+        crate::panel::deliver::deliver(
+            &app,
+            Outcome::Mask {
+                key,
+                shape: shape.clone(),
+                file: None,
+                raster: raster(v),
+                provider: None,
+                seconds: 0.0,
+                note: None,
+                part: None,
+            },
+        );
+    };
+    let so_far = |shape: &Shape, v: u8, whole: bool| {
+        crate::panel::deliver::deliver(
+            &app,
+            Outcome::MaskSoFar {
+                key,
+                shape: shape.clone(),
+                file: None,
+                raster: raster(v),
+                whole,
+            },
+        );
+    };
+    let one = object(&[0.3], false, false);
+    assert_eq!(now(&one), (None, true));
+    so_far(&one, 90, false);
+    assert_eq!(now(&one), (Some(90), true), "nothing before it");
+    made(&one, 100);
+    assert_eq!(now(&one), (Some(100), false));
+
+    let two = object(&[0.3, 0.5], false, false);
+    assert_eq!(now(&two), (Some(100), true), "one more click");
+    so_far(&two, 50, false);
+    assert_eq!(now(&two), (Some(100), true), "not with less in it");
+    so_far(&two, 150, true);
+    assert_eq!(now(&two), (Some(150), true), "all but the edge");
+    made(&two, 200);
+    assert_eq!(now(&two), (Some(200), false));
+    assert_eq!(
+        now(&object(&[0.3], true, false)),
+        (Some(200), true),
+        "a box"
+    );
+    assert_eq!(now(&one), (Some(200), true), "a click taken back");
+    let fine = object(&[0.3, 0.5], false, true);
+    assert_eq!(now(&fine), (Some(200), true), "the switch");
+    let other = object(&[0.8], false, false);
+    assert_eq!(now(&other), (None, true), "another Object");
+    assert_eq!(now(&Shape::Subject { fine: false }), (None, true));
+
+    // Clicked on while the edge is drawn: what is up stays, and what lands
+    // for the shape as it was is drawn until its own is there.
+    let [first, second, third] =
+        [&[0.6][..], &[0.6, 0.7], &[0.6, 0.7, 0.8]].map(|picks| object(picks, false, true));
+    assert_eq!(now(&first), (None, true), "another Object");
+    so_far(&first, 10, true);
+    assert_eq!(now(&second), (Some(10), true), "SAM's edge stays");
+    made(&first, 20);
+    assert_eq!(now(&second), (Some(20), true), "and then the finer one");
+    so_far(&second, 15, false);
+    assert_eq!(now(&second), (Some(20), true), "not with less in it");
+    so_far(&second, 30, true);
+    assert_eq!(now(&third), (Some(30), true), "the second thing stays");
+    so_far(&third, 25, false);
+    assert_eq!(now(&third), (Some(30), true), "not with less in it");
+    made(&second, 40);
+    assert_eq!(now(&third), (Some(40), true));
+    so_far(&third, 50, true);
+    made(&second, 40);
+    assert_eq!(now(&third), (Some(50), true), "what is ahead stays");
+    made(&third, 60);
+    made(&second, 40);
+    assert_eq!(now(&third), (Some(60), false), "its own is there");
+    // And none of it for another Object, nor one of no click that adds.
+    made(&second, 40);
+    assert_eq!(now(&other), (None, true));
+    made(&second, 40);
+    so_far(&second, 40, true);
+    assert_eq!(now(&other), (None, true));
+    let away = greycard_edit::mask::Pick {
+        positive: false,
+        ..pick(0.4)
+    };
+    let of = |picks: &[greycard_edit::mask::Pick]| Shape::Object {
+        picks: picks.to_vec(),
+        boxes: Vec::new(),
+        fine: false,
+    };
+    let both = of(&[away, pick(0.3)]);
+    now(&both);
+    made(&both, 70);
+    assert_eq!(now(&both), (Some(70), false));
+    assert_eq!(now(&of(&[away])), (None, false), "taken back to nothing");
+
+    // The picture still drawn as another frame opens has it as well.
+    now(&two);
+    made(&two, 200);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.edit.adjustments[0].mask.components[0].shape = fine.clone();
+        let held = st.develop.edit.clone();
+        let file = std::path::Path::new("a.dng");
+        st.develop.learned_of = Some(file.into());
+        hold_masks(&mut st, Some(file));
+        let held_masks = &mut st.develop.held_masks;
+        let (locals, _) = bake_locals(
+            &held,
+            &mut held_masks.rasters,
+            &mut held_masks.learned,
+            1.5,
+            None,
+        );
+        assert!(locals[0].rasters[0].is_some());
+        held_let_go(&mut st);
+        st.develop.learned_of = None;
+    }
+
+    // Nothing is up for one that failed, and the last again for as long as
+    // it is tried again; nothing of it is lost for a click taken back.
+    assert_eq!(now(&fine), (Some(200), true));
+    let failed = (fine.clone(), None);
+    state.borrow_mut().develop.masks_failed.insert(key, failed);
+    assert_eq!(now(&fine), (None, true), "as the export has it");
+    {
+        let mut st = state.borrow_mut();
+        let file = std::path::Path::new("a.dng");
+        st.develop.learned_of = Some(file.into());
+        // Another frame's edit is open by then.
+        let edit = std::mem::take(&mut st.develop.edit);
+        st.develop.held = Some(edit.clone());
+        hold_masks(&mut st, Some(file));
+        assert!(st.develop.held_masks.is_empty(), "nor is it held");
+        st.develop.edit = edit;
+        held_let_go(&mut st);
+        st.develop.learned_of = None;
+    }
+    state.borrow_mut().develop.masks_failed.clear();
+    assert_eq!(now(&fine), (Some(200), true), "tried again");
+    // The very mask that failed when asked for again is still that mask.
+    let failed = (two.clone(), None);
+    state.borrow_mut().develop.masks_failed.insert(key, failed);
+    assert_eq!(now(&two), (Some(200), false));
+}
+
+/// The same of a Subject and a Background: the mask stays while its fine
+/// edges are switched, and neither is taken for the other.
+#[test]
+fn a_subjects_mask_stays_while_its_edges_are_switched() {
+    let subject = |fine| Shape::Subject { fine };
+    let background = |fine| Shape::Background { fine };
+    for (was, is, up) in [
+        (subject(false), subject(true), true),
+        (background(true), background(false), true),
+        (subject(false), background(false), false),
+        (Shape::of_kind("Sky"), subject(false), false),
+        (Shape::of_kind("Object"), Shape::of_kind("Object"), false),
+    ] {
+        assert_eq!(stays_up(&was, &is), up, "{was:?} {is:?}");
+    }
 }
 
 /// An Object's first pick with its model not downloaded, and the
@@ -10747,7 +11017,7 @@ fn a_learned_shape_that_finds_nothing_is_taken_out_again() {
     let id = state.borrow().develop.edit.adjustments[0].id;
     app.invoke_add_shape("Subject".into(), "Add".into());
     assert_eq!(joins(&state).len(), 4);
-    let subject = Shape::Subject { fine: true };
+    let subject = Shape::Subject { fine: false };
     assert!(
         !retract(&mut state.borrow_mut(), &app, (id, 2), &subject),
         "not a shape just added"
@@ -10817,7 +11087,7 @@ fn an_empty_answer_leaves_the_tool_in_hand() {
             other => panic!("not the brush: {other:?}"),
         }
     };
-    let subject = Shape::Subject { fine: true };
+    let subject = Shape::Subject { fine: false };
 
     // Another mask's, which moves up as the Subject's mask goes.
     let (app, state, _worker, key) = a_subject_then_a_stroke_begun();
@@ -10883,7 +11153,7 @@ fn an_undo_or_a_redo_never_leaves_the_brush_on_another_shape() {
         app.invoke_place_released();
         rest();
     };
-    let subject = Shape::Subject { fine: true };
+    let subject = Shape::Subject { fine: false };
 
     // A shape of the same mask, above the brush.
     let (app, state, _worker) = three_shapes();
@@ -11264,7 +11534,7 @@ fn a_mask_with_a_tool_in_hand_stays_when_its_shape_finds_nothing() {
         &mut state.borrow_mut(),
         &app,
         (id, 0),
-        &Shape::Subject { fine: true }
+        &Shape::Subject { fine: false }
     ));
     assert_eq!(app.get_placing(), "Linear");
     assert_eq!(state.borrow().develop.target, Some(1));
@@ -11350,7 +11620,7 @@ fn a_mask_worked_on_stays_when_its_shape_finds_nothing() {
             &mut state.borrow_mut(),
             &app,
             (id, 0),
-            &Shape::Subject { fine: true }
+            &Shape::Subject { fine: false }
         ));
         let st = state.borrow();
         let mask = st.develop.edit.adjustments.get(1);
