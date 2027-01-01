@@ -638,6 +638,17 @@ impl Edit {
                 .any(|a| a.look.light.tone.midtones != 0.0)
     }
 
+    /// Whether the picture is a converted negative with a slider placed
+    /// by the frame's range set, Highlights, Midtones, or Whites, the
+    /// picture's own or a mask's: where
+    /// [`crate::key::NEGATIVE_RANGE`]'s reading reaches a pixel.
+    pub fn places_tones_on_a_negative(&self) -> bool {
+        let placed = |t: &crate::Tone| t.highlights != 0.0 || t.midtones != 0.0 || t.whites != 0.0;
+        self.negative.converts()
+            && (placed(&self.light.tone)
+                || self.adjustments.iter().any(|a| placed(&a.look.light.tone)))
+    }
+
     /// Whether the output sharpen acts, whose radius
     /// [`crate::key::OUTPUT_SHARPEN`] versions: the picture's own, or a
     /// mask's positive share of it, which sharpens with the picture's

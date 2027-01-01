@@ -550,8 +550,9 @@ fn a_presets_name_cut_short_comes_up_whole() {
     let dir = crate::testing::scratch_dir("preset-name-tips");
     let store = greycard_edit::preset::Store::at(dir.join("presets"));
     let long = [
-        "Blue and Yellow Polarizer Blue",
-        "Blue and Yellow Polarizer Gold",
+        // Long enough to be cut short in any system's font.
+        "Blue and Yellow Polarizer for Skies and Water, Blue",
+        "Blue and Yellow Polarizer for Skies and Water, Gold",
     ];
     let edit = greycard_edit::Edit::default();
     for name in long.into_iter().chain(["Fog"]) {

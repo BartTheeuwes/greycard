@@ -135,7 +135,8 @@ pub const VERSION: u32 = 10;
 /// Sony ARW alone `greycard_core::decode::SONY_DECODE`, or a picture
 /// file alone `greycard_core::picture::PICTURE_DECODE`, or how the
 /// Negative section measures its points `key::NEGATIVE_MEASURE`, or
-/// how it converts `key::NEGATIVE_CONVERT`, and
+/// how it converts `key::NEGATIVE_CONVERT`, or where its tone range is
+/// read `key::NEGATIVE_RANGE`, and
 /// `key::PROCESS_KEYED` with it, which a test holds to this).
 ///
 /// 2: the gamut op at the output in the clamp's place (the floor before
@@ -265,7 +266,9 @@ pub const VERSION: u32 = 10;
 /// 2026-12-31; and a mask with a shape no model has made is held to the
 /// least it could be with the shape made, where the shape was read as
 /// nothing, which left a Subtract or an inversion of it masking more,
-/// 2026-12-31.
+/// 2026-12-31; and a converted negative's Highlights, Midtones, and
+/// Whites are placed by the range of the picture alone, inside the crop
+/// or the holder, where a holder's light took them off it, 2027-01-01.
 /// A picture whose aberration is not measured on a Bayer mosaic, and
 /// whose edit leaves Highlights, Midtones, Shadows, and Whites at zero,
 /// globally and in every mask, and has no refined mask under a Light

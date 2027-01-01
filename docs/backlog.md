@@ -2479,6 +2479,23 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       takes the old pair as its first two with only "Now the next line"
       as a cue; a line's handle can cover a crop handle under it;
       untested together with Auto vertical (PR 1275)
+- [ ] Light's Auto over a selection (PR 1256, our commits reviewed
+      2027-01-01): while the ISOs are read presets, pastes, and a
+      frame whose sidecar is still unread wait, with no Stop and no
+      give-up, so a dead mount holds them; Swap with the original during
+      the read is not seen as a change; a raw offline at
+      the press and back before the reads land, or whose ISO read
+      failed, is developed at the default denoise strength, which is
+      then seeded for good; the hover also shows over the export queue's
+      view, where the press does nothing; no test for a folded stack or
+      a large selection
+- [ ] A negative's tone range key (negative-range-1, reviewed
+      2027-01-01): `FILM_LIGHT` is missing from `keys_made_under` in
+      greycard-edit-io and from its test's list, so a later raise of it
+      alone leaves old keys in the index; Midtones, auto points, and a
+      mask's slider are tested through the predicate only, not the key;
+      the render gate has no case with a Negative, so it cannot see a
+      change like PR 1207 move pixels
 
 ### Library, sidecars, culling, and search
 
@@ -3489,6 +3506,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       contrast at 0.61 of the released picture at zoom 0.95; it also
       reaches tight crops and small raws; the grain bounds ran on Metal
       only
+- [ ] Sync still reads each target's ISO on the window's thread
+      (lay_shifted_over_targets in panel/sync.rs); Auto over a selection
+      reads them through rows::after_mosaics since our commits on PR
+      1256, and Sync could use the same read; while those ISOs are read
+      there is no job row and no Stop, only the reading line
 
 ### Platforms, packaging, and code health
 

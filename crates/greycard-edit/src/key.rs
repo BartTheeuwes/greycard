@@ -124,7 +124,8 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// `picture-decode-1`, and its profiled denoise, by `picture-decode-2`;
 /// and a Panasonic's as-shot blue taken from red, by the engine's
 /// recipes as they stood; and a DNG's own hue map and look table, by
-/// `dng-decode-4`, none of them released.
+/// `dng-decode-4`; and a converted negative's tone range read on the
+/// picture alone, by `negative-range-1`, none of them released.
 pub const PROCESS_KEYED: u32 = 18;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
@@ -270,6 +271,19 @@ pub const NEGATIVE_MEASURE: &str = "negative-measure-2";
 /// its neighbors in its channel replaced with their median before the
 /// log, 2026-12-20.
 pub const NEGATIVE_CONVERT: &str = "negative-convert-1";
+
+/// Where a converted negative's tone range is read, by version: taken
+/// into the key of an edit whose section converts and which sets a
+/// slider placed by that range, Highlights, Midtones, or Whites
+/// ([`Edit::places_tones_on_a_negative`]), so the pictures kept of such
+/// an edit are made again and those of every other edit are kept. Not
+/// [`NEGATIVE_CONVERT`]: the conversion is the bit it was, and that one
+/// is in the learned masks' rasters too, which this, past their tap,
+/// never moves. 1: read inside the crop, or with none inside the
+/// picture area found in a holder, where it was the whole frame's,
+/// 2027-01-01. A key does not read pixels, so a negative with neither
+/// is made again too, to the bit it was.
+pub const NEGATIVE_RANGE: &str = "negative-range-1";
 
 /// The highlight fill's versions this build has, by the names an edit
 /// writes: `greycard_ai::highlight::VERSIONS`' names, which this crate
@@ -663,6 +677,11 @@ impl Edit {
             hasher.update(&(NEGATIVE_MEASURE.len() as u64).to_le_bytes());
             hasher.update(NEGATIVE_MEASURE.as_bytes());
         }
+        if self.places_tones_on_a_negative() {
+            hasher.update(b"negative range\0");
+            hasher.update(&(NEGATIVE_RANGE.len() as u64).to_le_bytes());
+            hasher.update(NEGATIVE_RANGE.as_bytes());
+        }
         if self.film.acts() {
             hasher.update(b"film\0");
             hasher.update(&(FILM.len() as u64).to_le_bytes());
@@ -1036,6 +1055,76 @@ mod tests {
         assert!(!kept(&edit), "black and white, auto");
         edit.negative.enabled = false;
         assert!(kept(&edit), "the section off");
+    }
+
+    /// [`NEGATIVE_RANGE`] is in the key of a converting edit that sets
+    /// Highlights, Midtones, or Whites, the picture's or a mask's, with
+    /// auto points or manual, and of no other: the other sliders, a
+    /// slide, and the section off leave it out.
+    #[test]
+    fn the_negative_range_is_keyed_only_where_a_slider_reads_it() {
+        use crate::{Negative, NegativeKind, Tone};
+        // The key made by hand, with the range's version or without it,
+        // for an edit that carries the conversion's and no other.
+        let by_hand = |edit: &Edit, range: bool| {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(b"greycard develop key\0");
+            hasher.update(&DEVELOP_RECIPE.to_le_bytes());
+            let mut stripped = edit.clone();
+            stripped.version = 0;
+            stripped.frame_pending = false;
+            let json = stripped.json_but_process().into_bytes();
+            let mut take = |tag: &[u8], v: &[u8]| {
+                hasher.update(tag);
+                hasher.update(&(v.len() as u64).to_le_bytes());
+                hasher.update(v);
+            };
+            take(b"", &json);
+            take(b"negative convert\0", NEGATIVE_CONVERT.as_bytes());
+            if range {
+                take(b"negative range\0", NEGATIVE_RANGE.as_bytes());
+            }
+            let hash = hasher.finalize();
+            u64::from_le_bytes(hash.as_bytes()[..8].try_into().unwrap())
+        };
+        let mut edit = Edit {
+            negative: Negative::on(NegativeKind::ColorNegative),
+            ..Edit::default()
+        };
+        edit.negative.auto_black_white = false;
+        edit.lens.enabled = false;
+        edit.light.tone.shadows = 0.5;
+        edit.light.tone.blacks = 0.5;
+        edit.light.tone.contrast = 1.2;
+        edit.light.exposure = 0.5;
+        assert!(!edit.places_tones_on_a_negative());
+        assert_eq!(key(&edit, None), by_hand(&edit, false), "none of them");
+        type Set = fn(&mut Tone);
+        let set: [(&str, Set); 3] = [
+            ("Highlights", |t| t.highlights = -0.5),
+            ("Midtones up", |t| t.midtones = 0.5),
+            ("Whites up", |t| t.whites = 0.5),
+        ];
+        for (name, set) in set {
+            let mut on = edit.clone();
+            set(&mut on.light.tone);
+            assert!(on.places_tones_on_a_negative(), "{name}");
+            // Midtones carries its own shape's version besides.
+            if name != "Midtones up" {
+                assert_eq!(key(&on, None), by_hand(&on, true), "{name}");
+            }
+            on.negative.auto_black_white = true;
+            assert!(on.places_tones_on_a_negative(), "{name}, auto points");
+            on.negative.enabled = false;
+            assert!(!on.places_tones_on_a_negative(), "{name}, the section off");
+            on.negative = Negative::on(NegativeKind::Slide);
+            assert!(!on.places_tones_on_a_negative(), "{name}, a slide");
+            let mut masked = edit.clone();
+            masked.adjustments.push(crate::Adjustment::default());
+            assert!(!masked.places_tones_on_a_negative());
+            set(&mut masked.adjustments[0].look.light.tone);
+            assert!(masked.places_tones_on_a_negative(), "{name}, a mask's");
+        }
     }
 
     /// An output sharpen that acts carries [`OUTPUT_SHARPEN`]; one at no

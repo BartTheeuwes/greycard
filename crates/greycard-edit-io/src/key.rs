@@ -11,8 +11,8 @@ use greycard_edit::camera::ProfileChoice;
 use greycard_edit::key::{
     ASPECT_FRAME, CROP_DECIDED, DEPTH_VERSION, DEVELOP_RECIPE, FILM, HIGHLIGHT_FILL,
     HOT_PIXELS_AGGRESSIVE, LANDSCAPE_PIPELINE, LENS_BLUR, LINEAR_RAMP, LOOK_READ, MIDTONES_SHAPE,
-    NEGATIVE_CONVERT, NEGATIVE_MEASURE, OBJECT_PIPELINE, OUTPUT_SHARPEN, PART_PIPELINE,
-    PERSON_EDGE, Read, SHARPEN_GUIDE, SKY_PIPELINE, SUBJECT_FINE, WHITES_SHAPE,
+    NEGATIVE_CONVERT, NEGATIVE_MEASURE, NEGATIVE_RANGE, OBJECT_PIPELINE, OUTPUT_SHARPEN,
+    PART_PIPELINE, PERSON_EDGE, Read, SHARPEN_GUIDE, SKY_PIPELINE, SUBJECT_FINE, WHITES_SHAPE,
 };
 use greycard_edit::{DisplayCurve, Edit, LensChoice};
 
@@ -212,7 +212,8 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// ([`LOOK_READ`]), the lens blur's op ([`LENS_BLUR`]) and the depth map
 /// it reads ([`DEPTH_VERSION`]), the film's model and pack ([`FILM`]),
 /// how the Negative section measures its points
-/// ([`NEGATIVE_MEASURE`]) and converts ([`NEGATIVE_CONVERT`]), the saturation table's version
+/// ([`NEGATIVE_MEASURE`]) and converts ([`NEGATIVE_CONVERT`]), and where
+/// its tone range is read ([`NEGATIVE_RANGE`]), the saturation table's version
 /// ([`greycard_core::decode::HEADROOM`]), how a DNG is read
 /// ([`greycard_core::decode::DNG_DECODE`]), how a Sony ARW is read
 /// ([`greycard_core::decode::SONY_DECODE`]), how a picture file is read
@@ -294,7 +295,8 @@ pub fn keys_made_under_in(
          {PERSON_EDGE} {OBJECT_PIPELINE} {SUBJECT_FINE}; {SHARPEN_GUIDE}; {MIDTONES_SHAPE}; {WHITES_SHAPE}; {LINEAR_RAMP}; \
          {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; \
          {HOT_PIXELS_AGGRESSIVE}; {LOOK_READ}; {LENS_BLUR}; {DEPTH_VERSION}; {FILM}; \
-         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {}; {}; {}; {}; lenses {lenses:?}; files {}",
+         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {NEGATIVE_RANGE}; {}; {}; {}; {}; \
+         lenses {lenses:?}; files {}",
         greycard_core::decode::HEADROOM,
         greycard_core::decode::DNG_DECODE,
         greycard_core::decode::SONY_DECODE,
@@ -477,6 +479,7 @@ mod tests {
             FILM,
             NEGATIVE_MEASURE,
             NEGATIVE_CONVERT,
+            NEGATIVE_RANGE,
             greycard_core::decode::HEADROOM,
             greycard_core::decode::DNG_DECODE,
             greycard_core::decode::SONY_DECODE,

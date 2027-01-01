@@ -327,6 +327,26 @@ mod tests {
         assert_eq!(base_edit(&edit, Size::Full).lift, None);
     }
 
+    /// A converted negative's tone range is the finish's: a base takes
+    /// none of the sliders it places, so no raster is made again for how
+    /// it is read (`greycard_edit::key::NEGATIVE_RANGE`).
+    #[test]
+    fn a_negatives_tone_range_is_in_no_base() {
+        let mut edit = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative),
+            ..Edit::default()
+        };
+        edit.light.tone.highlights = -1.0;
+        edit.light.tone.midtones = 0.5;
+        edit.light.tone.whites = 0.5;
+        assert!(edit.places_tones_on_a_negative());
+        for size in [Size::Full, Size::Reduced] {
+            let base = base_edit(&edit, size);
+            assert!(base.negative.converts(), "{size:?}");
+            assert!(!base.places_tones_on_a_negative(), "{size:?}");
+        }
+    }
+
     /// A base does not move when the profile's tone curve is switched:
     /// it is made with the switch off, so its look table is read at our
     /// baseline either way.

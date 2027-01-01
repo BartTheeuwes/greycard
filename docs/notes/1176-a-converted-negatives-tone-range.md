@@ -11,3 +11,7 @@ Midtones and Highlights did nothing on a camera scan with the film holder in the
 **What changes.** A converted scan with a holder or a crop, edited with Midtones, Highlights, or Whites, opens different: the sliders now do what they say.
 
 **Left.** The learned highlight fill's correction of the range (§719) is measured on the scan and added to the positive's, where the stops run the other way. It is off by default and is not touched here.
+
+The pictures kept of such edits are made again by `negative-range-1`, the
+marker an edit takes when it converts a negative and sets Highlights,
+Midtones, or Whites.

@@ -90,6 +90,9 @@ Hasselblad X2D 100C, and GoPro HERO9 Black raws.
   runner. Its AI features run on the CPU alone, and I haven't run it
   on an ARM machine myself, so how its GPU drawing fares on every
   driver is unknown.
+- On Linux the picture is 8-bit and greycard converts for the monitor
+  itself. On KDE, where the compositor also converts, set MONITOR to
+  sRGB. HDR output is not there yet.
 
 ## Install
 
