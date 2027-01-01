@@ -14,7 +14,9 @@ use greycard_edit::key::{
     NEGATIVE_CONVERT, NEGATIVE_MEASURE, OBJECT_PIPELINE, OUTPUT_SHARPEN, PART_PIPELINE,
     PERSON_EDGE, Read, SHARPEN_GUIDE, SKY_PIPELINE, SUBJECT_FINE, WHITES_SHAPE,
 };
-use greycard_edit::{Edit, LensChoice};
+use greycard_edit::{DisplayCurve, Edit, LensChoice};
+
+use crate::disk::touched;
 
 /// The key of the picture `edit` makes, with the look and the profile
 /// read from the user's directories: see `Edit::develop_key_with`.
@@ -38,48 +40,133 @@ pub fn develop_key_in(
 }
 
 /// The files `edit`'s develop reads by name from the look and profile
-/// directories, as its key takes them in.
+/// directories, as its key takes them in: read now, and kept for
+/// [`develop_key_kept`].
 pub fn read_in(edit: &Edit, looks: Option<&Path>, profiles: Option<&Path>) -> Vec<Read> {
-    files_read(edit, looks, profiles)
-        .into_iter()
-        .map(|path| Read {
-            name: path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            contents: contents(&path),
-        })
+    named(edit, looks, profiles)
+        .iter()
+        .flat_map(Named::read)
         .collect()
 }
 
-/// What the develop of `edit` reads outside the sidecar, with the
-/// directories it reads them from: the look directory and the profile
-/// directory. `None` for a directory there is none of.
-fn files_read(edit: &Edit, looks: Option<&Path>, profiles: Option<&Path>) -> Vec<PathBuf> {
-    let mut files = Vec::new();
+/// [`develop_key_in`] with the files as they were last read for a key,
+/// whichever edit that was for: nothing is looked at on disk, so the
+/// window's thread may ask. `None` when one of them has not been read
+/// yet, or not since [`forget_kept`].
+pub fn develop_key_kept(
+    edit: &Edit,
+    looks: Option<&Path>,
+    profiles: Option<&Path>,
+    lenses: Option<&str>,
+) -> Option<u64> {
+    let named = named(edit, looks, profiles);
+    let read = {
+        let kept = KEPT.lock().ok()?;
+        let read: Option<Vec<_>> = named.iter().map(|n| kept.read.get(n).cloned()).collect();
+        read?.concat()
+    };
+    Some(edit.develop_key_with(&read, lenses))
+}
+
+/// What was read of the look and profile directories may no longer be
+/// what is there: [`develop_key_kept`] waits for each file to be read
+/// again.
+pub fn forget_kept(looks: Option<&Path>, profiles: Option<&Path>) {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    for dir in [looks, profiles].into_iter().flatten() {
+        kept.read.retain(|n, _| n.dir() != dir);
+        *kept.forgotten.entry(dir.to_path_buf()).or_default() += 1;
+    }
+}
+
+/// The files last read for each name an edit gave.
+#[derive(Default)]
+struct Kept {
+    read: HashMap<Named, Vec<Read>>,
+    /// How many times each directory's were let go ([`forget_kept`]): a
+    /// read begun before is not kept.
+    forgotten: HashMap<PathBuf, u64>,
+}
+
+static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(Mutex::default);
+
+/// What an edit names outside the sidecar, with the directory it is
+/// read from.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Named {
+    Look(PathBuf, String, DisplayCurve),
+    Profile(PathBuf, String),
+    /// An Adobe lens profile picked by hand, beside the camera profiles:
+    /// read by its name, its folders joined by `/`, so only a plain path
+    /// under the directory counts.
+    Lens(PathBuf, String),
+}
+
+impl Named {
+    fn dir(&self) -> &Path {
+        match self {
+            Named::Look(dir, ..) | Named::Profile(dir, _) | Named::Lens(dir, _) => dir,
+        }
+    }
+
+    fn files(&self) -> Vec<PathBuf> {
+        match self {
+            // The look's own table, whichever extension is there, and
+            // its variant for the edit's display curve: `look_under`
+            // reads the variant when it declares the curve and the own
+            // table otherwise, so a change to either may change the
+            // picture.
+            Named::Look(dir, name, curve) => crate::looks::tables_in(dir, name, *curve),
+            Named::Profile(dir, name) => crate::profiles::path_in(Some(dir), name)
+                .into_iter()
+                .collect(),
+            Named::Lens(dir, file) => greycard_core::profile_folder::join(dir, file)
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    fn read(&self) -> Vec<Read> {
+        touched();
+        let forgotten = |k: &Kept| k.forgotten.get(self.dir()).copied();
+        let before = KEPT.lock().ok().and_then(|k| forgotten(&k));
+        let read: Vec<Read> = self
+            .files()
+            .iter()
+            .map(|path| Read {
+                name: path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                contents: contents(path),
+            })
+            .collect();
+        if let Ok(mut kept) = KEPT.lock()
+            && forgotten(&kept) == before
+        {
+            kept.read.insert(self.clone(), read.clone());
+        }
+        read
+    }
+}
+
+/// What the develop of `edit` reads outside the sidecar, by name.
+/// Nothing for a directory there is none of.
+fn named(edit: &Edit, looks: Option<&Path>, profiles: Option<&Path>) -> Vec<Named> {
+    let mut out = Vec::new();
     if let (Some(name), Some(dir)) = (edit.look_lut.acting(), looks) {
-        // The look's own table, whichever extension is there, and its
-        // variant for the edit's display curve: `look_under` reads the
-        // variant when it declares the curve and the own table
-        // otherwise, so a change to either may change the picture.
-        files.extend(crate::looks::tables_in(dir, name, edit.display_curve));
+        out.push(Named::Look(dir.into(), name.into(), edit.display_curve));
     }
-    if let (ProfileChoice::Named(name), Some(dir)) = (&edit.camera.profile, profiles)
-        && let Some(path) = crate::profiles::path_in(Some(dir), name)
-    {
-        files.push(path);
+    if let (ProfileChoice::Named(name), Some(dir)) = (&edit.camera.profile, profiles) {
+        out.push(Named::Profile(dir.into(), name.clone()));
     }
-    // An Adobe lens profile picked by hand, beside the camera
-    // profiles: read by its name, its folders joined by `/`, so only a
-    // plain path under the directory counts.
     if let (LensChoice::Lcp(file), Some(dir)) = (&edit.lens.chosen, profiles)
         && edit.lens.enabled
         && edit.lens.profile
-        && let Some(path) = greycard_core::profile_folder::join(dir, file)
     {
-        files.push(path);
+        out.push(Named::Lens(dir.into(), file.clone()));
     }
-    files
+    out
 }
 
 /// A file's contents as the key takes them: BLAKE3 of the whole file,
@@ -128,7 +215,8 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// ([`NEGATIVE_MEASURE`]) and converts ([`NEGATIVE_CONVERT`]), the saturation table's version
 /// ([`greycard_core::decode::HEADROOM`]), how a DNG is read
 /// ([`greycard_core::decode::DNG_DECODE`]), how a Sony ARW is read
-/// ([`greycard_core::decode::SONY_DECODE`]), the lens
+/// ([`greycard_core::decode::SONY_DECODE`]), how a picture file is read
+/// ([`greycard_core::picture::PICTURE_DECODE`]), the lens
 /// database's name as the caller gives
 /// it, and the look and profile directories as they stand (each file's
 /// name, length and modification time, the looks' subfolders included;
@@ -151,6 +239,7 @@ pub fn keys_made_under_in(
     profiles: Option<&Path>,
     lenses: Option<&str>,
 ) -> String {
+    touched();
     let mut hasher = blake3::Hasher::new();
     for dir in [looks, profiles] {
         hasher.update(b"\0dir\0");
@@ -205,10 +294,11 @@ pub fn keys_made_under_in(
          {PERSON_EDGE} {OBJECT_PIPELINE} {SUBJECT_FINE}; {SHARPEN_GUIDE}; {MIDTONES_SHAPE}; {WHITES_SHAPE}; {LINEAR_RAMP}; \
          {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; \
          {HOT_PIXELS_AGGRESSIVE}; {LOOK_READ}; {LENS_BLUR}; {DEPTH_VERSION}; {FILM}; \
-         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {}; {}; {}; lenses {lenses:?}; files {}",
+         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {}; {}; {}; {}; lenses {lenses:?}; files {}",
         greycard_core::decode::HEADROOM,
         greycard_core::decode::DNG_DECODE,
         greycard_core::decode::SONY_DECODE,
+        greycard_core::picture::PICTURE_DECODE,
         &files.to_hex()[..16]
     )
 }
@@ -313,6 +403,43 @@ mod tests {
         );
     }
 
+    /// The key with nothing looked at: the one last read for the same
+    /// names, whichever edit read them, until it is forgotten; none for a
+    /// look not read yet; and an edit that names nothing always has one.
+    #[test]
+    fn a_kept_key_is_the_one_last_read_and_reads_nothing() {
+        let dir = scratch("kept");
+        let looks = dir.join("looks");
+        std::fs::create_dir_all(&looks).unwrap();
+        std::fs::write(looks.join("Fitted.cube"), "LUT_3D_SIZE 2\n0 0 0\n").unwrap();
+        let mut edit = Edit::default();
+        let kept = |e: &Edit| develop_key_kept(e, Some(&looks), None, None);
+        let read = |e: &Edit| develop_key_in(e, Some(&looks), None, None);
+        assert_eq!(kept(&edit), Some(read(&edit)));
+        edit.look_lut = LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Fitted".into()),
+            strength: 1.0,
+        };
+        assert_eq!(kept(&edit), None, "not read yet");
+        let was = read(&edit);
+        let touches = crate::disk::touches_here();
+        assert_eq!(kept(&edit), Some(was));
+        let mut other = edit.clone();
+        other.light.exposure = 1.0;
+        let brighter = kept(&other).expect("the same look");
+        assert_eq!(crate::disk::touches_here(), touches, "nothing looked at");
+        assert_eq!(brighter, read(&other));
+        // Replaced: as last read until a read or the word that it moved.
+        std::fs::write(looks.join("Fitted.cube"), "LUT_3D_SIZE 2\n0 0 0.5\n").unwrap();
+        assert_eq!(kept(&edit), Some(was));
+        let now = read(&edit);
+        assert_ne!(now, was);
+        assert_eq!(kept(&edit), Some(now));
+        forget_kept(Some(&looks), None);
+        assert_eq!(kept(&edit), None);
+    }
+
     /// What a store of keys was made under moves with a refit of any
     /// look (its length, or its time alone), with the lens database's
     /// name (a fetch, or the cache it lives in wiped), and names the
@@ -353,6 +480,7 @@ mod tests {
             greycard_core::decode::HEADROOM,
             greycard_core::decode::DNG_DECODE,
             greycard_core::decode::SONY_DECODE,
+            greycard_core::picture::PICTURE_DECODE,
         ] {
             assert!(first.contains(&format!("; {part};")), "{part}: {first}");
         }

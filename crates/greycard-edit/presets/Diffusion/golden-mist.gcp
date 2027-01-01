@@ -1,0 +1,40 @@
+{
+  "version": 10,
+  "name": "Golden Mist",
+  "sections": [
+    "halation",
+    "diffusion"
+  ],
+  "parts": [
+    "grading.highlights",
+    "grading.midtones"
+  ],
+  "edit": {
+    "version": 10,
+    "process": 17,
+    "grading": {
+      "midtones": {
+        "hue": 75.0,
+        "saturation": 0.07
+      },
+      "highlights": {
+        "hue": 75.0,
+        "saturation": 0.13
+      }
+    },
+    "effects": {
+      "halation": {
+        "enabled": true,
+        "amount": 0.23,
+        "radius": 0.015,
+        "threshold": -1.0,
+        "hue": 80.0
+      },
+      "diffusion": {
+        "enabled": true,
+        "amount": 0.12,
+        "radius": 0.03
+      }
+    }
+  }
+}

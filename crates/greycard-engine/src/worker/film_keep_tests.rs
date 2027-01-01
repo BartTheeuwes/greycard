@@ -76,8 +76,13 @@ fn kept_on_open(
     let tx = Mutex::new(tx);
     let worker = Worker::new(move |o| {
         let said = match o {
-            Outcome::Developed { .. } => None,
-            Outcome::EditedKept { frame } => Some(frame.path),
+            Outcome::Developed { .. } => Ok(None),
+            Outcome::EditedKept { frame } => Ok(Some(frame.path)),
+            // Said, or a failure would read as the worker's silence.
+            Outcome::Failed { message, .. } => Err(format!("the develop failed: {message}")),
+            Outcome::EditedFailed { error, .. } => {
+                Err(format!("the save's picture failed: {error:?}"))
+            }
             _ => return,
         };
         let _ = tx.lock().unwrap().send(said);
@@ -110,6 +115,7 @@ fn kept_on_open(
         heard
             .recv_timeout(std::time::Duration::from_secs(120))
             .expect("the worker answers")
+            .unwrap_or_else(|why| panic!("{why}"))
     };
     assert_eq!(next(), None, "the open's develop first");
     worker.send(Job::Keep {
@@ -190,11 +196,22 @@ fn a_save_under_a_film_keeps_the_print_on_the_cpu() {
 /// frame's pitch and then reduced, the reduced develop's at its own
 /// size, so their grain is not alike (a fault of the reduced develop's,
 /// apart from this one).
+///
+/// The frame is long and narrow: reduced by two takes a crop of twice
+/// [`crate::edited_pictures::BIG`] on its long edge, and a frame of the
+/// usual shape and that length took a CI runner three to six minutes,
+/// one wait in it past the two minutes we give the worker.
 #[test]
 fn a_save_under_a_film_cropped_and_turned_keeps_the_print() {
     let mut on = film_edit();
     on.geometry.turns = 1;
-    on.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.15, 0.7, 0.6]));
+    on.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.02, 0.7, 0.95]));
+    let (w, h) = (4400, 600);
+    assert_eq!(
+        crate::edited_pictures::factor_for((w as u32, h as u32), &on.geometry, None),
+        2,
+        "the save's picture is reduced by two"
+    );
     let mut gpus = vec![None];
     match greycard_gpu::Context::own() {
         Ok(ctx) => gpus.push(Some(ctx)),
@@ -202,6 +219,6 @@ fn a_save_under_a_film_cropped_and_turned_keeps_the_print() {
     }
     for gpu in gpus {
         let name = format!("film-keep-cropped-{}", gpu.is_some());
-        the_save_keeps_the_print_of(&name, gpu, (4400, 2934), on.clone());
+        the_save_keeps_the_print_of(&name, gpu, (w, h), on.clone());
     }
 }

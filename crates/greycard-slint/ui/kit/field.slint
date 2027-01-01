@@ -20,6 +20,9 @@ export component TextField inherits Rectangle {
     /// Its name to a screen reader: the words beside it.
     in property <string> name;
     out property <bool> has-focus: input.has-focus;
+    /// True while the field's right-click menu is open and holding keyboard
+    /// focus.
+    out property <bool> menu-shown: menu.shown;
     callback accepted(string);
     callback edited(string);
     /// A key before the field takes it: accept to keep it from the field.

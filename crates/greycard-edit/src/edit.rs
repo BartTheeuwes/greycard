@@ -668,9 +668,12 @@ impl Edit {
     /// since a switched-off adjustment's mask can still be shown.
     /// Otherwise they read the developed picture, which with the
     /// section doing nothing differs from it by the capture sharpen
-    /// alone.
+    /// alone. A film's print is not that picture: over one they read
+    /// the scene from before it, the same with the film on as off.
     pub fn samples_before_detail(&self) -> bool {
-        (self.detail.options().is_some() || self.detail.dehaze_options().is_some())
+        (self.detail.options().is_some()
+            || self.detail.dehaze_options().is_some()
+            || self.film.acts())
             && self
                 .adjustments
                 .iter()
@@ -1350,6 +1353,18 @@ mod tests {
         assert!(!edit.samples_before_detail());
     }
 
+    /// Over a film's print the range masks read the scene.
+    #[test]
+    fn a_range_mask_reads_the_scene_under_a_film() {
+        let mut edit = masked(Detail::default());
+        edit.adjustments[0].mask.components[0].shape = mask::Shape::LUMINANCE;
+        assert!(!edit.samples_before_detail());
+        edit.film.enabled = true;
+        edit.film.negative = "n".into();
+        edit.film.paper = "p".into();
+        assert!(edit.samples_before_detail());
+    }
+
     /// A control reached in culling: its change alone goes over the
     /// culled frame's edit, and nothing else of the panel's, which
     /// was another frame's.
@@ -1689,6 +1704,16 @@ mod tests {
             glowing.develop_key_with(&[], None),
             filmed.develop_key_with(&[], None)
         );
+        // And its format, which at 35 mm is left out.
+        let mut large = filmed.clone();
+        large.film.format = crate::FilmFormat::FourFive;
+        assert_eq!(Edit::from_json(&large.to_json()).unwrap(), large);
+        assert_ne!(
+            large.develop_key_with(&[], None),
+            filmed.develop_key_with(&[], None)
+        );
+        large.film.format = crate::FilmFormat::Mm35;
+        assert_eq!(large.to_json(), filmed.to_json());
         // An empty document is the default edit, made under the first
         // process, at the sharpen's twenty iterations an edit that
         // leaves them out has; unknown fields are ignored.

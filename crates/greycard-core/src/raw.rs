@@ -861,6 +861,11 @@ pub struct DngTags {
     /// curve its maker renders it with. The embedded profile carries it
     /// (`color::Profile::from_frame`).
     pub tone_curve: Option<std::sync::Arc<crate::tone_curve::ToneCurve>>,
+    /// The hue map and the look table of the file's own profile (IFD
+    /// 0): its maker's color, which the file's own render applies
+    /// ([`RawFrame::own_render`]). None for a file with neither, or
+    /// whose tables will not read (said in the log).
+    pub tables: Option<std::sync::Arc<crate::dcp::DngTables>>,
 }
 
 /// What greycard's DNG writer puts first in the `Software` tag of every
@@ -992,6 +997,38 @@ pub struct Shot {
     /// names is not picked for it by itself (`greycard_lens::picked_correction`);
     /// one picked by hand still is. Our own merges say so in their tag.
     pub merged: bool,
+    /// The gains the camera itself would use for each of its white
+    /// balance presets, where its maker note says; empty for the rest.
+    pub camera_whites: CameraWhites,
+}
+
+/// A camera's own white balance presets: the gains it keeps for each
+/// light, red, green, and blue with green at 1, on the scale of
+/// [`RawFrame::as_shot_coefficients`]. Bodies of one model differ a
+/// little, each calibrated by its maker. None for a preset the file does
+/// not carry.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CameraWhites {
+    pub daylight: Option<[f64; 3]>,
+    pub cloudy: Option<[f64; 3]>,
+    pub shade: Option<[f64; 3]>,
+    pub tungsten: Option<[f64; 3]>,
+    pub fluorescent: Option<[f64; 3]>,
+    pub flash: Option<[f64; 3]>,
+}
+
+impl CameraWhites {
+    /// The six, in the order of the fields.
+    pub fn each(&self) -> [Option<[f64; 3]>; 6] {
+        [
+            self.daylight,
+            self.cloudy,
+            self.shade,
+            self.tungsten,
+            self.fluorescent,
+            self.flash,
+        ]
+    }
 }
 
 /// What the frame was shot at, in words, for a display to show: the
@@ -1070,6 +1107,8 @@ impl Shot {
 
     /// The shot in words: what the body and the lens were, and what
     /// they were set to. `make` and `model` are the file's camera tags.
+    /// The camera and the lens are named as we show them
+    /// ([`crate::names`]), a camera's JPEG as its raw.
     pub fn summary(&self, make: &str, model: &str) -> ShotSummary {
         let focal = self.focal_length.map(focal_text).unwrap_or_default();
         let aperture = self.f_number.map(aperture_text).unwrap_or_default();
@@ -1080,11 +1119,11 @@ impl Shot {
         let iso = self.iso.map(|i| format!("ISO {i}")).unwrap_or_default();
         ShotSummary {
             camera: join([
-                camera_name(make, model).as_str(),
+                crate::names::camera(&camera_name(make, model)).as_str(),
                 // The lens's maker is left out: it is almost always
                 // the body's, and a third party's name is in the
                 // lens's own already.
-                self.lens_model.as_deref().unwrap_or_default().trim(),
+                crate::names::lens(self.lens_model.as_deref().unwrap_or_default()).as_str(),
             ]),
             exposure: join([
                 focal.as_str(),
@@ -1210,9 +1249,10 @@ impl RawFrame {
     /// Whether the file carries its own render beyond its colors: a
     /// `ProfileGainTableMap`, a phone's local tone mapping, read at the
     /// file's `BaselineExposure` and toned by [`RawFrame::own_curve`].
-    /// Its tone alone: a profile's `ProfileHueSatMap` and
-    /// `ProfileLookTable` (a Pixel's) are not read with it
-    /// (`color::Profile::from_frame`). Never one of ours (a merge, a
+    /// The profile's `ProfileHueSatMap` and `ProfileLookTable` (a
+    /// Pixel's) go on with it where the file has them
+    /// ([`DngTags::tables`]), and do not offer a render by themselves.
+    /// Never one of ours (a merge, a
     /// linear DNG of a develop), whose tags are not the maker's.
     pub fn own_render(&self) -> bool {
         offers_own_render(
@@ -1465,9 +1505,10 @@ mod tests {
             exposure_lift: None,
             pixels_per_site: None,
             merged: false,
+            camera_whites: Default::default(),
         };
         let s = shot.summary("Canon", "Canon EOS R5");
-        assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF50mm F1.2 L USM");
+        assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF 50mm F1.2L USM");
         assert_eq!(
             s.exposure,
             "50 mm \u{b7} f/1.2 \u{b7} 1/250 s \u{b7} ISO 400"
@@ -1491,7 +1532,7 @@ mod tests {
             ..Default::default()
         };
         let s = shot.summary("SONY", "ILCE-7RM5");
-        assert_eq!(s.camera, "SONY ILCE-7RM5");
+        assert_eq!(s.camera, "Sony ILCE-7RM5");
         assert_eq!(s.exposure, "f/8 \u{b7} ISO 100");
         // A file that says nothing says nothing.
         assert_eq!(Shot::default().summary("", ""), ShotSummary::default());

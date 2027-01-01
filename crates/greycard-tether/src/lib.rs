@@ -9,7 +9,8 @@
 //!
 //! - [`transport`]: what a transport does, one PTP transaction at a
 //!   time. Nothing above it knows of USB, so macOS's ImageCaptureCore
-//!   and Windows's WPD can each stand in for it.
+//!   can stand in for it, and Windows' own camera driver does
+//!   (`transport::wpd`), though it has met no camera either.
 //! - [`usb`]: the transport on Linux, over `nusb`.
 //! - [`session`]: a PTP session (ISO 15740) and its standard operations.
 //! - [`props`]: a property as a camera describes it, and what it takes.
@@ -37,6 +38,7 @@ pub mod data;
 mod error;
 pub mod exposure;
 pub mod fuji;
+pub mod layout;
 pub mod maker;
 #[cfg(test)]
 mod mock;

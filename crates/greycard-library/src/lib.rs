@@ -29,11 +29,13 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use greycard_core::decode::Probe;
+use greycard_core::names;
 use greycard_core::raw::{Shot, Taking, camera_name};
 use greycard_edit::baseline::FrameStart;
 use greycard_edit::meta::{Meta, Position};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
+pub mod brackets;
 pub mod bursts;
 pub mod carry;
 pub mod collections;
@@ -52,6 +54,7 @@ pub mod missing;
 pub mod order;
 pub mod pairs;
 pub mod rawtherapee;
+mod readers;
 pub mod roots;
 pub mod score;
 pub mod stacks;
@@ -125,14 +128,19 @@ impl Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// The schema this build writes. A library at an older version is
-/// dropped and rebuilt on open: it is a cache, and a migration would
+/// The schema this build writes, raised by a step that changes a
+/// table, a column, or an index. A fix that only needs files read
+/// again (a maker's tags, a lens, a sidecar's words) takes no step: it
+/// raises a reader's version (`READER_VERSIONS`, `readers.rs`).
+///
+/// A library at an older version is dropped and rebuilt on open: it is
+/// a cache, and a migration would
 /// be more code than the rebuild costs. The exception is a step that
 /// only adds columns a pass can fill without rehashing anything:
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = FUJI_DR_RECIPES_FROM + 1;
+pub const SCHEMA_VERSION: i32 = POSITION_FROM + 1;
 
 /// The version the step that reads keywords again for their paths
 /// steps from: the one number to change when the step is renumbered.
@@ -171,8 +179,17 @@ pub(crate) const FUJI_WB_SHIFT_FROM: i32 = 42;
 
 /// The version the step that reads unfixed Fujifilm `.raf` rows again
 /// for lifted DR200/DR400 recipes steps from: the one number to change
-/// when the step is renumbered, [`SCHEMA_VERSION`] following it.
+/// when the step is renumbered.
 pub(crate) const FUJI_DR_RECIPES_FROM: i32 = 43;
+
+/// The version the step that scores pictures again by their color steps
+/// from: the one number to change when the step is renumbered.
+pub(crate) const PICTURE_COLOR_FROM: i32 = 44;
+
+/// The version the position-columns step migrates from: the one number
+/// to change when the step is renumbered, with [`SCHEMA_VERSION`]
+/// following it.
+pub(crate) const POSITION_FROM: i32 = 45;
 
 /// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
 /// only where they named keywords: a packet that holds paths and no
@@ -183,6 +200,21 @@ pub(crate) const FUJI_DR_RECIPES_FROM: i32 = 43;
 const KEYWORD_PATHS_STEP: &str = "UPDATE files SET sidecar_hash = NULL
          WHERE sidecar_hash IS NOT NULL AND (sidecar IS NULL OR keywords <> '[]');
      UPDATE files SET camera_words = NULL WHERE camera_words LIKE '%\"keywords\":[\"%';";
+
+/// The frame's position, a coordinate at a time, one text for
+/// [`SCHEMA`] and [`POSITION_FROM`]'s step both: none where the
+/// sidecar withholds it, else the sidecar's, else the camera's.
+macro_rules! pos {
+    (lat) => {
+        "CASE WHEN sidecar_pos_removed <> 0 THEN NULL WHEN sidecar_lat IS NOT NULL THEN sidecar_lat ELSE gps_lat END"
+    };
+    (lon) => {
+        "CASE WHEN sidecar_pos_removed <> 0 THEN NULL WHEN sidecar_lat IS NOT NULL THEN sidecar_lon ELSE gps_lon END"
+    };
+    (alt) => {
+        "CASE WHEN sidecar_pos_removed <> 0 THEN NULL WHEN sidecar_lat IS NOT NULL THEN sidecar_alt ELSE gps_alt END"
+    };
+}
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -197,6 +229,9 @@ macro_rules! taken_at {
     };
 }
 
+/// Before adding a step that changes no table, see `readers.rs`: the
+/// ones here that only have files read again are from before it.
+///
 /// The steps a library is brought up by in place rather than rebuilt:
 /// from the version on the left to the next, the statements on the
 /// right. Schema 3 added the maker's rendering tags, which the camera
@@ -411,6 +446,16 @@ macro_rules! taken_at {
 /// reads, so every Panasonic RW2 row with no position has its EXIF
 /// read again, once ([`RW2_GPS_FROM`]).
 ///
+/// Schema 41 adds how the camera was set, for Info: `style_settings`,
+/// what a Fujifilm frame had set on top of its film simulation
+/// (`CameraStyle::settings`), and `exposure_bias`, `program`,
+/// `metering`, `flash`, `white_balance`, and `light_source`
+/// (`greycard_core::raw::Taking`), each NULL where the file does not
+/// say. Where the step adds them, it marks every row's EXIF unread and
+/// zeroes every `.raf` row's `style_read` ([`WHEN_ADDED`]), and the
+/// next pass over its folder reads each file's head, and a RAF's maker
+/// note, again, once.
+///
 /// Schema 42 adds `artist` and `copyright`: the file's own EXIF
 /// `Artist` and `Copyright` (`Probe::artist`), NULL for none, so the
 /// window shows them over a selection without opening a file. Where the
@@ -429,6 +474,22 @@ macro_rules! taken_at {
 /// so every unfixed `.raf` row (`style_fixed = 0`) has `style_read`
 /// zeroed and the next pass over its folder re-reads its maker note
 /// ([`FUJI_DR_RECIPES_FROM`]).
+///
+/// Schema 45 adds nothing: a picture file's focus score and look are
+/// made from its color, by its profile, where its samples were taken
+/// for sRGB's before. The scores and looks of the formats that may
+/// decode to linear floats (TIFF, JPEG XL, and HEIF) go, and are made
+/// again ([`PICTURE_COLOR_FROM`]).
+///
+/// Schema 46 adds the frame's position as its sidecar says it, so the
+/// filter answers "has a position" for a whole folder without opening
+/// a file. `sidecar_lat`, `sidecar_lon`, and `sidecar_alt` hold the
+/// place set here, or another tool's in the XMP beside the frame while
+/// none is set here. `sidecar_pos_removed` is 1 where the position was
+/// removed here (`Place::Withheld`), which holds the camera's back. The
+/// generated columns `pos_lat`, `pos_lon`, and `pos_alt` resolve those
+/// over the camera's. Where the step adds them, every sidecar is read
+/// once more ([`POSITION_FROM`], [`WHEN_ADDED`]).
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -678,6 +739,24 @@ const MIGRATIONS: &[(i32, &str)] = &[
         FUJI_DR_RECIPES_FROM,
         "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf' AND style_fixed = 0;",
     ),
+    // A picture's focus score and look made again where its samples may
+    // be linear floats, which were read as sRGB's values. A JPEG's or a
+    // PNG's never are: only one under a profile that is not sRGB's
+    // scores otherwise now, and theirs stay until the file changes.
+    (
+        PICTURE_COLOR_FROM,
+        "DELETE FROM looks WHERE file IN
+             (SELECT id FROM files WHERE lower(name) LIKE '%.tif' OR lower(name) LIKE '%.tiff'
+                 OR lower(name) LIKE '%.jxl' OR lower(name) LIKE '%.heic'
+                 OR lower(name) LIKE '%.heif' OR lower(name) LIKE '%.hif');
+         UPDATE files SET focus = NULL
+             WHERE lower(name) LIKE '%.tif' OR lower(name) LIKE '%.tiff'
+                 OR lower(name) LIKE '%.jxl' OR lower(name) LIKE '%.heic'
+                 OR lower(name) LIKE '%.heif' OR lower(name) LIKE '%.hif';",
+    ),
+    // The position's columns come in (`COLUMNS_ADDED`), and where they
+    // do every sidecar is read once more (`WHEN_ADDED`).
+    (POSITION_FROM, ""),
 ];
 
 /// The statements a step runs only where it added its columns
@@ -702,6 +781,10 @@ const WHEN_ADDED: &[(i32, &str)] = &[
          UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf';",
     ),
     (RIGHTS_FROM, "UPDATE files SET exif_unread = 1;"),
+    (
+        POSITION_FROM,
+        "UPDATE files SET sidecar_hash = NULL WHERE sidecar_hash IS NOT NULL;",
+    ),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -747,6 +830,33 @@ const COLUMNS_ADDED: &[(i32, &str, &str, &str)] = &[
     (TAKING_FROM, "files", "light_source", "INTEGER"),
     (RIGHTS_FROM, "files", "artist", "TEXT"),
     (RIGHTS_FROM, "files", "copyright", "TEXT"),
+    (POSITION_FROM, "files", "sidecar_lat", "REAL"),
+    (POSITION_FROM, "files", "sidecar_lon", "REAL"),
+    (POSITION_FROM, "files", "sidecar_alt", "REAL"),
+    (
+        POSITION_FROM,
+        "files",
+        "sidecar_pos_removed",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    (
+        POSITION_FROM,
+        "files",
+        "pos_lat",
+        concat!("REAL GENERATED ALWAYS AS (", pos!(lat), ") VIRTUAL"),
+    ),
+    (
+        POSITION_FROM,
+        "files",
+        "pos_lon",
+        concat!("REAL GENERATED ALWAYS AS (", pos!(lon), ") VIRTUAL"),
+    ),
+    (
+        POSITION_FROM,
+        "files",
+        "pos_alt",
+        concat!("REAL GENERATED ALWAYS AS (", pos!(alt), ") VIRTUAL"),
+    ),
 ];
 
 /// Add any columns in [`COLUMNS_ADDED`] for migration `from` that are missing from their table,
@@ -765,7 +875,7 @@ fn add_columns(tx: &rusqlite::Transaction<'_>, from: i32) -> rusqlite::Result<bo
 /// Whether `table` has the column `name`.
 fn has_column(tx: &rusqlite::Transaction<'_>, table: &str, name: &str) -> rusqlite::Result<bool> {
     tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_xinfo(?1) WHERE name = ?2)",
         [table, name],
         |r| r.get(0),
     )
@@ -802,7 +912,8 @@ fn first_step(tx: &rusqlite::Transaction<'_>, version: i32) -> rusqlite::Result<
 
 /// The index's own facts about itself, by name: `develop_keys`, what
 /// the rows' develop keys were made under
-/// ([`Library::settle_develop_keys`]). Part of [`SCHEMA`] and the step
+/// ([`Library::settle_develop_keys`]), and the version of each reader
+/// its rows were read by (`readers.rs`). Part of [`SCHEMA`] and the step
 /// from schema 8.
 const META_SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);";
@@ -982,7 +1093,20 @@ CREATE TABLE IF NOT EXISTS files (
     white_balance INTEGER,
     light_source  INTEGER,
     artist        TEXT,
-    copyright     TEXT
+    copyright     TEXT,
+    sidecar_lat   REAL,
+    sidecar_lon   REAL,
+    sidecar_alt   REAL,
+    sidecar_pos_removed INTEGER NOT NULL DEFAULT 0,
+    pos_lat       REAL GENERATED ALWAYS AS (",
+    pos!(lat),
+    ") VIRTUAL,
+    pos_lon       REAL GENERATED ALWAYS AS (",
+    pos!(lon),
+    ") VIRTUAL,
+    pos_alt       REAL GENERATED ALWAYS AS (",
+    pos!(alt),
+    ") VIRTUAL
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -1544,6 +1668,8 @@ impl Exif {
             // The index keeps it for a frame's start (`RowMeta::lift`),
             // not for the exposure the panel shows.
             exposure_lift: None,
+            // Not kept by the index: a preset reads the decode's.
+            camera_whites: Default::default(),
             pixels_per_site: None,
             // The index does not keep it: what the picker lists is the
             // same either way, and the develop reads it from the decode.
@@ -1845,7 +1971,7 @@ pub struct HashRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FacetCount {
     /// The value as a [`filter::Term::Facet`] takes it back: the
-    /// camera or the lens as the row has it, the ISO and the focal
+    /// camera or the lens as we show it, the ISO and the focal
     /// length as numbers (`35`, `23.9`), the day as `2026-09-21`, a
     /// keyword folded to lower case.
     pub value: String,
@@ -2219,6 +2345,9 @@ impl Library {
     /// Per-connection settings, none of them a write to the file.
     fn settle_connection(conn: &Connection) -> Result<()> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // The order of names, for [`Order::sql`]: the one function
+        // [`Order::compare`] calls.
+        conn.create_collation(order::NAME_COLLATION, order::compare_names)?;
         conn.create_scalar_function(
             "ulower",
             1,
@@ -2252,6 +2381,16 @@ impl Library {
                 })
             },
         )?;
+        // A camera's or a lens's name as shown, and what it is compared
+        // by.
+        for (sql, of) in [
+            ("cameraname", names::camera as fn(&str) -> String),
+            ("camerakey", names::camera_key),
+            ("lensname", names::lens),
+            ("lenskey", names::lens_key),
+        ] {
+            named_function(conn, sql, of)?;
+        }
         conn.create_scalar_function(
             "pairkey",
             3,
@@ -2311,6 +2450,7 @@ impl Library {
             Judgement::Ours => {
                 if !read_only {
                     conn.pragma_update(None, "synchronous", "NORMAL")?;
+                    readers::settle(&mut conn, &path);
                 }
                 return Ok(Library {
                     conn,
@@ -2402,6 +2542,7 @@ impl Library {
             }
             tx.commit()?;
         }
+        readers::settle(&mut conn, &path);
         // Write-ahead logging is a property of the file and is set
         // once, here: a listing then reads while an index writes.
         // `synchronous=NORMAL` is safe under WAL: a crash loses the
@@ -2683,12 +2824,22 @@ impl Library {
     /// is the whole library. A file that does not say (no lens, no
     /// date) is on no chip. Cameras, lenses and keywords come most
     /// held first; ISOs, focal lengths and days in their own order.
+    /// A camera or a lens spelled several ways is one chip, named as
+    /// the decoder names it or, for one it does not know, by the
+    /// spelling most files hold.
     pub fn facet_counts(
         &self,
         facet: Facet,
         within: Option<&[i64]>,
         filter: &Filter,
     ) -> Result<Vec<FacetCount>> {
+        if let Some(named) = NamedFacet::of(facet) {
+            return Ok(named
+                .chips(self.spellings(named.column, within, filter)?)
+                .into_iter()
+                .map(|(chip, _)| chip)
+                .collect());
+        }
         let (body, params) = filter.to_sql();
         let key = facet.key();
         let (from, label, count) = match facet {
@@ -2704,6 +2855,8 @@ impl Library {
                 "2 DESC, 1"
             }
             Facet::Iso | Facet::Focal | Facet::Date => "1",
+            // `yes` before `no`.
+            Facet::Gps => "1 DESC",
         };
         let sql = format!(
             "SELECT {key}, {count}, {label} FROM {from} \
@@ -2747,6 +2900,58 @@ impl Library {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The spellings `column` (`files.camera` or `files.lens`) holds
+    /// among the rows [`Library::facet_counts`] counts, each with how
+    /// many files hold it, most held first.
+    fn spellings(
+        &self,
+        column: &str,
+        within: Option<&[i64]>,
+        filter: &Filter,
+    ) -> Result<Vec<(String, usize)>> {
+        let (body, params) = filter.to_sql();
+        let sql = format!(
+            "SELECT {column}, count(*) FROM files \
+             WHERE {column} IS NOT NULL AND {column} <> '' AND ({body}){}{} \
+             GROUP BY 1 ORDER BY 2 DESC, 1 DESC",
+            if filter.mentions_missing() {
+                ""
+            } else {
+                " AND files.missing_since IS NULL"
+            },
+            if within.is_some() {
+                " AND files.id IN (SELECT value FROM json_each(?))".to_string()
+            } else {
+                self.frames_only()
+            }
+        );
+        let mut all: Vec<rusqlite::types::Value> = params.iter().map(param).collect();
+        if let Some(ids) = within {
+            all.push(rusqlite::types::Value::Text(ids_json(ids)));
+        }
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(all), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Every camera or lens the index holds, by the name its chip shows,
+    /// each with the spellings the files have for it; nothing for
+    /// another facet. What a filter from elsewhere, asked of the files'
+    /// own names, is matched against.
+    pub(crate) fn named(&self, facet: Facet) -> Result<Vec<(String, Vec<String>)>> {
+        let Some(named) = NamedFacet::of(facet) else {
+            return Ok(Vec::new());
+        };
+        let spelled = self.spellings(named.column, None, &Filter::default())?;
+        Ok(named
+            .chips(spelled)
+            .into_iter()
+            .map(|(chip, spellings)| (chip.value, spellings))
+            .collect())
     }
 
     /// Every keyword the library holds, each spelling with how many
@@ -4004,6 +4209,93 @@ fn param(p: &filter::Param) -> rusqlite::types::Value {
     }
 }
 
+/// A facet whose values are names a file may spell several ways: its
+/// column, and the functions that give the name shown for a spelling
+/// and what it is compared by.
+struct NamedFacet {
+    column: &'static str,
+    shown: fn(&str) -> String,
+    key: fn(&str) -> String,
+}
+
+impl NamedFacet {
+    fn of(facet: Facet) -> Option<NamedFacet> {
+        match facet {
+            Facet::Camera => Some(NamedFacet {
+                column: "files.camera",
+                shown: names::camera,
+                key: names::camera_key,
+            }),
+            Facet::Lens => Some(NamedFacet {
+                column: "files.lens",
+                shown: names::lens,
+                key: names::lens_key,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Spellings, most held first, as the chips of what they name, each
+    /// with its spellings: one chip for all the spellings of one thing,
+    /// by the first's name, most held first and then by name.
+    fn chips(&self, spelled: Vec<(String, usize)>) -> Vec<(FacetCount, Vec<String>)> {
+        let mut at: HashMap<String, usize> = HashMap::new();
+        let mut out: Vec<(FacetCount, Vec<String>)> = Vec::new();
+        for (spelling, count) in spelled {
+            let place = *at.entry((self.key)(&spelling)).or_insert(out.len());
+            match out.get_mut(place) {
+                Some((chip, spellings)) => {
+                    chip.count += count;
+                    spellings.push(spelling);
+                }
+                None => {
+                    let value = (self.shown)(&spelling);
+                    let chip = FacetCount {
+                        label: value.clone(),
+                        value,
+                        count,
+                    };
+                    out.push((chip, vec![spelling]));
+                }
+            }
+        }
+        out.sort_by(|(a, _), (b, _)| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
+        out
+    }
+}
+
+/// A name's function given to SQLite as `sql`; anything but text is
+/// NULL. A library names a few hundred cameras and lenses over all its
+/// rows, so each answer is kept, up to [`NAMES_KEPT`] of them.
+fn named_function(conn: &Connection, sql: &str, of: fn(&str) -> String) -> rusqlite::Result<()> {
+    let kept: std::sync::Mutex<HashMap<String, String>> = Default::default();
+    conn.create_scalar_function(
+        sql,
+        1,
+        rusqlite::functions::FunctionFlags::SQLITE_UTF8
+            | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+        move |ctx| {
+            let rusqlite::types::ValueRef::Text(t) = ctx.get_raw(0) else {
+                return Ok(None);
+            };
+            let name = String::from_utf8_lossy(t);
+            let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(said) = kept.get(&*name) {
+                return Ok(Some(said.clone()));
+            }
+            let said = of(&name);
+            if kept.len() >= NAMES_KEPT {
+                kept.clear();
+            }
+            kept.insert(name.into_owned(), said.clone());
+            Ok(Some(said))
+        },
+    )
+}
+
+/// How many names [`named_function`] keeps the answers for.
+const NAMES_KEPT: usize = 4096;
+
 /// An [`Entry`] from a row of [`COLUMNS`].
 fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
     let keywords: String = row.get(19)?;
@@ -4335,7 +4627,7 @@ mod tests {
         assert_eq!(exif.camera, "Canon EOS R5");
         assert_eq!(exif.taken.as_deref(), Some("2024-08-24 15:32:39"));
         let summary = exif.shot().summary(&exif.make, &exif.model);
-        assert_eq!(summary.camera, "Canon EOS R5 · RF35mm F1.4 L VCM");
+        assert_eq!(summary.camera, "Canon EOS R5 · RF 35mm F1.4L VCM");
         assert_eq!(summary.exposure, "35 mm · f/2 · 1/2500 s · ISO 100");
     }
 

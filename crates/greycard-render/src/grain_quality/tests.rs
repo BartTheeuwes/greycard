@@ -2,8 +2,10 @@
 //! all; on the reference with a flaw put in, where the measurement for
 //! that flaw must catch it; and on today's grain, which fails where the
 //! roadmap says it does, and which the rebuild's grain must pass
-//! (ignored until it lands).
+//! (ignored until it lands). The Film section's grain, spektrafilm's,
+//! is measured against them too (ignored: it reads the film download).
 
+use super::measure::luma;
 use super::*;
 use crate::export::{Format, Pixels, Settings, Sharpen, render};
 use crate::finish;
@@ -497,6 +499,157 @@ fn todays_grain_meets_every_requirement() {
             if !v.pass {
                 failed.push(format!("{name}: {v}"));
             }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} failed:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// The variable naming greycard's film download, as Settings, Film,
+/// Download keeps it (`~/.cache/greycard/film` on Linux): spektrafilm's
+/// pack, the couplers' presets, darktable-spektrafilm's black and white
+/// profiles, and Negs', each in its folder.
+const FILM_STORE_ENV: &str = "GREYCARD_FILM_STORE";
+
+/// The Amounts besides the stock's own the Film section's grain is
+/// measured at: Controls' ×½ and ×2, the second the slider's end.
+const FILM_AMOUNTS: [f64; 2] = [0.5, 2.0];
+
+/// The films the Film section's grain is measured on, and the paper
+/// each is printed on (a slide is scanned, its paper unread): two color
+/// negatives, Portra 400, the Film section's first pick, and VISION3
+/// 50D, one of the stocks whose datasheets the Tonal band is derived
+/// from, on Portra Endura, Portra 400's own paper and the one
+/// `greycard-film`'s `tests/grain_tone.rs` compares the datasheets on;
+/// two slides from Negs; and two black and white negatives from Negs,
+/// Delta 3200 and HP5 Plus, on 2302, the print film the Tonal band
+/// holds black and white to.
+const FILMS: [(&str, &str); 6] = [
+    ("kodak_portra_400", "kodak_portra_endura"),
+    ("kodak_vision3_50d", "kodak_portra_endura"),
+    ("fujifilm_provia_400x", "kodak_portra_endura"),
+    ("fujifilm_velvia_50", "kodak_portra_endura"),
+    ("ilford_delta_3200", "kodak_2302"),
+    ("ilford_hp5_plus", "kodak_2302"),
+];
+
+/// The film download read as the Film section reads it
+/// (`greycard-engine`'s `film::read_pack`): the pack, the couplers'
+/// presets, and the profile packs beside them.
+fn film_pack() -> greycard_film::Pack {
+    let Some(root) = std::env::var_os(FILM_STORE_ENV) else {
+        panic!("{FILM_STORE_ENV} names no film download");
+    };
+    greycard_film::Store::at(root)
+        .load_with_couplers(
+            &greycard_film::SPEKTRAFILM,
+            &greycard_film::COUPLERS,
+            greycard_film::EXTRA_PROFILES,
+        )
+        .unwrap_or_else(|e| panic!("the film download does not read: {e}"))
+}
+
+/// Whether the Film section's grain keeps its density's mean
+/// ([`FilmGrain::bias`]), over 16 patches 128 across: the largest
+/// shift of the print it makes, beyond twice its error, held to the
+/// Mean's band, one 8-bit step.
+fn judge_bias(model: &FilmGrain) -> Verdict {
+    let all = model.bias(16, 128);
+    let beyond = |b: &models::film::Bias, c: usize| b.shift[c].abs() - 2.0 * b.se[c];
+    let (worst, c) = all
+        .iter()
+        .flat_map(|b| (0..3).map(move |c| (b, c)))
+        .max_by(|x, y| beyond(x.0, x.1).total_cmp(&beyond(y.0, y.1)))
+        .expect("an exposure within the greys");
+    Verdict {
+        id: "Unbiased",
+        pass: beyond(worst, c) <= MEAN_SHIFT_MAX,
+        detail: format!(
+            "the grain's mean density prints {:+.2} ± {:.2} of an 8-bit step off, {} at {:+.3} stops (print {:.2}), the largest of {} exposures an eighth of a stop apart (|·| ≤ 1 beyond 2 errors)",
+            worst.shift[c] * 255.0,
+            worst.se[c] * 255.0,
+            ["red", "green", "blue"][c],
+            worst.stops,
+            worst.tone,
+            all.len()
+        ),
+    }
+}
+
+/// The Film section's grain ([`FilmGrain`]) on [`FILMS`], at the full
+/// plan, in the case each film's own picture asks for: a color film's
+/// grain in a color picture, a black and white film's in a black and
+/// white one. Every requirement one measurement answers, and scale;
+/// and, the film's alone, whether its grain keeps the density's mean
+/// ([`judge_bias`]), which tells a Mean failure's two causes apart.
+/// Controls reads the Amount, the one control the Film section's grain
+/// has, at [`FILM_AMOUNTS`]: the deviation in proportion, and every band
+/// one measurement answers, and Unbiased, at each. Prints each film's
+/// reports, and where its print reaches each grey, on the way.
+/// Controls passes for every film. At every Amount every color film
+/// fails Color (its channels' grain unequal, blue's the strongest, and
+/// red and blue's uncorrelated). At the stock's own, every film fails Scale (a
+/// print at half size is smoother than the full print made smaller),
+/// Velvia 50 and HP5 Plus fail Mean, and Portra 400, VISION3 50D, and
+/// Velvia 50 fail Unbiased (the grain's mean density swings about the
+/// density without it, about once a stop). At 200% every film fails
+/// Mean, the print's curve bending a grain twice as strong.
+#[test]
+#[ignore = "needs greycard's film download, and fails Color, Scale, Mean, and Unbiased today: GREYCARD_FILM_STORE=~/.cache/greycard/film cargo test --release -p greycard-render grain_quality::tests::film_grain_meets_every_requirement -- --ignored --nocapture"]
+fn film_grain_meets_every_requirement() {
+    let pack = film_pack();
+    let plan = Plan::FULL;
+    let mut failed = Vec::new();
+    for (film, paper) in FILMS {
+        let model = FilmGrain::new(&pack, film, paper).unwrap_or_else(|e| panic!("{e}"));
+        let case = model.case();
+        let reached = model.reached(&case.tones()[..GREYS.len()]);
+        println!(
+            "{}: the print without grain at each grey {}",
+            model.name(),
+            GREYS
+                .iter()
+                .zip(&reached)
+                .map(|(g, r)| format!("{g}:{:.3}", luma(*r)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let m = measure_on(&model, plan, case);
+        let amounts = FILM_AMOUNTS.map(|a| (model.at(a), measure_on(&model.at(a), plan, case)));
+        let (pass, mut detail) = amount_law(
+            &m,
+            &amounts.each_ref().map(|(model, x)| (model.amount(), x)),
+        );
+        detail.push("Size and Roughness: none, the stock's own".into());
+        let mut verdicts = judge(&m);
+        verdicts.push(judge_scale(&model, plan));
+        verdicts.push(judge_bias(&model));
+        verdicts.push(Verdict {
+            id: "Controls",
+            pass,
+            detail: detail.join("; "),
+        });
+        println!("{}", report(&m, &verdicts));
+        let mut fails = |m: &Measures, verdicts: Vec<Verdict>| {
+            failed.extend(
+                verdicts
+                    .into_iter()
+                    .filter(|v| !v.pass)
+                    .map(|v| format!("{}: {v}", m.name)),
+            );
+        };
+        fails(&m, verdicts);
+        // Every band holds at each Amount, as Controls asks, and the
+        // density keeps its mean.
+        for (model, x) in &amounts {
+            let mut verdicts = judge(x);
+            verdicts.push(judge_bias(model));
+            println!("{}", report(x, &verdicts));
+            fails(x, verdicts);
         }
     }
     assert!(

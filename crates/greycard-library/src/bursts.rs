@@ -10,8 +10,9 @@
 //! number is the next, however far apart in time or look. A shot and a
 //! frame that is not one never join. Its previews are not read. A
 //! frame that is not a shot but shares a shot's name (the camera's
-//! JPEG beside its raw, shown apart) is in no burst and splits no run:
-//! in name order it stands between every two shots.
+//! JPEG beside its raw, shown apart, or a TIFF or a HEIF there) is in no
+//! burst and splits no run: in name order it stands between every two
+//! shots.
 //!
 //! What a frame is judged by is its look ([`Look`]), made once from the
 //! camera's embedded preview (a picture's own pixels for a JPEG or a
@@ -161,26 +162,29 @@ pub fn read_look(path: &Path) -> Option<Look> {
 
 /// The camera's preview in a raw, the picture itself in a JPEG or a
 /// TIFF, as stored; none for a file with neither, or one that will not
-/// read.
+/// read. A picture is taken to sRGB by its embedded profile, floats as
+/// linear, as its thumbnail is, since the score and the signature read
+/// sRGB's values; a raw's preview is taken as sRGB's.
 pub(crate) fn read_preview(path: &Path) -> Option<image::RgbImage> {
+    use greycard_core::picture::ToSrgb;
     // A HEIF is the system decoder's (or libheif's), held to the same
     // cap as the image crate's read below.
     if greycard_core::picture::is_heif_path(path) {
-        return Some(
-            greycard_core::picture::heif_samples_path(path, None)
-                .ok()?
-                .0
-                .to_rgb8(),
-        );
+        let (decoded, icc, _) = greycard_core::picture::heif_samples_path(path, None).ok()?;
+        return Some(ToSrgb::of_profile(icc.as_deref()).ok()?.rgb8(&decoded));
     }
     Some(if greycard_core::picture::is_picture_path(path) {
         let reader = image::ImageReader::open(path)
             .ok()?
             .with_guessed_format()
             .ok()?;
-        let decoder = greycard_core::picture::picture_decoder(reader).ok()?;
-        decoder.beside_rgb8().ok()?;
-        image::DynamicImage::from_decoder(decoder).ok()?.to_rgb8()
+        let mut decoder = greycard_core::picture::picture_decoder(reader).ok()?;
+        let icc = image::ImageDecoder::icc_profile(&mut decoder)
+            .ok()
+            .flatten();
+        let to_srgb = ToSrgb::of_profile(icc.as_deref()).ok()?;
+        decoder.beside_srgb8(&to_srgb).ok()?;
+        to_srgb.rgb8(&image::DynamicImage::from_decoder(decoder).ok()?)
     } else {
         // Of a raw with several previews, the smallest at the focus
         // score's edge. The score downscales by a whole factor to no
@@ -211,8 +215,8 @@ pub struct Frame {
     /// that shot it; none for every other frame, and for one the caller
     /// leaves out.
     pub shot: Option<Shot>,
-    /// The name a raw and the camera's JPEG beside it share
-    /// ([`crate::pairs::stem_key`]); none for any other file.
+    /// The name a raw and a picture of it beside it share
+    /// ([`crate::pairs::picture_stem`]).
     pub stem: Option<String>,
 }
 
@@ -300,8 +304,8 @@ fn shot_stems<'a>(frames: impl Iterator<Item = (bool, Option<&'a str>)>) -> Hash
 }
 
 /// Whether a frame that is not a shot has a shot's stem: the camera's
-/// JPEG of a bracket's raw, shown apart. It is in no burst, and the run
-/// it stands in goes on past it.
+/// JPEG of a bracket's raw, shown apart, or a TIFF or a HEIF of it. It
+/// is in no burst, and the run it stands in goes on past it.
 fn beside_a_shot(shot: bool, stem: Option<&str>, stems: &HashSet<&str>) -> bool {
     !shot && stem.is_some_and(|s| stems.contains(s))
 }
@@ -375,7 +379,7 @@ impl Row {
                 body: self.camera.clone().unwrap_or_default(),
                 sequence,
             }),
-            stem: crate::pairs::stem_key(&self.path),
+            stem: crate::pairs::picture_stem(&self.path),
         }
     }
 }
@@ -473,12 +477,12 @@ pub fn bursts_in(
     fill_unread_sequences(&mut rows, leave, beat);
     let stems: Vec<Option<String>> = rows
         .iter()
-        .map(|r| crate::pairs::stem_key(&r.path))
+        .map(|r| crate::pairs::picture_stem(&r.path))
         .collect();
-    // An export of ours beside a raw of its stem, named as the camera's
-    // JPEG is: the raw's picture made again, of its time and its look,
-    // and no shot of a burst. In none, and splitting none, as a frame
-    // with no time is; no look is made for it.
+    // An export of ours, of any kind, beside a raw of its stem: the
+    // raw's picture made again, of its time and its look, and no shot of
+    // a burst. In none, and splitting none, as a frame with no time is;
+    // no look is made for it.
     let raw_stems: HashSet<&str> = rows
         .iter()
         .zip(&stems)
@@ -672,6 +676,96 @@ mod tests {
         let flat = image::RgbImage::from_pixel(64, 48, image::Rgb([90, 90, 90]));
         assert_eq!(look_of(&flat).focus, 0.0);
         assert_eq!(look_of(&image::RgbImage::new(2, 2)).focus, 0.0);
+    }
+
+    /// An ICC profile of sRGB's primaries under a gamma of `gamma`: the
+    /// least a matrix profile is read by.
+    fn gamma_profile(gamma: f64) -> Vec<u8> {
+        let fixed = |v: f64| ((v * 65536.0).round() as i32).to_be_bytes();
+        let xyz = |v: [f64; 3]| [b"XYZ \0\0\0\0".to_vec(), v.map(fixed).concat()].concat();
+        let curve = [&b"para\0\0\0\0\0\0\0\0"[..], &fixed(gamma)].concat();
+        let tags = [
+            (b"rXYZ", xyz([0.4360, 0.2225, 0.0139])),
+            (b"gXYZ", xyz([0.3851, 0.7169, 0.0971])),
+            (b"bXYZ", xyz([0.1431, 0.0606, 0.7141])),
+            (b"rTRC", curve.clone()),
+            (b"gTRC", curve.clone()),
+            (b"bTRC", curve),
+        ];
+        let mut out = vec![0u8; 128];
+        out[16..24].copy_from_slice(b"RGB XYZ ");
+        out.extend((tags.len() as u32).to_be_bytes());
+        let mut at = 132 + tags.len() * 12;
+        for (sig, data) in &tags {
+            out.extend(*sig);
+            out.extend((at as u32).to_be_bytes());
+            out.extend((data.len() as u32).to_be_bytes());
+            at += data.len();
+        }
+        out.extend(tags.iter().flat_map(|(_, data)| data));
+        let size = (out.len() as u32).to_be_bytes();
+        out[..4].copy_from_slice(&size);
+        out
+    }
+
+    /// One picture scores and looks alike however its file codes it: as
+    /// sRGB's samples, as linear floats, and under a profile of another
+    /// curve. Within a level of the signature's 255 and 0.002 of the
+    /// score, for the rounding to 8 and 16 bits on the way.
+    #[test]
+    fn a_picture_is_judged_by_its_color_not_its_coding() {
+        use greycard_core::color::srgb_decode;
+        let dir = crate::index::tests::scratch("look-color");
+        let scene = scene(600, 400, 0.0);
+        let linear = |v: u8| srgb_decode(f32::from(v) / 255.0);
+        let (png, float, gamma) = (
+            dir.join("srgb.png"),
+            dir.join("float.tif"),
+            dir.join("gamma.tif"),
+        );
+        scene.save(&png).unwrap();
+        image::Rgb32FImage::from_fn(600, 400, |x, y| {
+            image::Rgb(scene.get_pixel(x, y).0.map(linear))
+        })
+        .save(&float)
+        .unwrap();
+        let samples: Vec<u16> = scene
+            .as_raw()
+            .iter()
+            .map(|&v| (linear(v).powf(1.0 / 1.8) * 65535.0).round() as u16)
+            .collect();
+        greycard_core::exif::write_rgb16_tiff(
+            std::fs::File::create(&gamma).unwrap(),
+            600,
+            400,
+            &samples,
+            Some(&gamma_profile(1.8)),
+            None,
+        )
+        .unwrap();
+
+        let want = read_look(&png).unwrap();
+        assert!(want.focus > 0.1 && want.focus < 0.9, "{}", want.focus);
+        let mut off = Vec::new();
+        for path in [&float, &gamma] {
+            let name = path.file_name().unwrap().to_string_lossy();
+            let got = read_look(path).unwrap();
+            assert_eq!(crate::score::read_focus(path), Some(got.focus), "{name}");
+            let cell = want
+                .signature
+                .iter()
+                .zip(&got.signature)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            if cell > 1 || (got.focus - want.focus).abs() > 0.002 {
+                off.push(format!(
+                    "{name}: focus {} for {}, a cell {cell} levels off",
+                    got.focus, want.focus
+                ));
+            }
+        }
+        assert!(off.is_empty(), "{off:#?}");
     }
 
     fn sig(v: u8) -> Signature {
@@ -951,6 +1045,88 @@ mod tests {
         assert_eq!(names, [["P1.ORF", "P2.ORF", "P3.ORF", "P4.ORF", "P5.ORF"]]);
         assert_eq!(found.looked, 0);
         assert_eq!(beats.load(Ordering::Relaxed), 5);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The file names of each burst found.
+    fn names_of(found: &Found) -> Vec<Vec<String>> {
+        let name = |r: &Row| r.path.file_name().unwrap().to_string_lossy().into_owned();
+        found
+            .bursts
+            .iter()
+            .map(|b| b.iter().map(name).collect())
+            .collect()
+    }
+
+    /// A TIFF beside each raw of a bracket, a frame of its own to the
+    /// index, splits it no more than a JPEG does and is never looked at.
+    #[test]
+    fn bursts_in_passes_over_a_brackets_tiffs() {
+        use greycard_core::testing::olympus_head_with;
+        let dir = crate::index::tests::scratch("bursts-bracket-tiffs");
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let (area, whole) = ([8, 8, 5184, 3888], [0, 0, 5183, 3887]);
+        for n in 1..=3u16 {
+            std::fs::write(
+                shoot.join(format!("P{n}.ORF")),
+                olympus_head_with(1, area, whole, Some(&[5, n, 64, 0, 4, 39])),
+            )
+            .unwrap();
+            scene(64, 48, 0.0)
+                .save(shoot.join(format!("P{n}.TIF")))
+                .unwrap();
+        }
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        lib.index_tree(&shoot, &mut |_| {}).unwrap();
+        lib.conn
+            .execute_batch(
+                "UPDATE files SET make = 'OM Digital Solutions', \
+                 camera = 'OM Digital Solutions OM-1', style_read = 0, \
+                 taken = '2026-12-09 10:00:00';",
+            )
+            .unwrap();
+        assert_eq!(lib.burst_rows(&shoot).unwrap().len(), 6);
+        let found = bursts_in(&mut lib, &shoot, &|_| false, &|| {}, 2).unwrap();
+        assert_eq!(names_of(&found), [["P1.ORF", "P2.ORF", "P3.ORF"]]);
+        assert_eq!(found.looked, 0);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// An export of ours as a TIFF or a PNG beside its raw is in no
+    /// burst and splits none, as one named as the camera's JPEG is.
+    #[test]
+    fn a_tiff_or_png_export_beside_its_raw_joins_no_burst() {
+        use greycard_core::testing::exports;
+        let dir = crate::index::tests::scratch("bursts-export-kinds");
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        for name in ["P1.CR3", "P2.CR3", "P3.CR3"] {
+            std::fs::write(shoot.join(name), b"not a raw").unwrap();
+        }
+        exports::write_later(&shoot.join("P1.tif"), &exports::marked_tiff("P1.CR3"));
+        exports::write_later(&shoot.join("P2.png"), &exports::marked_png("P2.CR3"));
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        lib.index_tree(&shoot, &mut |_| {}).unwrap();
+        lib.conn
+            .execute_batch("UPDATE files SET taken = '2026-12-09 10:00:00';")
+            .unwrap();
+        let rows = lib.burst_rows(&shoot).unwrap();
+        assert_eq!(rows.iter().filter(|r| r.export).count(), 2);
+        // One look for all, as an export has its raw's.
+        let look = Look {
+            signature: sig(0),
+            focus: 1.0,
+        };
+        let looks: Vec<(PathBuf, i64, Look)> = rows
+            .iter()
+            .map(|r| (r.path.clone(), r.mtime, look.clone()))
+            .collect();
+        lib.keep_looks(&looks).unwrap();
+        let found = bursts_in(&mut lib, &shoot, &|_| false, &|| {}, 2).unwrap();
+        assert_eq!(names_of(&found), [["P1.CR3", "P2.CR3", "P3.CR3"]]);
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }

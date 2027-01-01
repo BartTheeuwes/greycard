@@ -13,6 +13,9 @@ crates/greycard-core/tests/fixtures/highlight_fill/**/*.txt text eol=lf
 # test compares against.
 crates/greycard-ai/src/highlight/**/*.bin binary
 crates/greycard-ai/src/highlight/**/*.txt text eol=lf
+# The presets we ship: a user's untouched copy is told from a changed
+# one by its bytes, so they are the same bytes on every platform.
+crates/greycard-edit/presets/** text eol=lf
 # Schema 10's golden files: the tests hold what a state writes to these
 # bytes, so they are the same bytes on every platform.
 crates/greycard-edit/fixtures/* text eol=lf

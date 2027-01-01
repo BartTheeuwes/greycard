@@ -135,6 +135,8 @@ impl Candidate {
     fn frame(&self) -> cm::Frame {
         cm::Frame {
             path: self.path.clone(),
+            jpeg: None,
+            lift: None,
             taken: self.taken.clone(),
             lens: self.lens.clone(),
             fixed: self.fixed,

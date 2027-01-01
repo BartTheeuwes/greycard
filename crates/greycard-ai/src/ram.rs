@@ -32,6 +32,82 @@ pub fn measured_available() -> Option<u64> {
     read_available()
 }
 
+/// The bytes the system counts against this process now: the resident
+/// set on Linux, the footprint on the Mac, which is what Activity
+/// Monitor shows and holds what the allocator keeps of memory given
+/// back to it. `None` where there is no reader or the read failed.
+pub fn held() -> Option<u64> {
+    query_held()
+}
+
+/// The bytes of the block [`freed_memory`] tries: large enough to stand
+/// over what else the process takes and frees meanwhile, and past what
+/// glibc keeps on its heap.
+pub const PROBE: usize = 256 << 20;
+
+/// Where a large block goes once it is freed ([`freed_memory`]), the
+/// least to ask for first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Freed {
+    /// Back to the system at once.
+    GivenBack,
+    /// Kept by the allocator until it is told to give back what it has
+    /// free ([`crate::runtime::trim_heap`]).
+    WhenTold,
+    /// Kept, told or not.
+    Kept,
+}
+
+/// What this process's allocator does with a large block, tried on one
+/// of [`PROBE`], written to and freed. A caller that reckons what it
+/// will hold has its freed buffers to count as well where they are kept.
+/// [`Freed::GivenBack`] where [`held`] has no reader; [`Freed::Kept`],
+/// which asks for the most, where it has one and the reading failed.
+///
+/// Another thread that takes memory during a try hides what went, so a
+/// block not seen to go at once is tried again, and the best answer
+/// stands: the process's figure does not fall by a block that was kept.
+pub fn freed_memory() -> Freed {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        return Freed::GivenBack;
+    }
+    let mut seen = Freed::Kept;
+    for _ in 0..3 {
+        seen = seen.min(try_freed());
+        if seen == Freed::GivenBack {
+            break;
+        }
+    }
+    seen
+}
+
+/// One try of [`freed_memory`].
+fn try_freed() -> Freed {
+    let block = std::hint::black_box(vec![1u8; PROBE]);
+    let with = held();
+    drop(block);
+    let freed = held();
+    crate::runtime::trim_heap();
+    freed_of(with, freed, held(), PROBE as u64)
+}
+
+/// [`try_freed`] from what was held with a `block`, once it was freed,
+/// and once the allocator was told: it has gone when more than half of
+/// it is seen to have. A reading that failed shows nothing gone.
+fn freed_of(with: Option<u64>, freed: Option<u64>, told: Option<u64>, block: u64) -> Freed {
+    let gone = |after: Option<u64>| {
+        with.zip(after)
+            .is_some_and(|(with, after)| after.saturating_add(block / 2) <= with)
+    };
+    if gone(freed) {
+        Freed::GivenBack
+    } else if gone(told) {
+        Freed::WhenTold
+    } else {
+        Freed::Kept
+    }
+}
+
 /// The share of the machine's memory the models may count as the GPU's
 /// on unified memory off Apple's hardware (an integrated GPU on Linux
 /// or Windows): half. Both systems hold such a GPU to about that much
@@ -171,13 +247,51 @@ fn query_available() -> Option<u64> {
     None
 }
 
+#[cfg(target_os = "linux")]
+fn query_held() -> Option<u64> {
+    amount_of(
+        "VmRSS:",
+        &std::fs::read_to_string("/proc/self/status").ok()?,
+    )
+}
+
+/// The process's physical footprint, as `proc_pid_rusage` has it.
+#[cfg(target_os = "macos")]
+fn query_held() -> Option<u64> {
+    // SAFETY: the struct is plain data and zero is a valid value for
+    // each field.
+    let mut usage: libc::rusage_info_v0 = unsafe { std::mem::zeroed() };
+    // SAFETY: the call writes a `rusage_info_v0`, the flavor asked, to
+    // the live one its last argument points at.
+    let failed = unsafe {
+        libc::proc_pid_rusage(
+            libc::getpid(),
+            libc::RUSAGE_INFO_V0,
+            (&raw mut usage).cast(),
+        )
+    };
+    (failed == 0 && usage.ri_phys_footprint > 0).then_some(usage.ri_phys_footprint)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn query_held() -> Option<u64> {
+    None
+}
+
 /// `MemAvailable` out of the text of `/proc/meminfo`, in bytes: the
 /// kernel's estimate of what could be given without swapping, the
 /// reclaimable caches counted in.
 #[cfg(any(target_os = "linux", test))]
 fn mem_available(meminfo: &str) -> Option<u64> {
-    meminfo.lines().find_map(|line| {
-        let mut words = line.strip_prefix("MemAvailable:")?.split_whitespace();
+    amount_of("MemAvailable:", meminfo)
+}
+
+/// The bytes on the line that starts with `name` in one of `/proc`'s
+/// lists of amounts.
+#[cfg(any(target_os = "linux", test))]
+fn amount_of(name: &str, list: &str) -> Option<u64> {
+    list.lines().find_map(|line| {
+        let mut words = line.strip_prefix(name)?.split_whitespace();
         let amount: u64 = words.next()?.parse().ok()?;
         match words.next() {
             Some("kB") => amount.checked_mul(1024),
@@ -208,6 +322,27 @@ mod tests {
             available > 0 && available <= physical,
             "{available} of {physical}"
         );
+    }
+
+    /// A block has gone where what the process holds falls by it, at
+    /// once or when told, and is kept where it does not; a reading that
+    /// failed is taken for a block kept. The try itself is in
+    /// `tests/ram_held.rs`.
+    #[test]
+    fn a_freed_block_has_gone_or_is_kept() {
+        use super::{Freed, freed_of};
+        const G: u64 = 1 << 30;
+        let of = |freed, told| freed_of(Some(5 * G), Some(freed), Some(told), G);
+        assert_eq!(of(4 * G, 4 * G), Freed::GivenBack);
+        assert_eq!(of(5 * G, 4 * G), Freed::WhenTold);
+        assert_eq!(of(5 * G, 5 * G), Freed::Kept);
+        assert_eq!(of(6 * G, 6 * G), Freed::Kept);
+        let (held, gone) = (Some(5 * G), Some(4 * G));
+        assert_eq!(freed_of(None, None, None, G), Freed::Kept);
+        assert_eq!(freed_of(None, gone, gone, G), Freed::Kept);
+        assert_eq!(freed_of(held, None, None, G), Freed::Kept);
+        assert_eq!(freed_of(held, None, gone, G), Freed::WhenTold);
+        assert!(Freed::GivenBack < Freed::WhenTold && Freed::WhenTold < Freed::Kept);
     }
 
     /// Where the system has a reader (Linux, the Mac, Windows) what it

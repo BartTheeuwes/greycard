@@ -8,6 +8,9 @@ import { Tips } from "globals.slint";
 // Empty words, no tip. The accessible label stays the control's own.
 export component TipArea inherits TouchArea {
     in property <string> words;
+    /// The control is on a sheet, which hides the words of what it
+    /// covers: these are drawn over it.
+    in property <bool> on-sheet: false;
     property <bool> tipped;
     function untip() {
         if (root.tipped) {
@@ -20,9 +23,13 @@ export component TipArea inherits TouchArea {
         running: root.has-hover && !root.tipped && root.words != "";
         triggered => {
             root.tipped = true;
-            Tips.show-or-over(root.words, root.absolute-position.x,
-                root.absolute-position.y + max(root.height + 2px, root.mouse-y + Tips.pointer-hangs),
-                root.absolute-position.y - 2px);
+            let under = root.absolute-position.y + max(root.height + 2px, root.mouse-y + Tips.pointer-hangs);
+            let over = root.absolute-position.y - 2px;
+            if (root.on-sheet) {
+                Tips.show-on-sheet(root.words, root.absolute-position.x, under, over);
+            } else {
+                Tips.show-or-over(root.words, root.absolute-position.x, under, over);
+            }
         }
     }
     /// A press of any button, after the tip is taken down.

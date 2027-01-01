@@ -1,4 +1,4 @@
-//! Spectra on the film model's grid: the CIE illuminants, a black
+//! Spectra on the film model's grid: the CIE illuminants, light sources, a black
 //! body, the enlarger's lamp (a black body through a Schott KG3 heat
 //! filter), and its dichroic color filters.
 //!
@@ -16,7 +16,7 @@
 //! wrote from Akima's method (J. ACM 17, 1970) as scipy states it.
 
 use crate::Error;
-use crate::cie;
+use crate::{cie, light_sources};
 
 /// The bands: 380 to 780 nm in 5 nm steps.
 pub const BANDS: usize = 81;
@@ -131,12 +131,9 @@ pub enum Illuminant {
     /// `TH-KG3`: a tungsten halogen lamp, a 3400 K black body, through
     /// a Schott KG3 heat-absorbing filter. The enlarger's lamp.
     TungstenKg3,
-    /// `T`: colour-science's "Incandescent" light source, which the
-    /// tungsten-balanced films name. Its table is not CIE data and is
-    /// not in this crate (see [`Illuminant::spectrum`]).
+    /// `T`: the Incandescent source for tungsten-balanced films.
     Incandescent,
-    /// `K75P`: colour-science's "Kinoton 75P" projector lamp, which the
-    /// cine print films name for viewing. Not in this crate either.
+    /// `K75P`: the Kinoton 75P projector for viewing cine prints.
     Kinoton75P,
 }
 
@@ -181,10 +178,8 @@ impl Illuminant {
     }
 
     /// The spectrum, normalized to a mean of one as upstream's
-    /// `standard_illuminant` returns it. The lamp needs the KG3
-    /// filter's transmittance, which comes with the pack. `T` and
-    /// `K75P` are an error: their tables are colour-science's, which
-    /// neither the pack nor this crate carries yet.
+    /// `standard_illuminant` returns it. Only the enlarger's lamp needs
+    /// the KG3 filter's transmittance from the pack.
     pub fn spectrum(&self, kg3: Option<&Spectrum>) -> Result<Spectrum, Error> {
         let s = match *self {
             Self::Daylight(6500) => cie::D65,
@@ -195,9 +190,8 @@ impl Illuminant {
                 let bb = black_body(3400.0);
                 filter_apply(&bb, kg3, 1.0)
             }
-            Self::Incandescent | Self::Kinoton75P => {
-                return Err(Error::IlluminantData(self.label()));
-            }
+            Self::Incandescent => light_sources::INCANDESCENT,
+            Self::Kinoton75P => light_sources::KINOTON_75P,
         };
         Ok(normalized(s))
     }
@@ -476,10 +470,22 @@ mod tests {
         for bad in ["", "D", "D51", "BB", "BBx", "BB1e9", "TH-KG3-L", "d50"] {
             assert!(Illuminant::parse(bad).is_err(), "{bad:?}");
         }
-        assert!(matches!(
-            Illuminant::Incandescent.spectrum(None),
-            Err(Error::IlluminantData(_))
-        ));
+    }
+
+    #[test]
+    fn tungsten_and_projector_lights_have_their_measured_white_points() {
+        // Colour's 1931 2° observer summed against its aligned light sources.
+        for (light, expected) in [
+            (Illuminant::Incandescent, [0.4507325976, 0.4080496034]),
+            (Illuminant::Kinoton75P, [0.3152468589, 0.3328584711]),
+        ] {
+            let s = light.spectrum(None).unwrap();
+            assert!(s.iter().all(|v| v.is_finite() && *v >= 0.0));
+            assert!((s.iter().sum::<f64>() / BANDS as f64 - 1.0).abs() < 1e-12);
+            for (got, want) in xy(&s).into_iter().zip(expected) {
+                assert!((got - want).abs() < 1e-8, "{light:?}: {got} vs {want}");
+            }
+        }
     }
 
     #[test]

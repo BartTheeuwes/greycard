@@ -172,6 +172,26 @@ pub(super) fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, found: Fo
             if state.borrow().views.view_generation != generation {
                 return;
             }
+            // The folder the launch restored, with nothing under it in the
+            // index (one made again, or a folder not indexed yet), or no
+            // index to read: the last photo's folder, from the disk.
+            let last = {
+                let mut st = state.borrow_mut();
+                let restored = st.launch.restored.take();
+                let last = st.launch.last_folder.take();
+                last.filter(|_| {
+                    restored.as_ref() == Some(&view) && files.as_ref().is_none_or(|f| f.is_empty())
+                })
+            };
+            if let Some(dir) = last {
+                tracing::info!(
+                    "library: nothing under the folder restored; opening the last folder {}",
+                    dir.display()
+                );
+                state.borrow_mut().views.library.awaiting = false;
+                crate::panel::browser::open_folder(state, app, worker, &dir);
+                return;
+            }
             // No list to be had (a folder with nothing in it, or not a
             // folder; the index unreadable): said, and the list left as
             // it was.

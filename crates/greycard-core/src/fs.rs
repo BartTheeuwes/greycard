@@ -107,6 +107,33 @@ fn regular(path: &Path) -> io::Result<(std::fs::File, std::fs::Metadata)> {
     Ok((file, meta))
 }
 
+/// `len` zeros, as `vec![0; len]` gives them: a large buffer is pages of
+/// the system's nobody has touched. An error where they cannot be had,
+/// for a length a file claims and nobody has read.
+pub fn zeroed(len: usize) -> io::Result<Vec<u8>> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    let none = || io::Error::from(io::ErrorKind::OutOfMemory);
+    let layout = std::alloc::Layout::array::<u8>(len).map_err(|_| none())?;
+    // SAFETY: the layout's size is not zero, seen above.
+    let at = unsafe { std::alloc::alloc_zeroed(layout) };
+    if at.is_null() {
+        return Err(none());
+    }
+    // SAFETY: `at` is the global allocator's, of `len` bytes at a `u8`'s
+    // alignment, all of them zeros and so initialized, and nobody else's.
+    Ok(unsafe { Vec::from_raw_parts(at, len, len) })
+}
+
+/// An empty buffer with room for `len` bytes, as `Vec::with_capacity`
+/// makes one. An error where the room cannot be had.
+pub fn with_room(len: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len)?;
+    Ok(bytes)
+}
+
 /// The bytes of the regular file at `path` ([`open_regular`]), `most` of
 /// them at the most: a larger one is our refusal ([`is_refused`]) of kind
 /// `FileTooLarge`, its size asked first and the read stopped there
@@ -130,10 +157,8 @@ fn read_to(mut file: impl io::Read, len: u64, most: u64) -> io::Result<Option<Ve
     if len > most {
         return Ok(None);
     }
-    let mut bytes = Vec::new();
     let room = usize::try_from(len).unwrap_or(usize::MAX);
-    bytes.try_reserve_exact(room)?;
-    bytes.resize(room, 0);
+    let mut bytes = zeroed(room)?;
     let mut at = 0;
     while at < room {
         match file.read(&mut bytes[at..]) {
@@ -221,7 +246,9 @@ fn while_still(
 }
 
 /// `op`, a rename onto `to`, tried again on Windows while another
-/// process holds a file it needs, as [`rename_into_place`] does.
+/// process holds a file it needs, as [`rename_into_place`] does. A
+/// read-only file at `to` gives the same error for as long as it is one,
+/// so that is returned at once ([`marked_read_only`]).
 pub fn when_let_go(op: impl FnMut() -> io::Result<()>, to: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
@@ -307,16 +334,26 @@ pub(crate) fn is_held(e: &io::Error) -> bool {
     )
 }
 
+/// Whether the file at `to` is marked read-only: Windows refuses a
+/// rename over it with [`ERROR_ACCESS_DENIED`], as it does one over a
+/// file held open, and no wait ends that. Not a folder, whose mark there
+/// says nothing of the kind.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn marked_read_only(to: &Path) -> bool {
+    std::fs::metadata(to).is_ok_and(|m| m.is_file() && m.permissions().readonly())
+}
+
 /// `op` tried, then tried again after each of `waits` while it fails
-/// with [`is_held`]. Logs once, at the end, how long it waited when it
-/// waited at all. `what` names the file for the log.
+/// with [`is_held`] and `what`, the file renamed over, is not
+/// [`marked_read_only`]. Logs once, at the end, how long it waited when
+/// it waited at all.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub(crate) fn retry_held(
     op: impl FnMut() -> io::Result<()>,
     waits: &[Duration],
     what: &Path,
 ) -> io::Result<()> {
-    retry(op, waits, is_held, what)
+    retry(op, waits, |e| is_held(e) && !marked_read_only(what), what)
 }
 
 /// `op` tried, then tried again after each of `waits` while it fails
@@ -453,6 +490,21 @@ pub fn sync_is_unsupported(e: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A length no memory holds is an error; any other is so many zeros.
+    #[test]
+    fn a_buffer_is_so_many_zeros_or_an_error() {
+        for len in [0, 1, 4097, 1 << 20] {
+            assert_eq!(zeroed(len).unwrap(), vec![0; len]);
+            let room = with_room(len).unwrap();
+            assert!(room.is_empty() && room.capacity() >= len);
+        }
+        for len in [usize::MAX, usize::MAX / 2] {
+            let none = Some(io::ErrorKind::OutOfMemory);
+            assert_eq!(zeroed(len).err().map(|e| e.kind()), none);
+            assert_eq!(with_room(len).err().map(|e| e.kind()), none);
+        }
+    }
 
     /// A full flush refused as unsupported is replaced by the plain
     /// one; a real error from the full flush, or from the plain one,
@@ -634,6 +686,42 @@ mod tests {
         }
         assert!(!is_held(&io::Error::from_raw_os_error(2)));
         assert!(!is_held(&io::Error::other("no code")));
+    }
+
+    /// A file the user marked read-only is no hold to wait out: on
+    /// Windows the rename over it fails at once, and it stays.
+    #[test]
+    fn a_read_only_file_is_not_waited_for() {
+        let dir = crate::testing::Scratch::new("fs-read-only");
+        let (from, to) = (dir.join("new"), dir.join("old"));
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        assert!(!marked_read_only(&to));
+        assert!(!marked_read_only(&dir.join("none")));
+        let writable = std::fs::metadata(&to).unwrap().permissions();
+        let mut mark = writable.clone();
+        mark.set_readonly(true);
+        std::fs::set_permissions(&to, mark).unwrap();
+        assert!(marked_read_only(&to));
+        let mut tries = 0;
+        let refused = retry_held(
+            || {
+                tries += 1;
+                Err(io::Error::from_raw_os_error(ERROR_ACCESS_DENIED))
+            },
+            &QUICK,
+            &to,
+        );
+        assert!(refused.is_err());
+        assert_eq!(tries, 1);
+        #[cfg(windows)]
+        {
+            let asked = std::time::Instant::now();
+            assert!(rename_into_place(&from, &to).is_err());
+            assert!(asked.elapsed() < Duration::from_millis(1000));
+            assert_eq!(std::fs::read(&to).unwrap(), b"old");
+        }
+        std::fs::set_permissions(&to, writable).unwrap();
     }
 
     #[test]

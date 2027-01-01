@@ -56,3 +56,5 @@ greycard-core = { path = "../greycard-core", features = ["testing"] }
 image = { workspace = true, features = ["webp"] }
 # The TIFF exports' directories read back, tag by tag.
 rawler.workspace = true
+# The Film section's grain, measured by the grain quality harness.
+greycard-film = { path = "../greycard-film" }

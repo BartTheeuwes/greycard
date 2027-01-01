@@ -1,6 +1,6 @@
 //! The LENS BLUR section's tools on the picture: Pick focus, which sets
 //! the Focus to the depth near one click, and Show focus, which paints
-//! what lies in the focus range as Show mask paints a mask. Both read
+//! what lies in the focus range as Show overlay paints a mask. Both read
 //! the map the window's develop gave the lens blur
 //! (`FillReport::depth_given`), over the develop's own frame, which the
 //! view maps a point to through the crop and the straighten.

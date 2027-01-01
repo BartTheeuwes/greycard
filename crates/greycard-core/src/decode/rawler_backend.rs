@@ -52,10 +52,12 @@ fn raw_image_of(
     decoder.raw_image(source, params, dummy)
 }
 
-/// Whether the size an RW2 or a DNG claims for its samples is one to
+/// Whether the size a raw's directory claims for its samples is one to
 /// set memory aside for, or why not: read from the directory and by the
 /// tags the decoder itself takes it from. One with no size is the
-/// decoder's to refuse; the other formats are let through.
+/// decoder's to refuse, a CR3's is read from its boxes
+/// ([`cr3_size_believed`]), and a raw whose size is in neither (a CR2,
+/// a CRW, an MRW, an IIQ) is let through.
 fn raw_size_believed(
     decoder: &dyn ::rawler::decoders::Decoder,
     source: &RawSource,
@@ -63,10 +65,9 @@ fn raw_size_believed(
     dummy: bool,
 ) -> std::result::Result<(), String> {
     use ::rawler::decoders::{FormatHint, WellKnownIFD};
-    use ::rawler::tags::TiffCommonTag;
     let hint = decoder.format_hint();
-    if !matches!(hint, FormatHint::RW2 | FormatHint::DNG) {
-        return Ok(());
+    if hint == FormatHint::CR3 {
+        return cr3_size_believed(source);
     }
     let Ok(Some(raw)) = decoder.ifd(source, params, WellKnownIFD::Raw) else {
         return Ok(());
@@ -80,13 +81,54 @@ fn raw_size_believed(
             dng_masks_believed(source)
         };
     }
-    let (Some(w), Some(h)) = (
-        first_of(&raw, TiffCommonTag::PanaWidth),
-        first_of(&raw, TiffCommonTag::PanaLength),
-    ) else {
-        return Ok(());
-    };
-    within_raw_cap(w, h)
+    match claimed_size(hint, &raw) {
+        Some((w, h)) => within_raw_cap(w, h),
+        None => Ok(()),
+    }
+}
+
+/// Whether the images a CR3's boxes describe are each within
+/// [`MAX_RAW_PIXELS`], or why not. The boxes are read again, a few KB
+/// of the `moov` box, since rawler's decoder does not hand out the size.
+fn cr3_size_believed(source: &RawSource) -> std::result::Result<(), String> {
+    match ::rawler::formats::bmff::Bmff::new_buf(source.buf()) {
+        Ok(bmff) => traks_believed(&bmff.filebox.moov.traks),
+        Err(_) => Ok(()),
+    }
+}
+
+/// [`cr3_size_believed`] of the boxes: each trak's `CMP1`, which rawler
+/// takes the raw image's size from.
+fn traks_believed(
+    traks: &[::rawler::formats::bmff::trak::TrakBox],
+) -> std::result::Result<(), String> {
+    traks
+        .iter()
+        .filter_map(|t| t.mdia.minf.stbl.stsd.craw.as_ref()?.cmp1.as_ref())
+        .try_for_each(|c| within_raw_cap(c.f_width.into(), c.f_height.into()))
+}
+
+/// The width and height the directory of a raw other than a DNG claims,
+/// by the tags its format's decoder takes them from.
+fn claimed_size(
+    hint: ::rawler::decoders::FormatHint,
+    raw: &::rawler::formats::tiff::IFD,
+) -> Option<(u64, u64)> {
+    use ::rawler::decoders::{FormatHint, raf::FujiIFD};
+    use ::rawler::tags::TiffCommonTag;
+    match hint {
+        FormatHint::RW2 => {
+            first_of(raw, TiffCommonTag::PanaWidth).zip(first_of(raw, TiffCommonTag::PanaLength))
+        }
+        FormatHint::RAF => first_of(raw, FujiIFD::RawImageFullWidth)
+            .zip(first_of(raw, FujiIFD::RawImageFullHeight)),
+        FormatHint::KDC => {
+            first_of(raw, TiffCommonTag::KdcWidth).zip(first_of(raw, TiffCommonTag::KdcLength))
+        }
+        _ => {
+            first_of(raw, TiffCommonTag::ImageWidth).zip(first_of(raw, TiffCommonTag::ImageLength))
+        }
+    }
 }
 
 /// The most samples a DNG's raw image is let claim, three a pixel for
@@ -184,7 +226,7 @@ fn buffer_size(ifd: &::rawler::formats::tiff::IFD) -> Option<(u64, u64)> {
 }
 
 /// A tag's first value, as rawler's decoders take it.
-fn first_of(ifd: &::rawler::formats::tiff::IFD, tag: ::rawler::tags::TiffCommonTag) -> Option<u64> {
+fn first_of(ifd: &::rawler::formats::tiff::IFD, tag: impl ::rawler::tags::TiffTag) -> Option<u64> {
     ifd.get_entry(tag)
         .filter(|e| e.value.count() > 0)
         .map(|e| e.force_usize(0) as u64)
@@ -281,16 +323,16 @@ fn camera_names() -> &'static [(String, String)] {
 /// A body's names in the decoder's table of cameras: the make as the
 /// EXIF spells it and cleaned, and each model the same way, its own
 /// first and then the names it is sold under elsewhere.
-struct Names {
-    make: String,
-    clean_make: String,
-    models: Vec<(String, String)>,
+pub(crate) struct Names {
+    pub(crate) make: String,
+    pub(crate) clean_make: String,
+    pub(crate) models: Vec<(String, String)>,
 }
 
 /// Every body in the decoder's table. rawler's `Camera` keeps no
 /// aliases (its loader makes each alias a camera of its own), so we
 /// read them from the table it is built from, which it publishes.
-fn bodies() -> &'static [Names] {
+pub(crate) fn bodies() -> &'static [Names] {
     static BODIES: std::sync::OnceLock<Vec<Names>> = std::sync::OnceLock::new();
     BODIES.get_or_init(|| {
         let table = match ::rawler::decoders::CAMERAS_TOML.parse::<toml::Table>() {
@@ -326,6 +368,27 @@ fn bodies() -> &'static [Names] {
                 }
             })
             .collect()
+    })
+}
+
+/// A lens's names in the decoder's table: its maker, its model, the two
+/// as one, and the name a file's EXIF has for it where the table is
+/// keyed by one (empty where it is keyed by an id).
+pub(crate) struct LensNames {
+    pub(crate) make: String,
+    pub(crate) model: String,
+    pub(crate) name: String,
+    pub(crate) exif: String,
+}
+
+/// Every lens in the decoder's table, a lens once for each mount and id
+/// it is listed under.
+pub(crate) fn lens_names() -> impl Iterator<Item = LensNames> {
+    ::rawler::lens::get_lenses().iter().map(|l| LensNames {
+        make: l.lens_make.clone(),
+        model: l.lens_model.clone(),
+        name: l.lens_name.clone(),
+        exif: l.identifiers.name.clone().unwrap_or_default(),
     })
 }
 
@@ -794,7 +857,7 @@ pub(crate) fn half_copy_at(path: &Path) -> Option<&'static str> {
             return None;
         }
         file.seek(SeekFrom::Start(at)).ok()?;
-        let mut bytes = vec![0; usize::try_from(n).ok()?];
+        let mut bytes = crate::fs::zeroed(usize::try_from(n).ok()?).ok()?;
         file.read_exact(&mut bytes).ok()?;
         Some(bytes)
     })
@@ -1681,9 +1744,7 @@ fn dng_preview_in_pieces<R: std::io::Read + std::io::Seek>(
     path: &Path,
     want: PreviewSize,
 ) -> std::io::Result<(Option<Preview>, u64)> {
-    let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
-        return Ok((None, 0));
-    };
+    let mut sparse = super::sparse::Sparse::new(file, len)?;
     let complete = super::sparse::fetch_tiff(&mut sparse)?;
     // Judged on the pieces it reads, as the whole file would be, so the
     // pieces never answer where the whole file is refused.
@@ -1773,9 +1834,7 @@ fn read_preview_ends(path: &Path) -> std::io::Result<Option<(Filled, u64)>> {
             Ok(read_ends_of(&mut file, len, end, 0)?.map(|(buf, read)| (buf.into_filled(), read)))
         }
         Some("3fr") => {
-            let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
-                return Ok(None);
-            };
+            let mut sparse = super::sparse::Sparse::new(file, len)?;
             if !super::sparse::fetch_metadata(&mut sparse)? {
                 return Ok(None);
             }
@@ -1882,9 +1941,12 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     }
     let forward = forward_matrices(decoder.as_ref(), source);
     with_forward_matrices(&mut frame.calibrations, &forward);
-    if let Some(gains) = white_xy_gains(decoder.as_ref(), source, &frame.calibrations) {
-        frame.as_shot_coefficients = Some(gains);
-    }
+    frame.as_shot_coefficients = as_shot_white(
+        decoder.as_ref(),
+        source,
+        frame.as_shot_coefficients,
+        &frame.calibrations,
+    );
     if let Some(stops) = frame.dng.baseline_exposure {
         log::info!("BaselineExposure {stops:.2} EV carried");
     }
@@ -1904,6 +1966,13 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
             } else {
                 "not offered"
             }
+        );
+    }
+    if let Some(tables) = &frame.dng.tables {
+        log::info!(
+            "the DNG's own profile: {} hue map(s), {} look table",
+            tables.maps.len(),
+            if tables.look.is_some() { "a" } else { "no" }
         );
     }
     if !forward.is_empty() || frame.dng.opcode_area.is_some() {
@@ -1966,6 +2035,10 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     if let Some(stops) = frame.shot.exposure_lift.filter(|s| *s != 0.0) {
         log::info!("exposed {stops:.1} stops under its rendering by its dynamic range");
     }
+    if takes_camera_whites(&frame, decoder.format_hint()) {
+        frame.shot.camera_whites = super::canon_whites::canon_whites(source.buf());
+        log::debug!("the camera's own presets: {:?}", frame.shot.camera_whites);
+    }
     // After the shot: the table reads its ISO and exposure, and the
     // maker note's capture modes.
     if decoder.format_hint() == ::rawler::decoders::FormatHint::CR3 {
@@ -2011,6 +2084,19 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         );
     }
     Ok((frame, metadata))
+}
+
+/// Whether the camera's own white balance presets are gains on this
+/// frame's samples: a Canon mosaic's the camera has not balanced. A
+/// reduced-size CR2 is samples the camera has already worked on, and we
+/// have none to check its gains on. A CR2's multiple exposure is a
+/// mosaic already balanced, which rawler gives as-shot gains of one,
+/// while its table still holds the presets' gains.
+fn takes_camera_whites(frame: &RawFrame, hint: ::rawler::decoders::FormatHint) -> bool {
+    use ::rawler::decoders::FormatHint;
+    matches!(hint, FormatHint::CR3 | FormatHint::CR2)
+        && matches!(frame.layout, SensorLayout::Cfa(_))
+        && frame.as_shot_coefficients != Some([1.0; 3])
 }
 
 /// One of a DNG's IFDs, `None` for every other format. rawler hands
@@ -2155,6 +2241,10 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> Dn
             curve
         })
         .map(std::sync::Arc::new);
+    let tables = root
+        .as_deref()
+        .and_then(profile_tables)
+        .map(std::sync::Arc::new);
     DngTags {
         baseline_exposure,
         ours,
@@ -2165,7 +2255,84 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> Dn
         merged,
         gain_table,
         tone_curve,
+        tables,
     }
+}
+
+/// The hue maps and the look table of the file's own profile, on
+/// `root`, IFD 0. rawler has read each tag's values, and leaves out a
+/// tag whose bytes run past the file; the counts are checked here,
+/// against each other ([`crate::dcp::embedded_table`]). A look table
+/// that fails is left out alone. Two hue maps are one pair, blended by
+/// the light, so where either fails both are left out. Each is said in
+/// the log. `None` when nothing is left.
+fn profile_tables(root: &::rawler::formats::tiff::IFD) -> Option<crate::dcp::DngTables> {
+    use ::rawler::formats::tiff::Value;
+    use ::rawler::tags::DngTag;
+    let table = |data: DngTag, dims: DngTag, encoding: DngTag| {
+        let data = root.get_entry(data)?;
+        let read = || {
+            let Value::Float(values) = &data.value else {
+                return Err(crate::Error::Profile("its data is not floats".into()));
+            };
+            let dims = root.get_entry(dims).map_or(Vec::new(), |e| {
+                // One past three is enough to say there are too many.
+                (0..e.count().min(4) as usize)
+                    .filter_map(|i| e.value.get_u32(i).ok().flatten())
+                    .collect()
+            });
+            let encoding = root
+                .get_entry(encoding)
+                .and_then(|e| e.value.get_u32(0).ok().flatten());
+            crate::dcp::embedded_table(&dims, values, encoding)
+        };
+        Some(read())
+    };
+    let maps = [
+        (
+            DngTag::CalibrationIlluminant1,
+            DngTag::ProfileHueSatMapData1,
+        ),
+        (
+            DngTag::CalibrationIlluminant2,
+            DngTag::ProfileHueSatMapData2,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(illuminant, data)| {
+        let map = table(
+            data,
+            DngTag::ProfileHueSatMapDims,
+            DngTag::ProfileHueSatMapEncoding,
+        )?;
+        Some(map.map(|map| (calibration_illuminant(root, illuminant), map)))
+    })
+    .collect::<Result<Vec<_>>>()
+    .unwrap_or_else(|e| {
+        log::warn!("the DNG's ProfileHueSatMap left: {e}");
+        Vec::new()
+    });
+    let look = table(
+        DngTag::ProfileLookTableData,
+        DngTag::ProfileLookTableDims,
+        DngTag::ProfileLookTableEncoding,
+    )
+    .and_then(|look| {
+        look.inspect_err(|e| log::warn!("the DNG's ProfileLookTable left: {e}"))
+            .ok()
+    })
+    .map(std::sync::Arc::new);
+    (!maps.is_empty() || look.is_some()).then_some(crate::dcp::DngTables { maps, look })
+}
+
+/// The code of the calibration illuminant in `tag`, as rawler reads one:
+/// D65 when it is missing or unknown.
+fn calibration_illuminant(root: &::rawler::formats::tiff::IFD, tag: ::rawler::tags::DngTag) -> u16 {
+    use ::rawler::imgop::xyz::Illuminant;
+    root.get_entry_recursive(tag)
+        .and_then(|e| e.value.get_u16(0).ok().flatten())
+        .and_then(|c| Illuminant::try_from(c).ok())
+        .map_or(Illuminant::D65 as u16, |i| i as u16)
 }
 
 /// A DNG's `ForwardMatrix1` and `ForwardMatrix2`, each with the
@@ -2182,7 +2349,6 @@ fn forward_matrices(
     source: &RawSource,
 ) -> Vec<(u16, Vec<f32>)> {
     use ::rawler::decoders::WellKnownIFD;
-    use ::rawler::imgop::xyz::Illuminant;
     use ::rawler::tags::{DngTag, TiffCommonTag};
     let Some(root) = dng_ifd(decoder, source, WellKnownIFD::Root) else {
         return Vec::new();
@@ -2217,12 +2383,7 @@ fn forward_matrices(
         if m.iter().any(|v| !v.is_finite()) {
             return None;
         }
-        let code = root
-            .get_entry_recursive(illuminant)
-            .and_then(|e| e.value.get_u16(0).ok().flatten())
-            .and_then(|c| Illuminant::try_from(c).ok())
-            .map_or(Illuminant::D65 as u16, |i| i as u16);
-        Some((code, m))
+        Some((calibration_illuminant(&root, illuminant), m))
     })
     .collect()
 }
@@ -2267,6 +2428,49 @@ fn white_xy_gains(
     crate::color::coefficients_of_white(&profile, f64::from(x), f64::from(y))
         .ok()
         .filter(|g| g.iter().all(|v| v.is_finite() && *v > 0.0))
+}
+
+/// The as-shot gains of a file whose image gives `recorded`: the white
+/// a DNG names by its chromaticity ([`white_xy_gains`]), a Panasonic's
+/// taken from its red alone ([`white_of_red_alone`]), else `recorded`.
+/// The decode and the white read alone both ask here, so they agree.
+fn as_shot_white(
+    decoder: &dyn ::rawler::decoders::Decoder,
+    source: &RawSource,
+    recorded: Option<[f64; 3]>,
+    calibrations: &[Calibration],
+) -> Option<[f64; 3]> {
+    white_xy_gains(decoder, source, calibrations)
+        .or_else(|| white_of_red_alone(decoder.format_hint(), recorded?, calibrations))
+        .or(recorded)
+}
+
+/// The as-shot gains of a Panasonic raw shot in the camera's black and
+/// white mode, which records blue exactly equal to green, and red as a
+/// color frame does: taken as they are, the picture is green. The white
+/// is the one on the locus, with no tint, that gives the recorded red
+/// ([`crate::color::gains_of_red`]). An RW2 or RWL, so a Leica that
+/// Panasonic made is one too; a DNG is not, whoever wrote it. `None`
+/// for any other file, one whose blue is its own, one whose red no
+/// daylight or lamp gives, and one whose three are equal, a white set
+/// so by hand to read the sensor's own levels off the histogram (a red
+/// of one is a warm lamp's on some bodies): those stand as recorded.
+fn white_of_red_alone(
+    hint: ::rawler::decoders::FormatHint,
+    recorded: [f64; 3],
+    calibrations: &[Calibration],
+) -> Option<[f64; 3]> {
+    let [red, green, blue] = recorded;
+    if hint != ::rawler::decoders::FormatHint::RW2 || blue != green || red == green {
+        return None;
+    }
+    let profile = crate::color::profile_from_calibrations(calibrations).ok()?;
+    let gains = crate::color::gains_of_red(&profile, red)?;
+    log::info!(
+        "as-shot blue is recorded equal to green: taken as {:.3}, from red's {red:.3} alone",
+        gains[2]
+    );
+    Some(gains)
 }
 
 /// Put each forward matrix on the calibration of its illuminant; one
@@ -2435,6 +2639,7 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
         focus_point: None,
         exposure_lift: None,
         pixels_per_site: None,
+        camera_whites: Default::default(),
     }
 }
 
@@ -3252,7 +3457,7 @@ fn as_shot(wb: [f32; 4]) -> Option<[f64; 3]> {
 // its own.
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -4539,6 +4744,108 @@ mod tests {
         let _ = preview_path(&path);
     }
 
+    /// Each format's claimed size is read by its decoder's own tags and
+    /// held to the one cap: at it the size stands, past it it does not.
+    #[test]
+    fn a_raws_claimed_size_is_read_by_its_formats_tags() {
+        use ::rawler::decoders::FormatHint;
+        use ::rawler::formats::tiff::reader::{GenericTiffReader, TiffReader};
+        let sized = |hint, tags: [u16; 2], w: u32, h: u32| {
+            let mut f = b"II*\0\x08\0\0\0\x02\0".to_vec();
+            for (tag, value) in tags.into_iter().zip([w, h]) {
+                f.extend(tag.to_le_bytes());
+                f.extend(4u16.to_le_bytes());
+                f.extend(1u32.to_le_bytes());
+                f.extend(value.to_le_bytes());
+            }
+            f.extend(0u32.to_le_bytes());
+            let tiff =
+                GenericTiffReader::new(&mut std::io::Cursor::new(f), 0, 0, None, &[]).unwrap();
+            claimed_size(hint, tiff.root_ifd())
+        };
+        let image = [0x0100, 0x0101];
+        for (hint, tags) in [
+            (FormatHint::RW2, [0x0002, 0x0003]),
+            (FormatHint::RAF, [0xf001, 0xf002]),
+            (FormatHint::KDC, [0xfd00, 0xfd01]),
+            (FormatHint::NEF, image),
+            (FormatHint::ARW, image),
+            (FormatHint::TFR, image),
+        ] {
+            let at = sized(hint, tags, 1 << 15, 1 << 15).unwrap();
+            assert_eq!(at, (1 << 15, 1 << 15), "{hint:?}");
+            assert_eq!(within_raw_cap(at.0, at.1), Ok(()));
+            let (w, h) = sized(hint, tags, u32::MAX, u32::MAX).unwrap();
+            assert!(within_raw_cap(w, h).is_err(), "{hint:?}");
+        }
+        assert_eq!(sized(FormatHint::RAF, image, 10, 10), None);
+    }
+
+    /// The cap is looked at for a format other than an RW2 or a DNG
+    /// before rawler is asked for its image.
+    #[test]
+    fn a_3fr_past_the_pixel_cap_is_refused_before_the_decoder() {
+        let tfr = |w: u32, h: u32| {
+            let entries = [
+                (0x0100u16, 4u16, 1u32, w),
+                (0x0101, 4, 1, h),
+                (0x010f, 2, 11, 256),
+                (0x0110, 2, 4, 272),
+                (0x0111, 4, 1, 512),
+                (0xc61d, 4, 1, 65535),
+            ];
+            let mut f = b"II*\0\x08\0\0\0\x06\0".to_vec();
+            for (tag, kind, count, value) in entries {
+                f.extend(tag.to_le_bytes());
+                f.extend(kind.to_le_bytes());
+                f.extend(count.to_le_bytes());
+                f.extend(value.to_le_bytes());
+            }
+            f.resize(256, 0);
+            f.extend(b"Hasselblad\0");
+            f.resize(272, 0);
+            f.extend(b"X1D\0");
+            f.resize(1024, 0);
+            f
+        };
+        assert_eq!(refused_ahead(&tfr(1 << 15, 1 << 15)), [None, None]);
+        for r in refused_ahead(&tfr(1 << 15, (1 << 15) + 1)) {
+            assert!(r.is_some_and(|r| r.contains("1073 megapixels")));
+        }
+    }
+
+    /// A CR3's claimed size is read from its image's `CMP1` box and held
+    /// to the same cap, whichever trak it is in.
+    #[test]
+    fn a_cr3s_claimed_size_is_read_from_its_boxes() {
+        use ::rawler::formats::bmff::ext_cr3::{cmp1::Cmp1Box, craw::CrawBox};
+        use ::rawler::formats::bmff::{BoxHeader, ReadBox, trak::TrakBox};
+        let trak = |w: u32, h: u32| {
+            let mut body = vec![0; 8];
+            body.extend(w.to_be_bytes());
+            body.extend(h.to_be_bytes());
+            body.resize(52, 0);
+            let mut file = std::io::Cursor::new(crate::testing::heif::boxed(b"CMP1", &body));
+            let header = BoxHeader::parse(&mut file).unwrap();
+            let mut trak = TrakBox::default();
+            trak.mdia.minf.stbl.stsd.craw = Some(CrawBox {
+                cmp1: Some(Cmp1Box::read_box(&mut file, header).unwrap()),
+                ..CrawBox::default()
+            });
+            trak
+        };
+        let side = 1 << 15;
+        assert_eq!(traks_believed(&[]), Ok(()));
+        assert_eq!(
+            traks_believed(&[TrakBox::default(), trak(side, side)]),
+            Ok(())
+        );
+        for (w, h) in [(side, side + 1), (u32::MAX, u32::MAX)] {
+            let said = traks_believed(&[trak(6000, 4000), trak(w, h)]);
+            assert!(said.is_err_and(|e| e.contains("1073 megapixels")));
+        }
+    }
+
     /// A strip list longer than the walk reads gives no raw data, and
     /// the file's tail decides, without reading it.
     #[test]
@@ -4574,7 +4881,7 @@ mod tests {
     thread_local! {
         /// Set, every call [`guarded`] makes panics, as rawler did on
         /// a damaged file before it learned to refuse it.
-        pub(super) static RAWLER_PANICS: std::cell::Cell<bool> =
+        pub(in crate::decode) static RAWLER_PANICS: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
     }
 
@@ -4702,6 +5009,165 @@ mod tests {
             assert_eq!(crate::decode::own_render_path(&path), own, "{l:?}");
         }
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A small table that moves every color, its values its own.
+    fn stepped_table(hues: usize, sats: usize, vals: usize) -> crate::dcp::HueSatMap {
+        let mut map = crate::dcp::HueSatMap::identity(hues, sats, vals);
+        for (i, e) in map.data.iter_mut().enumerate() {
+            *e = [
+                (i % 7) as f32 - 3.0,
+                0.8 + (i % 5) as f32 * 0.05,
+                0.9 - (i % 3) as f32 * 0.1,
+            ];
+        }
+        map
+    }
+
+    /// The file's own hue maps and look table are read off IFD 0 with
+    /// their encodings, each map under its illuminant, and make the
+    /// file's own profile; a file with none has none.
+    #[test]
+    fn a_dngs_own_tables_are_read() {
+        use crate::testing::own_render::{Linear, linear_dng, linear_dng_with, table_tags};
+        let l = Linear {
+            level: 9000,
+            gain: Some(1.0),
+            curve: true,
+            baseline: None,
+        };
+        let (d65, a) = (stepped_table(4, 3, 1), stepped_table(4, 3, 1));
+        let mut look = stepped_table(5, 2, 3);
+        look.encoding = crate::dcp::Encoding::Srgb;
+        let bytes = linear_dng_with(l, table_tags(&[(21, d65), (17, a)], Some(&look)));
+        let frame = RawlerDecoder.decode_bytes(&bytes).unwrap();
+        let tables = frame.dng.tables.as_ref().expect("the tables");
+        let map = stepped_table(4, 3, 1);
+        assert_eq!(tables.maps, [(21, map.clone()), (17, map.clone())]);
+        assert_eq!(tables.look.as_deref(), Some(&look));
+        let profile = crate::color::Profile::from_frame(&frame).unwrap();
+        assert_eq!(profile.maps.as_ref().unwrap().primary, map);
+        assert_eq!(profile.maps.as_ref().unwrap().secondary, Some(map));
+        assert_eq!(profile.look.as_deref(), Some(&look));
+
+        let plain = RawlerDecoder.decode_bytes(&linear_dng(l)).unwrap();
+        assert!(plain.own_render() && plain.dng.tables.is_none());
+        // The tables alone offer no render of their own.
+        let alone = linear_dng_with(Linear { gain: None, ..l }, table_tags(&[], Some(&look)));
+        let alone = RawlerDecoder.decode_bytes(&alone).unwrap();
+        assert!(alone.dng.tables.is_some() && !alone.own_render());
+    }
+
+    /// A table whose counts do not agree with the bytes there, or whose
+    /// entries are not numbers a develop can use, is left out, the file
+    /// still read: a bad look table alone, a bad hue map with its pair.
+    #[test]
+    fn a_dngs_malformed_tables_are_left_out() {
+        use crate::testing::own_render::{Linear, linear_dng_with, table_tags};
+        use ::rawler::formats::tiff::Value;
+        use ::rawler::tags::DngTag;
+        let l = Linear {
+            level: 9000,
+            gain: Some(1.0),
+            curve: true,
+            baseline: None,
+        };
+        let map = stepped_table(4, 3, 1);
+        let look = stepped_table(5, 2, 3);
+        let good = || table_tags(&[(17, map.clone()), (21, map.clone())], Some(&look));
+        // How many maps are left, and whether the look table is.
+        let left = |bytes: &[u8]| {
+            let frame = RawlerDecoder.decode_bytes(bytes).unwrap();
+            assert!(frame.own_render());
+            let tables = frame.dng.tables.as_deref().cloned().unwrap_or_default();
+            (tables.maps.len(), tables.look.is_some())
+        };
+        let with = |tag: DngTag, value: Option<Value>| {
+            let mut tags = good();
+            tags.retain(|(t, _)| *t as u16 != tag as u16);
+            tags.extend(value.map(|v| (tag, v)));
+            left(&linear_dng_with(l, tags))
+        };
+        assert_eq!(left(&linear_dng_with(l, good())), (2, true));
+
+        let huge = 4_194_304;
+        let past = crate::dcp::MAX_DIVISIONS as u32 + 1;
+        let dims: [Option<Vec<u32>>; 9] = [
+            None,
+            Some(vec![4, 3]),
+            Some(vec![4, 3, 1, 1]),
+            Some(vec![0, 3, 1]),
+            Some(vec![12, 1, 1]),
+            Some(vec![4, 3, 2]),
+            Some(vec![4, 2, 1]),
+            Some(vec![huge, huge, huge]),
+            Some(vec![past, 2, 1]),
+        ];
+        for d in dims {
+            let v = d.clone().map(Value::Long);
+            assert_eq!(
+                with(DngTag::ProfileHueSatMapDims, v.clone()),
+                (0, true),
+                "{d:?}"
+            );
+            assert_eq!(with(DngTag::ProfileLookTableDims, v), (2, false), "{d:?}");
+        }
+        let floats =
+            |m: &crate::dcp::HueSatMap| -> Vec<f32> { m.data.iter().flatten().copied().collect() };
+        let spoiled = |m: &crate::dcp::HueSatMap, v: f32| {
+            let mut data = floats(m);
+            data[4] = v;
+            Value::Float(data)
+        };
+        let short = |m: &crate::dcp::HueSatMap, by: usize| {
+            let mut data = floats(m);
+            data.truncate(data.len() - by);
+            Value::Float(data)
+        };
+        let bad = |m: &crate::dcp::HueSatMap| {
+            [
+                spoiled(m, f32::NAN),
+                spoiled(m, f32::INFINITY),
+                spoiled(m, 1e30),
+                short(m, 1),
+                short(m, 3),
+                Value::Long(vec![1; m.data.len() * 3]),
+            ]
+        };
+        for v in bad(&map) {
+            assert_eq!(
+                with(DngTag::ProfileHueSatMapData1, Some(v.clone())),
+                (0, true)
+            );
+            assert_eq!(with(DngTag::ProfileHueSatMapData2, Some(v)), (0, true));
+        }
+        for v in bad(&look) {
+            assert_eq!(with(DngTag::ProfileLookTableData, Some(v)), (2, false));
+        }
+
+        // The look table's entry rewritten in the file's own bytes: an
+        // offset past the end, one that leaves the last value past it,
+        // and a count of more than the file holds.
+        let bytes = linear_dng_with(l, good());
+        let mut head = (DngTag::ProfileLookTableData as u16).to_le_bytes().to_vec();
+        head.extend(11u16.to_le_bytes());
+        head.extend((look.data.len() as u32 * 3).to_le_bytes());
+        let at = bytes
+            .windows(head.len())
+            .position(|w| w == head)
+            .expect("the look table's entry");
+        let len = bytes.len() as u32;
+        for (field, v) in [
+            (8, u32::MAX),
+            (8, u32::MAX - 64),
+            (8, len),
+            (8, len - 4),
+            (4, len),
+        ] {
+            let mut bytes = bytes.clone();
+            bytes[at + field..at + field + 4].copy_from_slice(&v.to_le_bytes());
+            assert_eq!(left(&bytes), (2, false), "field {field} at {v}");
+        }
     }
 
     /// A Galaxy's layout (the raw in IFD 0 with its `ProfileGainTableMap`
@@ -6740,6 +7206,7 @@ mod tests {
             long_exposure_nr: Some(0),
             dual_pixel_raw: Some(0),
             hdr: Some(0),
+            bracket: Some(0),
             aspect: Some((0, frame.0, frame.1)),
         }
     }
@@ -6755,6 +7222,24 @@ mod tests {
         frame.shot.iso = Some(iso);
         frame.shot.exposure_time = Some(t);
         frame
+    }
+
+    /// The camera's presets are for a Canon mosaic as the sensor left
+    /// it: not for one the camera balanced (a multiple exposure), for
+    /// three samples a pixel, or for another format.
+    #[test]
+    fn the_cameras_presets_are_for_samples_it_has_not_balanced() {
+        use ::rawler::decoders::FormatHint;
+        let mut frame = canon_frame("EOS 5D Mark III", 2048.0, 15000.0, 100, 0.01);
+        frame.as_shot_coefficients = Some([2.0, 1.0, 1.5]);
+        assert!(takes_camera_whites(&frame, FormatHint::CR2));
+        assert!(takes_camera_whites(&frame, FormatHint::CR3));
+        assert!(!takes_camera_whites(&frame, FormatHint::DNG));
+        let mut balanced = frame.clone();
+        balanced.as_shot_coefficients = Some([1.0; 3]);
+        assert!(!takes_camera_whites(&balanced, FormatHint::CR2));
+        frame.layout = SensorLayout::Linear;
+        assert!(!takes_camera_whites(&frame, FormatHint::CR2));
     }
 
     /// A measured capture gets its saturation; another body, ISO,
@@ -7163,6 +7648,115 @@ mod tests {
         assert!((c[0] - 2.0).abs() < 1e-6 && c[1] == 1.0 && (c[2] - 1.5).abs() < 1e-6);
         assert_eq!(as_shot([f32::NAN; 4]), None);
         assert_eq!(as_shot([1.0, 0.0, 1.0, 1.0]), None);
+    }
+
+    /// A raw of the body `make` `model`, 320 by 212 in twelve bits of
+    /// sixteen, its as-shot levels `white`.
+    fn an_old_rw2(make: &str, model: &str, white: [u32; 3]) -> Vec<u8> {
+        let (w, h) = (320u32, 212u32);
+        let (make_at, model_at, data) = (256u32, 272, 512);
+        let text = |s: &str| [s.as_bytes(), b"\0"].concat();
+        let (make, model) = (text(make), text(model));
+        let entries = [
+            (0x0002u16, 4u16, 1u32, w),
+            (0x0003, 4, 1, h),
+            (0x000a, 4, 1, 12),
+            (0x0024, 4, 1, white[0]),
+            (0x0025, 4, 1, white[1]),
+            (0x0026, 4, 1, white[2]),
+            (0x010f, 2, make.len() as u32, make_at),
+            (0x0110, 2, model.len() as u32, model_at),
+            (0x0111, 4, 1, data),
+        ];
+        let mut f = b"IIU\0".to_vec();
+        f.extend_from_slice(&8u32.to_le_bytes());
+        f.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in entries {
+            f.extend_from_slice(&tag.to_le_bytes());
+            f.extend_from_slice(&kind.to_le_bytes());
+            f.extend_from_slice(&count.to_le_bytes());
+            f.extend_from_slice(&value.to_le_bytes());
+        }
+        f.resize(make_at as usize, 0);
+        f.extend_from_slice(&make);
+        f.resize(model_at as usize, 0);
+        f.extend_from_slice(&model);
+        f.resize(data as usize, 0);
+        for i in 0..w * h {
+            f.extend_from_slice(&((300 + (i * 37 % 900) as u16) << 4).to_le_bytes());
+        }
+        f
+    }
+
+    /// The as-shot gains of the raw `bytes`, the same from its decode
+    /// and from the white read alone, and their temperature.
+    fn as_shot_both_ways(bytes: &[u8]) -> ([f64; 3], rawcolor::TempTint) {
+        let dir = crate::testing::Scratch::new("as-shot-both-ways");
+        let path = dir.path().join("a.RW2");
+        std::fs::write(&path, bytes).unwrap();
+        let frame = RawlerDecoder.decode_path(&path).unwrap();
+        let white = white_path(&path).unwrap();
+        let gains = frame.as_shot_coefficients.unwrap();
+        assert_eq!(white.as_shot_coefficients, Some(gains));
+        let profile = crate::color::profile_from_frame(&frame).unwrap();
+        let light = crate::color::as_shot_temp_tint(&frame, &profile).unwrap();
+        (gains, light)
+    }
+
+    /// A Lumix LX3's raw shot in the camera's black and white mode
+    /// records blue equal to green: its white is the light with no tint
+    /// that gives its red, which is kept; so is that of the Leica made
+    /// from the same body.
+    #[test]
+    fn a_panasonics_blue_recorded_as_green_is_taken_from_red() {
+        for (make, model) in [("Panasonic", "DMC-LX3"), ("LEICA", "D-LUX 4")] {
+            for (red, kelvin, blue) in [(546, 5100.0, 1.62), (527, 4860.0, 1.66)] {
+                let (gains, light) = as_shot_both_ways(&an_old_rw2(make, model, [red, 263, 263]));
+                let said = format!("{model} {red}: {gains:?} {light:?}");
+                assert!((gains[0] - f64::from(red) / 263.0).abs() < 1e-6, "{said}");
+                assert_eq!(gains[1], 1.0, "{said}");
+                assert!((gains[2] - blue).abs() < 0.015, "{said}");
+                assert!((light.cct - kelvin).abs() < 40.0, "{said}");
+                assert!(light.duv.abs() < 1e-4, "{said}");
+            }
+        }
+    }
+
+    /// A Panasonic's white stands as recorded when its blue is its own,
+    /// one level off green included, and when its red is no light's.
+    #[test]
+    fn a_panasonics_other_whites_stand_as_recorded() {
+        for white in [
+            [548, 263, 437],
+            [546, 263, 264],
+            [546, 263, 262],
+            [263, 263, 263],
+            [2630, 263, 263],
+        ] {
+            let bytes = an_old_rw2("Panasonic", "DMC-LX3", white);
+            let (gains, _) = as_shot_both_ways(&bytes);
+            let recorded = white.map(|v| v as f32 / white[1] as f32);
+            assert_eq!(gains.map(|g| g as f32), recorded, "{white:?}");
+        }
+        // A body whose red at 2500 K is under one, so one is a light's.
+        let (gains, _) = as_shot_both_ways(&an_old_rw2("Panasonic", "DMC-FZ100", [263; 3]));
+        assert_eq!(gains, [1.0; 3]);
+    }
+
+    /// Only a Panasonic raw's: another format's equal blue stands, a
+    /// DNG's among them, and so does one with no matrix to ask.
+    #[test]
+    fn only_a_panasonic_raws_blue_is_taken_from_red() {
+        use ::rawler::decoders::FormatHint;
+        let mut image = a_linear();
+        image.camera_profiles = vec![a_and_d65_profile()];
+        let calibrations = calibrations_of(&image);
+        let recorded = [2.0, 1.0, 1.0];
+        assert!(white_of_red_alone(FormatHint::RW2, recorded, &calibrations).is_some());
+        for hint in [FormatHint::DNG, FormatHint::ARW, FormatHint::ORF] {
+            assert_eq!(white_of_red_alone(hint, recorded, &calibrations), None);
+        }
+        assert_eq!(white_of_red_alone(FormatHint::RW2, recorded, &[]), None);
     }
 
     #[test]
@@ -9631,6 +10225,11 @@ pub struct Probe {
     pub fnumber: Option<f64>,
     /// How the camera was set to take it, beyond the exposure.
     pub taking: crate::raw::Taking,
+    /// EXIF `ExposureMode`, the tag's own number: 0 auto, 1 manual,
+    /// 2 auto bracket. A bracket shot in manual may say 1 (Canon's does).
+    pub exposure_mode: Option<u16>,
+    /// EXIF `BodySerialNumber`, trimmed; none where it is blank.
+    pub body_serial: Option<String>,
     /// When the frame was taken, as the file spells it:
     /// `DateTimeOriginal`, or `CreateDate` when only that is there,
     /// in EXIF's `YYYY:MM:DD HH:MM:SS`. Not parsed here; a consumer
@@ -9722,6 +10321,8 @@ impl Probe {
                 white_balance: exif.white_balance,
                 light_source: exif.light_source,
             },
+            exposure_mode: exif.exposure_mode,
+            body_serial: text(&exif.serial_number),
             taken,
             milliseconds,
             orientation: exif
@@ -9893,7 +10494,7 @@ fn white_source(source: &RawSource) -> Result<(CameraWhite, bool)> {
         as_shot_coefficients: if is_monochrome(&image) {
             as_shot_of(&image)
         } else {
-            white_xy_gains(decoder.as_ref(), source, &calibrations).or(as_shot(image.wb_coeffs))
+            as_shot_white(decoder.as_ref(), source, as_shot_of(&image), &calibrations)
         },
         calibrations,
         monochrome: is_monochrome(&image),
@@ -9930,8 +10531,8 @@ pub enum MosaicRead {
 /// [`probe_path`] and the kind of mosaic, on one decoder, with the
 /// ends of the file to read given, and the bytes read: the metadata
 /// read and then the image's description without a sample, the file
-/// opened and its format found once. The library's index reads these
-/// and the maker's style from fewer bytes: [`index_read_path`]. A
+/// opened and its format found once. What [`index_read_path`], which
+/// reads these and the maker's style from fewer bytes, is held to. A
 /// failed metadata read fails the whole, as `probe_path` does; a
 /// description that will not read costs only the mosaic
 /// ([`MosaicRead::Unknown`]), so a raw keeps its camera, ISO, date and
@@ -9942,6 +10543,7 @@ pub enum MosaicRead {
 /// other format whole into memory. Ends that give no mosaic, or an
 /// error, or a panic, fall back to the whole file. An error for a file
 /// whose name is not a raw's, before a byte of it is read.
+#[cfg(test)]
 fn probe_and_mosaic_with(path: &Path, ends: Ends) -> Result<(Probe, MosaicRead, u64)> {
     not_raw(path)?;
     let mut tried = 0;
@@ -10021,23 +10623,7 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
     crate::kept::note_read(path);
     let file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
-    let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
-        let (probe, mosaic, read) = probe_and_mosaic_with(path, cr3_ends)?;
-        let frame = super::camera_frame_path(path).ok().flatten();
-        let style = super::style::CameraStyle::read(path);
-        let sequence = super::sequence_path(path);
-        return Ok((
-            (
-                probe,
-                mosaic,
-                style,
-                frame,
-                super::CameraRating::default(),
-                sequence,
-            ),
-            read,
-        ));
-    };
+    let mut sparse = super::sparse::Sparse::new(file, len)?;
     // The head first, in one read: the style and the pieces both start
     // there.
     let _ = sparse.fetch(0, super::sparse::HEAD);
@@ -10971,9 +11557,7 @@ fn keep_for_rating(path: &Path, pieces: &std::sync::Arc<Filled>) {
 fn read_pieces(path: &Path, pieces: Pieces) -> std::io::Result<Option<(Filled, u64)>> {
     let file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
-    let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
-        return Ok(None);
-    };
+    let mut sparse = super::sparse::Sparse::new(file, len)?;
     // rawler's box parser, which the CR3's walk runs, panics on some
     // damaged heads; that is a file read on, as an error is.
     let known = match guarded(|| None, || Ok(pieces(&mut sparse)?)) {
@@ -11091,7 +11675,7 @@ fn read_ends_of(
         return Ok(None);
     };
     // From the pool, all zeros: the gap is never written.
-    let mut buf = super::buffers::global().take(size);
+    let mut buf = super::buffers::global().take(size)?;
     file.seek(SeekFrom::Start(0))?;
     file.read_exact(buf.write(0..head as usize))?;
     file.seek(SeekFrom::Start(len - tail))?;

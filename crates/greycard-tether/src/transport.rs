@@ -5,6 +5,15 @@
 //! goes before it starts, because WPD wants to know (it has a command
 //! for each) and because ImageCaptureCore takes the outgoing data with
 //! the command.
+//!
+//! [`crate::usb`] is the one over USB itself. [`wpd`] is the one through
+//! Windows' own camera driver; what of it needs no Windows is in
+//! [`driver`] and [`relay`].
+
+pub mod driver;
+pub mod relay;
+#[cfg(windows)]
+pub mod wpd;
 
 use std::io::Write;
 use std::time::Duration;
@@ -65,5 +74,12 @@ pub trait Transport {
     /// ImageCaptureCore and WPD do.
     fn manages_session(&self) -> bool {
         false
+    }
+
+    /// The makers' operations that the system lists for this camera,
+    /// which the device info it hands on may leave out. None where we
+    /// ask the camera ourselves.
+    fn listed_operations(&mut self) -> Vec<u16> {
+        Vec::new()
     }
 }

@@ -12,7 +12,10 @@
 //! picture as the whole print is seen at that size
 //! ([`crate::film::FilmStage::reduced_by`]). A drag's first develop
 //! reduces the picture and keeps it, in a copy of what the frame keeps
-//! ([`FrameKept::beside`]); the rest start from it.
+//! ([`FrameKept::beside`]); the rest start from it. Under a film the
+//! picture it prints is kept too, in memory and on the device, with what
+//! prints it, and the print stays on the device: a move runs the film
+//! again and only what changed before it.
 //!
 //! Nothing here is the edit's picture. The open frame's own points are
 //! left as they were but for the picture before the sharpen on the

@@ -199,6 +199,35 @@ fn distortion_ca_and_vignetting_match_the_reference() {
     }
 }
 
+/// Stars on a night sky, where the resample is held to the pixels round
+/// each position: the reference's, with one position for the channels and
+/// with one each, and nothing under the sky.
+#[test]
+fn stars_match_the_reference_with_no_dark_ring() {
+    let Some(ctx) = context() else { return };
+    let sky = 0.002f32;
+    let mut image = WorkingImage::new(301, 203);
+    image.data.fill(sky);
+    for y in (6..196).step_by(9) {
+        for x in (6..294).step_by(11) {
+            for (dy, dx) in [(0, 0), (0, 1), (1, 0)] {
+                image.data[((y + dy) * 301 + x + dx) * 3..][..3].copy_from_slice(&[0.8, 1.0, 0.6]);
+            }
+        }
+    }
+    for (what, chromatic_aberration) in [("stars", None), ("stars, CA", Some(CA))] {
+        let c = LensCorrection {
+            distortion: Some(Distortion::Poly3 { k1: -0.03 }),
+            chromatic_aberration,
+            scale: Scale::Fixed(1.1),
+            ..Default::default()
+        };
+        let gpu = check(&ctx, what, &image, &c);
+        let least = gpu.data.iter().copied().fold(f32::INFINITY, f32::min);
+        assert!(least >= sky, "{what}: {least} under the sky");
+    }
+}
+
 /// A frame a few thousand pixels across, where a unit in the last
 /// place of a position is ten times what it is at three hundred, and
 /// one standing up (taller than wide), where the shorter side that

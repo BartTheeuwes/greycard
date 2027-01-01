@@ -161,8 +161,8 @@ pub(crate) fn reset_section(
             back.angle = o.angle;
             *g = back;
         }
-        // What a new edit has, no keystone, stretch, or shear and the
-        // strength at full, reads the same whichever way the picture
+        // What a new edit has, no keystone, stretch, shear, or desqueeze
+        // and the strength at full, reads the same whichever way the picture
         // is turned.
         "perspective" => {
             g.vertical = o.vertical;
@@ -170,6 +170,7 @@ pub(crate) fn reset_section(
             g.stretch = o.stretch;
             g.shear = o.shear;
             g.strength = o.strength;
+            g.desqueeze = o.desqueeze;
         }
         _ => return false,
     }
@@ -177,8 +178,8 @@ pub(crate) fn reset_section(
 }
 
 /// Whether section `name` of `edit` stands where [`reset_section`]
-/// would put it: nothing for its reset to do. True for a section with
-/// no reset there.
+/// would put it, or, for the film, where it renders as there: nothing
+/// for its reset to do. True for a section with no reset there.
 pub(crate) fn section_at_reset(
     edit: &Edit,
     original: &Edit,
@@ -209,7 +210,7 @@ pub(crate) fn section_at_reset(
         "white-balance" => edit.white_balance == original.white_balance,
         "camera" => edit.camera == original.camera,
         "light" => edit.light == original.light && edit.display_curve == original.display_curve,
-        "film" => edit.film == original.film,
+        "film" => crate::panel::film::stands_as(&edit.film, &original.film),
         "color" => edit.color == original.color,
         "curves" => edit.curves == original.curves,
         "mixer" => edit.mixer == original.mixer,
@@ -247,6 +248,7 @@ pub(crate) fn section_at_reset(
                 && g.stretch == o.stretch
                 && g.shear == o.shear
                 && g.strength == o.strength
+                && g.desqueeze == o.desqueeze
         }
         _ => true,
     }

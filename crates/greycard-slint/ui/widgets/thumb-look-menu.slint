@@ -1,0 +1,68 @@
+// Menu rows for what a thumbnail shows: file names, where ratings and flags
+// go, and edit badges. The filmstrip's menus and the grid's both use them,
+// each bound to its own look store.
+
+import { PopItem, PopSub } from "../kit/menu.slint";
+import { RatingsAndFlagsDisplay } from "../stores/thumb-look.slint";
+
+export component ThumbLookRows inherits VerticalLayout {
+    in-out property <bool> names;
+    in-out property <RatingsAndFlagsDisplay> ratings;
+    in-out property <bool> marks;
+    /// Whether the thumbnails have room for lines around the picture. Without
+    /// it File names and Below the frame are disabled, and a choice of Below
+    /// shows as On the frame.
+    in property <bool> lines: true;
+    /// How far the rows' parent sits below the menu's first row (`PopItem.lift`).
+    in property <length> lift: 0px;
+    /// Emitted after a choice changes, for the host to persist it.
+    callback chosen();
+
+    property <RatingsAndFlagsDisplay> ratings-at: !root.lines && root.ratings == RatingsAndFlagsDisplay.below
+        ? RatingsAndFlagsDisplay.photo : root.ratings;
+
+    PopItem {
+        // A thumbnail menu: the line over each frame
+        text: @tr("File names");
+        lift: root.lift + root.y;
+        checkable: true;
+        enabled: root.lines;
+        checked: root.lines && root.names;
+        activated => { root.names = !root.names; root.chosen(); }
+    }
+    PopSub {
+        // A thumbnail menu: where each frame shows its rating and flag
+        text: @tr("Ratings and flags");
+        lift: root.lift + root.y;
+        PopItem {
+            // A thumbnail menu, Ratings and flags: in the line under each frame
+            text: @tr("Below the frame");
+            checkable: true;
+            enabled: root.lines;
+            checked: root.ratings-at == RatingsAndFlagsDisplay.below;
+            activated => { root.ratings = RatingsAndFlagsDisplay.below; root.chosen(); }
+        }
+        PopItem {
+            // A thumbnail menu, Ratings and flags: as a badge on the frame's corner
+            text: @tr("On the frame");
+            checkable: true;
+            checked: root.ratings-at == RatingsAndFlagsDisplay.photo;
+            activated => { root.ratings = RatingsAndFlagsDisplay.photo; root.chosen(); }
+        }
+        PopItem {
+            // A thumbnail menu, Ratings and flags: not shown
+            text: @tr("Hidden");
+            checkable: true;
+            checked: root.ratings-at == RatingsAndFlagsDisplay.hidden;
+            activated => { root.ratings = RatingsAndFlagsDisplay.hidden; root.chosen(); }
+        }
+    }
+    PopItem {
+        // A thumbnail menu: the badges on a frame's corner
+        text: @tr("Edit badges");
+        lift: root.lift + root.y;
+        checkable: true;
+        checked: root.marks;
+        activated => { root.marks = !root.marks; root.chosen(); }
+    }
+}

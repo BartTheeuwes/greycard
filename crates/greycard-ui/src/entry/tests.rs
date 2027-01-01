@@ -15,6 +15,34 @@ fn a_field_starts_on_the_number_alone() {
     assert_eq!(editable("auto 0.75"), "0.75");
     assert_eq!(editable("auto"), "");
     assert_eq!(editable(""), "");
+    // As a language with a decimal comma shows it.
+    assert_eq!(editable("+0,4 EV"), "0,4");
+    assert_eq!(editable("-0,25 EV"), "-0,25");
+    assert_eq!(editable("5600, as shot"), "5600");
+}
+
+/// A value's field opened in a language that writes a decimal comma
+/// starts on the whole number, and one digit added sets what it reads.
+#[test]
+fn a_field_keeps_its_decimals_in_a_language_with_a_decimal_comma() {
+    use crate::testing;
+    for tag in ["", "de"] {
+        let app = testing::window(1);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (_state, _worker) = testing::state_for(&app, testing::folder(1));
+        app.invoke_select(0);
+        app.set_exposure(0.4);
+        let _language = testing::in_language(tag);
+        testing::settle(&app);
+        let (at, size) = testing::slider_field(&app, EXPOSURE);
+        testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        // Not End: on a Mac a text field leaves it alone.
+        testing::press(&app, slint::platform::Key::RightArrow);
+        testing::type_text(&app, "5");
+        testing::press(&app, slint::platform::Key::Return);
+        assert_eq!(app.get_exposure(), 0.45, "{tag:?}");
+    }
 }
 
 #[test]

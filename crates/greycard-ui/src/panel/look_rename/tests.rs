@@ -1,8 +1,12 @@
 use std::cell::RefCell;
 
 use super::*;
+use crate::panel::assets::land_next;
 use crate::panel::assets::show_looks;
+use crate::panel::look_remove::list_in;
+use crate::testing::LooksHere;
 use crate::testing::{LOOK_STORE as STORE, click, press, state_for, type_text, window};
+use greycard_core::testing::rename_retry;
 use greycard_edit::look::{LookLut, LutChoice};
 use greycard_edit::{DisplayCurve, Edit, Preset, Section};
 use slint::Model;
@@ -17,8 +21,9 @@ fn a_rename_writes_no_newer_build_s_sidecar() {
     std::fs::create_dir_all(&dir).unwrap();
     let raw = dir.join("IMG_0001.CR3");
     let path = greycard_edit::Sidecar::path_for(&raw);
-    let newer = r#"{"floors": {"read": 10, "write": 44}, "current": {"version": 44, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#;
-    std::fs::write(&path, newer).unwrap();
+    let newer = r#"{"floors": {"read": 10, "write": NEWER}, "current": {"version": NEWER, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#
+        .replace("NEWER", &(greycard_edit::Floors::KNOWN + 1).to_string());
+    std::fs::write(&path, &newer).unwrap();
     let frame = JobFrame {
         path: raw,
         memory: None,
@@ -214,7 +219,7 @@ fn a_look_in_a_folder_is_renamed_within_it() {
     assert_eq!(app.get_look_rename_name(), "Neon");
     app.set_look_rename_name("Mono".into());
     let asked = state.borrow_mut().sheets.look_rename.take().unwrap();
-    start(&mut state.borrow_mut(), &app, &asked, "Mono").unwrap();
+    start(&mut state.borrow_mut(), &app, &asked, "Mono");
     {
         let st = state.borrow();
         assert_eq!(st.develop.edit.look_lut.lut.name(), "Film/Mono");
@@ -293,7 +298,7 @@ fn a_renamed_fitted_look_is_listed_by_its_new_name() {
         ask(&mut state.borrow_mut(), &app);
         let asked = state.borrow_mut().sheets.look_rename.take().unwrap();
         let said = note(look, new, asked.own.as_ref());
-        start(&mut state.borrow_mut(), &app, &asked, new).unwrap();
+        start(&mut state.borrow_mut(), &app, &asked, new);
         run_sent(&state, &app);
         said
     };
@@ -499,7 +504,7 @@ fn renaming(
         let mut st = state.borrow_mut();
         st.window.write_sidecars = true;
         st.window.deletes_allowed = true;
-        st.develop.looks = list_in(Some(store.to_path_buf()));
+        crate::panel::assets::looks_now(&mut st);
     }
     (state, worker, files)
 }
@@ -613,7 +618,7 @@ fn the_sheet_renames_a_look_and_everything_of_the_folder_that_names_it() {
     assert!(app.get_look_rename_open());
     assert_eq!(
         crate::panel::unmarked(app.get_look_rename_title()),
-        "Rename the look Neon"
+        "Rename look Neon"
     );
     assert_eq!(app.get_look_rename_name(), "Neon");
     assert!(!app.get_look_rename_ready());
@@ -882,6 +887,9 @@ fn a_rename_is_refused_where_it_cannot_be_made() {
     assert!(!app.get_look_rename_open());
     assert!(app.get_status().contains("no look is chosen"));
 
+    // Chosen as a pick has it, in the edit too.
+    state.borrow_mut().develop.edit.look_lut.lut =
+        greycard_edit::look::LutChoice::Named("Neon".into());
     app.set_look_name("Neon".into());
     state.borrow_mut().sheets.look_removing = true;
     ask(&mut state.borrow_mut(), &app);
@@ -916,6 +924,7 @@ fn a_rename_is_refused_where_it_cannot_be_made() {
         let looks = list_in(Some(store.clone()));
         assert!(!renamable(&looks, "Linky"));
         assert!(renamable(&looks, "Neon"));
+        state.borrow_mut().develop.edit.look_lut = named("Linky");
         app.set_look_name("Linky".into());
         ask(&mut state.borrow_mut(), &app);
         assert!(!app.get_look_rename_open());
@@ -1399,6 +1408,9 @@ fn land_sidecars(n: usize, run: usize) -> std::time::Duration {
         st.window.write_sidecars = true;
         st.sheets.look_rename_generation = 7;
         st.sheets.look_renaming = Some(Renaming {
+            store: PathBuf::new(),
+            linked: true,
+            unlinking: false,
             generation: 7,
             old: "Neon".into(),
             new: "Glow".into(),
@@ -1503,4 +1515,291 @@ fn a_rename_that_cannot_save_an_unsaved_edit_leaves_it_in_the_window() {
     drop(st);
     STORE.with(|s| *s.borrow_mut() = None);
     crate::testing::remove_scratch(state, &dir);
+}
+
+/// The window with two frames, frame 0 open on "One" of `here`'s
+/// looks, which the listing held has; and the disk touches made on this
+/// thread so far.
+fn on_one(here: &LooksHere) -> (App, Rc<Shared>, Vec<PathBuf>, usize) {
+    here.put("Film/One");
+    here.put("Film/Two");
+    let app = window(2);
+    let (state, worker) = state_for(&app, {
+        (0..2)
+            .map(|i| {
+                let f = here.0.join(format!("f{i}.tif"));
+                std::fs::write(&f, b"x").unwrap();
+                f
+            })
+            .collect()
+    });
+    drop(worker);
+    let files = state.borrow().files.clone();
+    let asked = std::time::Instant::now();
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.window.deletes_allowed = true;
+        st.current = Some(0);
+        st.develop.edit.look_lut = named("Film/One");
+        for (i, f) in files.iter().enumerate() {
+            let edit = st.develop.edit.clone();
+            st.sidecars[i].record(edit);
+            st.sidecars[i].save(f).unwrap();
+        }
+        looks_wanted(&mut st, &app);
+    }
+    here.come(&state, &app, asked);
+    (app, state, files, greycard_edit_io::disk::touches_here())
+}
+
+fn listed_names(state: &Rc<Shared>) -> Vec<String> {
+    let st = state.borrow();
+    st.develop.looks.iter().map(|e| e.name.clone()).collect()
+}
+
+fn in_film(here: &LooksHere) -> Vec<String> {
+    there(&here.dir().join("Film"))
+}
+
+fn looks_named(files: &[PathBuf]) -> Vec<String> {
+    let look = |f: &PathBuf| {
+        let s = Sidecar::load_as_file(f).unwrap().unwrap();
+        s.current().look_lut.lut.name().to_string()
+    };
+    files.iter().map(look).collect()
+}
+
+/// A rename from the button to its end while a walk of the looks folder
+/// is out that does not return: the sheet is up at once, the files and
+/// the edits are renamed, the list shows it, and nothing of the looks
+/// is walked, looked at, or removed on the window's thread. The walk
+/// that was out does not bring the old name back.
+#[test]
+fn a_rename_waits_for_no_walk_and_touches_nothing_here() {
+    let here = LooksHere::new("rename-off");
+    let (app, state, files, touches) = on_one(&here);
+    let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
+    looks_wanted(&mut state.borrow_mut(), &app);
+    let asked = std::time::Instant::now();
+
+    answer(&state, &app, "Glow");
+    assert_eq!(app.get_status(), "renaming Film/One to Film/Glow...");
+    assert_eq!(looks_named(&files), ["Film/One", "Film/One"]);
+    // The files made under the new name.
+    land_next(&state, &app);
+    assert_eq!(in_film(&here), ["Glow.cube", "One.cube", "Two.cube"]);
+    let (generation, job) = sent();
+    job.run(&|| {});
+    heard(&mut state.borrow_mut(), &app, generation, true);
+    assert_eq!(looks_named(&files), ["Film/Glow", "Film/Glow"]);
+    // The sheet is gone and the new name shown before the old file is:
+    // its removal may hang too.
+    assert!(!app.get_look_rename_open());
+    assert_eq!(app.get_look_name(), "Film/Glow");
+    assert_eq!(app.get_look_warning(), "");
+    assert!(app.get_look_renamable());
+    assert!(state.borrow().sheets.look_renaming.is_some());
+    land_next(&state, &app);
+    assert!(state.borrow().sheets.look_renaming.is_none());
+    assert_eq!(in_film(&here), ["Glow.cube", "Two.cube"]);
+    assert_eq!(listed_names(&state), ["Film/Glow", "Film/Two"]);
+    assert!(
+        app.get_status()
+            .starts_with("renamed Film/One to Film/Glow: 1 file, 2 frames"),
+        "{}",
+        app.get_status()
+    );
+    assert_eq!(greycard_edit_io::disk::touches_here(), touches);
+    drop(stall);
+    here.come(&state, &app, asked);
+    assert_eq!(listed_names(&state), ["Film/Glow", "Film/Two"]);
+}
+
+/// A name taken outside the app since the folder was listed: the sheet
+/// cannot know, and the rename itself refuses it, with the file there,
+/// the look, and every edit as they were.
+#[test]
+fn a_name_taken_a_moment_ago_is_refused_by_the_rename_itself() {
+    let here = LooksHere::new("rename-clash");
+    let (app, state, files, touches) = on_one(&here);
+    let theirs = here.dir().join("Film").join("glow.cube");
+    std::fs::write(&theirs, "theirs").unwrap();
+    let asked = std::time::Instant::now();
+    let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
+    answer(&state, &app, "Glow");
+    land_next(&state, &app);
+    assert!(!app.get_look_rename_open() && !app.get_look_rename_working());
+    assert!(state.borrow().sheets.look_renaming.is_none());
+    assert_eq!(
+        app.get_status(),
+        "Film/One was not renamed: \"Glow.cube\" is in the look folder already."
+    );
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs");
+    assert_eq!(in_film(&here), ["One.cube", "Two.cube", "glow.cube"]);
+    assert_eq!(looks_named(&files), ["Film/One", "Film/One"]);
+    drop(stall);
+    // The walk asked then has the sheet know it.
+    here.come(&state, &app, asked);
+    ask(&mut state.borrow_mut(), &app);
+    app.set_look_rename_name("Glow".into());
+    app.invoke_look_rename_edited();
+    assert_ne!(app.get_look_rename_refusal(), "");
+    assert_eq!(greycard_edit_io::disk::touches_here(), touches);
+}
+
+/// The name typed is refused as soon as a walk finds it taken, with the
+/// sheet up; and the sheet goes when the look itself is gone.
+#[test]
+fn an_open_sheet_takes_in_what_a_walk_finds() {
+    let here = LooksHere::new("rename-listed");
+    let (app, state, _files, touches) = on_one(&here);
+    ask(&mut state.borrow_mut(), &app);
+    app.set_look_rename_name("Glow".into());
+    app.invoke_look_rename_edited();
+    assert!(app.get_look_rename_ready());
+    // A walk finds the file made and not yet written, no look so far.
+    std::fs::write(here.dir().join("Film").join("Glow.cube"), "").unwrap();
+    here.walk_out();
+    here.put("Film/Glow");
+    let asked = std::time::Instant::now();
+    looks_wanted(&mut state.borrow_mut(), &app);
+    here.come(&state, &app, asked);
+    assert_eq!(app.get_look_rename_name(), "Glow", "as typed");
+    assert_eq!(
+        app.get_look_rename_refusal(),
+        "There is a look called \"Glow\" already."
+    );
+    assert!(!app.get_look_rename_ready());
+    rename_retry(here.dir(), here.0.join("away"));
+    let asked = std::time::Instant::now();
+    looks_wanted(&mut state.borrow_mut(), &app);
+    here.come(&state, &app, asked);
+    assert!(!app.get_look_rename_open());
+    assert_eq!(
+        app.get_status(),
+        "Film/One has no file in the look folder to rename"
+    );
+    assert_eq!(greycard_edit_io::disk::touches_here(), touches);
+}
+
+/// The look folder gone since it was listed, as Rename is pressed: said,
+/// and nothing changed.
+#[test]
+fn a_folder_gone_at_the_rename_changes_nothing() {
+    let here = LooksHere::new("rename-gone");
+    let (app, state, files, _) = on_one(&here);
+    let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
+    ask(&mut state.borrow_mut(), &app);
+    let away = here.0.join("away");
+    rename_retry(here.dir(), &away);
+    app.set_look_rename_name("Glow".into());
+    app.invoke_look_rename_edited();
+    app.invoke_look_rename_answered(true);
+    land_next(&state, &app);
+    assert_eq!(
+        app.get_status(),
+        "Film/One has no file in the look folder now; nothing was renamed"
+    );
+    assert_eq!(there(&away.join("Film")), ["One.cube", "Two.cube"]);
+    assert_eq!(looks_named(&files), ["Film/One", "Film/One"]);
+    drop(stall);
+}
+
+/// Stop while the folder has not answered: the window is let go at once,
+/// and the files made after are taken away as they land.
+#[test]
+fn a_stop_before_the_files_are_made_leaves_the_look_as_it_was() {
+    let here = LooksHere::new("rename-stop");
+    let (app, state, files, touches) = on_one(&here);
+    answer(&state, &app, "Glow");
+    app.invoke_look_rename_answered(false);
+    assert!(!app.get_look_rename_open() && !app.get_look_rename_working());
+    assert!(state.borrow().sheets.look_renaming.is_none());
+    assert_eq!(app.get_status(), "Film/One was not renamed: stopped");
+    let made = here.dir().join("Film").join("Glow.cube");
+    land_next(&state, &app);
+    // The thread may have made them before it was stopped: they go on a
+    // thread of their own.
+    let since = std::time::Instant::now();
+    while made.exists() {
+        assert!(since.elapsed().as_secs() < 60, "the new name stays");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(in_film(&here), ["One.cube", "Two.cube"]);
+    assert_eq!(looks_named(&files), ["Film/One", "Film/One"]);
+    assert_eq!(app.get_status(), "Film/One was not renamed: stopped");
+    assert_eq!(greycard_edit_io::disk::touches_here(), touches);
+}
+
+/// Where the folder takes no hard link the file is a copy, and that too
+/// is never put over one that is there.
+#[test]
+fn a_copy_never_goes_over_a_file() {
+    let dir = scratch("copy");
+    let from = table(&dir, "One.cube", &[]);
+    let to = dir.join("Glow.cube");
+    std::fs::write(&to, "theirs").unwrap();
+    let e = copy_one(&from, &to).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "theirs");
+    assert_eq!(there(&dir), ["Glow.cube", "One.cube"]);
+    std::fs::remove_file(&to).unwrap();
+    copy_one(&from, &to).unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&from).unwrap());
+    assert_eq!(there(&dir), ["Glow.cube", "One.cube"]);
+}
+
+/// What a stopped rename takes away is only what it made: a table since
+/// put under the new name stays, and so does the last one of the look.
+#[test]
+fn a_stop_takes_back_only_its_own() {
+    let dir = scratch("take-back");
+    let from = table(&dir, "One.cube", &[]);
+    let to = dir.join("Glow.cube");
+    let pair = [(from.clone(), to.clone())];
+    link_all(&pair).unwrap();
+    take_back(&pair);
+    assert_eq!(there(&dir), ["One.cube"]);
+    link_all(&pair).unwrap();
+    std::fs::remove_file(&to).unwrap();
+    std::fs::write(&to, "theirs").unwrap();
+    take_back(&pair);
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "theirs");
+    std::fs::remove_file(&to).unwrap();
+    link_all(&pair).unwrap();
+    std::fs::remove_file(&from).unwrap();
+    take_back(&pair);
+    assert_eq!(there(&dir), ["Glow.cube"]);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A table put under the old name while the edits were written, as long
+/// as the one renamed, is not removed with it.
+#[test]
+fn a_table_replaced_during_a_rename_is_not_removed() {
+    let dir = scratch("replaced");
+    let from = table(&dir, "One.cube", &[]);
+    let pair = [(from.clone(), dir.join("Glow.cube"))];
+    link_all(&pair).unwrap();
+    let was = std::fs::read_to_string(&from).unwrap();
+    let theirs = was.replacen('0', "1", 1);
+    assert_eq!(theirs.len(), was.len());
+    std::fs::remove_file(&from).unwrap();
+    std::fs::write(&from, &theirs).unwrap();
+    assert_eq!(unlink_old(&pair).len(), 1);
+    assert_eq!(std::fs::read_to_string(&from).unwrap(), theirs);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A copy that cannot be made leaves nothing beside the look.
+#[test]
+fn a_copy_that_fails_leaves_nothing() {
+    let dir = scratch("copy-fails");
+    // Opens, and will not read.
+    let from = dir.join("One.cube");
+    std::fs::create_dir(&from).unwrap();
+    assert!(copy_one(&from, &dir.join("Glow.cube")).is_err());
+    assert_eq!(there(&dir), ["One.cube"]);
+    crate::testing::remove_dir_retry(&dir);
 }

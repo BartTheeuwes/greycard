@@ -15,6 +15,8 @@
 //! Each level of a path, made safe on every platform, is what an
 //! export's file name and the import's folders are cut to ([`safe`]).
 
+use std::path::Path;
+
 /// A calendar day and the time on it to the second, as a camera's
 /// clock reads it: no zone and no fraction. Midnight when only the
 /// day is known.
@@ -88,8 +90,9 @@ pub struct Fields {
     pub total: usize,
     /// The frame's place among imports from this capture date, from one.
     pub date_seq: u64,
-    /// The frame's folder under the import's source, its levels
-    /// joined by `/`; empty for a frame in the source itself.
+    /// The frame's folder under the import's source, or for an export
+    /// under its library root, its levels joined by `/`; empty for a
+    /// frame in the source or the root itself.
     pub folder: String,
     /// The frame's title, as METADATA has it; empty when it has none.
     /// An export's alone: an import's frames have no sidecar yet.
@@ -116,9 +119,9 @@ pub const TOKENS: [&str; 15] = [
 ];
 
 /// The tokens an export's Name may hold.
-pub const EXPORT_TOKENS: [&str; 14] = [
+pub const EXPORT_TOKENS: [&str; 15] = [
     "{name}", "{num}", "{seq}", "{total}", "{date}", "{yyyy}", "{mm}", "{dd}", "{hours}", "{mins}",
-    "{secs}", "{ms}", "{camera}", "{title}",
+    "{secs}", "{ms}", "{camera}", "{title}", "{folder}",
 ];
 
 /// What an empty `{folder}` or `{num}` takes with it from beside it: the
@@ -173,6 +176,10 @@ pub fn expand(pattern: &str, f: &Fields) -> Result<String, PatternError> {
 /// number of the `count` frames exported needs, and made safe as an
 /// import's name is. An unknown or unclosed token is an error, and so
 /// is a pattern that fills to nothing.
+///
+/// `{folder}` makes the frame's folders again where the pattern has a
+/// separator after it, as in `{folder}/{name}`; in the file's own name
+/// its levels are joined by `_`, as an import's name joins them.
 ///
 /// A frame with no title fills `{title}` with its file's name, as
 /// `{name}` does, so untitled frames stay told apart. A title too long
@@ -230,7 +237,9 @@ fn fill_titled(pattern: &str, f: &Fields, count: usize) -> Result<String, Patter
 }
 
 /// [`expand`] over `tokens` alone, `{seq}` as wide as [`SEQ_WIDTH`]
-/// or, given the run's `count`, as its last number needs.
+/// or, given an export's `count`, as its last number needs. An export's
+/// pattern holds the folders and the name in one, so there `{folder}`
+/// keeps its levels only ahead of a separator the pattern wrote.
 fn fill(
     pattern: &str,
     f: &Fields,
@@ -303,8 +312,8 @@ fn fill(
                 // is none.
                 "title" if safe(&f.title).is_empty() => f.name.clone(),
                 "title" => f.title.trim().to_string(),
-                // Its levels are `/` alone (`import::folder_under` joins
-                // them so on every platform); a `\` is a character of a
+                // Its levels are `/` alone ([`folder_under`] joins them
+                // so on every platform); a `\` is a character of a
                 // folder's name on Linux, and refused as any other is.
                 // Empty, it takes a separator beside it with it, so
                 // `{folder}-{name}` in the source itself is `{name}`. A
@@ -322,9 +331,14 @@ fn fill(
                     continue;
                 }
                 "folder" => {
-                    out.push_str(&f.folder.replace('\\', "_"));
-                    ends_literal = false;
                     rest = &after[close + 1..];
+                    let folder = f.folder.replace('\\', "_");
+                    if count.is_none() || separator_in(rest) {
+                        out.push_str(&folder);
+                    } else {
+                        out.push_str(&folder.replace('/', "_"));
+                    }
+                    ends_literal = false;
                     continue;
                 }
                 other => return Err(PatternError::Unknown(other.to_string())),
@@ -338,6 +352,41 @@ fn fill(
     }
     out.push_str(rest);
     Ok(out)
+}
+
+/// Whether the pattern's own text has a separator, one inside a token
+/// (`{date:%Y/%m}`) aside.
+fn separator_in(pattern: &str) -> bool {
+    let mut in_token = false;
+    pattern.chars().any(|c| {
+        match c {
+            '{' => in_token = true,
+            '}' => in_token = false,
+            _ => {}
+        }
+        !in_token && matches!(c, '/' | '\\')
+    })
+}
+
+/// `file`'s folder under `base`, its levels joined by `/` whatever the
+/// platform: what `{folder}` fills with. Empty for a file in `base`
+/// itself, or one not under it.
+pub fn folder_under(base: &Path, file: &Path) -> String {
+    file.parent()
+        .and_then(|dir| levels_under(base, dir))
+        .unwrap_or_default()
+}
+
+/// The levels of `dir` under `base` joined by `/`, empty for `base`
+/// itself; none when `dir` is not under it.
+pub fn levels_under(base: &Path, dir: &Path) -> Option<String> {
+    let levels: Vec<_> = dir
+        .strip_prefix(base)
+        .ok()?
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    Some(levels.join("/"))
 }
 
 /// The last run of digits in a file's name, as the camera wrote it:
@@ -648,9 +697,9 @@ mod tests {
     fn an_export_name_refuses_what_it_does_not_know_and_nothing() {
         let f = fields();
         for bad in [
-            "{folder}",
             "{date-seq}",
             "{lens}",
+            "{folder:x}",
             "{name:x}",
             "{camera:short}",
             "{seq:}",
@@ -907,6 +956,60 @@ mod tests {
             ..fields()
         };
         assert_eq!(folders("{folder}", &up).unwrap(), ["x", "y"]);
+    }
+
+    /// In an export's one pattern, `{folder}` makes the folders again
+    /// ahead of a separator, and in the file's own name joins its levels
+    /// by `_`; for a frame in the root itself it is nothing.
+    #[test]
+    fn an_export_s_folder_token_makes_folders_ahead_of_a_separator() {
+        let stem = |folder: &str, pattern: &str| {
+            let f = Fields {
+                folder: folder.into(),
+                ..fields()
+            };
+            export_stem(pattern, &f, 1)
+        };
+        let deep = "Travel/2024/Corsica";
+        for (pattern, want) in [
+            ("{folder}/{name}", "Travel/2024/Corsica/IMG_0042"),
+            ("{folder}\\{name}", "Travel/2024/Corsica/IMG_0042"),
+            ("web/{folder}/{name}", "web/Travel/2024/Corsica/IMG_0042"),
+            ("{folder}/web/{name}", "Travel/2024/Corsica/web/IMG_0042"),
+            ("{folder} web/{name}", "Travel/2024/Corsica web/IMG_0042"),
+            ("{folder}", "Travel_2024_Corsica"),
+            ("{folder}-{name}", "Travel_2024_Corsica-IMG_0042"),
+            (
+                "{yyyy}/{folder}-{name}",
+                "2026/Travel_2024_Corsica-IMG_0042",
+            ),
+            // The `/` inside a token is none of the pattern's.
+            ("{folder} {date:%Y/%m}", "Travel_2024_Corsica 2026_09"),
+        ] {
+            assert_eq!(stem(deep, pattern).as_deref(), Ok(want), "{pattern}");
+        }
+        // In the root itself, the separator beside it goes too.
+        assert_eq!(stem("", "{folder}/{name}").as_deref(), Ok("IMG_0042"));
+        assert_eq!(
+            stem("", "web/{folder}/{name}").as_deref(),
+            Ok("web/IMG_0042")
+        );
+        assert_eq!(stem("", "{folder}"), Err(PatternError::Empty));
+        // Each level made safe, and none climbs out.
+        assert_eq!(
+            stem("a:b/../CON/back\\slash", "{folder}/{name}").as_deref(),
+            Ok("a_b/_CON/back_slash/IMG_0042")
+        );
+    }
+
+    #[test]
+    fn a_folder_is_named_by_its_levels_under_the_base() {
+        let base = Path::new("/photos");
+        assert_eq!(folder_under(base, Path::new("/photos/a/b/X.CR3")), "a/b");
+        assert_eq!(folder_under(base, Path::new("/photos/X.CR3")), "");
+        assert_eq!(folder_under(base, Path::new("/photos2/a/X.CR3")), "");
+        assert_eq!(levels_under(base, base).as_deref(), Some(""));
+        assert_eq!(levels_under(base, Path::new("/photos2/a")), None);
     }
 
     #[test]

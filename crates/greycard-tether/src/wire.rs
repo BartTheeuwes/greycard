@@ -60,8 +60,13 @@ impl<'a> Reader<'a> {
     /// them, then the units. A count of zero is the empty string.
     pub fn string(&mut self) -> Result<String> {
         let count = usize::from(self.u8()?);
+        self.utf16(count * 2)
+    }
+
+    /// `n` bytes of UTF-16, as far as the first zero.
+    pub(crate) fn utf16(&mut self, n: usize) -> Result<String> {
         let units: Vec<u16> = self
-            .bytes(count * 2)?
+            .bytes(n)?
             .as_chunks()
             .0
             .iter()
@@ -156,6 +161,16 @@ impl Params {
         let mut params = Params::default();
         for (slot, word) in params.values.iter_mut().zip(data.as_chunks().0) {
             *slot = u32::from_le_bytes(*word);
+            params.len += 1;
+        }
+        params
+    }
+
+    /// The first five of `given`.
+    pub fn first_of(given: &[u32]) -> Params {
+        let mut params = Params::default();
+        for (slot, value) in params.values.iter_mut().zip(given) {
+            *slot = *value;
             params.len += 1;
         }
         params
@@ -345,5 +360,7 @@ mod tests {
         assert_eq!(Params::read(&[1; 40]).as_slice().len(), MAX_PARAMS);
         assert_eq!(Params::read(&[1, 0, 0]).as_slice(), [0u32; 0]);
         assert_eq!(Params::from([4, 5]).get(4), 0);
+        assert_eq!(Params::first_of(&[7, 8]), Params::from([7, 8]));
+        assert_eq!(Params::first_of(&[7; 9]), Params::from([7; MAX_PARAMS]));
     }
 }

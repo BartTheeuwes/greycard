@@ -554,24 +554,26 @@ fn the_pending_word_waits_with_the_editor() {
         land_develop(&app, &state, LearnedReport::Off, pending()),
         PENDING
     );
-    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker, false);
+    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker);
     assert_eq!(app.get_status(), PENDING, "still editing");
-    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker, true);
+    app.set_grid_open(true);
+    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker);
     assert_eq!(app.get_status(), "", "the grid: the round waits");
     // A first round that lands under the grid says nothing either.
-    app.set_grid_open(true);
     assert_eq!(
         land_develop(&app, &state, LearnedReport::Off, pending()),
         ""
     );
     app.set_grid_open(false);
-    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker, false);
+    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker);
     assert_eq!(app.get_status(), PENDING, "back on the frame");
     // What else the line says is kept either way.
     app.set_status(format!("Portra onto 2 frames; {PENDING}").into());
-    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker, true);
+    app.set_grid_open(true);
+    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker);
     assert_eq!(app.get_status(), "Portra onto 2 frames");
-    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker, false);
+    app.set_grid_open(false);
+    crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker);
     assert_eq!(app.get_status(), format!("Portra onto 2 frames; {PENDING}"));
     crate::testing::cull_toggled(&app);
     assert!(state.borrow().culling.cull.is_some());

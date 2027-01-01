@@ -1,5 +1,24 @@
 use super::*;
 
+/// A GPU's memory is its own only where its adapter is known not to
+/// share the machine's, and never on a Mac; Core ML's, the NPU's, and
+/// the processor's are the machine's whatever the adapter is.
+#[test]
+fn memory_is_a_cards_own_only_where_that_is_known() {
+    assert!(apart(Some(false), false));
+    assert!(!apart(None, false), "not known is shared");
+    assert!(!apart(Some(true), false));
+    assert!(!apart(Some(false), true), "a Mac's is shared");
+    set_test_unified(Some(false));
+    for gpu in [Provider::WebGpu, Provider::Cuda] {
+        assert_eq!(has_its_own_memory(gpu), !cfg!(target_os = "macos"));
+    }
+    for other in [Provider::CoreMl, Provider::Npu, Provider::Cpu] {
+        assert!(!has_its_own_memory(other), "{other:?}");
+    }
+    set_test_unified(None);
+}
+
 /// A Subject on a WebGPU machine with neither model: the GPU file
 /// is offered; its fetch fails (faked here), and the original is
 /// offered next; declining the original leaves the shape waiting;

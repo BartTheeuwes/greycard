@@ -496,20 +496,39 @@ mod tests {
     fn the_params_are_laid_out_as_the_shader_reads_them() {
         use super::Params;
         use std::mem::offset_of;
-        assert_eq!(offset_of!(Params, size), 0);
-        assert_eq!(offset_of!(Params, y0), 8);
-        assert_eq!(offset_of!(Params, distortion), 12);
-        assert_eq!(offset_of!(Params, dims), 16);
-        assert_eq!(offset_of!(Params, scale), 24);
-        assert_eq!(offset_of!(Params, radius_scale), 28);
-        assert_eq!(offset_of!(Params, vignetting_scale), 32);
-        assert_eq!(offset_of!(Params, ca), 36);
-        assert_eq!(offset_of!(Params, vignetting), 40);
-        assert_eq!(offset_of!(Params, moves), 44);
-        assert_eq!(offset_of!(Params, dist), 48);
-        assert_eq!(offset_of!(Params, dist2), 64);
-        assert_eq!(offset_of!(Params, red), 80);
-        assert_eq!(offset_of!(Params, blue), 96);
-        assert_eq!(offset_of!(Params, vig), 112);
+        let module =
+            naga::front::wgsl::parse_str(include_str!("lens.wgsl")).expect("lens.wgsl parses");
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Params"))
+            .expect("lens.wgsl has Params");
+        let naga::TypeInner::Struct { members, span } = &ty.inner else {
+            panic!("Params is not a struct");
+        };
+        assert_eq!(*span as usize, std::mem::size_of::<Params>());
+        for (field, offset) in [
+            ("size", offset_of!(Params, size)),
+            ("y0", offset_of!(Params, y0)),
+            ("distortion", offset_of!(Params, distortion)),
+            ("dims", offset_of!(Params, dims)),
+            ("scale", offset_of!(Params, scale)),
+            ("radius_scale", offset_of!(Params, radius_scale)),
+            ("vignetting_scale", offset_of!(Params, vignetting_scale)),
+            ("ca", offset_of!(Params, ca)),
+            ("vignetting", offset_of!(Params, vignetting)),
+            ("moves", offset_of!(Params, moves)),
+            ("dist", offset_of!(Params, dist)),
+            ("dist2", offset_of!(Params, dist2)),
+            ("red", offset_of!(Params, red)),
+            ("blue", offset_of!(Params, blue)),
+            ("vig", offset_of!(Params, vig)),
+        ] {
+            let member = members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(field))
+                .unwrap_or_else(|| panic!("Params.{field}"));
+            assert_eq!(member.offset as usize, offset, "Params.{field}");
+        }
     }
 }

@@ -57,6 +57,17 @@ pub fn stem_key(path: &Path) -> Option<String> {
     pairs.then(|| folded_stem(path))?
 }
 
+/// The stem of a raw as [`stem_key`] gives it, and of a picture of any
+/// kind: a TIFF, a PNG, or a HEIF is in no pair, and beside a raw of its
+/// name it is still that raw's picture.
+pub(crate) fn picture_stem(path: &Path) -> Option<String> {
+    if greycard_core::decode::is_raw_path(path) {
+        stem_key(path)
+    } else {
+        folded_stem(path)
+    }
+}
+
 /// The name of `path` up to its last dot, case folded.
 fn folded_stem(path: &Path) -> Option<String> {
     Some(path.file_stem()?.to_string_lossy().to_lowercase())
@@ -790,6 +801,11 @@ mod tests {
             Some("img_1")
         );
         assert_eq!(stem_key(Path::new("/s/IMG_1.tif")), None);
+        for name in ["IMG_1.CR3", "IMG_1.JpEg", "IMG_1.tif", "IMG_1.HIF"] {
+            let stem = picture_stem(&Path::new("/s").join(name));
+            assert_eq!(stem.as_deref(), Some("img_1"), "{name}");
+        }
+        assert_eq!(picture_stem(Path::new("/s/IMG_1.ORI")), None);
         assert_eq!(stem_key(Path::new("/s/IMG_1.CR3.gcd")), None);
         assert_eq!(stem_key(Path::new("/s/IMG_1.xmp")), None);
         // The index's key: the folder, then the stem, for the kind

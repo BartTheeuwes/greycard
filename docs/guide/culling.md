@@ -26,6 +26,8 @@ grid, the Loupe, and Develop alike.
 | U | Unflag |
 | 6, 7, 8, 9 | Red, yellow, green or blue label; press again to clear it |
 
+Each of these can be given another key in **Settings > Keys**.
+
 Purple has no key; set it from the frame menu.
 
 **Right-click** a frame in the filmstrip, the grid or the picture for
@@ -40,7 +42,9 @@ wrong way up, as **[** and **]** do.
 The keys and the menu act on every selected frame (Ctrl+click or
 Shift+click to select more than one, Ctrl+A for every frame shown).
 A label key on a mixed selection sets the label on all of them; press
-it again to clear it from all.
+it again to clear it from all. A rating key does the same once **Clear
+a rating by pressing its key again** is on, in **Settings** ›
+**Library** under **CULLING**.
 
 A rating, flag and label belong to the file, so a frame and its
 [versions](presets-and-history.md#versions-of-a-frame) share them: set
@@ -119,7 +123,8 @@ Each thumbnail shows its stars and its flag on the line under its
 picture, in the grid and the filmstrip, and you can click them there
 (see [What a thumbnail shows](library.md#what-a-thumbnail-shows)). A
 labeled frame's whole cell is tinted toward its label's color in both,
-so a run of red frames stands out. A rating, flag, or label key also
+so a run of red frames stands out, and once selected it has a ring of
+that color round its picture. A rating, flag, or label key also
 says its word, such as "3 stars", at the bottom of the window for a few
 seconds, in every view, and so does undoing one. In Develop a badge with
 the flag, the stars, and the label shows over the picture for a moment
@@ -173,10 +178,12 @@ to put it on the rest), and titles that differ show as **Mixed**; a
 title typed there replaces all of them. **Ctrl+Z** takes back a
 keyword or a title like a rating.
 
-Under the fields, **Author** and **Copyright** show the name and the
-notice in the file itself, as set in the camera. They are there to
-read, not to type in, and a frame with neither shows neither. The ones
-you want written into your exports are in
+Under the fields, **Author** and **Copyright** show the frame's own name
+and notice when it has them (see
+[Which fields METADATA shows](#which-fields-metadata-shows)), and
+otherwise the ones in the file itself, as set in the camera. They are
+there to read, not to type in, and a frame with neither shows neither.
+The ones you want written into every export are in
 [Settings](settings.md#metadata).
 
 The caption and the place fields work as the title does. All of them
@@ -186,6 +193,36 @@ Keywords and the title are saved in the `.gcd`, and with **Write XMP
 sidecars** on they go into the XMP as well. The filter's **Keyword**
 column and its `keyword:` term find the words you add, and
 `keyword=Places` finds every keyword under Places too.
+
+### Which fields METADATA shows
+
+**Fields**, at the top of the section, chooses what it shows. The choice
+is the same in Library, the Loupe, and Info, and greycard remembers it.
+
+| **Fields** | What the section shows |
+|---|---|
+| **Default** | The fields above. |
+| **EXIF** | What the camera wrote: the camera and lens, the exposure and how it was set, the white balance, the flash, the capture time, the position, and the camera's own author and copyright. To read, not to type in; what the file does not say is left out. |
+| **IPTC** | The title, the caption, the keywords, and the place, and under them who made the frame and how it may be used. |
+| **EXIF + IPTC** | Both, one under the other. |
+
+The fields **IPTC** adds are typed as the title is, and go on every
+selected frame:
+
+| Field | What it holds |
+|---|---|
+| **Author** | Who made the frame. Put a semicolon between two names. |
+| **Copyright** | The notice, such as "© 2026 Jo Berg". |
+| **Copyright status** | **Unknown**, **Copyrighted**, or **Public domain**. |
+| **Usage terms** | What the frame may be used for. |
+| **Copyright web page** | The address of a page with the terms. |
+| **E-mail**, **Website** | How to reach the author. |
+
+They start empty, whatever the camera wrote. A frame's own **Author** and
+**Copyright** go into its exports in place of the ones in
+[Settings](settings.md#metadata) and the camera's, and the rest go into
+the exports' XMP. All are saved in the `.gcd`, and in the `.xmp` with
+**Write XMP sidecars** on.
 
 ## Culling mode
 
@@ -315,13 +352,13 @@ greycard has indexed the folder.
   and **Turn right** on the frame menu do. They work in the grid and
   in Develop too, unless a brush or a repair tool is in hand, when
   they size it. In culling nothing is developed.
-- **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo your rating, flag, and
-  label changes from this session. They don't touch any edit. In
+- **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo your rating, flag,
+  label, and [stack](#stacks) changes from this session. They don't touch any edit. In
   the grid the same keys take back a rating, flag, or label too
   when it was the last thing you did, and bring back a frame the
   filter hid. In Develop they reach only the open frame's rating,
-  flag, and label changes, plus the one that hid a frame and moved
-  you here, as long as you have not moved since; undoing it brings
+  flag, and label changes, the stacking it was part of, and the change
+  that hid a frame and moved you here, as long as you have not moved since; undoing it brings
   that frame back. A change over several frames is undone whole, or
   for the open frame alone when another of them changed since.
 - **Enter** or **D** goes to Develop on the frame you are on. **Esc**
@@ -454,7 +491,7 @@ In the lightbox:
   next session. The lightbox's count across is kept separately from
   the grid's cell size: changing one leaves the other as it was.
 - The arrow keys, **Home**, and **End** move through the frames. A ring
-  marks the frame you are on, and a thinner one the rest of the
+  marks the frame you are on, and a fainter one the rest of the
   selection.
 - **Return**, or a double-click, opens the frame in the Loupe.
   **Return**, **Esc**, or **L** there bring you back to the lightbox
@@ -508,12 +545,28 @@ top, until you open it.
   reads each frame's embedded preview, which takes about a minute for
   a card of raws, longer for Fuji's large previews; the index keeps
   what it learned, so the next time is quick.
+- **Stack brackets** on the frame menu finds the exposure brackets
+  among the selected frames, or with fewer than two selected in the
+  folders you are looking at, and stacks each one, closed, with its
+  middle exposure on top. A bracket is two to nine frames shot one
+  after another at evenly stepped exposures. Frames the camera marks as
+  bracketed are found by its mark; others only when nothing else
+  explains the steps, so a bracket dialed by hand may be left out.
+  Frames already in a stack are left as they are. To merge the
+  brackets, select their stacks and choose **Merge 2 brackets to HDR**,
+  or however many there are; for one alone, open its stack, select its
+  frames, and choose **Merge to HDR**.
 - **Set as top of stack** on the frame menu, or **Shift+S** in the
   grid, puts a frame on top. **Shift+[** and **Shift+]** in the grid
   move the frame you are on up or down in its stack; moved to the first
   place, it is the top. **Remove from stack** takes the selected
   frames out; a stack left with one frame is no stack. **Unstack**, or
-  **Ctrl+Shift+G**, undoes it.
+  **Ctrl+Shift+G**, takes the stack apart; with every frame selected,
+  it takes apart every stack in the list, those you made yourself too.
+- **Ctrl+Z** takes back the last Stack, Unstack, Stack bursts, or Stack
+  brackets in one step, however many stacks it made or took apart, and
+  **Ctrl+Shift+Z** does it again. A frame you have deleted, moved to
+  another folder, or stacked elsewhere since stays as it is.
 - **Compare stack** on the frame menu opens culling on the stack's
   frames side by side, two, three or four up.
 - What you do to a closed stack, a rating, a flag, an export, a

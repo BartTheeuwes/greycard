@@ -5,6 +5,7 @@ use super::*;
 use crate::canon::events::fixtures as eos_fixtures;
 use crate::codes::response;
 use crate::data::fixtures::{device_info, object_info};
+use crate::layout::fixtures as windows;
 use crate::mock::{Mock, Step};
 use crate::props::fixtures::{description, listed, text};
 use crate::sony::properties::fixtures::{answer, sony};
@@ -433,5 +434,35 @@ fn a_number_we_do_not_know_is_not_shown() {
     // Dates, addresses, and network settings among those with names.
     for code in [0x5011, 0x501D, 0x501E, 0xD223, 0xD274] {
         assert!(!is_known(Some(Maker::Sony), code), "{code:x}");
+    }
+}
+
+#[test]
+fn a_dataset_of_the_systems_own_keeps_the_owners_too() {
+    let told = |operation, data: Vec<u8>| {
+        let step = Step::data(operation, &[], data);
+        record(
+            Maker::Canon,
+            Redact::Yes,
+            vec![step],
+            &[(operation, &[][..])],
+        )
+    };
+    for layout in windows::others() {
+        let texts = ["Maker", "Body", "1.0", SECRET];
+        let data = windows::device_info(layout, "a.com: 1;", &[0x1001, 0x9115], texts);
+        let out = told(op::GET_DEVICE_INFO, data);
+        assert!(!tells(&out, SECRET), "{layout:?}: {out}");
+        assert!(tells(&out, "Body") && out.contains("01 10 15 91"));
+    }
+    for count in windows::other_counts() {
+        let mut data = object_info(0xB108, 9, "");
+        data.truncate(52);
+        for text in [SECRET, "20261223T101500", "", ""] {
+            data.extend(windows::text(count, text));
+        }
+        let out = told(op::GET_OBJECT_INFO, data);
+        assert!(!tells(&out, SECRET), "{count:?}: {out}");
+        assert!(out.contains("08 b1 00 00 09 00 00 00"), "{out}");
     }
 }

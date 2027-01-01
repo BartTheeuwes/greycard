@@ -1,8 +1,9 @@
 //! The FILM section: the film simulation's switch, its two stocks (the
 //! paper standing down for a slide, which is scanned), the filter in
-//! front of the lens, its Exposure, and how much of its halation and its
-//! grain, between the panel and the edit (`greycard_edit::Film`, the
-//! engine's `film`).
+//! front of the lens, the film's format, its Exposure, and how much of
+//! its halation and its grain, the grain's luma and chroma apart where
+//! they are split, between the panel and the edit
+//! (`greycard_edit::Film`, the engine's `film`).
 //!
 //! The section's controls show only where the film data is on this
 //! machine, read on a thread at start ([`install`]); without it the
@@ -15,17 +16,20 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use greycard_edit::{Film, LensFilter};
+use greycard_edit::{Film, FilmFormat, LensFilter};
 use greycard_engine::film::{self, Pack};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::{App, MenuOption, STATE};
+use crate::{App, MenuOption, STATE, State};
 
 /// A pairing: the negative's id and the paper's.
 type Pair = (String, String);
+/// A file and the size it develops at, none until known.
+type PanelFrame = (PathBuf, Option<(u32, u32)>);
 
 thread_local! {
     /// The pack the window offers the section from, once read
@@ -36,6 +40,9 @@ thread_local! {
     /// pairing, each with the thread's answer to come.
     static ASKED: RefCell<HashMap<Pair, Receiver<Result<f32, String>>>> =
         RefCell::new(HashMap::new());
+    /// The panel's file and the size it develops at, once known
+    /// ([`panel_frame`]): what a first switch-on picks the format by.
+    static FRAME: RefCell<Option<PanelFrame>> = const { RefCell::new(None) };
     /// The timer that looks for the answers while any is out.
     static LOOKS: slint::Timer = slint::Timer::default();
 }
@@ -154,13 +161,24 @@ fn current(app: &App) -> Film {
     }
 }
 
+/// Whether `film` stands as `start` has it: nothing for the section's
+/// reset to do, and no dot for its tool. Both off is that, whatever
+/// each keeps: switched on once, an edit keeps the stocks and the base
+/// recorded then for the next switch-on, and off they render nothing.
+pub(crate) fn stands_as(film: &Film, start: &Film) -> bool {
+    film == start || !(film.enabled || start.enabled)
+}
+
 /// `film` on the panel.
 pub(crate) fn show(app: &App, film: &Film) {
     app.set_film_enabled(film.enabled);
     app.set_film_exposure(film.exposure);
     app.set_film_halation(film.halation_held());
     app.set_film_grain(film.grain_held());
+    app.set_film_grain_split(film.grain_color_held().is_some());
+    app.set_film_grain_chroma(film.grain_color_held().unwrap_or(film.grain_held()));
     app.set_film_filter(film.filter.name().into());
+    app.set_film_format(film.format.name().into());
     show_stocks(app, film);
 }
 
@@ -187,12 +205,39 @@ pub(crate) fn show_stocks(app: &App, film: &Film) {
     app.set_film_negative_name(film::name_of(&pack, &negative).into());
     let scanned = film::scans(&pack, &negative);
     app.set_film_scanned(scanned);
+    app.set_film_one_color(film::one_color(&pack, &negative, &paper));
     app.set_film_paper_name(film::name_of(&pack, &paper).into());
     let matched = film.base_held().is_some()
         || !matches!(film::base_known(&pack, &negative, &paper), Some(Err(_)));
     app.set_film_known(
         film::offers(&pack, &negative) && (scanned || film::offers(&pack, &paper)) && matched,
     );
+}
+
+/// The panel is cell `c`'s, or no file's: the frame a first switch-on of
+/// the film picks its format by.
+pub(crate) fn panel_frame(st: &State, c: Option<usize>) {
+    let frame = c.and_then(|c| st.path_at(c)).map(|p| {
+        let size = crate::panel::browser::known_raw_size(st, p);
+        (p.clone(), size)
+    });
+    FRAME.with(|f| *f.borrow_mut() = frame);
+}
+
+/// The format the panel's frame picks by its size, 35 mm where its file
+/// will not say. A size the open has not said yet is read from the
+/// file's header here, once: it is wanted for the switch just pressed.
+fn picked_format() -> FilmFormat {
+    FRAME.with(|f| {
+        let mut f = f.borrow_mut();
+        let Some((path, size)) = f.as_mut() else {
+            return FilmFormat::default();
+        };
+        if size.is_none() {
+            *size = crate::preset_fit::raw_size(path);
+        }
+        size.map_or_else(FilmFormat::default, film::format_for)
+    })
 }
 
 /// The film as the panel holds it, over `base`'s: `base` itself where
@@ -203,7 +248,8 @@ pub(crate) fn show_stocks(app: &App, film: &Film) {
 /// match is asked of a thread of its own ([`ask`]), never made here,
 /// and written into the edit when it comes back ([`landed`]); the
 /// develop matches the pair itself meanwhile. The menus offer only the
-/// data's stocks.
+/// data's stocks. With the stocks goes the format the picture's size
+/// picks, on the panel at once so that the next read has it too.
 pub(crate) fn read(app: &App, base: &Film) -> Film {
     let mut f = Film {
         enabled: app.get_film_enabled(),
@@ -212,6 +258,7 @@ pub(crate) fn read(app: &App, base: &Film) -> Film {
         base: base.base,
         exposure: crate::panel::edit::read_at(app.get_film_exposure(), base.exposure, 100.0),
         filter: LensFilter::from_name(&app.get_film_filter()),
+        format: FilmFormat::from_name(&app.get_film_format()),
         ..base.clone()
     };
     // An amount not moved keeps the form the edit has it in, a file's
@@ -225,12 +272,27 @@ pub(crate) fn read(app: &App, base: &Film) -> Film {
     if grain != base.grain_held() {
         f.set_grain(grain);
     }
+    let was = base.grain_color_held();
+    let color = app.get_film_grain_split().then(|| {
+        read_at(
+            app.get_film_grain_chroma(),
+            was.unwrap_or(base.grain_held()),
+            100.0,
+        )
+    });
+    if color != was {
+        f.set_grain_color(color);
+    }
     if f == *base {
         return f;
     }
     let Some(pack) = pack_here() else {
         return f;
     };
+    if !base.chosen() && f.format == FilmFormat::default() {
+        f.format = picked_format();
+        app.set_film_format(f.format.name().into());
+    }
     if f.negative.is_empty() {
         f.negative = film::default_negative(&pack).unwrap_or_default();
     }

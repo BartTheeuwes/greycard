@@ -378,7 +378,7 @@ pub(crate) fn show_narrowed(st: &State, app: &App) {
         Some(any) => any,
         None => crate::library::facet_rows(st).iter().any(|r| !r.inert),
     };
-    let any = !rows.is_empty() || crate::library::narrowed_waiting(st) || in_hand();
+    let any = rows.iter().any(|r| !r.inert) || crate::library::narrowed_waiting(st) || in_hand();
     let note = crate::library::facet_note(st, any);
     store.set_facet_note(note.into());
 }

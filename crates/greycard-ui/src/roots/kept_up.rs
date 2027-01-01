@@ -220,7 +220,7 @@ pub(crate) fn merge(
         && gone.as_ref() != Some(&st.files[on])
     {
         let path = &st.files[on];
-        let at = next.partition_point(|p| p.file_name() < path.file_name());
+        let at = where_its_name_sorts(&next, path);
         next.insert(at, path.clone());
         from.insert(at, Some(on));
         ids.insert(at, None);
@@ -569,5 +569,30 @@ pub(crate) fn empty_view(st: &mut State, app: &App) {
     if st.window.batch {
         st.launch.failed = true;
         let _ = slint::quit_event_loop();
+    }
+}
+
+/// Where a path goes in a list sorted by name, by the order the
+/// library sorts names in ([`greycard_library::order::compare_names`]).
+fn where_its_name_sorts(list: &[PathBuf], path: &Path) -> usize {
+    fn name(p: &Path) -> std::borrow::Cow<'_, str> {
+        p.file_name().unwrap_or_default().to_string_lossy()
+    }
+    let its = name(path);
+    list.partition_point(|p| greycard_library::order::compare_names(&name(p), &its).is_lt())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame kept in a list by name goes where its number puts it,
+    /// as the list itself is sorted, and not where its characters do.
+    #[test]
+    fn a_frame_kept_in_the_list_goes_where_its_number_sorts() {
+        let list = [PathBuf::from("2.tif"), PathBuf::from("10.tif")];
+        assert_eq!(where_its_name_sorts(&list, Path::new("3.tif")), 1);
+        assert_eq!(where_its_name_sorts(&list, Path::new("1.tif")), 0);
+        assert_eq!(where_its_name_sorts(&list, Path::new("b.tif")), 2);
     }
 }

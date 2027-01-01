@@ -159,10 +159,15 @@ fn an_export_is_of_the_frame_it_was_pressed_on() {
     crate::rows::land_pending(&state, &app, &worker);
     let st = state.borrow();
     assert_eq!(st.current, Some(2), "the export opened nothing");
-    // A set of one, into the folder the sheet shows for it.
+    // A set of one, beside its original as the sheet says, and y's: the
+    // one frame with a turn in its edit.
     let set = st.work.exporting.clone().expect("the set");
     assert_eq!(set.total, 1);
-    assert_eq!(set.folder.as_deref(), files[1].parent());
+    assert_eq!((&set.folder, &set.sub), (&None, &None));
+    let turns: Vec<_> = (st.work.export_held.iter())
+        .map(|(_, _, e)| e.geometry.turns)
+        .collect();
+    assert_eq!(turns, [1]);
     set.cancel();
     drop(st);
     state.borrow_mut().views.index_reader = None;
@@ -195,6 +200,7 @@ fn an_export_landing_in_culling_takes_each_frames_own_edit() {
         assert!(!st.from_row[1].read);
     }
     state.borrow_mut().work.export_last_folder = Some(dir.join("out"));
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
     app.invoke_export_queue_add();
     assert!(state.borrow().work.export_queue.is_empty(), "waiting");
     // Into culling, on to y; then the read lands.
@@ -1587,6 +1593,44 @@ fn two_keys_during_one_read_both_apply_in_order() {
         (on_disk.meta.rating, on_disk.meta.flag),
         (2, meta::Flag::Pick)
     );
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A rating key that clears is settled when it lands, not at the press:
+/// against the stars in the sidecar read, not the index row's, and
+/// after the keys queued before it.
+#[test]
+fn a_rating_key_that_clears_is_settled_as_it_lands() {
+    let (dir, files, writer, app, state, worker) = rated_under_a_root("rows-rating-toggle");
+    // Rated elsewhere since the index was made, whose row says 3.
+    let mut s = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+    s.meta.rating = 5;
+    s.save(&files[0]).unwrap();
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    app.set_rating_key_clears(true);
+    app.invoke_rating_key_clears_changed();
+    let press = |row: i32, keys: &[&str]| {
+        crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, row, false);
+        for &key in keys {
+            assert!(app.invoke_meta_key(key.into()));
+        }
+        assert!(!state.borrow().views.loads.queue.is_empty(), "queued");
+        crate::rows::land_pending(&state, &app, &worker);
+    };
+    let rating = |i: usize| {
+        let on_disk = Sidecar::load_as_file(&files[i]).unwrap().unwrap();
+        assert_eq!(state.borrow().sidecars[i].meta.rating, on_disk.meta.rating);
+        on_disk.meta.rating
+    };
+    assert_eq!(state.borrow().sidecars[0].meta.rating, 3, "the row's");
+    press(0, &["3"]);
+    assert_eq!(rating(0), 3, "set over the file's 5, not cleared");
+    press(1, &["4", "4"]);
+    assert_eq!(rating(1), 0, "the second press sees the first's");
     state.borrow_mut().views.index_reader = None;
     drop(state);
     drop(writer);

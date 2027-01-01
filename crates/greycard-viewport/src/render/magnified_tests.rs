@@ -396,6 +396,72 @@ fn whole_zooms_are_blocks_and_fractions_smooth() {
     }
 }
 
+/// Stars on a night sky, straightened: the window's resample is the
+/// export's, and neither leaves a pixel darker than the sky beside a
+/// star, where the bare kernel left a channel at nothing.
+#[test]
+fn a_turned_star_field_is_the_exports_with_no_dark_ring() {
+    use greycard_edit::geometry::{Aspect, Geometry};
+    let Some((device, queue)) = device("a turned star field") else {
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    let (w, h) = (96usize, 64usize);
+    let mut image = WorkingImage {
+        width: w,
+        height: h,
+        data: vec![0.05; w * h * 3],
+    };
+    for y in (5..h - 5).step_by(9) {
+        for x in (5..w - 5).step_by(11) {
+            for (dy, dx) in [(0, 0), (0, 1), (1, 0)] {
+                image.data[((y + dy) * w + x + dx) * 3..][..3].fill(1.0);
+            }
+        }
+    }
+    let g = Geometry {
+        angle: 7.0,
+        aspect: Aspect::Original,
+        ..Geometry::default()
+    };
+    assert!(g.resamples());
+    let (sw, sh) = (w as f32, h as f32);
+    let frame = g.frame(sw, sh, None);
+    let export = greycard_render::geometry::apply(&image, &g).unwrap();
+    let (fw, fh) = (export.width, export.height);
+    renderer.upload(&Halves::from_image(&export, None));
+    let center = (fw as f32 / 2.0, fh as f32 / 2.0);
+    let want = shot(
+        &mut renderer,
+        fw as u32,
+        fh as u32,
+        &view_of(fw, fh, 1.0, center),
+    );
+    renderer.upload(&Halves::from_image(&image, None));
+    let v = View {
+        matrix: g.matrix(sw, sh),
+        persp: g.perspective(sw, sh),
+        plane: g.plane_size(sw, sh),
+        cubic: true,
+        frame_origin: frame.origin,
+        frame_size: frame.size,
+        ..view_of(w, h, 1.0, center)
+    };
+    let got = shot(&mut renderer, fw as u32, fh as u32, &v);
+    // The sky, as the most of the frame shows it.
+    let mut counts = [0usize; 256];
+    want.pixels().for_each(|p| counts[p[1] as usize] += 1);
+    let sky = (0..256).max_by_key(|&i| counts[i]).unwrap() as u8;
+    assert!(sky > 20, "a sky to go under: {sky}");
+    for (x, y, p) in got.enumerate_pixels() {
+        let q = want.get_pixel(x, y);
+        for k in 0..3 {
+            assert!(p[k].abs_diff(q[k]) <= 2, "{x},{y}: {p:?} against {q:?}");
+            assert!(p[k] >= sky - 1, "{x},{y}: {p:?} under the sky's {sky}");
+        }
+    }
+}
+
 /// A free crop's origin falls between source pixels, and the export,
 /// with nothing to resample, takes the source pixel each frame pixel's
 /// center falls in. Past 1:1 the blocks are those pixels, to the byte
@@ -453,7 +519,7 @@ fn a_free_crops_blocks_are_the_exports_pixels() {
                 );
                 renderer.upload(&Halves::from_image(&image, None));
                 let v = View {
-                    matrix: g.matrix(),
+                    matrix: g.matrix(sw, sh),
                     persp: g.perspective(sw, sh),
                     plane: (pw, ph),
                     cubic: g.resamples(),
@@ -542,7 +608,7 @@ fn a_stretched_and_sheared_draw_is_the_exports_pixels() {
         );
         renderer.upload(&Halves::from_image(&image, None));
         let v = View {
-            matrix: g.matrix(),
+            matrix: g.matrix(sw, sh),
             persp: g.perspective(sw, sh),
             plane: g.plane_size(sw, sh),
             cubic: g.resamples(),
@@ -625,7 +691,7 @@ fn a_perspective_at_part_strength_is_the_exports_pixels() {
         );
         renderer.upload(&Halves::from_image(&image, None));
         let v = View {
-            matrix: g.matrix(),
+            matrix: g.matrix(sw, sh),
             persp: g.perspective(sw, sh),
             plane: g.plane_size(sw, sh),
             cubic: g.resamples(),
@@ -843,7 +909,7 @@ fn a_crop_past_the_edge_is_the_exports_black() {
         };
         let on_picture = |x: u32, y: u32| share(x, y, 1.0) >= 1.0;
         let base = View {
-            matrix: g.matrix(),
+            matrix: g.matrix(sw, sh),
             persp: g.perspective(sw, sh),
             plane: g.plane_size(sw, sh),
             cubic: g.resamples(),
@@ -949,7 +1015,7 @@ fn past_the_edge_a_pixel_keeps_its_share() {
         // either way on a card: a sixteenth of the picture's level.
         for zoom in [1u32, 4] {
             let v = View {
-                matrix: g.matrix(),
+                matrix: g.matrix(sw, sh),
                 persp: g.perspective(sw, sh),
                 plane: g.plane_size(sw, sh),
                 cubic: g.resamples(),
@@ -1109,7 +1175,7 @@ fn grain_past_1_to_1_is_the_exports_magnified() {
                     zoom,
                     blocks,
                     center,
-                    matrix: g.matrix(),
+                    matrix: g.matrix(sw, sh),
                     persp: g.perspective(sw, sh),
                     plane: g.plane_size(sw, sh),
                     cubic: g.resamples(),

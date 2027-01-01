@@ -286,7 +286,7 @@ fn cpuinfo_name(cpuinfo: &str) -> Option<String> {
 /// all answer, or the folder through `xdg-open` when none does.
 /// Blocks until the file manager has been asked. Never from a test,
 /// whatever its caller does.
-fn reveal(file: &Path) -> Result<()> {
+pub(crate) fn reveal(file: &Path) -> Result<()> {
     if cfg!(test) {
         return Ok(());
     }
@@ -317,25 +317,34 @@ fn reveal_here(file: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `file` as a `file://` address, by its bytes: a name that is not
+/// UTF-8 is still that file's.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn file_uri(file: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut uri = String::from("file://");
+    for &b in file.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+            uri.push(b as char);
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 fn reveal_here(file: &Path) -> Result<()> {
     use zbus::blocking::{Connection, Proxy};
     const SERVICE: &str = "org.freedesktop.FileManager1";
-    let uri = format!(
-        "file://{}",
-        file.to_string_lossy()
-            .split('/')
-            .map(|c| encode(c, usize::MAX))
-            .collect::<Vec<_>>()
-            .join("/")
-    );
+    let uri = file_uri(file);
     let shown = Connection::session().and_then(|conn| {
         let manager = Proxy::new(&conn, SERVICE, "/org/freedesktop/FileManager1", SERVICE)?;
         manager.call_method("ShowItems", &(vec![uri], ""))?;
         Ok(())
     });
     if let Err(e) = shown {
-        tracing::debug!("report: no file manager on the bus ({e}); xdg-open instead");
+        tracing::debug!("reveal: no file manager on the bus ({e}); xdg-open instead");
         let dir = file.parent().unwrap_or(file);
         let status = crate::adapter::scrub(&mut std::process::Command::new("xdg-open"))
             .arg(dir)
@@ -414,6 +423,21 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The file manager's address for a file is its name's bytes, so
+    /// nothing in a name ends it, adds a second, or names another file.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn a_files_address_is_its_names_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let uri = |b: &[u8]| file_uri(Path::new(std::ffi::OsStr::from_bytes(b)));
+        assert_eq!(
+            uri(b"/a b/-x \"'%#?\n.jpg"),
+            "file:///a%20b/-x%20%22%27%25%23%3F%0A.jpg"
+        );
+        assert_eq!(uri(b"/caf\xE9.jpg"), "file:///caf%E9.jpg");
+        assert_eq!(uri("/é.jpg".as_bytes()), "file:///%C3%A9.jpg");
+    }
 
     fn report() -> Report {
         Report {

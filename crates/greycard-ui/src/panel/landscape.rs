@@ -325,6 +325,10 @@ mod tests {
             });
             st.develop.target = Some(0);
         }
+        {
+            let st = state.borrow();
+            crate::panel::edit::show_edit(&st, &st.develop.edit, &app, Some(0));
+        }
         (app, state, worker)
     }
 
@@ -567,7 +571,7 @@ mod tests {
     #[test]
     fn no_menu_opens_for_a_mask_deleted_in_between() {
         let (app, state, _worker) = answered();
-        app.invoke_delete_adjustment();
+        crate::testing::delete_mask(&app);
         assert!(state.borrow().develop.edit.adjustments.is_empty());
         a_turn();
         assert_eq!(popups(&app), 0);
@@ -580,7 +584,10 @@ mod tests {
             });
             st.develop.target = Some(0);
         }
-        app.set_target(1);
+        {
+            let st = state.borrow();
+            crate::panel::edit::show_edit(&st, &st.develop.edit, &app, Some(0));
+        }
         a_turn();
         assert_eq!(popups(&app), 0);
         assert!(!app.get_landscape_menu_shown());
@@ -594,20 +601,28 @@ mod tests {
         assert!(!app.get_landscape_menu_shown());
     }
 
-    /// The button sits beside Sky and its menu is what was found, each
-    /// entry making its kind.
+    /// Landscape sits after Background, on the empty tab and in the
+    /// shape menu, and its menu is what was found, each entry making
+    /// its kind.
     #[test]
-    fn the_button_is_beside_sky_and_its_menu_is_what_was_found() {
+    fn landscape_follows_background_and_its_menu_is_what_was_found() {
         let slint = greycard_slint::MASK_SLINT;
         let (before, button) = slint
             .split_once("landscape-button := PanelButton {")
-            .expect("the button");
-        let row = before.rsplit("HorizontalLayout {").next().unwrap();
-        assert!(row.contains("root.add-shape(\"Sky\""), "{row}");
+            .expect("the empty tab's button");
+        let previous = before.rsplit("PanelButton {").next().unwrap();
+        assert!(previous.contains("@tr(\"Background\")"), "{previous}");
         assert!(button.contains("text: @tr(\"Landscape\");"));
         assert!(button.contains("mountain.svg"));
-        assert!(button.contains("root.find-landscape(root.shape-mode)"));
-        let menu = button.split("PopMenu {").nth(1).unwrap();
+        assert!(button.contains("root.create-with-landscape()"));
+        let menus = greycard_slint::MASK_MENUS_SLINT;
+        let (before, _) = menus
+            .split_once("root.landscape-picked();")
+            .expect("the shape menu's entry");
+        let previous = before.rsplit("PopItem {").nth(1).unwrap();
+        assert!(previous.contains("@tr(\"Background\")"), "{previous}");
+        assert!(slint.contains("landscape-picked => { root.find-landscape(root.pending-op); }"));
+        let menu = slint.split("landscape-menu := PopMenu {").nth(1).unwrap();
         assert!(menu.contains("for offer[i] in root.landscape-offers: PopItem"));
         assert!(menu.contains("root.add-landscape(root.landscape-kinds[i])"));
     }

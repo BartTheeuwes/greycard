@@ -141,10 +141,41 @@ impl Unwritten {
         encode_rendered(&self.rendered, &self.edit, &self.written, self.lens.clone())
     }
 
-    /// The frame's own pixels, as developed: what the develop of a
-    /// frame like it is priced by.
-    pub fn developed(&self) -> u64 {
-        self.developed
+    /// What the next frame is reckoned to take beside this one while it
+    /// is written, were it a frame like it: its develop
+    /// ([`super::writer::reserve`]), and its enlarging.
+    pub fn next(&self, gpu: crate::memory::Gpu) -> u64 {
+        let uses = crate::memory::Uses::of(&self.edit);
+        super::writer::reserve(self.developed, gpu, uses).saturating_add(self.enlarging(uses))
+    }
+
+    /// What the finish of a frame like it holds beside its develop where
+    /// the export is made larger: the enlarged picture (three f32), the
+    /// resize's half-way one, the sharpen's and the finish's planes, and
+    /// the file's pixels, [`ENLARGED`] bytes a pixel of the export; and
+    /// the planes its masks' Detail and range masks read, enlarged with
+    /// it. Of the frame without its crop, as the develop is priced: the
+    /// next one may have none.
+    fn enlarging(&self, uses: crate::memory::Uses) -> u64 {
+        if !self.written.settings.enlarges() {
+            return 0;
+        }
+        let sides = self.written.settings.enlarge.factor();
+        // A frame's pixels are far under where an f64 loses one.
+        let pixels = (self.developed as f64 * sides * sides) as u64;
+        let mut each = ENLARGED;
+        if uses.bands {
+            // The bands' three lanes, and the structure.
+            each += 16;
+        }
+        if uses.delta {
+            // The sharpen's delta, and the picture on its other side.
+            each += 16;
+        }
+        if uses.sample {
+            each += 12;
+        }
+        pixels.saturating_mul(each)
     }
 
     /// The bytes it holds while it is written: its pixels, and the file
@@ -159,14 +190,23 @@ impl Unwritten {
     }
 }
 
+/// [`Unwritten::enlarging`]'s bytes a pixel. A 45 MP frame to a JPEG
+/// under the default edit peaked 22, 28, and 33 bytes a pixel of the
+/// export over the export at its own size, at 1.25, 1.5, and 2 times.
+/// The planes the mixer and the black and white read a hue from are not
+/// in it.
+const ENLARGED: u64 = 36;
+
 /// What an encode of `pixels` bytes holds in memory beside them, at
 /// most, under `settings` ([`greycard_render::export::write`]): a TIFF
 /// and a WebP (lossless here) as large as the pixels; a PNG as large,
 /// compressed or not, and a JPEG half as large at the most, each twice
 /// over when its XMP packet is put in, which copies the file. A JPEG XL
 /// is its encoder's own working, measured over 24, 45, and 102 MP with
-/// jixel 0.5.17: 4.1 times the pixels at most when lossy, and 12.1 when
-/// lossless.
+/// jixel 0.5.17: 12.1 times the pixels at most when lossless, and 5.2 in
+/// a space the fast function takes, over 24 and 45 MP alone. When lossy,
+/// 4.2 in a space it can name and 6.3 under a profile, and 14.6 in a grey
+/// space, whose one channel it codes as three.
 pub(super) fn encoded_reckoning(settings: &greycard_render::export::Settings, pixels: u64) -> u64 {
     use greycard_render::export::{Format, Metadata, jxl};
     let copies = if settings.metadata != Metadata::None {
@@ -176,8 +216,13 @@ pub(super) fn encoded_reckoning(settings: &greycard_render::export::Settings, pi
     };
     match settings.format {
         Format::Tiff | Format::Tiff8 | Format::WebP => pixels,
-        Format::JpegXl if settings.quality >= jxl::LOSSLESS_QUALITY => pixels.saturating_mul(13),
-        Format::JpegXl => pixels.saturating_mul(5),
+        Format::JpegXl if settings.quality >= jxl::LOSSLESS_QUALITY => {
+            let fast = jxl::is_fast_lossless(&settings.space);
+            pixels.saturating_mul(if fast { 6 } else { 13 })
+        }
+        Format::JpegXl if settings.space.is_grey() => pixels.saturating_mul(15),
+        Format::JpegXl if jxl::is_named(&settings.space) => pixels.saturating_mul(5),
+        Format::JpegXl => pixels.saturating_mul(7),
         Format::Png => pixels.saturating_mul(copies),
         Format::Jpeg => (pixels / 2).saturating_mul(copies),
     }
@@ -353,6 +398,9 @@ pub(super) fn walk_for_export(
     models.run_unmade = true;
     models.patient = true;
     models.short = None;
+    // The window's pictures past the retouch, the device's too, may lack
+    // fills this walk makes.
+    kept.drop_unmade();
     let purpose = Purpose::Export(Box::new(settings.clone()));
     let facts = input.facts(turn);
     let mut steps = stages(edit, &purpose, &facts, lenses);
@@ -563,6 +611,66 @@ mod tests {
     use super::*;
     use greycard_core::exif::LensName;
 
+    /// The frame after an enlarged one is priced with its own enlarging,
+    /// by the frame without its crop, and with the planes its masks
+    /// read; at the picture's own size the develop alone is.
+    #[test]
+    fn the_next_frame_is_priced_with_its_enlarging() {
+        use crate::memory::{Gpu, Uses};
+        use greycard_render::export::{Enlarge, Pixels, Rendered, Settings};
+        const DEVELOPED: u64 = 45_000_000;
+        let over = |enlarge, long_edge, edit: Edit| {
+            let develop = crate::worker::writer::reserve(DEVELOPED, Gpu::None, Uses::of(&edit));
+            let unwritten = Unwritten {
+                // A small crop of the frame.
+                rendered: Rendered {
+                    width: 100,
+                    height: 50,
+                    pixels: Pixels::Eight(vec![0; 15_000]),
+                    picture: None,
+                },
+                edit,
+                written: Written {
+                    settings: Settings {
+                        enlarge,
+                        long_edge,
+                        ..Settings::default()
+                    },
+                    source: None,
+                    metadata: None,
+                    camera: None,
+                    time_shift: 0,
+                    said: Default::default(),
+                },
+                lens: None,
+                developed: DEVELOPED,
+            };
+            unwritten.next(Gpu::None) - develop
+        };
+        assert_eq!(over(Enlarge::Off, None, Edit::default()), 0);
+        assert_eq!(over(Enlarge::X200, Some(2048), Edit::default()), 0);
+        let plain = over(Enlarge::X200, None, Edit::default());
+        assert_eq!(plain, 4 * DEVELOPED * ENLARGED);
+        assert_eq!(
+            over(Enlarge::X150, None, Edit::default()),
+            DEVELOPED * 9 / 4 * ENLARGED
+        );
+        let mut masked = Edit::default();
+        let mut a = greycard_edit::Adjustment {
+            id: 1,
+            ..Default::default()
+        };
+        a.mask.components.push(greycard_edit::mask::Component {
+            shape: greycard_edit::mask::Shape::LUMINANCE,
+            ..Default::default()
+        });
+        a.look.detail.enabled = true;
+        a.look.detail.texture = 0.5;
+        masked.adjustments.push(a);
+        assert!(Uses::of(&masked).bands);
+        assert!(over(Enlarge::X200, None, masked) >= plain + 4 * DEVELOPED * 16);
+    }
+
     /// A frame waiting on the writer holds its pixels and its file
     /// encoded in memory: a 16-bit TIFF twice its pixels' bytes, a PNG
     /// with its packet three times, a JPEG with its packet twice; and it
@@ -570,7 +678,7 @@ mod tests {
     /// written at.
     #[test]
     fn a_frame_on_the_writer_holds_its_pixels_and_its_encoded_file() {
-        use greycard_render::export::{Format, Metadata, Pixels, Rendered, Settings};
+        use greycard_render::export::{Format, Metadata, Pixels, Rendered, Settings, Space};
         let unwritten = |format, metadata, pixels| Unwritten {
             rendered: Rendered {
                 width: 100,
@@ -601,7 +709,7 @@ mod tests {
             Pixels::Sixteen(vec![0; 15_000]),
         );
         assert_eq!(tiff.held(), 2 * 30_000);
-        assert_eq!(tiff.developed(), 61_000_000);
+        assert_eq!(tiff.developed, 61_000_000);
         assert_eq!(
             unwritten(Format::Png, Metadata::All, eight()).held(),
             3 * 15_000
@@ -622,7 +730,8 @@ mod tests {
             unwritten(Format::WebP, Metadata::All, eight()).held(),
             2 * 15_000
         );
-        // A JPEG XL by its encoder's working, far more when lossless.
+        // A JPEG XL by its encoder's working, more when lossless, and
+        // far more in a space the encoder has no name for.
         let mut jxl = unwritten(
             Format::JpegXl,
             Metadata::All,
@@ -630,7 +739,34 @@ mod tests {
         );
         assert_eq!(jxl.held(), 6 * 30_000);
         jxl.written.settings.quality = 100;
+        assert_eq!(jxl.held(), 7 * 30_000);
+        jxl.written.settings.space = Space::AdobeRgb.into();
         assert_eq!(jxl.held(), 14 * 30_000);
+    }
+
+    /// A lossy JPEG XL is reckoned by its space: more under a profile
+    /// than in a space the encoder can name, and most for its pixels in
+    /// a grey one.
+    #[test]
+    fn a_lossy_jpeg_xl_is_reckoned_by_its_space() {
+        use greycard_render::export::{Format, Settings, Space};
+        let reckoned = |space: Space| {
+            let settings = Settings {
+                format: Format::JpegXl,
+                space: space.into(),
+                ..Settings::default()
+            };
+            encoded_reckoning(&settings, 1000)
+        };
+        for space in [Space::Srgb, Space::DisplayP3, Space::Rec2020] {
+            assert_eq!(reckoned(space), 5000, "{space:?}");
+        }
+        for space in [Space::AdobeRgb, Space::ProPhotoRgb] {
+            assert_eq!(reckoned(space), 7000, "{space:?}");
+        }
+        for space in Space::GREY {
+            assert_eq!(reckoned(space), 15_000, "{space:?}");
+        }
     }
 
     /// An export of a source naming no lens carries the lens picked;

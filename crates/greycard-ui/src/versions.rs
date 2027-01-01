@@ -600,7 +600,7 @@ fn cells_were_by_table(
 pub(crate) fn carry(
     st: &mut State,
     app: &App,
-    _worker: &Worker,
+    worker: &Worker,
     cells: Vec<Cell>,
     from: &[Option<usize>],
 ) -> bool {
@@ -699,6 +699,9 @@ pub(crate) fn carry(
     st.cells = cells;
     // With the cells back: the frame is a path again.
     crate::panel::browser::current_moved(st);
+    if st.current.is_none() {
+        crate::edited::note_editing(st, app, worker);
+    }
     st.views.queue_cell_ids = crate::panel::queue_view::cell_ids_made(st);
     renumbered
 }

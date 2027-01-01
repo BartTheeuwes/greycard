@@ -199,21 +199,23 @@ fn every_phase_and_size_is_the_reference_s() {
     }
 }
 
-/// A frame wider than a window, so it has a pair of them and they take
-/// the full transform of 1056: the cores meet without a seam.
+/// Frames larger than a window, which take the full transform of 1056:
+/// a pair of windows, two pairs, and a pair one under the other. The
+/// cores meet without a seam.
 #[test]
 fn a_frame_of_several_windows_is_the_reference_s() {
     let Some(ctx) = context() else {
         return;
     };
-    let (w, h) = (1000, 28);
     let pattern = CfaPattern::xtrans();
-    let (_, samples) = scenes(w, h, &pattern).swap_remove(1);
-    let cpu = demosaic_mimizan(&samples, w, h, &pattern, GAINS).unwrap();
-    let gpu = ctx
-        .demosaic_mimizan(&samples, w, h, &pattern, GAINS)
-        .unwrap();
-    held(&format!("{w}x{h}"), &cpu, &gpu, w);
+    for (w, h) in [(1000, 28), (2960, 28), (28, 1000)] {
+        let (_, samples) = scenes(w, h, &pattern).swap_remove(1);
+        let cpu = demosaic_mimizan(&samples, w, h, &pattern, GAINS).unwrap();
+        let gpu = ctx
+            .demosaic_mimizan(&samples, w, h, &pattern, GAINS)
+            .unwrap();
+        held(&format!("{w}x{h}"), &cpu, &gpu, w);
+    }
 }
 
 #[test]

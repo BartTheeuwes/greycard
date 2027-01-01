@@ -211,6 +211,27 @@ pub(crate) fn install(app: &App) {
                 masks.set_pointer_in(over);
             }
         }
+        if matches!(
+            event,
+            WindowEvent::Moved(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                // Wayland says nothing of a move.
+                | WindowEvent::RedrawRequested
+        ) && let Some(app) = weak.upgrade()
+            && let Some(id) = window_monitor(window)
+            && app.get_window_monitor() != id.as_str()
+        {
+            tracing::info!("window: on monitor {id}");
+            app.set_window_monitor(id.into());
+            // Off this event: the table's state may be in use.
+            let weak = app.as_weak();
+            slint::Timer::single_shot(Default::default(), move || {
+                if let Some(app) = weak.upgrade() {
+                    app.invoke_display_changed();
+                }
+            });
+        }
         let result = weak
             .upgrade()
             .map_or(EventResult::Propagate, |app| buttons.event(&app, event));
@@ -232,6 +253,21 @@ pub(crate) fn install(app: &App) {
             }
         }
     });
+}
+
+/// The monitor the window is on ([`crate::display::monitor_id`]).
+/// Not asked of a minimized window, which Windows puts off every
+/// screen.
+fn window_monitor(window: &slint::Window) -> Option<String> {
+    use slint::winit_030::WinitWindowAccessor;
+    window
+        .with_winit_window(|w| {
+            if w.is_minimized() == Some(true) {
+                return None;
+            }
+            crate::display::monitor_id(&w.current_monitor()?)
+        })
+        .flatten()
 }
 
 #[cfg(test)]

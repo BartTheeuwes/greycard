@@ -28,13 +28,21 @@
 // 4.7:1, where the dark ink of the others would be 4.0:1, so their ink
 // over an accent fill is white.
 
+/// Whether a palette is a dark one or a light one. The palette says
+/// it, so a palette with any name does. A component asks `Theme.light`.
+export enum Appearance { dark, light }
+
 struct Tones {
+    appearance: Appearance,
     canvas: color,
     base: color,
     surface: color,
     raised: color,
     hover: color,
     hover-veil: color,
+    set-veil: color,
+    current-veil: color,
+    ring-edge: color,
     pressed: color,
     head: color,
     head-hover: color,
@@ -142,11 +150,14 @@ export global Theme {
     /// any other reads as Charcoal. Set from the Settings sheet's Theme
     /// row.
     in-out property <string> name: "Charcoal";
-    out property <bool> light: name == "Light" || name == "Studio Light";
+    out property <Appearance> appearance: now.appearance;
+    out property <bool> light: self.appearance == Appearance.light;
 
     property <Tones> charcoal: {
+        appearance: Appearance.dark,
         canvas: #0f0f0f, base: #171717, surface: #1e1e1e, raised: #262626,
         hover: #2e2e2e, hover-veil: #ffffff0d, pressed: #353535,
+        set-veil: #ffffff24, current-veil: #ffffff49, ring-edge: transparent,
         head: #2b2b2b, head-hover: #333333, head-control: #3d3d3d, head-control-pressed: #464646,
         section-body: #232323, section-divider: #121212,
         border: #303030, border-strong: #3d3d3d, border-on-tint: #5e5e5e, sheet: #232323,
@@ -162,8 +173,10 @@ export global Theme {
         scrollbar-track: #2c2c2c, scrollbar-track-rest: #2c2c2c,
     };
     property <Tones> grey: {
+        appearance: Appearance.dark,
         canvas: #2a2a2a, base: #333333, surface: #3b3b3b, raised: #444444,
         hover: #4c4c4c, hover-veil: #ffffff10, pressed: #555555,
+        set-veil: #ffffff17, current-veil: #ffffff30, ring-edge: transparent,
         head: #4a4a4a, head-hover: #525252, head-control: #5c5c5c, head-control-pressed: #656565,
         section-body: #404040, section-divider: #2a2a2a,
         border: #4e4e4e, border-strong: #5c5c5c, border-on-tint: #7c7c7c, sheet: #404040,
@@ -179,8 +192,10 @@ export global Theme {
         scrollbar-track: #474747, scrollbar-track-rest: #474747,
     };
     property <Tones> light-palette: {
+        appearance: Appearance.light,
         canvas: #b0b0b0, base: #c4c4c4, surface: #d4d4d4, raised: #e2e2e2,
         hover: #c8c8c8, hover-veil: #00000010, pressed: #bcbcbc,
+        set-veil: #00000026, current-veil: #00000054, ring-edge: #16161699,
         head: #ececec, head-hover: #f5f5f5, head-control: #d4d4d4, head-control-pressed: #c6c6c6,
         section-body: #dcdcdc, section-divider: #b4b4b4,
         border: #bababa, border-strong: #a4a4a4, border-on-tint: #8a8a8a, sheet: #cbcbcb,
@@ -199,8 +214,10 @@ export global Theme {
     // an orange accent, the chosen row tinted with it, a lighter yellow
     // to stand apart from it, and grey for a fill at rest.
     property <Tones> lambda: {
+        appearance: Appearance.dark,
         canvas: #0f0f0f, base: #171717, surface: #1e1e1e, raised: #262626,
         hover: #2e2e2e, hover-veil: #ffffff0d, pressed: #353535,
+        set-veil: #ffffff24, current-veil: #ffffff49, ring-edge: transparent,
         head: #2b2b2b, head-hover: #333333, head-control: #3d3d3d, head-control-pressed: #464646,
         section-body: #232323, section-divider: #121212,
         border: #303030, border-strong: #3d3d3d, border-on-tint: #5e5e5e, sheet: #232323,
@@ -220,8 +237,10 @@ export global Theme {
     // deeper blue with white over it (4.7:1, where the dark ink would
     // be 4.0:1).
     property <Tones> studio: {
+        appearance: Appearance.dark,
         canvas: #151517, base: #1c1c1e, surface: #252528, raised: #2e2e32,
         hover: #38383c, hover-veil: #ffffff12, pressed: #424246,
+        set-veil: #ffffff20, current-veil: #ffffff46, ring-edge: transparent,
         head: #2e2e32, head-hover: #38383c, head-control: #424246, head-control-pressed: #4a4a4e,
         section-body: #252528, section-divider: #151517,
         border: #363639, border-strong: #444446, border-on-tint: #626264, sheet: #151517,
@@ -239,8 +258,10 @@ export global Theme {
     // Studio Light: the same in daylight, light greys under the same
     // blue.
     property <Tones> studio-light: {
+        appearance: Appearance.light,
         canvas: #d9d9df, base: #f2f2f4, surface: #eeeef1, raised: #ffffff,
         hover: #e3e3e8, hover-veil: #00000010, pressed: #d8d8de,
+        set-veil: #00000026, current-veil: #00000050, ring-edge: #1d1d1f99,
         head: #ffffff, head-hover: #f2f2f4, head-control: #e3e3e8, head-control-pressed: #d8d8de,
         section-body: #eeeef1, section-divider: #d9d9df,
         border: #d6d6d8, border-strong: #c8c8ca, border-on-tint: #8f8f91, sheet: #e2e2e7,
@@ -273,6 +294,27 @@ export global Theme {
     // labeled cell's tinted plate it lets the tint show through,
     // where `hover` itself (opaque) would hide it. Grid cells only.
     out property <color> hover-veil: now.hover-veil;
+    // The ground of a grid or strip cell in the set, and of the
+    // current frame's: two more steps of the same grey, the grid's
+    // hover veil going over either. The first is a little past the
+    // hover's, since the ring already says the cell is chosen. The
+    // second is about 14 L* on from the first on Charcoal, because the
+    // ring is the same for both and the ground alone says which frame
+    // is current. It stops where the cell's name is still 4.5:1 with
+    // the hover's veil over it.
+    out property <color> set-veil: now.set-veil;
+    out property <color> current-veil: now.current-veil;
+    // A 1 px line round the ring of a cell in the set. The light
+    // palettes' set grounds are mid greys, as light as the label
+    // colors are (red is 1.0:1 on Light's current cell), so the ring
+    // was told from its ground by hue alone. Theirs is the text's
+    // color at 60%. The dark palettes' rings are lighter than their
+    // grounds and have none: transparent.
+    out property <color> ring-edge: now.ring-edge;
+    // An unset star or flag on a cell in the set: the text's color at
+    // 70%, 3:1 on Charcoal's current cell under the pointer, where
+    // `text-muted` is lost. Any stronger and it reads as a set one.
+    out property <color> set-quiet: now.text.with-alpha(0.7);
     out property <color> pressed: now.pressed;
     // A section's header: a band two steps above the panel, a step
     // lighter again under the pointer, and the fills of the buttons on
@@ -339,11 +381,11 @@ export global Theme {
     // Lambda's grey (text-secondary), which turns the orange under the
     // pointer, a press, or the focus.
     out property <color> fill: now.fill;
-    // The ring of a frame in the strip's set and not current: the
-    // accent at 60%, a full ring the eye finds over a dark picture or
-    // a bright one, and still a step below the current frame's
-    // (`accent-text`, the accent itself on the dark themes and
-    // Light's darker blue there, and a pixel wider).
+    // The ring of a frame in the set and not current, where the cell
+    // has no ground to say so (the lightbox, and a strip cell with no
+    // lines): the accent at 60%, a full ring the eye finds
+    // over a dark picture or a bright one, and still a step below the
+    // current frame's.
     out property <color> selection-ring: now.selection-ring;
     // The accent on a ground light in every theme (the lightbox on a
     // white canvas), where the accent itself is lost: Light's darker

@@ -1,5 +1,6 @@
 //! The standard's datasets.
 
+use crate::layout::{self, Count, Layout};
 use crate::wire::Reader;
 use crate::{Error, Result};
 
@@ -23,22 +24,33 @@ pub struct DeviceInfo {
     /// The body's own serial number: the owner's to share, so nothing
     /// here logs it.
     pub serial: String,
+    /// How it was written, or none where it was read by the standard's
+    /// layout and does not look like it: its texts may then be
+    /// anything, the serial number too.
+    pub layout: Option<Layout>,
 }
 
 impl DeviceInfo {
+    /// Read the camera's own, or the one Windows may put in its place.
     pub fn read(data: &[u8]) -> Result<DeviceInfo> {
+        let layout = Layout::of(data);
+        let written = layout.unwrap_or(Layout::STANDARD);
         let mut r = Reader::new(data, "device info");
         let mut info = DeviceInfo {
             standard: r.u16()?,
             vendor_extension: r.u32()?,
             vendor_extension_version: r.u16()?,
-            vendor_extension_desc: r.string()?,
-            functional_mode: r.u16()?,
+            vendor_extension_desc: written.vendor.read(&mut r)?,
+            functional_mode: match written.mode {
+                1 => r.u8()?.into(),
+                _ => r.u16()?,
+            },
             operations: r.u16s()?,
             events: r.u16s()?,
             properties: r.u16s()?,
             capture_formats: r.u16s()?,
             image_formats: r.u16s()?,
+            layout,
             ..DeviceInfo::default()
         };
         // Some cameras leave the last strings out.
@@ -48,7 +60,9 @@ impl DeviceInfo {
             &mut info.version,
             &mut info.serial,
         ] {
-            let Ok(text) = r.string() else { break };
+            let Ok(text) = written.texts.read(&mut r) else {
+                break;
+            };
             *field = text;
         }
         Ok(info)
@@ -86,7 +100,9 @@ impl ObjectInfo {
         }
     }
 
+    /// Read the camera's own, or the one Windows may put in its place.
     pub fn read(data: &[u8]) -> Result<ObjectInfo> {
+        let texts = layout::of_object_info(data).unwrap_or(Count::STANDARD);
         let mut r = Reader::new(data, "object info");
         let storage = r.u32()?;
         let format = r.u16()?;
@@ -108,8 +124,8 @@ impl ObjectInfo {
             width,
             height,
             parent,
-            name: r.string().unwrap_or_default(),
-            captured: r.string().unwrap_or_default(),
+            name: texts.read(&mut r).unwrap_or_default(),
+            captured: texts.read(&mut r).unwrap_or_default(),
         })
     }
 }
@@ -155,6 +171,7 @@ pub(crate) mod fixtures {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::fixtures as windows;
     use crate::wire::noise::feed;
 
     #[test]
@@ -188,6 +205,66 @@ mod tests {
         assert_eq!(info.name, "IMG_0001.CR3");
         assert_eq!(info.captured, "20261223T101500");
         assert!(ObjectInfo::read(&bytes[..51]).is_err());
+    }
+
+    #[test]
+    fn a_device_info_of_the_systems_own_layout_is_read() {
+        let ops = [0x1001, 0x1002, 0x9115];
+        for layout in windows::others() {
+            let desc = "microsoft.com: 1.0; example.com: 2.0;";
+            let texts = ["Maker", "A Model", "1.0", "0123"];
+            let bytes = windows::device_info(layout, desc, &ops, texts);
+            let info = DeviceInfo::read(&bytes).unwrap();
+            assert_eq!(info.layout, Some(layout));
+            assert_eq!(info.vendor_extension, 6);
+            assert_eq!(info.vendor_extension_desc, desc);
+            assert_eq!(info.operations, ops);
+            assert_eq!(info.properties, [0x5001]);
+            assert_eq!(info.image_formats, [0x3801]);
+            assert_eq!(info.model, "A Model");
+            assert_eq!(info.serial, "0123");
+        }
+    }
+
+    #[test]
+    fn an_object_info_with_texts_counted_another_way_is_read() {
+        for count in windows::other_counts() {
+            let mut bytes = fixtures::object_info(0xB108, 9, "");
+            bytes.truncate(layout::OBJECT_NUMBERS);
+            for text in ["A_0001.CR3", "20261223T101500", "", ""] {
+                bytes.extend(windows::text(count, text));
+            }
+            let info = ObjectInfo::read(&bytes).unwrap();
+            assert_eq!(info.name, "A_0001.CR3", "{count:?}");
+            assert_eq!(info.captured, "20261223T101500", "{count:?}");
+            assert_eq!((info.size, info.width), (9, 6000));
+        }
+    }
+
+    #[test]
+    fn a_cut_dataset_of_any_layout_is_no_panic() {
+        for layout in windows::others() {
+            let texts = ["M", "N", "1", "2"];
+            let good = windows::device_info(layout, "a: 1;", &[0x1001, 0x9001], texts);
+            for end in 0..good.len() {
+                let _ = DeviceInfo::read(&good[..end]);
+            }
+        }
+        let layout = windows::others().next().unwrap();
+        let good = windows::device_info(layout, "a: 1;", &[0x1001], ["M", "N", "1", "2"]);
+        feed(&good, |bytes| {
+            if let Ok(info) = DeviceInfo::read(bytes) {
+                assert!(info.operations.len() * 2 <= bytes.len());
+            }
+        });
+        let mut good = fixtures::object_info(0xB108, 9, "");
+        good.truncate(layout::OBJECT_NUMBERS);
+        for text in ["A.CR3", "20261223T101500", "", ""] {
+            good.extend(windows::text(layout.vendor, text));
+        }
+        feed(&good, |bytes| {
+            let _ = ObjectInfo::read(bytes);
+        });
     }
 
     #[test]

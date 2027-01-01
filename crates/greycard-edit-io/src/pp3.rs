@@ -364,7 +364,7 @@ impl Imported {
     /// replaced but for what a profile has nothing to say about: the
     /// keystone, which RawTherapee's Perspective does by a model of its
     /// own (named, not carried), the stretch, the shear, and the
-    /// strength beside it, and a crop the profile could not place
+    /// strength beside it, the desqueeze, and a crop the profile could not place
     /// ([`Self::keeps_crop`]).
     pub fn applied(&self, onto: &Edit) -> Edit {
         let mut edit = self.preset.applied(onto);
@@ -376,6 +376,7 @@ impl Imported {
             g.stretch = old.stretch;
             g.shear = old.shear;
             g.strength = old.strength;
+            g.desqueeze = old.desqueeze;
             if self.keeps_crop {
                 g.crop = old.crop;
                 g.aspect = old.aspect;

@@ -410,8 +410,9 @@ mod tests {
         let raw = dir.join("IMG_0000.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 44}, "current": {"version": 44, "light": {"exposure": 0.5}}}"#;
-        std::fs::write(&path, newer).unwrap();
+        let newer = r#"{"floors": {"read": 10, "write": NEWER}, "current": {"version": NEWER, "light": {"exposure": 0.5}}}"#
+            .replace("NEWER", &(greycard_edit::Floors::KNOWN + 1).to_string());
+        std::fs::write(&path, &newer).unwrap();
         let shown = Sidecar::load_as_file(&raw)
             .unwrap()
             .unwrap()

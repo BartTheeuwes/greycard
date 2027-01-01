@@ -29,11 +29,11 @@ as its `Cargo.toml` has them; test-only dependencies are left out.
 | `greycard-edit` | The edit schema in physical units, its sections, migrations, the sidecar and its history, versions, sync, and the `Loader` trait for profiles and looks | core |
 | `greycard-edit-io` | Other tools' files read into the edit (Lightroom, RawTherapee, XMP), preset import, the profile and look stores (`Stores`), and a frame's sidecar as an open reads it (`on_disk`) | core, edit |
 | `greycard-lens` | The lensfun database and Adobe's `.lcp` files, fetched and matched to a frame | core |
-| `greycard-gpu` | The device versions of core's ops (CA, demosaic, lens, local contrast, dehaze, sharpen), each held to its reference, the film's per-pixel model read from its own baked tables, and the `Context` a device's owner lends the engine | core, film |
+| `greycard-gpu` | The device versions of core's ops (CA, demosaic, denoise, lens, defringe, lens blur, local contrast, dehaze, effects, sharpen), each held to its reference, the film's whole print from its own baked tables, and the `Context` a device's owner lends the engine | core, film |
 | `greycard-ai` | ONNX Runtime, the model store and registry, the learned masks, the learned denoiser, and the fill | core |
 | `greycard-match` | The camera match's fit: the maker's look from the JPEG a raw carries | core |
-| `greycard-film` | The film simulation, a port of spektrafilm: its pack of film and paper profiles read and checked, the store entry that pins it, the spectra the model works in, and the per-pixel model with its baked tables; the engine develops with it as its last stage, on the CPU, and greycard-gpu holds the per-pixel model's device twin | none |
-| `greycard-tether` | A camera on a cable: PTP, its USB transport, and Canon's, Nikon's, Sony's, and Fujifilm's own operations. A prototype no other crate uses yet | none |
+| `greycard-film` | The film simulation, a port of spektrafilm: its pack of film and paper profiles read and checked, the store entry that pins it, the spectra the model works in, and the per-pixel model with its baked tables; the engine develops with it as its last stage, and greycard-gpu holds its device twin | none |
+| `greycard-tether` | A camera on a cable: PTP, its USB transport and the one through Windows' camera driver, and Canon's, Nikon's, Sony's, and Fujifilm's own operations. A prototype no other crate uses yet | none |
 | `greycard-render` | A developed frame made into a picture or a file: the CPU finish the shader is held to, AgX, the profile tone curve, the output sharpen, the masks' detail bands, geometry, the border, the watermark, and the export (JPEG, PNG, 16-bit TIFF, lossless WebP, and JPEG XL) | core, edit |
 | `greycard-library` | The SQLite index, the roots, the thumbnail cache, collections, stacks and their carried copies, the catalog import, and a sidecar held or noted from disk | core, edit, edit-io |
 | `greycard-viewport` | The viewport's shader and its renderer, the scopes' binning, the monitor's display table, and the device's loss flag; no Slint type | core, edit, gpu, render |
@@ -71,8 +71,8 @@ The rules, in prose:
 - **Core knows nothing.** No UI toolkit, no tone-mapping choice, no
   edit schema (CLAUDE.md's rule); and no wgpu, no ONNX Runtime, no
   SQLite. rawler is its decoder and DNG writer, never its developer.
-- **Edit, lens, gpu, ai, and match stand on core alone.** None knows
-  of another; a consumer joins them.
+- **Edit, lens, ai, and match stand on core alone, and gpu on core
+  and film.** None of the five knows of another; a consumer joins them.
 - **Render sits between the edit and the window**: an edit and a
   developed frame in, a picture or a file out, with no device (§361).
 - **The library stands on core, edit, and edit-io**, and never on a
@@ -118,13 +118,15 @@ Every develop of an edit is one list of steps,
 facts, and the `Purpose` (the viewport, an export, the reduced
 picture, what the models see, a prefetch, a merge's frame). `greycard_engine::walk::walk`
 runs it. `walk::plan` places a step on the device only for the
-viewport, the prefetch, and an export with a device lent: the CA, the
-lens, and a demosaic with a device version
-(`Stage::in_memory_on_device`), the local contrast, the dehaze, and
-the sharpen (`Stage::device`), and the viewport's `Finish::Shader`.
-An export's run of the Detail section, the dehaze, and the sharpen
-writes full floats and is read back for the CPU's finish. Everything
-else, and an export with no device, runs the CPU reference.
+viewport, the prefetch, and an export with a device lent: the CA, a
+demosaic with a device version, the profiled denoise, the lens where
+it moves a pixel, the defringe, the lens blur, and the film
+(`Stage::in_memory_on_device`), the local contrast, the dehaze, the
+effects, and the sharpen (`Stage::device`), and the viewport's
+`Finish::Shader`. A run of the Detail section, the dehaze, the
+effects, and the sharpen writes full floats and is read back where an
+export's finish on the CPU or the film follows it. Everything else,
+and an export with no device, runs the CPU reference.
 
 The decode comes first and is not a step: `greycard_core::decode`
 reads a raw through `RawlerDecoder` into a `RawFrame`, or a picture
@@ -134,8 +136,8 @@ must give, and the list is made from its `Facts`.
 | Step | What | Crate and code | Device twin and its test |
 |---|---|---|---|
 | `Prepare` | Levels, crop, the DNG's mosaic opcodes (gain maps, bad-pixel lists), hot pixels, the noise measured, white balance as gains in camera space, and highlight reconstruction | core, `develop::prepare_with` (`develop/gain_map.rs`, `develop/bad_pixels.rs`, `develop/hotpixels.rs`, `develop/highlights.rs`) | none |
-| `Ca` | Lateral chromatic aberration on the mosaic | core, `develop/ca.rs` | `ca.wgsl`; `crates/greycard-gpu/tests/ca.rs` |
-| `Demosaic` | Mosaic to camera RGB | core, `demosaic_prepared` (`rcd.rs`, `amaze.rs`, `vng4.rs`, `xtrans.rs`, `mimizan.rs`, `dual.rs`) | `amaze.wgsl`, `rcd.wgsl`, `vng4.wgsl`, `dual.wgsl` (Bayer), `xtrans.wgsl`, `mimizan.wgsl`, `mimizan_solve.wgsl`, and `mimizan_fft.wgsl` (X-Trans; bilinear, and the X-Trans blends into the device's Markesteijn and Mimizan, stay on the CPU); `crates/greycard-gpu/tests/amaze.rs`, `demosaic.rs`, `xtrans.rs`, and `mimizan.rs` |
+| `Ca`, `CaFit`, `CaApply` | Lateral chromatic aberration on the mosaic; for a merge's frames, `CaFit` hands its fit back and `CaApply` takes another frame's | core, `develop/ca.rs` and `ca_xtrans.rs` | for `Ca`, `ca.wgsl`, and `ca_xtrans.wgsl` with it on X-Trans; `crates/greycard-gpu/tests/ca.rs` and `ca_xtrans.rs` |
+| `Demosaic` | Mosaic to camera RGB | core, `demosaic_prepared` (`rcd.rs`, `amaze.rs`, `vng4.rs`, `xtrans.rs`, `mimizan.rs`, `dual.rs`) | `amaze.wgsl`, `rcd.wgsl`, `vng4.wgsl`, `dual.wgsl` (Bayer), `xtrans.wgsl`, `mimizan.wgsl`, `mimizan_solve.wgsl`, `mimizan_fft.wgsl`, and `xtrans_blend.wgsl` (X-Trans); bilinear alone stays on the CPU; `crates/greycard-gpu/tests/amaze.rs`, `demosaic.rs`, `xtrans.rs`, `mimizan.rs`, and `xtrans_blend.rs` |
 | `Bin` | In place of the demosaic, for the reduced develop | core, `develop/reduced.rs` | none |
 | `Learned` | In place of the demosaic: the learned denoiser's network and a plain demosaic beside it | ai, through the walk's `Models` (`worker/base.rs`) | ONNX Runtime's own providers |
 | `Denoise` | The profiled denoise on camera RGB | core, `develop/denoise.rs` and `nlm.rs`, from one `denoise::Plan` | `denoise.wgsl` (a monochrome plane stays on the CPU); `crates/greycard-gpu/tests/denoise.rs` |
@@ -145,19 +147,24 @@ must give, and the list is made from its `Facts`.
 | `IntoWorking` | The matrix into linear Rec.2020, the camera profile's map, the orientation | core, `develop::finish` | none |
 | `Blend` | The learned pair blended by strength | engine, `walk::blend` | none |
 | `Orient`, `Reduce` | A picture input's turn and its reduction | core `develop::orient`, render `reduce.rs` | none |
-| `ReduceHeld` | The picture the Detail section starts from, reduced for the screen while Texture, Clarity, Structure, or Dehaze is held at fit; never in a list an export, a save, or a develop at rest walks | render, `reduce.rs` (`reduce_to_cover`) | none |
+| `White` | A white balance as an adaptation from the picture's own white to the panel's light: a picture input's, after its turn and reduction, or a converted negative's, after `Negative` | engine, `walk::white_matrix`, by edit's `white::adaptation` | none |
 | `Lens` | Distortion, vignetting, and TCA, from greycard-lens's match | core, `develop/lens.rs`; matched in the engine's `lens.rs` | `lens.wgsl`; `crates/greycard-gpu/tests/lens.rs` |
-| `Defringe` | Purple and green fringes | core, `develop/defringe.rs` | none |
+| `Negative` | A film negative made a positive | core, `develop/negative.rs` | none |
+| `Defringe` | Purple and green fringes | core, `develop/defringe.rs` | `defringe.wgsl`; `crates/greycard-gpu/tests/defringe.rs` |
 | `Tap::Masks` | The learned masks' rasters, made, asked for, or read from the cache | ai, through the engine's `worker/masks.rs` | ONNX Runtime |
 | `Retouch` | Clone, heal, and fill | edit's `retouch.rs` over core's `develop/retouch.rs`; fills from ai through `Models` | none |
 | `Tap::Guide` | The tone equalizer's guide plane | render, `finish::guide_plane` | none; the shader reads it |
+| `Tap::MaskPicture` | The picture a refined mask's edge is made against | render, `refine.rs` | none |
+| `LensBlur` | The lens blur, by the frame's depth map | core, `develop/lens_blur.rs`; the engine's `lens_blur.rs` | `lens_blur.wgsl`; `crates/greycard-gpu/tests/lens_blur.rs` |
+| `ReduceHeld` | The picture the Detail section starts from, reduced for the screen while Texture, Clarity, Structure, or Dehaze is held at fit; never in a list an export, a save, or a develop at rest walks | render, `reduce.rs` (`reduce_to_cover`) | none |
 | `Tap::Planes` | The masks' detail bands | render, `detail.rs` | none; the shader reads them |
 | `Tap::SharpenGuide` | The picture before the local contrast, dehazed with it, that the sharpen reads what is flat from; only where the local contrast runs and a sharpen follows | engine, `walk.rs` (`SharpenGuide`) | the device's dehaze and sharpen read it there |
 | `LocalContrast` | The Detail section's local contrast | core, `develop/local_contrast.rs` | `local_contrast.wgsl`; `crates/greycard-gpu/tests/local_contrast.rs` |
 | `Dehaze` | Dehaze; its fit stays on the CPU | core, `develop/dehaze.rs` | `dehaze.wgsl`; `crates/greycard-gpu/tests/dehaze.rs` |
-| `Tap::MaskPicture` | The picture a refined mask's edge is made against | render, `refine.rs` | none |
-| `Sharpen` | Capture sharpen | core, `develop/sharpen.rs` | `sharpen_apply.wgsl` and two more; `crates/greycard-gpu/tests/sharpen.rs` |
-| `Film` | The film simulation in the display curve's place, the develop's last stage, on a raw whose edit has it on and where the pack is in the cache | film, `frame.rs`; the engine's `film.rs` | none yet (the per-pixel model's twin is `film.wgsl`, §909; a device run ahead of the film is read back) |
+| `Effects` | Bloom, Halation, and Diffusion | core, `develop/effects.rs` | `effects.wgsl`; `crates/greycard-gpu/tests/effects.rs` |
+| `Sharpen` | Capture sharpen | core, `develop/sharpen.rs` | `sharpen_apply.wgsl` and three more; `crates/greycard-gpu/tests/sharpen.rs` |
+| `FilmLight` | The masks' Detail, Exposure, and white balance and the scene's vignette, on the scene before a film prints it: light goes on before the tonemapper, and over a film's print the finish leaves it out | render, `film_light.rs`; the engine's `film_light_op` in `walk.rs` | none |
+| `Film` | The film simulation in the display curve's place, the develop's last stage, on a raw whose edit has it on and where the pack is in the cache | film, `frame.rs`; the engine's `film.rs` | `film_frame.wgsl`, over the per-pixel model's `film.wgsl` (§909, §928); `crates/greycard-gpu/tests/film_frame.rs` and `film.rs` |
 | `Finish` | Tone (or the camera profile's own tone curve in the display curve's place), color, the look, the masks' adjustments, the output sharpen on the display-referred luminance, and the output space: `Finish::Shader` for the viewport, `Finish::Cpu` then the border and the mark for a file | render, `finish.rs`, `profile_tone.rs`, `output_sharpen.rs`; the engine's `finish.rs` reads both ends off a walk | `viewport.wgsl`, and `osharp.wgsl` for the output sharpen, in greycard-viewport; `crates/greycard-viewport/src/render/tests.rs` (`the_shader_is_the_cpu_over_random_edits`, §221; `a_profile_tone_curve_on_the_gpu_is_the_cpus`; `the_output_sharpen_on_the_gpu_is_the_cpus`) |
 | The corners | What a crop past the picture's edge leaves empty, filled where the edit asks (`Geometry::fills_edge`): four strips round the developed picture (`edges::Edges`), sampled with it by the geometry. The window asks for them once a develop rests (`Job::Edges`) and mirrors the picture until then; an export and a frame's kept pictures wait for them | the read, render, `edges.rs` and `geometry::apply_past`; made by LaMa in the engine's `ai/edges.rs`, asked for by `worker/edges.rs` | `viewport.wgsl`; `crates/greycard-viewport/src/render/edges_tests.rs` |
 
@@ -167,18 +174,19 @@ its name for the move into the working space; §454 had it renamed,
 but only its other half landed: dehaze and sharpen left it and are
 stages after the lens.
 
-**Kept points.** A list carries `Keep` marks (`Camera`, `Pair`, `Base`,
-`Patched`, `PreSharpen`, `Developed`); at each, a walk stores the
-picture, what it measured, its taps, its steps, and where each ran, in
-a `walk::Kept`. The next walk resumes from the last point whose steps
-make the same picture as the start of its own list (keeps skipped, a
-mask tap read alike whatever its purpose) and whose places its plan
-allows, so a walk without a device never starts from a picture the
-device touched (an export runs under the device when one is lent,
-§600). The open frame holds a `FrameKept` (`worker/base.rs`); the
-shelf and the prefetch hold the same. The open file's export resumes
-from a copy of it that shares every picture by `Arc`, so the window's
-device points survive the export (§501, §505, §506).
+**Kept points.** A list carries `Keep` marks (`Camera`, `Pair`,
+`Base`, `Patched`, `Blurred`, `Held`, `PreSharpen`, `Developed`); at
+each, a walk stores the picture, what it measured, its taps, its
+steps, and where each ran, in a `walk::Kept`. The next walk resumes
+from the last point whose steps make the same picture as the start of
+its own list (keeps skipped, a mask tap read alike whatever its
+purpose) and whose places its plan allows, so a walk without a device
+never starts from a picture the device touched (an export runs under
+the device when one is lent, §600). The open frame holds a `FrameKept`
+(`worker/base.rs`); the shelf and the prefetch hold the same. The open
+file's export resumes from a copy of it that shares every picture by
+`Arc`, so the window's device points survive the export (§501, §505,
+§506).
 
 **The shelf** (`worker/shelf.rs`). When another frame is opened, the
 base of the frame left goes on the shelf, with its patched picture,
@@ -344,7 +352,8 @@ SQLite's `user_version`, `SCHEMA_VERSION` in
 `crates/greycard-library/src/lib.rs`. An older index is brought up in
 place when every step from its version is in `MIGRATIONS` (each adds
 columns or tables a pass can fill), else dropped and rebuilt; a newer
-one is refused. Its tables:
+one is refused. A fix that only needs files read again raises a reader's
+version in `readers.rs` and leaves the schema alone. Its tables:
 
 - `files`: one row a file: path, size, mtime, content hash, EXIF, and
   the sidecar's meta.

@@ -1272,6 +1272,178 @@ fn a_deep_fill_in_grass_is_given_its_blades() {
     assert!(made == make());
 }
 
+/// The remove's answer for a window it took down to its size, stood in
+/// for by the picture itself taken down and brought back: long grass is
+/// given back the strength it lost and keeps the blades it had. At the
+/// window's own pixels it gets the frame's noise and nothing else.
+#[test]
+fn a_remove_taken_down_in_grass_is_given_its_detail() {
+    let (w, h) = (900usize, 700usize);
+    let blade = |x: usize, y: usize| {
+        let i = (x / 3 * 7919 + (y + x / 3 * 5) / 24 * 104_729) as u32;
+        (i.wrapping_mul(2_654_435_761) >> 24) as f32 / 255.0 - 0.5
+    };
+    let data = (0..w * h)
+        .flat_map(|i| [0.18 + 0.12 * blade(i % w, i / w); 3])
+        .collect();
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let patch = Patch {
+        id: 1,
+        method: greycard_edit::retouch::Method::Fill,
+        points: vec![[0.5, 0.39]],
+        radius: 0.17,
+        remove: true,
+        ..Default::default()
+    };
+    let region = patch.region(w, h).unwrap();
+    let (window, _) = window_for(&region, w, h);
+    let (ww, wh) = (window.width, window.height);
+    let hole = engine_hole(&region, window, None);
+    let to = greycard_render::export::Space::Srgb.matrix();
+    let mut values = Vec::new();
+    for y in window.y..window.y + wh {
+        for x in window.x..window.x + ww {
+            let i = (y * w + x) * 3;
+            values.extend(mul(
+                &to,
+                [image.data[i], image.data[i + 1], image.data[i + 2]],
+            ));
+        }
+    }
+    let shown = greycard_ai::fill::Shown::of(&mut values, &hole);
+    let input = Rgbf::new(ww, wh, values);
+    let made = |side: usize| {
+        let filled = greycard_ai::remove::scaled(&input, &hole, side, |s, _| Ok(s.clone()));
+        let filled = filled.expect("a fill");
+        let scale = side as f32 / ww.max(wh) as f32;
+        let made = Made {
+            filled: &filled,
+            hole: &hole,
+            shown,
+            by: (Engine::Remove, scale),
+        };
+        let done = made.finished(&patch, &region, window, None, &image, &|| false);
+        let plain = Made {
+            by: (Engine::Remove, 1.0),
+            ..made
+        };
+        let plain = plain.finished(&patch, &region, window, None, &image, &|| false);
+        (done.expect("wanted"), plain.expect("wanted"))
+    };
+    let (cx, cy) = (450 - region.x, 351 - region.y);
+    let square: Vec<(usize, usize)> = (cy - 80..cy + 80)
+        .flat_map(|y| (cx - 80..cx + 80).map(move |x| (x, y)))
+        .collect();
+    // The detail finer than eight pixels: its strength over the
+    // picture's, and how alike the two are.
+    let fine = |at: &dyn Fn(usize, usize) -> f32, (x, y): (usize, usize)| {
+        at(x, y) - (at(x - 4, y) + at(x + 4, y)) / 2.0
+    };
+    let truth = |x: usize, y: usize| image.data[((region.y + y) * w + region.x + x) * 3 + 1];
+    let read = |out: &[f32]| {
+        let own = |x: usize, y: usize| out[(y * region.width + x) * 3 + 1];
+        let (mut a, mut b, mut both) = (0.0f32, 0.0f32, 0.0f32);
+        for &at in &square {
+            let (o, t) = (fine(&own, at), fine(&truth, at));
+            a += o * o;
+            b += t * t;
+            both += o * t;
+        }
+        ((a / b).sqrt(), both / (a * b).sqrt())
+    };
+    let side = ww.max(wh);
+    let (done, plain) = made(side / 4);
+    let ((before, _), (after, alike)) = (read(&plain), read(&done));
+    assert!(before < 0.85, "{before}");
+    assert!((0.9..1.1).contains(&after), "{after}");
+    assert!(alike > 0.5, "{alike}");
+    let (whole, plain) = made(side);
+    assert!(whole == plain);
+}
+
+/// The remove's answer taken down in noisy grass, where it drew shapes
+/// as strong as the blades: it lacks no detail, and the frame's grain
+/// put under it stays, as it does at the window's own pixels.
+#[test]
+fn a_remove_with_its_own_detail_keeps_the_frames_grain() {
+    let (w, h) = (1700usize, 700usize);
+    let hash = |i: usize| {
+        let mut z = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32 - 0.5
+    };
+    let gauss = |i: usize| (i * 12..i * 12 + 12).map(hash).sum::<f32>();
+    // Grass to the left, and a plain ground that tells the noise.
+    let data = (0..w * h)
+        .flat_map(|i| {
+            let (x, y) = (i % w, i / w);
+            let blade = if x < 900 {
+                0.15 * hash(x / 3 * 7919 + (y + x / 3 * 5) / 24 * 104_729)
+            } else {
+                0.0
+            };
+            std::array::from_fn::<_, 3, _>(|c| 0.18 + blade + 0.01 * gauss(i * 3 + c + (1 << 24)))
+        })
+        .collect();
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let patch = Patch {
+        id: 1,
+        method: greycard_edit::retouch::Method::Fill,
+        points: vec![[0.26, 0.2]],
+        radius: 0.075,
+        remove: true,
+        ..Default::default()
+    };
+    let region = patch.region(w, h).unwrap();
+    let (window, _) = window_for(&region, w, h);
+    let hole = engine_hole(&region, window, None);
+    let to = greycard_render::export::Space::Srgb.matrix();
+    let mut values = Vec::new();
+    for y in window.y..window.y + window.height {
+        for x in window.x..window.x + window.width {
+            let i = (y * w + x) * 3;
+            let p = [image.data[i], image.data[i + 1], image.data[i + 2]];
+            values.extend(mul(&to, p).map(|v| v.max(0.0)));
+        }
+    }
+    let shown = greycard_ai::fill::Shown::of(&mut values, &hole);
+    let mut filled = Rgbf::new(window.width, window.height, values);
+    for (i, _) in hole.iter().enumerate().filter(|(_, m)| **m > 0.0) {
+        let (x, y) = ((i % window.width) as f32, (i / window.width) as f32);
+        let drawn = 0.46 + 0.2 * (x / 3.0).sin() * (y / 3.0).sin();
+        filled.data[i * 3..i * 3 + 3].fill(drawn);
+    }
+    // The color noise in the hole's middle: what was drawn has none.
+    let colored = |scale: f32| {
+        let made = Made {
+            filled: &filled,
+            hole: &hole,
+            shown,
+            by: (Engine::Remove, scale),
+        };
+        let out = made.finished(&patch, &region, window, None, &image, &|| false);
+        let out = out.expect("wanted");
+        let (cx, cy, wide) = (442 - region.x, 340 - region.y, region.width);
+        let sum: f32 = (cy - 60..cy + 60)
+            .flat_map(|y| (cx - 60..cx + 60).map(move |x| (y * wide + x) * 3))
+            .map(|i| (out[i] - out[i + 1]).powi(2))
+            .sum();
+        (sum / (120.0 * 120.0)).sqrt()
+    };
+    let (own, down) = (colored(1.0), colored(0.5));
+    assert!(own > 0.01, "{own}");
+    assert!((0.9..1.1).contains(&(down / own)), "{down} of {own}");
+}
+
 /// The process's peak memory over a fill, by the picture's size, the
 /// stroke, and what answers for LaMa: `FILL_W`, `FILL_H`, `FILL_STROKE`
 /// (`round`: the merge's ragged border; `across`: a wire; `blob`), and

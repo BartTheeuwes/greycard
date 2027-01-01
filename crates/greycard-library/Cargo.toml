@@ -25,7 +25,7 @@ dirs.workspace = true
 # The index. Bundled, so the same SQLite is on every platform and a
 # build needs no system library; `functions` for the Unicode lower
 # the text filters fold through.
-rusqlite = { workspace = true, features = ["functions"] }
+rusqlite = { workspace = true, features = ["functions", "collation"] }
 # The content hash: the first 64 KB and the size (notes §72).
 blake3.workspace = true
 # `std::fs::canonicalize` without the `\\?\` prefix Windows puts on

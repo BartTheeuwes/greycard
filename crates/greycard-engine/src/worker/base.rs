@@ -95,10 +95,11 @@ pub(super) struct FrameKept {
     /// edit saved, and says nothing kept when it went without.
     pub developed_as: Option<(Edit, u8)>,
     /// The last develop's picture where it ended at a film's whole
-    /// print: the half floats sent to the window, which a save's
-    /// pictures are made of (`keep::developed_picture`). The developed
-    /// picture kept before the film is the scene it had yet to print,
-    /// and on a device there is no texture of the print. The window
+    /// print in memory: the half floats sent to the window, which a
+    /// save's pictures are made of (`keep::developed_picture`). The
+    /// developed picture kept before the film is the scene it had yet
+    /// to print. None where the device printed it, whose texture a save
+    /// reads (`ShownTexture`). The window
     /// lets its copy go once the picture is up, so this is a picture
     /// of the frame's size held here alone, eight bytes a pixel,
     /// charged to the open frame by the memory policy
@@ -119,6 +120,10 @@ pub(super) struct FrameKept {
     /// The last develop left fills for the worker to make after it: its
     /// picture is not yet the edit's.
     pub filling: bool,
+    /// The print's light was read without a learned mask that is still
+    /// to be made ([`FillReport::film_waits`]): the edit's pictures wait
+    /// for the print after it.
+    pub film_waits: bool,
 }
 
 /// What an ask for a picture's corners came to, and the reach it was at.
@@ -171,6 +176,7 @@ impl FrameKept {
             for_edges: None,
             left_out: Vec::new(),
             filling: false,
+            film_waits: false,
         }
     }
 
@@ -202,6 +208,7 @@ impl FrameKept {
             for_edges: None,
             left_out: Vec::new(),
             filling: false,
+            film_waits: false,
         }
     }
 
@@ -351,8 +358,10 @@ impl FrameKept {
 /// the sharpen, one more picture the size of the frame held for a
 /// slider the CPU's sharpen is quick at. On the device it keeps the
 /// picture before the sharpen, which a sharpen move starts from, and
-/// its developed picture is the viewport's texture. The refined masks'
-/// picture is tapped from the patched picture, in memory either way.
+/// its developed picture is the viewport's texture; but under a film it
+/// keeps the picture the film prints, which was read back for it, so a
+/// move of what the film alone reads is the print and nothing before
+/// it. The refined masks' picture is tapped from the patched picture, in memory either way.
 pub(super) fn window_steps(
     edit: &Edit,
     facts: &Facts,
@@ -361,8 +370,11 @@ pub(super) fn window_steps(
 ) -> (Steps, Vec<Place>) {
     let purpose = Purpose::Viewport;
     let mut steps = stages(edit, &purpose, facts, lenses);
+    let printed = steps
+        .ops()
+        .any(|s| matches!(s, crate::stages::Stage::Film(_)));
     steps.steps.retain(|s| match s {
-        Step::Keep(Keep::Developed) => !lent,
+        Step::Keep(Keep::Developed) => !lent || printed,
         Step::Keep(Keep::PreSharpen) => lent,
         _ => true,
     });
@@ -373,7 +385,8 @@ pub(super) fn window_steps(
 /// A held slider's list for `edit`, its picture reduced by `factor`
 /// ([`Purpose::Held`]), and where each step runs with a device lent. It
 /// ends at the viewport's texture, and keeps nothing past the reduced
-/// picture: every move changes what follows it.
+/// picture, which every move changes, but under a film the picture it
+/// prints: a move of what the film alone reads prints that again.
 pub(super) fn held_steps(
     edit: &Edit,
     facts: &Facts,
@@ -382,9 +395,14 @@ pub(super) fn held_steps(
 ) -> (Steps, Vec<Place>) {
     let purpose = Purpose::Held(factor);
     let mut steps = stages(edit, &purpose, facts, lenses);
-    steps
-        .steps
-        .retain(|s| !matches!(s, Step::Keep(Keep::Developed | Keep::PreSharpen)));
+    let printed = steps
+        .ops()
+        .any(|s| matches!(s, crate::stages::Stage::Film(_)));
+    steps.steps.retain(|s| match s {
+        Step::Keep(Keep::Developed) => printed,
+        Step::Keep(Keep::PreSharpen) => false,
+        _ => true,
+    });
     let plan = crate::walk::plan(&steps, &purpose, true);
     (steps, plan)
 }
@@ -835,6 +853,19 @@ impl WorkerModels<'_> {
         stop: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>, NoLearned> {
         let cache = self.cache;
+        // Asked during the look on the disk: no load for nobody.
+        if stop() {
+            return Err(NoLearned::Failed("stopped".into()));
+        }
+        #[cfg(test)]
+        let stop: &dyn Fn() -> bool = &|| {
+            TILES_BY_TEST.with(|t| {
+                if let Some(before) = &*t.borrow() {
+                    before();
+                }
+            });
+            stop()
+        };
         self.load_denoiser(model)?;
         let on = match self.ai.denoise_room_for(model) {
             Ok(on) => on,
@@ -873,6 +904,14 @@ impl WorkerModels<'_> {
         self.denoise_steps.push((step.into(), seconds));
         loaded
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Called on this thread before each tile of a learned denoise of a
+    /// develop's, as a test has it: a slow network's.
+    #[allow(clippy::type_complexity)]
+    pub(super) static TILES_BY_TEST: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// What the disk cache was looked in by for a denoiser's answer: the
@@ -1262,6 +1301,77 @@ impl crate::walk::Models for WorkerModels<'_> {
             self.short = Some(format!("a learned mask: {why}"));
         }
         self.masks = left_out;
+        rasters
+    }
+
+    fn film_rasters(
+        &mut self,
+        how: crate::stages::Masks,
+        light: &greycard_edit::FilmLight,
+        base: &Arc<WorkingImage>,
+        patched: Option<crate::walk::Patched<'_>>,
+        meta: &crate::walk::Meta,
+    ) -> crate::walk::Rasters {
+        if how == crate::stages::Masks::Make {
+            return self.rasters(how, base, patched, meta);
+        }
+        // The window's: a mask is made on its own job, after the
+        // picture. What is made already is read, and what is not is
+        // reported, for the film to be printed again with it.
+        let print = self
+            .ai
+            .base_print(&self.edit, self.turn, crate::mask_base::Size::Full);
+        let on = crate::ai::Base {
+            stamp: EXPORT_STAMP,
+            print,
+        };
+        let frame = (base.width, base.height);
+        let retouched = patched.map(|p| crate::ai::Retouched {
+            retouch: p.retouch,
+            image: p.image,
+            unmade: p.unmade,
+        });
+        let mut rasters = crate::walk::Rasters::new();
+        let mut waits = Vec::new();
+        let mut depths = Vec::new();
+        for a in &light.masks {
+            for (i, c) in a.mask.live() {
+                let key = (a.id, i);
+                if c.shape.is_depth() {
+                    depths.push(key);
+                }
+                if !c.shape.is_learned() || !crate::ai::prompted(&c.shape) {
+                    continue;
+                }
+                let (raster, current) = self
+                    .ai
+                    .film_raster(frame, on, retouched, self.turn, key, &c.shape);
+                if let Some(raster) = raster {
+                    rasters.insert(key, raster);
+                }
+                if !current {
+                    waits.push(key);
+                }
+            }
+        }
+        if !depths.is_empty()
+            && let Some(file) = self.ai.open_file().map(std::path::Path::to_path_buf)
+        {
+            let under = retouched.and_then(crate::ai::fills_print).map(|p| p.0);
+            let map = self
+                .ai
+                .depth_cached(&file, frame, &self.edit, self.turn, under);
+            if map.is_none() {
+                waits.extend(depths);
+            }
+            // Without the fills' own, the frame's before them.
+            rasters.depth = map.or_else(|| {
+                under?;
+                self.ai
+                    .depth_cached(&file, frame, &self.edit, self.turn, None)
+            });
+        }
+        self.fills.film_waits = waits;
         rasters
     }
 }
@@ -1690,5 +1800,95 @@ mod step_tests {
         assert!(!models.let_go_for_op(1 << 30, 0), "nothing more held");
         drop(models);
         assert!(!window.holds_webgpu());
+    }
+}
+
+#[cfg(test)]
+mod film_raster_tests {
+    use super::*;
+    use crate::stages::Masks;
+    use crate::walk::Models;
+    use greycard_edit::mask::{Component, Shape};
+
+    /// The window's film is lit through the masks made already, and no
+    /// model runs for it: one never made is gone without, one made for
+    /// another shape or base stands in, and both are reported to be
+    /// printed again for; the one made for this base is taken, and
+    /// nothing is waited on. Another turn's never stands in.
+    #[test]
+    fn the_windows_film_takes_the_masks_there_and_says_which_it_lacks() {
+        let mut edit = Edit::default();
+        edit.film.enabled = true;
+        edit.film.negative = "n".into();
+        edit.film.paper = "p".into();
+        let mut look = greycard_edit::Look::default();
+        look.light.exposure = -1.0;
+        edit.adjustments.push(greycard_edit::Adjustment {
+            id: 7,
+            mask: greycard_edit::Mask {
+                components: vec![Component {
+                    shape: Shape::Subject { fine: false },
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            look,
+            ..Default::default()
+        });
+        let light = edit.film_light().expect("a mask's exposure");
+        let (key, shape) = ((7, 0), Shape::Subject { fine: false });
+        let base = Arc::new(WorkingImage::new(30, 20));
+        let raster = |v: u8| {
+            let h = greycard_edit::brush::raster_height(64, 20.0 / 30.0);
+            Arc::new(greycard_edit::brush::Raster::from_data(
+                20.0 / 30.0,
+                64,
+                vec![v; 64 * h],
+            ))
+        };
+        let deliver: Deliver = Arc::new(|_| {});
+        let mut ai = Ai::new();
+        let print = ai.base_print(&edit, 0, crate::mask_base::Size::Full);
+        let read = |ai: &mut Ai| {
+            let mut models = WorkerModels::new(ai, None, &deliver, 0);
+            models.edit = edit.clone();
+            let meta = crate::walk::Meta {
+                white: None,
+                clip_level: f32::INFINITY,
+                radius: None,
+                source: greycard_render::finish::Source::SCENE,
+                profile: None,
+                full: (30, 20),
+                bin: 1,
+                gave_way: None,
+                stood_in: None,
+                picture: None,
+                monochrome: false,
+                range_shift: None,
+                eight_bit: false,
+                own_curve: None,
+                stepped_down: false,
+                depth: None,
+                picture_cells: None,
+            };
+            let got = models.film_rasters(Masks::OnAsk, &light, &base, None, &meta);
+            (got.get(&key).cloned(), models.fills.film_waits.clone())
+        };
+        let (got, waits) = read(&mut ai);
+        assert!(got.is_none());
+        assert_eq!(waits, [key]);
+
+        let (last, made) = (raster(90), raster(200));
+        ai.gave_raster(key, 1, &shape, &last);
+        assert!(read(&mut ai).0.is_none(), "another turn's");
+        ai.gave_raster(key, 0, &shape, &last);
+        let (got, waits) = read(&mut ai);
+        assert!(got.is_some_and(|r| Arc::ptr_eq(&r, &last)));
+        assert_eq!(waits, [key], "it stands in");
+
+        ai.made_by_test(key, 0, &shape, print, made.clone());
+        let (got, waits) = read(&mut ai);
+        assert!(got.is_some_and(|r| Arc::ptr_eq(&r, &made)));
+        assert!(waits.is_empty());
     }
 }

@@ -1358,6 +1358,55 @@ fn a_load_short_of_a_whole_tile_runs_the_npu_or_warms_up_small() {
     set_test_off_card(None);
 }
 
+/// On unified memory a load that would warm up on a whole tile asks for
+/// the run's peak alone, to the byte, of what is free as it stands with
+/// other models' sessions held: nothing is let go for it, and short, it
+/// loads as on a card short of it. The card's own figure is not read.
+#[test]
+fn a_load_on_unified_memory_asks_for_its_peak() {
+    use greycard_ai::{DENOISE_BEST, denoise};
+    use {CardLoad::*, Provider::*};
+    set_test_off_card(Some(false));
+    let dir = crate::testing::scratch_dir("denoiser-shared");
+    let given = [WebGpu, Cpu];
+    let peak = denoise_peak_of(&DENOISE_BEST, 1024);
+    let card_won = [(Npu, Some(900)), (WebGpu, Some(500))];
+    let ask = |what: &str, room: u64, held: u64, record: &[(Provider, Option<u64>)]| {
+        let store = store_with(&dir.join(what), &DENOISE_BEST);
+        denoise::load_by_test(true);
+        for &(provider, run_us) in record {
+            denoise::record_by_test(&store, &DENOISE_BEST, &given, provider, run_us);
+        }
+        let (mut ai, calls) = denoiser_on_card(0, 0);
+        ai.store = Some(store);
+        ai.free_memory_by_test = None;
+        ai.freed_by_test = held;
+        ai.machine_by_test = Some(SharedMachine {
+            ram: 24 * GIB,
+            available: None,
+            apple: true,
+        });
+        ai.set_fill_room(Some(crate::memory::Beside {
+            room,
+            during: 0,
+            need: 0,
+            shelf: 0,
+        }));
+        let e = ai.denoiser(&DENOISE_BEST).err().expect("no model here");
+        assert!(matches!(e, NoDenoiser::Failed(_)), "{what}: not refused");
+        assert_eq!(ai.freed_by_test, held, "{what}: nothing let go");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+        denoise::loads_by_test().unwrap()
+    };
+    assert_eq!(ask("room", peak, 0, &[]), [AsGiven], "to the byte");
+    assert_eq!(ask("short", peak - 1, 0, &[]), [Without, Small]);
+    assert_eq!(ask("beside", peak + GIB, GIB, &[]), [AsGiven]);
+    assert_eq!(ask("held", peak + GIB - 1, GIB, &[]), [Without, Small]);
+    assert_eq!(ask("won", peak - 1, 0, &card_won), [Small]);
+    denoise::load_by_test(false);
+    set_test_off_card(None);
+}
+
 /// A denoiser on the card given back for a smaller tile is loaded again
 /// for that tile, on a small input, where WebGPU won its race with the
 /// NPU: not refused for the room of the tile it does not run at.

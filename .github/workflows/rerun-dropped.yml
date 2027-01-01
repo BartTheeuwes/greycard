@@ -1,0 +1,59 @@
+# Starts a CI job again when GitHub never found a runner for it. From
+# December 22 to 29, 2026 that was more than one Mac job in three: it is given
+# up after fifteen minutes, its check reads cancelled, and the pull
+# request waits for someone to press re-run (#1201,
+# docs/notes/ci-jobs-without-a-runner.md). scripts/rerun-dropped.py says
+# which jobs it leaves alone.
+#
+# On a schedule rather than at the end of each CI run: it needs no word
+# from GitHub that a run it started has ended too, and the twenty
+# minutes between looks give GitHub time to find a Mac.
+#
+# It checks out the default branch alone and runs nothing of a pull
+# request's here. A job it starts runs as it did the first time, with
+# the permissions ci.yml gives it.
+name: Rerun dropped jobs
+
+on:
+  schedule:
+    - cron: '7,27,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only say what would be started
+        type: boolean
+        default: true
+
+permissions:
+  # Starting a job again.
+  actions: write
+  # The annotation that says a job had no runner.
+  checks: read
+  contents: read
+  # Whether the pull request is open, and at which commit.
+  pull-requests: read
+
+concurrency:
+  group: rerun-dropped
+
+jobs:
+  rerun:
+    # Not from the schedule of every fork.
+    if: github.event_name != 'schedule' || github.repository == 'jessolmstead/greycard'
+    name: rerun jobs without a runner
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Look, and start them again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry-run && '--dry-run' || '' }}
+        run: python3 -u scripts/rerun-dropped.py "$DRY_RUN" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

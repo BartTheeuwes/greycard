@@ -23,7 +23,7 @@ crash.
 | `dng_opcodes`        | a DNG's opcode list, its gain maps applied to a buffer       |
 | `dcp`                | a DCP camera profile, its map and look table on pixels       |
 | `focus_point`        | a raw's head to its focus point, every maker read            |
-| `canon_modes`        | a CR3's maker note to the capture modes its decode reads     |
+| `canon_modes`        | a Canon maker note to its capture modes and own white presets |
 | `camera_rating`      | a raw's head to the rating its camera wrote, and its stars   |
 | `maker_note_lens`    | a Panasonic's or an Olympus's maker note to its lens's name  |
 | `camera_frame`       | a raw's head to its camera frame: an ORF's, a DNG's mask     |
@@ -41,9 +41,14 @@ crash.
 
 The seeds in `corpus/<target>/seed-*` are taken from the crates' own
 tests and fixtures (`canon_modes`'s notes by the core's ignored
-`write_mode_seeds`, with `GREYCARD_MODES_SEEDS` naming the folder).
+`write_mode_seeds` and `write_white_seeds`, with `GREYCARD_MODES_SEEDS`
+naming the folder).
 What a run adds to a corpus is ignored by git.
-`picture_head`, `tiff_budget`, `icc`, and `camera_style` have none yet.
+`tiff_budget`, `icc`, and `camera_style` have none yet.
+`picture_head` has none committed: its seeds (a JPEG and its EXIF for
+each maker whose note names a lens) are built by the core's ignored
+`write_picture_head_seeds`, with `GREYCARD_PICTURE_SEEDS` naming the
+folder, `corpus/picture_head` to run from them.
 `camera_frame` has none committed: its seeds (a tiled mask and a
 striped one with a packet crop) are built by the core's ignored
 `write_camera_frame_seeds`, with `GREYCARD_FRAME_SEEDS` naming the

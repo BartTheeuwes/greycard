@@ -263,11 +263,13 @@ const MERGED_SAMPLES: (DngCompression, u8) = (DngCompression::Deflate, 16);
 /// white at 1, `BaselineExposure` saying the stops, and a
 /// `NoiseProfile` and our tag beside the linear DNG's own. A float
 /// keeps the deep shadows a 16-bit file would round away once the
-/// headroom is several stops.
+/// headroom is several stops. `image` is taken, and its samples made
+/// the file's in place: a panorama's are 12 bytes a pixel of hundreds
+/// of megapixels, and a second copy beside them would be as much again.
 pub fn write_merged_dng<W: Write + Seek>(
     out: W,
     frame: &RawFrame,
-    image: &CameraImage,
+    image: CameraImage,
     gains: [f32; 3],
     options: &LinearDngOptions<'_>,
     merged: &Merged<'_>,
@@ -302,7 +304,9 @@ pub fn write_merged_dng<W: Write + Seek>(
     raw.data = RawImageData::Float(if monochrome(frame) {
         plane(&image.data).map(store).collect()
     } else {
-        image.data.iter().map(|&v| store(v)).collect()
+        let mut data = image.data;
+        data.iter_mut().for_each(|v| *v = store(*v));
+        data
     });
     raw.bps = 32;
     raw.whitelevel = WhiteLevel::new(vec![1; raw.cpp]);
@@ -975,7 +979,15 @@ mod tests {
             noise_profile: [3e-6, 2e-9],
             tag: &tag,
         };
-        write_merged_dng(&mut buf, &frame, &out.image, [1.0; 3], &options, &merged).unwrap();
+        write_merged_dng(
+            &mut buf,
+            &frame,
+            out.image.clone(),
+            [1.0; 3],
+            &options,
+            &merged,
+        )
+        .unwrap();
         let back = RawlerDecoder.decode_bytes(&buf.into_inner()).unwrap();
         assert_eq!(
             (&back.layout, back.channels),
@@ -1033,7 +1045,7 @@ mod tests {
         write_merged_dng(
             &mut buf,
             &frame,
-            &image,
+            image.clone(),
             [2.0, 1.0, 4.0],
             &options,
             &Merged {

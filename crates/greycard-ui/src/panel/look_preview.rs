@@ -50,7 +50,7 @@ pub(crate) struct Hover {
     /// is dropped.
     pub(crate) generation: u64,
     /// The ask still wanted, for the reading thread: one that is not
-    /// skips its read rather than wait on the look cache behind another.
+    /// skips its read.
     wanted: Arc<AtomicU64>,
 }
 
@@ -197,9 +197,8 @@ fn resolve(store: Option<PathBuf>, want: &LookLut, curve: DisplayCurve) -> Optio
 }
 
 /// Read the table on a thread of its own and land it. An ask replaced
-/// or ended before the thread gets to it reads nothing: the look cache
-/// holds its lock through a read, and a sweep down the list would
-/// otherwise queue a read a row behind it.
+/// or ended before the thread gets to it reads nothing, or a sweep down
+/// the list would read a table a row.
 #[cfg(not(test))]
 fn load(
     app: &App,

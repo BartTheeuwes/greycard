@@ -214,3 +214,27 @@ fn the_real_profiles_hold_no_field_the_reader_does_not_know() {
         unknown.join("\n")
     );
 }
+
+#[test]
+#[ignore = "needs GREYCARD_FILM_DATA"]
+fn cine_prints_reach_display_grey() {
+    use greycard_film::exposure::{GREYCARD_GREY_DISPLAY, GreyMatch, match_grey};
+    use greycard_film::{Params, Path};
+
+    let pack = Pack::open(&data()).unwrap();
+    let target = GreyMatch {
+        scene: 0.18,
+        display: GREYCARD_GREY_DISPLAY,
+    };
+    for (film, print) in [
+        ("kodak_portra_400", "kodak_2383"),
+        ("kodak_vision3_250d", "kodak_2383"),
+        ("kodak_vision3_200t", "kodak_2383"),
+        ("kodak_vision3_500t", "kodak_2383"),
+        ("kodak_vision3_50d", "kodak_2393"),
+    ] {
+        let fit = match_grey(&pack, film, print, &Params::new(), Path::Folded, target).unwrap();
+        eprintln!("{film} on {print}: {:+.8} EV", fit.stops);
+        assert!(fit.reached, "{film} on {print}");
+    }
+}

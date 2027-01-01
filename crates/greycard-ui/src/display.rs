@@ -4,6 +4,7 @@
 //! monitor's, is the viewport's.
 
 use anyhow::Result;
+use slint::winit_030::winit::monitor::MonitorHandle;
 
 pub use greycard_viewport::display::{
     LUT_SIZE, Lut3d, MonitorProfile, Proof, ProofIntent, ProofProfile,
@@ -23,6 +24,11 @@ pub const SYSTEM_SOURCE: &str = if cfg!(target_os = "macos") {
 #[derive(Debug, Clone)]
 pub struct Monitor {
     pub model: String,
+    /// The name the window's own monitor goes by here
+    /// ([`monitor_id`]): the GDI device on Windows, the display id on
+    /// macOS, the output's XRandR name on Linux. `None` when the color
+    /// manager does not give it.
+    pub id: Option<String>,
     /// Only colord, ColorSync, and Windows say which display is the
     /// primary one, and only their own sort reads this; the field
     /// stays either way so the type is one type.
@@ -36,9 +42,7 @@ pub struct Monitor {
 
 /// The displays the system's color manager knows, primary first,
 /// each with the path of its current profile if it has one: colord's
-/// on Linux, ColorSync's on macOS, Windows' on Windows. Until the
-/// compositor can say which monitor a window is on, the primary is
-/// the best guess.
+/// on Linux, ColorSync's on macOS, Windows' on Windows.
 #[cfg(target_os = "linux")]
 pub fn system_monitors() -> Result<Vec<Monitor>> {
     colord_monitors()
@@ -65,6 +69,40 @@ pub fn system_monitors() -> Result<Vec<Monitor>> {
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub fn system_monitors() -> Result<Vec<Monitor>> {
     Ok(Vec::new())
+}
+
+/// The window's monitor `handle` as [`Monitor::id`] names it.
+#[cfg(target_os = "macos")]
+pub fn monitor_id(handle: &MonitorHandle) -> Option<String> {
+    use slint::winit_030::winit::platform::macos::MonitorHandleExtMacOS;
+    Some(handle.native_id().to_string())
+}
+
+/// The window's monitor `handle` as [`Monitor::id`] names it: winit's
+/// name for it is the GDI device on Windows and the output's on X11
+/// and Wayland.
+#[cfg(not(target_os = "macos"))]
+pub fn monitor_id(handle: &MonitorHandle) -> Option<String> {
+    handle.name()
+}
+
+/// The monitor whose profile "System" uses. With one `pinned` by
+/// model, that one, else (unplugged, or without a profile) the first
+/// with a profile. Following the window, the monitor it is on, with or
+/// without a profile, since another's would be wrong there; the first
+/// with a profile until the window's is known.
+pub fn shown_monitor<'a>(
+    monitors: &'a [Monitor],
+    pinned: Option<&str>,
+    window: &str,
+) -> Option<&'a Monitor> {
+    let named = match pinned {
+        Some(model) => monitors
+            .iter()
+            .find(|m| m.model == model && m.profile.is_some()),
+        None => monitors.iter().find(|m| m.id.as_deref() == Some(window)),
+    };
+    named.or_else(|| monitors.iter().find(|m| m.profile.is_some()))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
@@ -219,6 +257,7 @@ where
             );
             let monitor = Monitor {
                 model,
+                id: Some(format!(r"\\.\DISPLAY{}", d.number)),
                 primary: d.primary,
                 profile: profile.as_deref().map(wide_path),
             };
@@ -695,6 +734,7 @@ fn monitors_from(displays: Vec<Display>, cache: Option<&std::path::Path>) -> Vec
             };
             Monitor {
                 model,
+                id: Some(d.id.to_string()),
                 primary: d.main,
                 profile,
             }
@@ -853,6 +893,7 @@ fn colord_monitors() -> Result<Vec<Monitor>> {
         };
         monitors.push(Monitor {
             model,
+            id: metadata.get("XRANDR_name").cloned(),
             primary: metadata
                 .get("OutputPriority")
                 .is_some_and(|p| p == "primary"),
@@ -1072,6 +1113,7 @@ mod tests {
             ["PA279CRV (Display 2)", "PA279CRV (Display 1)", "Display 3"]
         );
         assert!(monitors[0].primary && !monitors[1].primary);
+        assert_eq!(monitors[0].id.as_deref(), Some(r"\\.\DISPLAY2"));
         assert_eq!(
             monitors[0].profile,
             Some(PathBuf::from(format!(r"{COLOR_DIR}\adobe.icm")))
@@ -1079,5 +1121,33 @@ mod tests {
         // The HDR display is listed, without a profile.
         assert_eq!(monitors[1].profile, None);
         assert_eq!(monitors[2].profile, None);
+    }
+
+    #[test]
+    fn system_follows_the_window_unless_a_monitor_is_pinned() {
+        let monitor = |model: &str, id: &str, profile: Option<&str>| Monitor {
+            model: model.into(),
+            id: Some(id.into()),
+            primary: false,
+            profile: profile.map(PathBuf::from),
+        };
+        let monitors = [
+            monitor("Dell", "one", Some("dell.icm")),
+            monitor("Laptop", "two", Some("laptop.icm")),
+            monitor("HDR", "three", None),
+        ];
+        let shown =
+            |pinned, window| shown_monitor(&monitors, pinned, window).map(|m| m.model.as_str());
+        assert_eq!(shown(None, "two"), Some("Laptop"));
+        assert_eq!(shown(None, "one"), Some("Dell"));
+        // Its own monitor without a profile: no other's is borrowed.
+        assert_eq!(shown(None, "three"), Some("HDR"));
+        // Not yet known, or not listed: the primary's.
+        assert_eq!(shown(None, ""), Some("Dell"));
+        assert_eq!(shown(None, "four"), Some("Dell"));
+        // Pinned: wherever the window is, and the primary's while the
+        // pinned one is away.
+        assert_eq!(shown(Some("Laptop"), "one"), Some("Laptop"));
+        assert_eq!(shown(Some("Gone"), "two"), Some("Dell"));
     }
 }

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::panel::browser::open_loaded;
 use crate::worker::Worker;
-use crate::{App, Shared, State, settings, tr};
+use crate::{App, Shared, State, tr};
 
 pub(crate) use greycard_library::grouped;
 
@@ -284,10 +284,7 @@ fn send_view(
     // The frame on screen stays on screen when it is in the new list;
     // else the last one open, as a folder's open does.
     let screen = |st: &State| {
-        crate::panel::visited::frame_of(st).or_else(|| {
-            let last = settings::Settings::load().shared.last_file;
-            (!last.is_empty()).then(|| PathBuf::from(last))
-        })
+        crate::panel::visited::frame_of(st).or_else(|| crate::panel::startup::last_file(st))
     };
     let select = if count == Some(0) {
         Select::Last(None)

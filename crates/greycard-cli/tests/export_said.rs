@@ -57,6 +57,13 @@ fn credit() -> Credit {
         rights_url: "https://example.com/terms?a=1&b=2".into(),
         email: "zoe@example.com".into(),
         website: "https://example.com".into(),
+        phone: "+47 55 00 00 00".into(),
+        address: "Quay & Co".into(),
+        contact_city: "Bergenhus".into(),
+        contact_region: "Vestlandet".into(),
+        contact_postcode: "5003".into(),
+        contact_country: "Norway".into(),
+        data_mining: "http://ns.useplus.org/ldf/vocab/DMI-PROHIBITED".into(),
     }
 }
 
@@ -157,9 +164,16 @@ fn packet(bytes: &[u8]) -> Option<String> {
 /// The creator's e-mail and website as exiv2 names them in their struct.
 const CI_EMAIL: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiEmailWork";
 const CI_URL: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiUrlWork";
+/// Their phone and address.
+const CI_PHONE: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiTelWork";
+const CI_ADDRESS: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrExtadr";
+const CI_CITY: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrCity";
+const CI_REGION: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrRegion";
+const CI_POSTCODE: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrPcode";
+const CI_COUNTRY: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrCtry";
 
 /// Every key in exiv2's lines that are for one of the frame's words.
-const KEYS: [&str; 19] = [
+const KEYS: [&str; 26] = [
     "Exif.Image.Artist",
     "Exif.Image.Copyright",
     "Xmp.dc.creator",
@@ -169,6 +183,13 @@ const KEYS: [&str; 19] = [
     "Xmp.xmpRights.WebStatement",
     CI_EMAIL,
     CI_URL,
+    CI_PHONE,
+    CI_ADDRESS,
+    CI_CITY,
+    CI_REGION,
+    CI_POSTCODE,
+    CI_COUNTRY,
+    "Xmp.plus.DataMining",
     "Exif.Image.ImageDescription",
     "Exif.Image.XPTitle",
     "Xmp.dc.title",
@@ -259,9 +280,22 @@ fn exiv2_reads_the_frames_words_stars_and_label_in_every_format() {
             (&px, "Xmp.xmpRights.WebStatement", credit.rights_url.clone()),
             (&px, CI_EMAIL, credit.email.clone()),
             (&px, CI_URL, credit.website.clone()),
+            (&px, CI_PHONE, credit.phone.clone()),
+            (&px, CI_ADDRESS, credit.address.clone()),
+            (&px, CI_CITY, credit.contact_city.clone()),
+            (&px, CI_REGION, credit.contact_region.clone()),
+            (&px, CI_POSTCODE, credit.contact_postcode.clone()),
+            (&px, CI_COUNTRY, credit.contact_country.clone()),
         ] {
             assert_eq!(value(printed, key), want, "{name}: {key}");
         }
+        // An exiv2 that knows the PLUS vocabulary (0.28.9 does) prints
+        // the statement's word, an older one its address.
+        let mining = value(&px, "Xmp.plus.DataMining");
+        assert!(
+            mining == credit.data_mining || mining == "Prohibited",
+            "{name}: Xmp.plus.DataMining: {mining}"
+        );
         // greycard's own reading of the packet takes back what the
         // sidecar holds.
         let xml = packet(&std::fs::read(&out).unwrap()).expect("a packet");
@@ -321,6 +355,8 @@ fn exiv2_reads_the_frames_words_stars_and_label_in_every_format() {
             "Jo Doe",
             "Editorial",
             "example.com",
+            "Quay",
+            "DMI-",
         ] {
             assert!(
                 !bytes.windows(word.len()).any(|w| w == word.as_bytes()),

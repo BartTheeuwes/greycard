@@ -24,13 +24,18 @@ fn a_film_shown_reads_back_as_itself() {
         halation: false,
         grain: true,
         grain_amount: 1.35,
+        grain_color_amount: Some(0.2),
         filter: greycard_edit::LensFilter::Orange,
+        format: FilmFormat::SixSeven,
         ..Film::default()
     };
     show_edit(&state.borrow(), &edit, &app, None);
     assert!(app.get_film_enabled());
     assert_eq!((app.get_film_halation(), app.get_film_grain()), (0.0, 1.35));
+    assert!(app.get_film_grain_split());
+    assert_eq!(app.get_film_grain_chroma(), 0.2);
     assert_eq!(app.get_film_filter(), "orange");
+    assert_eq!(app.get_film_format(), "6x7");
     assert_eq!(app.get_film_negative(), "agfa_vista_200");
     assert_eq!(read_edit(&app, &edit, None).film, edit.film);
     // A drag of the Exposure back to the step its value shows.
@@ -79,6 +84,7 @@ fn the_amounts_read_in_one_form() {
     odd.film.halation = false;
     odd.film.halation_amount = 1.5;
     odd.film.grain_amount = 0.0;
+    odd.film.grain_color_amount = Some(7.0);
     show_edit(&state.borrow(), &odd, &app, None);
     assert_eq!((app.get_film_halation(), app.get_film_grain()), (0.0, 0.0));
     assert_eq!(read_edit(&app, &odd, None).film, odd.film);
@@ -107,6 +113,7 @@ fn the_amount_sliders_reset_to_the_films_own() {
     };
     edit.film.set_halation(0.0);
     edit.film.set_grain(1.6);
+    edit.film.set_grain_color(Some(0.2));
     show_edit(&state.borrow(), &edit, &app, None);
     state.borrow_mut().develop.edit = edit.clone();
     app.set_panel_tab("Film".into());
@@ -119,6 +126,7 @@ fn the_amount_sliders_reset_to_the_films_own() {
     for (id, was) in [
         ("FilmSection::film-halation-slider", "0%"),
         ("FilmSection::film-grain-slider", "160%"),
+        ("FilmSection::film-grain-chroma-slider", "20%"),
     ] {
         assert_eq!(shown(id), was);
         let (at, size) = crate::testing::by_id(&app, id);
@@ -131,6 +139,81 @@ fn the_amount_sliders_reset_to_the_films_own() {
     let read = read_edit(&app, &edit, None).film;
     assert_eq!((read.halation_held(), read.grain_held()), (1.0, 1.0));
     assert_eq!((read.halation_amount, read.grain_amount), (1.0, 1.0));
+    assert_eq!(read.grain_color_held(), Some(1.0), "still split");
+}
+
+/// Split grain by hand: the chroma's slider comes with it at the one
+/// slider's amount, the picture's edit the same but for the split; the
+/// two then move apart, each slider its own part; and off again, the
+/// one amount is the luma's. A black and white film keeps the split and
+/// has the switch and the chroma's slider stand down.
+#[test]
+fn split_grain_gives_the_chroma_a_slider_of_its_own() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 3000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_collapsed_film(false);
+    offer(&app, film::made_pack());
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    edit.film.set_grain(0.6);
+    show_edit(&state.borrow(), &edit, &app, None);
+    state.borrow_mut().develop.edit = edit.clone();
+    app.set_panel_tab("Film".into());
+    crate::testing::settle(&app);
+    let find = |id: &str| ElementHandle::find_by_element_id(&app, id).next();
+    let toggle = "FilmSection::film-grain-split-toggle";
+    let chroma = "FilmSection::film-grain-chroma-slider";
+    let value = |id: &str| find(id).and_then(|e| e.accessible_value()).unwrap();
+    assert!(find(chroma).is_none(), "one slider until it is split");
+    let press = || {
+        find(toggle).unwrap().invoke_accessible_default_action();
+        crate::testing::settle(&app);
+    };
+    press();
+    assert_eq!(value(chroma), "60%");
+    let split = state.borrow().develop.edit.film.clone();
+    assert_eq!(
+        (split.grain_held(), split.grain_color_held()),
+        (0.6, Some(0.6))
+    );
+    app.set_film_grain_chroma(0.0);
+    app.invoke_develop_changed();
+    let apart = state.borrow().develop.edit.film.clone();
+    assert_eq!(
+        (apart.grain_held(), apart.grain_color_held()),
+        (0.6, Some(0.0))
+    );
+    app.set_film_grain(1.5);
+    app.invoke_develop_changed();
+    let apart = state.borrow().develop.edit.film.clone();
+    assert_eq!(
+        (apart.grain_held(), apart.grain_color_held()),
+        (1.5, Some(0.0))
+    );
+    // A print of one color: both rest, and keep what they hold.
+    app.set_film_one_color(true);
+    crate::testing::settle(&app);
+    press();
+    assert!(app.get_film_grain_split(), "at rest");
+    assert_eq!(find(toggle).unwrap().accessible_enabled(), Some(false));
+    assert_eq!(state.borrow().develop.edit.film, apart);
+    app.set_film_one_color(false);
+    crate::testing::settle(&app);
+    press();
+    assert!(find(chroma).is_none());
+    let one = state.borrow().develop.edit.film.clone();
+    assert_eq!((one.grain_held(), one.grain_color_held()), (1.5, None));
 }
 
 /// The timers on until `done`, the match's thread given real time to
@@ -481,9 +564,11 @@ fn the_film_section_shows_only_with_the_film_data_and_a_raw() {
         "film-negative-menu",
         "film-paper-menu",
         "film-filter-menu",
+        "film-format-menu",
         "film-exposure-slider",
         "film-halation-slider",
         "film-grain-slider",
+        "film-grain-split-toggle",
     ] {
         let e = find(id).unwrap_or_else(|| panic!("{id} is drawn"));
         let y = e.absolute_position().y;
@@ -710,6 +795,81 @@ fn the_filter_menu_picks_the_edits_filter() {
     assert_eq!(read_edit(&app, &red, None).film, red.film);
 }
 
+/// The Format menu lists every format the edit knows, in order and each
+/// in words of its own, the one in force checked; a pick reaches the
+/// edit and shows on the button; and any but 35 mm is off the section's
+/// defaults.
+#[test]
+fn the_format_menu_picks_the_edits_format() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::Key;
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_collapsed_film(false);
+    offer(&app, film::made_pack());
+    app.set_panel_tab("Film".into());
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    for &format in FilmFormat::ALL {
+        let mut sized = edit.clone();
+        sized.film.format = format;
+        show_edit(&state.borrow(), &sized, &app, None);
+        crate::testing::settle(&app);
+        assert_eq!(app.get_film_format(), format.name());
+        assert_eq!(read_edit(&app, &sized, None).film, sized.film);
+        // The panel over another edit, as a pick leaves it.
+        assert_eq!(read_edit(&app, &edit, None).film.format, format);
+        assert_eq!(
+            stands_as(&sized.film, &edit.film),
+            format == FilmFormat::Mm35
+        );
+    }
+    show_edit(&state.borrow(), &edit, &app, None);
+    crate::testing::settle(&app);
+    let menu = || {
+        ElementHandle::find_by_element_id(&app, "FilmSection::film-format-menu")
+            .next()
+            .expect("the Format menu is drawn")
+    };
+    assert_eq!(menu().accessible_value().as_deref(), Some("35mm"));
+    menu().invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    let mut rows: Vec<ElementHandle> =
+        ElementHandle::find_by_element_type_name(&app, "PopItem").collect();
+    rows.sort_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y));
+    let ids: Vec<String> = rows
+        .iter()
+        .map(|r| r.accessible_id().unwrap_or_default().to_string())
+        .collect();
+    let names: Vec<&str> = FilmFormat::ALL.iter().map(|f| f.name()).collect();
+    assert_eq!(ids, names);
+    let words: std::collections::BTreeSet<String> = rows
+        .iter()
+        .map(|r| r.accessible_label().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(words.len(), names.len(), "{words:?}");
+    assert_eq!(rows[0].accessible_checked(), Some(true), "35 mm in force");
+    crate::testing::press(&app, Key::DownArrow);
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::DownArrow);
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_film_format(), "6x6");
+    assert_eq!(menu().accessible_value().as_deref(), Some("6x6"));
+    assert_eq!(read_edit(&app, &edit, None).film.format, FilmFormat::SixSix);
+}
+
 /// The film stock menu lists its stocks under a heading for each kind
 /// (color negatives, then slides), a menu of one kind (the made pack's
 /// one paper) under none; the keys pass over a heading, which is said
@@ -846,4 +1006,117 @@ fn capture_the_negative_in_the_film_tab() {
     shot(&app, "2-film-tab-with-the-data");
     app.set_panel_tab("Develop".into());
     shot(&app, "3-develop-tab");
+}
+
+/// Film switched on for the first time on a large picture starts at the
+/// format its size picks: in the edit, in the menu, and in the history's
+/// step, one step that undo takes back. From there it is the edit's own:
+/// 35 mm picked by hand stays through the switch.
+#[test]
+fn a_first_switch_on_picks_a_larger_format_for_a_large_picture() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, film::made_pack());
+    sized(&state, (21_016, 11_608));
+    let plain = state.borrow().develop.edit.clone();
+    show_edit(&state.borrow(), &plain, &app, None);
+    assert_eq!(read_edit(&app, &plain, None).film, plain.film);
+    let before = state.borrow().sidecars[0].states();
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    assert_eq!(app.get_film_format(), "6x9");
+    assert_eq!(state.borrow().develop.edit.film.format, FilmFormat::SixNine);
+    let recorded = || {
+        let st = state.borrow();
+        st.sidecars[0].states() > before && st.sidecars[0].current().film.base.is_some()
+    };
+    assert!(until(&app, recorded), "the step never landed");
+    {
+        let st = state.borrow();
+        let line = &st.sidecars[0].line;
+        assert_eq!(line.states(), before + 1, "one step");
+        assert_eq!(line.current().film.format, FilmFormat::SixNine);
+        assert_eq!(
+            line.describe(line.position()).as_deref(),
+            Some("Film on, Film format 120 (6 × 9)")
+        );
+    }
+    app.invoke_undo();
+    assert!(state.borrow().develop.edit.film.is_default());
+    assert_eq!(app.get_film_format(), "35mm");
+    app.invoke_redo();
+    assert_eq!(app.get_film_format(), "6x9");
+    for (enabled, format) in [(true, "35mm"), (false, "35mm"), (true, "35mm")] {
+        app.set_film_enabled(enabled);
+        app.set_film_format(format.into());
+        app.invoke_develop_changed();
+        let film = state.borrow().develop.edit.film.clone();
+        assert_eq!((film.enabled, film.format), (enabled, FilmFormat::Mm35));
+    }
+}
+
+/// An edit that has its film already, with no format written, is a 35 mm
+/// one on a large picture too: shown, moved, and switched off and on.
+#[test]
+fn an_edit_with_its_film_keeps_35_mm_on_a_large_picture() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, film::made_pack());
+    sized(&state, (21_016, 11_608));
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, None);
+    assert_eq!(app.get_film_format(), "35mm");
+    assert_eq!(read_edit(&app, &edit, None).film, edit.film);
+    app.set_film_exposure(0.5);
+    assert_eq!(read_edit(&app, &edit, None).film.format, FilmFormat::Mm35);
+    edit.film.enabled = false;
+    show_edit(&state.borrow(), &edit, &app, None);
+    app.set_film_enabled(true);
+    assert_eq!(read_edit(&app, &edit, None).film.format, FilmFormat::Mm35);
+}
+
+/// A size the open has not said yet is read from the raw's own header at
+/// the switch; an ordinary picture, and a file that will not say, start
+/// at 35 mm.
+#[test]
+fn a_switch_on_before_the_size_is_known_reads_the_header() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, film::made_pack());
+    let plain = state.borrow().develop.edit.clone();
+    let switched_on = || {
+        show_edit(&state.borrow(), &plain, &app, None);
+        app.set_film_enabled(true);
+        read_edit(&app, &plain, None).film.format
+    };
+    let scratch = greycard_core::testing::Scratch::new("film-format-header");
+    let raw = scratch.path().join("pano.dng");
+    let dng = greycard_core::testing::own_render::linear_dng_sized(12_000, 8);
+    std::fs::write(&raw, dng).unwrap();
+    FRAME.with(|f| *f.borrow_mut() = Some((raw, None)));
+    assert_eq!(switched_on(), FilmFormat::SixSix);
+    let gone = scratch.path().join("gone.dng");
+    FRAME.with(|f| *f.borrow_mut() = Some((gone, None)));
+    assert_eq!(switched_on(), FilmFormat::Mm35);
+    sized(&state, (6000, 4000));
+    assert_eq!(switched_on(), FilmFormat::Mm35);
+}
+
+/// The open frame's size, as its open says it.
+fn sized(state: &std::rc::Rc<crate::Shared>, size: (u32, u32)) {
+    let mut st = state.borrow_mut();
+    let path = st.path_of(0).clone();
+    st.develop.opened_sizes.retain(|(p, _)| *p != path);
+    st.develop.opened_sizes.push((path, Some(size)));
+    panel_frame(&st, Some(0));
 }

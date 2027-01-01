@@ -1038,7 +1038,7 @@ pub const ONNXRUNTIME_CPU_LINUX_X64: Runtime = Runtime {
 pub const ONNXRUNTIME_CPU_WINDOWS_X64: Runtime = Runtime {
     id: "onnxruntime-1.28.0-cpu-windows-x64",
     name: "ONNX Runtime 1.28.0 by Microsoft, for the CPU",
-    purpose: "the models on a processor greycard's own ONNX Runtime cannot run on (one without AVX2)",
+    purpose: "the models where greycard's own ONNX Runtime will not run (a processor without AVX2, or Windows blocks it)",
     publisher: "Microsoft",
     source: ONNXRUNTIME_SOURCE,
     license: ONNXRUNTIME_MIT,
@@ -1084,14 +1084,14 @@ pub const RUNTIMES: &[Runtime] = &[
 ];
 
 /// The CPU-only runtime for this build's platform: on Linux and
-/// Windows on x86-64, where the one greycard ships may not run, and on
-/// Windows on ARM64, where greycard ships none. None on a Mac, whose
-/// package carries a library that runs on every Mac it is for: on
-/// Apple silicon, made from pyke's build, and on an Intel one, our own
-/// from Microsoft's source, built for plain x86-64 (Microsoft's last
-/// Intel Mac release is 1.23.2, older than the API `ort` binds). None
-/// on Linux on ARM64 either, whose package carries a CPU-only library
-/// made from pyke's build for it.
+/// Windows on x86-64, where the one greycard ships may not run (or, on
+/// Windows, may not load), and on Windows on ARM64, where greycard ships
+/// none. None on a Mac, whose package carries a library that runs on
+/// every Mac it is for: on Apple silicon, made from pyke's build, and on
+/// an Intel one, our own from Microsoft's source, built for plain x86-64
+/// (Microsoft's last Intel Mac release is 1.23.2, older than the API
+/// `ort` binds). None on Linux on ARM64 either, whose package carries a
+/// CPU-only library made from pyke's build for it.
 pub fn cpu_runtime() -> Option<&'static Runtime> {
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Some(&ONNXRUNTIME_CPU_LINUX_X64)

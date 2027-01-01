@@ -85,13 +85,18 @@ export component MatchSheet inherits Rectangle {
         clip: true;
         TouchArea { }
         VerticalLayout {
-        ScrollPane {
+        body := ScrollPane {
             min-height: 80px;
             vertical-stretch: 1;
         match-sheet := VerticalLayout {
             padding: Theme.space-5;
             padding-right: Theme.space-5 + Theme.scrollbar-band;
             padding-bottom: Theme.space-2;
+            spacing: Theme.space-3;
+            // What is above the list and what is below it, each a
+            // layout of its own, so the list can be told what they
+            // leave it.
+            above := VerticalLayout {
             spacing: Theme.space-3;
             heading := Text {
                 text: @tr("Fit this camera's look");
@@ -125,15 +130,25 @@ export component MatchSheet inherits Rectangle {
                 color: Theme.text-secondary;
                 wrap: word-wrap;
             }
-            Rectangle {
+            }
+            groups-box := Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.base;
                 border-width: 1px;
                 border-color: Theme.border;
+                // What the window has to spare once the rest of the
+                // sheet and its margin are taken off, and 200px where
+                // that is less: in a small window the sheet's body
+                // scrolls as it did, with the buttons under it.
+                property <length> room: max(200px, root.height - 48px
+                    - button-row.preferred-height
+                    - above.preferred-height - below.preferred-height
+                    - match-sheet.padding-top - match-sheet.padding-bottom
+                    - 2 * match-sheet.spacing);
                 // The list scrolls inside its box, as the snapshots do,
                 // so a library of many bodies keeps the buttons on
                 // screen.
-                preferred-height: min(group-list.preferred-height, 200px);
+                preferred-height: min(group-list.preferred-height, self.room);
                 max-height: self.preferred-height;
                 groups-scroll := ScrollPane {
                     // The groups at their own height, a line wrapped to
@@ -238,6 +253,8 @@ export component MatchSheet inherits Rectangle {
                     }
                 }
             }
+            below := VerticalLayout {
+            spacing: Theme.space-3;
             replace-toggle := Toggle {
                 label: @tr("Replace existing looks");
                 destructive: true;
@@ -278,6 +295,7 @@ export component MatchSheet inherits Rectangle {
                 font-size: Theme.font-xs;
                 color: Theme.text-secondary;
                 wrap: word-wrap;
+            }
             }
         }
         }

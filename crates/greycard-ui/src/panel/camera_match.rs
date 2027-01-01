@@ -16,6 +16,7 @@
 //! group (and its donor, for a borrowed look) rather than the scope's
 //! every group.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,7 +26,8 @@ use crate::tr;
 use greycard_engine::camera_match::{self as fit, Group, Plan, Progress, Survey};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::panel::assets::show_looks_again;
+use crate::panel::assets::looks_wanted;
+use crate::panel::look_remove::store as look_store;
 use crate::{App, MatchGroup, STATE, Shared, State};
 
 /// How often the fit's held-out count is passed on to the window: it
@@ -154,12 +156,20 @@ pub(crate) struct Sheet {
     unchecked: std::collections::BTreeSet<String>,
     /// Optional custom look names typed for new (unfitted) recipe
     /// groups, keyed by canonical `Group::name()`.
-    custom_names: std::collections::HashMap<String, String>,
+    custom_names: HashMap<String, String>,
     /// The canonical `Group::name()` whose inline name field is open.
     editing_name: Option<String>,
     /// The name that field held when it was opened, put back by Esc:
     /// None when it held none.
     name_at_open: Option<String>,
+    /// The looks in the look folder as the plan and the names go by
+    /// them, from the listing the panel holds ([`take_existing`]), and
+    /// that listing's generation.
+    existing: Arc<HashMap<String, fit::Existing>>,
+    existing_from: u64,
+    /// The look folder has not been listed yet, so what the fit would do
+    /// is not known.
+    unlisted: bool,
 }
 
 impl Sheet {
@@ -265,11 +275,7 @@ impl Sheet {
     /// Whether group `g` can be given a custom look name on this sheet:
     /// only new (unfitted) camera recipe groups on a normal run (not a
     /// refit of an existing look).
-    fn can_name(
-        &self,
-        g: &Group,
-        existing: &std::collections::HashMap<String, fit::Existing>,
-    ) -> bool {
+    fn can_name(&self, g: &Group, existing: &HashMap<String, fit::Existing>) -> bool {
         self.refit.is_none() && g.recipe && !g.has_existing_fitted(existing)
     }
 
@@ -281,7 +287,7 @@ impl Sheet {
         &self,
         key: &str,
         raw: &str,
-        existing: &std::collections::HashMap<String, fit::Existing>,
+        existing: &HashMap<String, fit::Existing>,
     ) -> Option<String> {
         // The survey's groups, not cloned: only a sheet that is not a
         // refit names groups, and its groups are the survey's.
@@ -302,7 +308,7 @@ impl Sheet {
         &self,
         groups: &mut [Group],
         chosen: &[bool],
-        existing: &std::collections::HashMap<String, fit::Existing>,
+        existing: &HashMap<String, fit::Existing>,
     ) -> bool {
         let mut any_error = false;
         for (g, &checked) in groups.iter_mut().zip(chosen) {
@@ -425,7 +431,7 @@ fn survey(
     let folder = at.folder.as_ref().ok_or_else(|| tr!("no folder is open"))?;
     if let Some((path, roots)) = &at.library
         && roots.iter().any(|r| folder.starts_with(r))
-        && let Some(found) = from_index(path, folder)
+        && let Some(found) = from_index(path, folder, progress, stop)
     {
         return Ok(found);
     }
@@ -442,23 +448,38 @@ fn survey(
 /// subfolders'; none when a raw in the folder has no row yet, when the
 /// index has not read the tags of every raw under it, or when it will
 /// not open. The raws with no fixed style are the folder's raws the
-/// groups do not hold.
-fn from_index(path: &Path, folder: &Path) -> Option<Survey> {
+/// groups do not hold. The JPEGs beside its raws, which the index does
+/// not keep a style of, are read from the files: `progress` and `stop`
+/// are of that.
+fn from_index(
+    path: &Path,
+    folder: &Path,
+    progress: &(dyn Fn(usize, usize) + Sync),
+    stop: &AtomicBool,
+) -> Option<Survey> {
     let lib = greycard_library::Library::open_read_only(path).ok()?;
     let canonical = dunce::canonicalize(folder).ok()?;
-    let raws: Vec<PathBuf> = std::fs::read_dir(&canonical)
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(&canonical)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.is_file()
-                && greycard_core::decode::is_raw_path(p)
-                && !greycard_core::decode::is_hidden(p)
-        })
+        .filter(|p| p.is_file() && !greycard_core::decode::is_hidden(p))
+        .collect();
+    entries.sort();
+    let raws: Vec<PathBuf> = entries
+        .iter()
+        .filter(|p| greycard_core::decode::is_raw_path(p))
+        .cloned()
         .collect();
     if !indexed_whole(&lib.ids_of(&raws).ok()?) {
         return None;
     }
     let roots = [canonical.clone()];
+    if fit::has_paired_jpeg(&entries) {
+        if lib.styles_unread(Some(&roots)).ok()? > 0 {
+            return None;
+        }
+        return fit::survey_indexed(&lib, &canonical, &entries, progress, stop).ok();
+    }
     let mut survey = fit::survey_library(&lib, Some(&roots)).ok()?;
     if survey.unread > 0 {
         return None;
@@ -593,6 +614,7 @@ pub(crate) fn reading() -> String {
 /// group, and what it left out.
 fn survey_words(sheet: &Sheet) -> (String, String) {
     match (&sheet.survey, &sheet.failed) {
+        (Some(_), _) if sheet.unlisted => (String::new(), String::new()),
         (Some(survey), _) => (no_group(), summary(survey)),
         (None, Some(why)) => (why.clone(), String::new()),
         (None, None) => (
@@ -645,8 +667,8 @@ fn strings(lines: &[String]) -> ModelRc<slint::SharedString> {
 fn custom_name_refusal(
     raw: &str,
     key: &str,
-    existing: &std::collections::HashMap<String, fit::Existing>,
-    others: &std::collections::HashMap<String, String>,
+    existing: &HashMap<String, fit::Existing>,
+    others: &HashMap<String, String>,
     defaults: &[String],
 ) -> Option<String> {
     let trimmed = raw.trim();
@@ -656,26 +678,11 @@ fn custom_name_refusal(
     if let Some(why) = greycard_edit::look::name_refusal(trimmed) {
         return Some(why);
     }
+    if let Some(why) = look_there(trimmed, existing) {
+        return Some(why);
+    }
     let lower = trimmed.to_lowercase();
     let folder = greycard_edit::look::FITTED_FOLDER;
-    let collides_existing = existing.keys().any(|stem| {
-        if greycard_edit::look::folder_part(stem) != Some(folder) {
-            return false;
-        }
-        let file = greycard_edit::look::file_part(stem);
-        let base = greycard_edit::DisplayCurve::ALL
-            .into_iter()
-            .filter(|&c| c != greycard_edit::DisplayCurve::Channels)
-            .find_map(|c| file.strip_suffix(&format!(".{}", c.key())))
-            .unwrap_or(file);
-        base.to_lowercase() == lower
-    });
-    if collides_existing {
-        return Some(tr!(
-            "There is a look called \"{new}\" already.",
-            new = trimmed
-        ));
-    }
     let target = format!("{folder}/{trimmed}").to_lowercase();
     let collides_other = others
         .iter()
@@ -690,6 +697,58 @@ fn custom_name_refusal(
     None
 }
 
+/// The refusal of a look name typed that a look in the match's folder
+/// has already, case aside.
+fn look_there(name: &str, existing: &HashMap<String, fit::Existing>) -> Option<String> {
+    let lower = name.to_lowercase();
+    let folder = greycard_edit::look::FITTED_FOLDER;
+    let there = existing.keys().any(|stem| {
+        if greycard_edit::look::folder_part(stem) != Some(folder) {
+            return false;
+        }
+        let file = greycard_edit::look::file_part(stem);
+        let base = greycard_edit::DisplayCurve::ALL
+            .into_iter()
+            .filter(|&c| c != greycard_edit::DisplayCurve::Channels)
+            .find_map(|c| file.strip_suffix(&format!(".{}", c.key())))
+            .unwrap_or(file);
+        base.to_lowercase() == lower
+    });
+    there.then(|| tr!("There is a look called \"{new}\" already.", new = name))
+}
+
+/// [`look_there`] for each of the names a run is about to write under,
+/// against the look folder read now: one put there since the listing the
+/// sheet went by is not fitted over. Not on the window's thread.
+fn name_taken(named: &[String], store: &Path) -> Option<String> {
+    if named.is_empty() {
+        return None;
+    }
+    let existing = fit::existing_in(store);
+    named.iter().find_map(|name| look_there(name, &existing))
+}
+
+/// Take the looks there are from the listing the panel holds, when it is
+/// another than the sheet has. Never a walk: the sheet is shown again at
+/// each box and each letter of a name.
+fn take_existing(st: &mut State) {
+    let from = st.develop.looks_kept.generation();
+    st.camera_match.unlisted = from == 0 && look_store().is_some();
+    if st.camera_match.existing_from != from {
+        let found = fit::existing_of(&st.develop.looks, &st.develop.looks_kept.files);
+        st.camera_match.existing = Arc::new(found);
+        st.camera_match.existing_from = from;
+    }
+}
+
+/// Another listing is on show: the sheet, when it is up, plans by it.
+pub(crate) fn listed(st: &mut State, app: &App) {
+    take_existing(st);
+    if app.get_match_open() {
+        show(st, app);
+    }
+}
+
 /// Put what the sheet knows on it.
 fn show(st: &State, app: &App) {
     let sheet = &st.camera_match;
@@ -702,10 +761,9 @@ fn show(st: &State, app: &App) {
     app.set_match_list_note(list_note.into());
     app.set_match_summary(summary_line.into());
     match (&sheet.survey, sheet.groups()) {
-        (Some(_), Some(mut groups)) => {
-            let existing = greycard_edit_io::looks::store_dir()
-                .map(|d| fit::existing_in(&d))
-                .unwrap_or_default();
+        // Nothing is said of the groups before the look folder is listed.
+        (Some(_), Some(mut groups)) if !sheet.unlisted => {
+            let existing = sheet.existing.clone();
             let chosen = sheet.chosen(&groups);
             let canonical_keys: Vec<String> = groups.iter().map(|g| g.name()).collect();
             let can_names: Vec<bool> = groups
@@ -820,6 +878,10 @@ fn start_survey(st: &mut State, app: &App) {
     } else {
         remembered(&st.camera_match.scope_key).into_iter().collect()
     };
+    // The plan is by the looks there are: those held, and what a walk
+    // finds changed when it comes ([`listed`]).
+    looks_wanted(st, app);
+    take_existing(st);
     show(st, app);
     let app_weak = app.as_weak();
     std::thread::spawn(move || {
@@ -922,7 +984,7 @@ fn start_run(st: &mut State, app: &App) {
     if st.camera_match.cancel.is_some() || groups.is_empty() {
         return;
     }
-    let Some(store) = greycard_edit_io::looks::store_dir() else {
+    let Some(store) = look_store() else {
         app.set_match_progress(tr!("There is no look folder on this machine.").into());
         app.set_match_fraction(-1.0);
         return;
@@ -931,7 +993,7 @@ fn start_run(st: &mut State, app: &App) {
     if !chosen.iter().any(|c| *c) {
         return;
     }
-    let existing = fit::existing_in(&store);
+    let existing = st.camera_match.existing.clone();
     if st
         .camera_match
         .apply_custom_names(&mut groups, &chosen, &existing)
@@ -941,6 +1003,17 @@ fn start_run(st: &mut State, app: &App) {
     }
     st.camera_match.editing_name = None;
     st.camera_match.name_at_open = None;
+    // The names typed, to be asked of the folder as it is before the run.
+    let named: Vec<String> = match st.camera_match.refit {
+        Some(_) => Vec::new(),
+        None => groups
+            .iter()
+            .zip(&chosen)
+            .filter(|(_, chosen)| **chosen)
+            .filter_map(|(g, _)| g.look.as_deref())
+            .map(|look| greycard_edit::look::file_part(look).to_string())
+            .collect(),
+    };
     let curve = st.camera_match.curve;
     let scope = st.camera_match.scope;
     let replace = app.get_match_replace();
@@ -977,6 +1050,14 @@ fn start_run(st: &mut State, app: &App) {
     };
     let mut throttle = Throttle::default();
     std::thread::spawn(move || {
+        if let Some(why) = name_taken(&named, &store) {
+            tracing::info!("camera match: not begun: {why}");
+            post(Message::Finished {
+                end: why,
+                complete: false,
+            });
+            return;
+        }
         let lenses = greycard_lens::Store::user()
             .ok()
             .and_then(|s| s.load())
@@ -1130,12 +1211,12 @@ fn heard(st: &mut State, app: &App, generation: u64, message: Message) {
             app.set_match_fraction(-1.0);
             app.set_match_progress(end.into());
             show(st, app);
-            // The new tables in the picker, and the look resolved
-            // again: a refit replaces the table in place, and the
-            // picture that asked for it now takes it.
-            st.develop.looks = greycard_edit_io::looks::list();
+            // The look resolved again: a refit replaces the table in
+            // place, and the picture that asked for it now takes it. The
+            // new tables are in the picker when the walk asked here is
+            // done, and on this sheet.
             st.develop.look_for = None;
-            show_looks_again(st, app);
+            looks_wanted(st, app);
             // The frames not open that use a table it wrote show it
             // too, once the pool has made their pictures again.
             crate::edited::looks_moved(st);
@@ -1613,6 +1694,8 @@ mod tests {
                     taken: None,
                     lens: None,
                     fixed: i < fixed,
+                    jpeg: None,
+                    lift: None,
                 })
                 .collect(),
             look: None,
@@ -1715,6 +1798,71 @@ mod tests {
             curve: greycard_edit::DisplayCurve::Channels,
             ..Default::default()
         }
+    }
+
+    /// The sheet shown again at each box and letter, and at a run's end,
+    /// goes by the listing held: nothing is walked or looked at on the
+    /// window's thread, a look added is planned for once a walk has it,
+    /// and before the folder is listed at all nothing is said of the
+    /// groups.
+    #[test]
+    fn the_sheet_plans_by_the_listing_held() {
+        use crate::testing::{LooksHere, state_for, window};
+        let here = LooksHere::new("match-held");
+        let app = window(1);
+        let (state, _worker) = state_for(&app, crate::testing::folder(1));
+        let touches = greycard_edit_io::disk::touches_here();
+        let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
+        let asked = std::time::Instant::now();
+        {
+            let mut st = state.borrow_mut();
+            st.camera_match = recipes_sheet();
+            app.set_match_open(true);
+            looks_wanted(&mut st, &app);
+            listed(&mut st, &app);
+        }
+        assert_eq!(app.get_match_groups().row_count(), 0);
+        assert_eq!(app.get_match_list_note(), "");
+        assert!(!app.get_match_can_fit());
+        drop(stall);
+        here.come(&state, &app, asked);
+        assert_eq!(app.get_match_groups().row_count(), 3);
+        assert!(app.get_match_can_fit());
+
+        app.invoke_match_group_name_toggle(0);
+        app.invoke_match_group_name_edited(0, "Mine".into());
+        let error = || app.get_match_groups().row_data(0).unwrap().name_error;
+        assert_eq!(error(), "");
+        here.put("fitted/Mine");
+        app.invoke_match_group_name_edited(0, "mine".into());
+        assert_eq!(error(), "", "not known yet");
+        let asked = std::time::Instant::now();
+        // A run's end asks for the walk.
+        {
+            let mut st = state.borrow_mut();
+            st.camera_match.cancel = Some(Arc::new(AtomicBool::new(false)));
+            let generation = st.camera_match.generation;
+            let end = "Stopped. 0 written.".to_string();
+            let complete = false;
+            heard(
+                &mut st,
+                &app,
+                generation,
+                Message::Finished { end, complete },
+            );
+        }
+        here.come(&state, &app, asked);
+        assert_eq!(error(), "There is a look called \"mine\" already.");
+        assert!(!app.get_match_can_fit());
+        assert_eq!(greycard_edit_io::disk::touches_here(), touches);
+        // And the run asks the folder itself before it writes under a
+        // name typed.
+        let named = ["Other".to_string(), "MINE".to_string()];
+        assert_eq!(
+            name_taken(&named, &here.dir()).as_deref(),
+            Some("There is a look called \"MINE\" already.")
+        );
+        assert_eq!(name_taken(&named[..1], &here.dir()), None);
     }
 
     /// A recipe group's pencil, keyed by the group's name, and the
@@ -1946,6 +2094,10 @@ mod tests {
         assert!(!line.contains("narrow"), "{line}");
     }
 
+    fn indexed(db: &Path, folder: &Path) -> Option<Survey> {
+        from_index(db, folder, &|_, _| {}, &AtomicBool::new(false))
+    }
+
     /// A folder the index holds whole is surveyed from it; a raw
     /// dropped in since the last pass sends the survey to the files.
     /// The raws here are not raws at all, which the index keeps as
@@ -1968,11 +2120,39 @@ mod tests {
         let db = dir.join("library.sqlite");
         let mut lib = greycard_library::Library::open(&db).unwrap();
         lib.index_folder(&shoot, &mut |_| {}).unwrap();
-        let found = from_index(&db, &shoot).expect("the folder is indexed whole");
+        let found = indexed(&db, &shoot).expect("the folder is indexed whole");
         assert!(found.groups.is_empty());
         assert_eq!(found.no_style, 1);
         std::fs::write(shoot.join("b.CR3"), b"not a raw either").unwrap();
-        assert_eq!(from_index(&db, &shoot), None);
+        assert_eq!(indexed(&db, &shoot), None);
+        drop(lib);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A JPEG beside a RAF leaves the folder to the index, which holds
+    /// its raws; a RAF it has not seen does not.
+    #[test]
+    fn a_folder_with_a_jpeg_beside_its_raw_keeps_the_index() {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-match-ext-index-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        std::fs::write(shoot.join("DSCH0001.RAF"), b"not a raw").unwrap();
+        std::fs::write(shoot.join("OTHER.jpg"), b"unpaired").unwrap();
+        let db = dir.join("library.sqlite");
+        let mut lib = greycard_library::Library::open(&db).unwrap();
+        lib.index_folder(&shoot, &mut |_| {}).unwrap();
+        std::fs::write(shoot.join("DSCH0001(1).jpg"), b"paired").unwrap();
+        let found = indexed(&db, &shoot).expect("the folder is indexed whole");
+        assert_eq!((found.groups.len(), found.no_style), (0, 1));
+        std::fs::write(shoot.join("DSCH0002.RAF"), b"not a raw either").unwrap();
+        assert_eq!(indexed(&db, &shoot), None);
         drop(lib);
         crate::testing::remove_dir_retry(&dir);
     }
@@ -2000,7 +2180,7 @@ mod tests {
         let db = dir.join("library.sqlite");
         let mut lib = greycard_library::Library::open(&db).unwrap();
         lib.index_folder(&shoot, &mut |_| {}).unwrap();
-        let indexed = from_index(&db, &shoot).expect("the folder is indexed whole");
+        let indexed = indexed(&db, &shoot).expect("the folder is indexed whole");
         let read = fit::survey_files(&[frame, merged], &|_, _| {}, &AtomicBool::new(false));
         assert_eq!((indexed.groups.len(), indexed.no_style), (0, 2));
         assert_eq!((read.groups.len(), read.no_style), (0, 2));
@@ -2362,14 +2542,140 @@ mod tests {
         assert!(summary(&Survey::default()).is_empty());
     }
 
+    /// Twenty groups of a line each, as a library of several bodies
+    /// lists them.
+    fn twenty_groups() -> ModelRc<MatchGroup> {
+        let groups: Vec<MatchGroup> = (0..20)
+            .map(|i| MatchGroup {
+                name: format!("Body {i} Standard").into(),
+                text: format!("Body {i} Standard: 40 frames").into(),
+                checked: true,
+                can_name: false,
+                custom_name: "".into(),
+                name_error: "".into(),
+                editing_name: false,
+            })
+            .collect();
+        ModelRc::new(VecModel::from(groups))
+    }
+
+    /// The top and foot, in the window, of the sheet's element `id`;
+    /// none while it is scrolled out of sight.
+    fn span(app: &App, id: &str) -> Option<(f32, f32)> {
+        crate::testing::settle(app);
+        i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
+            .next()
+            .map(|e| crate::testing::bounds_of(&e))
+            .map(|(at, size)| (at.y, at.y + size.height))
+    }
+
+    /// The list's box and the sheet's buttons.
+    fn list_and_buttons(app: &App) -> ((f32, f32), (f32, f32)) {
+        (
+            span(app, "MatchSheet::groups-scroll").expect("the list"),
+            span(app, "MatchSheet::button-row").expect("the buttons"),
+        )
+    }
+
+    /// The list takes the height the window has to spare: in a tall
+    /// window twenty groups are all in it with nothing to scroll, and
+    /// in a shorter one it is shorter, with the buttons in the window
+    /// both times.
+    #[test]
+    fn the_group_list_grows_with_the_window() {
+        let app = crate::testing::window(0);
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.set_match_groups(twenty_groups());
+        app.set_match_open(true);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+        let (tall, buttons) = list_and_buttons(&app);
+        let last = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "Text")
+            .find(|e| {
+                e.accessible_label()
+                    .is_some_and(|l| l.starts_with("Body 19 Standard: 40"))
+            })
+            .map(|e| crate::testing::bounds_of(&e))
+            .expect("the last group, in sight");
+        assert!(
+            last.0.y >= tall.0 && last.0.y + last.1.height <= tall.1 + 0.5,
+            "the last group at {last:?}, the list {tall:?}"
+        );
+        assert!(buttons.1 <= 1400.0, "the buttons {buttons:?}");
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 700.0));
+        let (short, buttons) = list_and_buttons(&app);
+        let (tall, short) = (tall.1 - tall.0, short.1 - short.0);
+        assert!(
+            short > 200.5 && short < tall,
+            "the list {short} high in a window of 700, {tall} in one of 1400"
+        );
+        assert!(buttons.1 <= 700.0, "the buttons {buttons:?}");
+    }
+
+    /// **Close** and **Fit** stay in the window under the sheet's body,
+    /// and the body's last line can be reached: in a small window, in
+    /// the smallest the app allows, and in a tall one, with notes above
+    /// the list that wrap, and both before a run and with a result line
+    /// a group under the list.
+    #[test]
+    fn the_buttons_stay_in_view_and_the_last_line_in_reach() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = crate::testing::window(0);
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.set_match_groups(twenty_groups());
+        let long = "a note that runs on past the sheet's width and wraps to a second \
+                    line and a third, as the library's reason and the curve's do when \
+                    they have a path or a look's name in them, which can be long";
+        app.set_match_scope_note(long.into());
+        app.set_match_curve_note(long.into());
+        app.set_match_summary("The last line before a run".into());
+        app.set_match_open(true);
+        let least = app.get_least_height();
+        let results: Vec<slint::SharedString> = (0..20)
+            .map(|i| format!("Result {i}: fitted").into())
+            .collect();
+        // The words are data, given where the wheel is called, as the
+        // scan of the tests' lookups asks.
+        let before: &dyn Fn(&App) = &|app| {
+            crate::testing::wheel_brings_in(app, "The last line before a run", "MatchSheet::body")
+        };
+        let after: &dyn Fn(&App) =
+            &|app| crate::testing::wheel_brings_in(app, "Result 19: fitted", "MatchSheet::body");
+        for (results, last, wheel) in [
+            (Vec::new(), "The last line before a run", before),
+            (results, "Result 19: fitted", after),
+        ] {
+            app.set_match_results(ModelRc::new(VecModel::from(results)));
+            for high in [1400.0, 700.0, 400.0, least] {
+                app.window().set_size(slint::LogicalSize::new(900.0, high));
+                let buttons = span(&app, "MatchSheet::button-row").expect("the buttons");
+                assert!(
+                    buttons.0 >= 0.0 && buttons.1 <= high,
+                    "in a window {high} high, the buttons {buttons:?}"
+                );
+                let body = span(&app, "MatchSheet::body").expect("the sheet's body");
+                assert!(body.1 <= buttons.0 + 0.5, "the body {body:?}, {buttons:?}");
+                let whole = ElementHandle::find_by_element_type_name(&app, "Text")
+                    .find(|e| e.accessible_label().is_some_and(|l| l.starts_with(last)))
+                    .map(|e| crate::testing::bounds_of(&e))
+                    .is_some_and(|(at, size)| at.y >= body.0 && at.y + size.height <= body.1 + 0.5);
+                if !whole {
+                    wheel(&app);
+                }
+            }
+        }
+    }
+
     /// A group's line wraps to two or three, and the list scrolls in its
-    /// box: the wheel over it reaches the last group whole.
+    /// box: the wheel over it reaches the last group whole. In a window
+    /// with no height to spare, so the list is at its least.
     #[test]
     fn the_group_list_scrolls_to_its_last_wrapped_group() {
         let app = crate::testing::window(0);
         let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
         app.window()
-            .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+            .set_size(slint::LogicalSize::new(1500.0, 500.0));
         let groups: Vec<MatchGroup> = (0..10)
             .map(|i| MatchGroup {
                 name: format!("Body {i} Standard").into(),

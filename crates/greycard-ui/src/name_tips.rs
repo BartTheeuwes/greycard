@@ -537,6 +537,57 @@ fn the_folder_trees_names_cut_short_come_up_whole() {
     says_the_whole(&app, at, Some(short), long, PointerEventButton::Left);
 }
 
+/// The two shipped presets whose names differ in their last word: at
+/// the left pane's own width, where the row may cut that word off, each
+/// one's whole name comes up at the pointer. One that fits says nothing.
+#[test]
+fn a_presets_name_cut_short_comes_up_whole() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1200.0));
+    let (state, _worker) = state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let dir = crate::testing::scratch_dir("preset-name-tips");
+    let store = greycard_edit::preset::Store::at(dir.join("presets"));
+    let long = [
+        "Blue and Yellow Polarizer Blue",
+        "Blue and Yellow Polarizer Gold",
+    ];
+    let edit = greycard_edit::Edit::default();
+    for name in long.into_iter().chain(["Fog"]) {
+        let light = [greycard_edit::Section::Light];
+        let preset = greycard_edit::Preset::from_edit(name, &edit, &light);
+        store.save(&preset).unwrap();
+    }
+    {
+        let mut st = state.borrow_mut();
+        st.develop.preset_store = Some(store);
+        crate::panel::assets::refresh_presets(&mut st, &app);
+    }
+    settle(&app);
+    // The row says its name; the middle of it is over the name.
+    let at = |name: &str| {
+        let row = ElementHandle::find_by_accessible_label(&app, name)
+            .find(|e| e.size().width > 0.0)
+            .expect("the preset's row");
+        let (at, size) = (row.absolute_position(), row.size());
+        (at.x + size.width / 3.0, at.y + size.height / 2.0)
+    };
+    for name in long {
+        says_the_whole(
+            &app,
+            at(name),
+            Some(at("Fog")),
+            name,
+            PointerEventButton::Right,
+        );
+        app.window().dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+        settle(&app);
+    }
+}
+
 /// A slider's label the panel cuts short, as French cuts Highlights at
 /// the default width, comes up whole
 /// after a rest on the label; a label that fits says nothing, and nor

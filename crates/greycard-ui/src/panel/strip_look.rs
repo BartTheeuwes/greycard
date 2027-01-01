@@ -12,9 +12,13 @@ use std::rc::Rc;
 
 use slint::ComponentHandle;
 
+use crate::look::RatingsAndFlagsDisplay;
 use crate::panel::prefs::keep;
-use crate::strip::{Ratings, Tiling};
-use crate::{App, Shared, StripLook, StripRatings, StripTiling, settings, strip};
+use crate::strip::Tiling;
+use crate::{
+    App, RatingsAndFlagsDisplay as UiRatingsAndFlagsDisplay, Shared, StripLook, StripTiling,
+    settings, strip,
+};
 
 /// Convert between the Rust layout enum and the Slint `StripTiling` enum.
 fn shown(tiling: Tiling) -> StripTiling {
@@ -33,20 +37,21 @@ fn read(tiling: StripTiling) -> Tiling {
     }
 }
 
-/// Convert between the Rust ratings placement enum and Slint `StripRatings`.
-fn placed(ratings: Ratings) -> StripRatings {
+/// Convert a saved ratings display choice to the Slint enum.
+pub(crate) fn ratings_to_ui(ratings: RatingsAndFlagsDisplay) -> UiRatingsAndFlagsDisplay {
     match ratings {
-        Ratings::Below => StripRatings::Below,
-        Ratings::Photo => StripRatings::Photo,
-        Ratings::Hidden => StripRatings::Hidden,
+        RatingsAndFlagsDisplay::Below => UiRatingsAndFlagsDisplay::Below,
+        RatingsAndFlagsDisplay::Photo => UiRatingsAndFlagsDisplay::Photo,
+        RatingsAndFlagsDisplay::Hidden => UiRatingsAndFlagsDisplay::Hidden,
     }
 }
 
-fn place(ratings: StripRatings) -> Ratings {
+/// Convert the Slint ratings display choice to the saved enum.
+pub(crate) fn ratings_from_ui(ratings: UiRatingsAndFlagsDisplay) -> RatingsAndFlagsDisplay {
     match ratings {
-        StripRatings::Below => Ratings::Below,
-        StripRatings::Photo => Ratings::Photo,
-        StripRatings::Hidden => Ratings::Hidden,
+        UiRatingsAndFlagsDisplay::Below => RatingsAndFlagsDisplay::Below,
+        UiRatingsAndFlagsDisplay::Photo => RatingsAndFlagsDisplay::Photo,
+        UiRatingsAndFlagsDisplay::Hidden => RatingsAndFlagsDisplay::Hidden,
     }
 }
 
@@ -56,7 +61,7 @@ pub(crate) fn look(app: &App) -> strip::Look {
     strip::Look::new(
         read(look.get_tiling()),
         look.get_names(),
-        look.get_ratings() == StripRatings::Below,
+        look.get_ratings() == UiRatingsAndFlagsDisplay::Below,
     )
     .with_dividers(look.get_dividers())
 }
@@ -66,7 +71,7 @@ pub(crate) fn show(app: &App, kept: settings::StripLook) {
     let look = app.global::<StripLook>();
     look.set_tiling(shown(kept.layout));
     look.set_names(kept.names);
-    look.set_ratings(placed(kept.ratings));
+    look.set_ratings(ratings_to_ui(kept.ratings));
     look.set_marks(kept.marks);
     look.set_dividers(kept.dividers);
 }
@@ -78,7 +83,7 @@ fn chosen(app: &App) -> settings::StripLook {
     settings::StripLook {
         layout: read(look.get_tiling()),
         names: look.get_names(),
-        ratings: place(look.get_ratings()),
+        ratings: ratings_from_ui(look.get_ratings()),
         marks: look.get_marks(),
         dividers: look.get_dividers(),
     }

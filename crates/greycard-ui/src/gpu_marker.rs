@@ -509,40 +509,22 @@ fn path() -> Option<PathBuf> {
         .map(|c| path_under(&c))
 }
 
-/// The marker's text written to a part file beside `path`, synced, and
-/// renamed over it: a kill inside the write leaves the old marker or
-/// the new, never part of one. The part file carries the process's id
-/// and a count, so two starts never write the same one, and goes if the
-/// write or the rename fails.
+/// The marker's text written to `path` whole
+/// ([`greycard_edit::replace_synced`]): a kill inside the write leaves
+/// the old marker or the new, never part of one, and on Windows a file
+/// another process has open for a moment (a second start reading it, a
+/// virus scanner) is waited out.
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let part = part_path(path, PART_COUNT.fetch_add(1, Ordering::Relaxed));
-    greycard_edit::write_synced(&part, text.as_bytes())?;
-    // Once more after a pause: on Windows a rename over a file another
-    // process has open for a moment (a second start reading it, a
-    // virus scanner) fails until it is closed.
-    std::fs::rename(&part, path)
-        .or_else(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            std::fs::rename(&part, path)
-        })
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&part);
-        })
-}
-
-/// The count in the part files' names.
-static PART_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// The part file of write `n` of this process beside the marker.
-fn part_path(path: &Path, n: u64) -> PathBuf {
-    path.with_extension(format!("{}-{n}.part", std::process::id()))
+    greycard_edit::replace_synced(path, text.as_bytes())
 }
 
 /// Part files beside the marker that a start killed inside a write
-/// left, removed. Only under the lock: no other start writes then.
+/// left, this build's and those of builds before 0.16
+/// (`gpu-setup.<pid>-<n>.part`), removed. Only under the lock: no other
+/// start writes then.
 fn sweep_parts(path: &Path) {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return;
@@ -550,11 +532,14 @@ fn sweep_parts(path: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let head = format!("{}.", name.to_string_lossy());
+    let name = name.to_string_lossy();
+    let head = format!("{name}.");
     for entry in entries.flatten() {
         let file = entry.file_name();
         let file = file.to_string_lossy();
-        if file.starts_with(&head) && file.ends_with(".part") {
+        if greycard_edit::staged_for(&file) == Some(&*name)
+            || (file.starts_with(&head) && file.ends_with(".part"))
+        {
             match std::fs::remove_file(entry.path()) {
                 Ok(()) => tracing::debug!("GPU setup marker: swept {file}"),
                 Err(e) => tracing::debug!("GPU setup marker: {file} not swept: {e}"),
@@ -1692,21 +1677,25 @@ mod tests {
         let path = path_under(&dir);
         let folder = path.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&folder).unwrap();
-        let left = folder.join("gpu-setup.4242-7.part");
-        let theirs = folder.join("other.part");
-        std::fs::write(&left, "setup: def").unwrap();
-        std::fs::write(&theirs, "x").unwrap();
+        let left = [
+            folder.join(".~gpu-setup.4242-7.tmp"),
+            folder.join("gpu-setup.4242-7.part"),
+        ];
+        let theirs = [folder.join("other.part"), folder.join(".~other.42-7.tmp")];
+        for f in left.iter().chain(&theirs) {
+            std::fs::write(f, "setup: def").unwrap();
+        }
         // A start that finds the lock held sweeps nothing: the holder
         // may be writing.
         let holder = take_lock(&path).unwrap();
         let (live, _) = Pending::begin(path.clone(), None, WINDOWS);
-        assert!(left.exists());
+        assert!(left.iter().all(|f| f.exists()));
         live.device_made();
         drop(holder);
         // The lock's holder sweeps ours, and only ours.
         let (start, _) = Pending::begin(path.clone(), None, WINDOWS);
-        assert!(!left.exists());
-        assert!(theirs.exists());
+        assert!(!left.iter().any(|f| f.exists()));
+        assert!(theirs.iter().all(|f| f.exists()));
         start.device_made();
     }
 
@@ -1815,19 +1804,16 @@ mod tests {
 
     #[test]
     fn a_write_that_fails_leaves_the_old_marker_whole() {
-        // The part files' next names taken by folders, so writing the
-        // part fails: a marker written through one is untouched, where
-        // one written in place would be the new text.
+        // Cut short half way: a marker written through a file of its
+        // own is untouched, where one written in place would be half
+        // the new text.
         let dir = scratch("gpu-marker-part-fails");
         let path = path_under(&dir);
         apply(&path, &File::Write(pin()));
         let before = std::fs::read(&path).unwrap();
-        // Room for writes of other tests meanwhile.
-        let next = PART_COUNT.load(Ordering::Relaxed);
-        for n in next..next + 256 {
-            std::fs::create_dir_all(part_path(&path, n)).unwrap();
-        }
+        greycard_edit::fail_next_write(true);
         apply(&path, &File::Write(mk(Some(Dx12), &[Default], &[Dx12], 2)));
+        assert!(!greycard_edit::fail_next_write(false), "it was tried");
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 

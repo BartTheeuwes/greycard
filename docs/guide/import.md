@@ -41,7 +41,7 @@ or **Add in place**. The menu always opens on **Copy**.
 |---|---|
 | **From** | The folder the frames come from. A card's `DCIM` folder fills in by itself; **Choose...** picks any folder of pictures instead. Every folder under it is read. |
 | *(note under From)* | How many frames it found, how many files are left on the card, and any folder that could not be read (its frames are not imported). |
-| **To** | The folder the frames go into. The first time, your Pictures folder. |
+| **To** | The folder the frames go into. The list has your library's [roots](library.md#roots-your-library), archives left out; **Choose...**, at its end, picks any other folder. The icon tells a root from any other folder. Rest the pointer on the closed list to see the whole path. The folders you choose stay in the list until the menu is closed. The first time, your first root, or your Pictures folder if you have none. |
 | **Folders** | Folders to make inside **To**, as a pattern. Starts as `{date}`. Leave it empty to put everything straight into **To**. |
 | **Name** | The new file name, as a pattern. `{name}` (the default) keeps the camera's name. |
 | *(preview)* | What the first frame will be called and where it will go, for example "IMG_0001.CR3 becomes ~/Pictures/2026-09-24/IMG_0001.CR3". |

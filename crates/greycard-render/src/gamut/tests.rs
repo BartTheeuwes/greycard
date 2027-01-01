@@ -1427,3 +1427,74 @@ fn a_color_of_no_lightness_goes_where_a_hair_of_it_goes() {
         assert!(black.iter().all(|v| level(*v) < 0.01), "{c:?}: {black:?}");
     }
 }
+
+/// The edge by all twenty halvings of the span, one place at a time, as
+/// the shader finds it.
+fn halved(ray: &Ray, span: f32, t0: f32, n: f32, chord: f32) -> Option<f32> {
+    let ch = [0, 1, 2].map(|k| [ray.0[0][k], ray.0[1][k], ray.0[2][k], ray.0[3][k]]);
+    let turn = ch.map(|h| turns(&h, span));
+    let rise = |e: f32| depth(&ch, &turn, t0, e) / n + SPRING * (e - chord);
+    if rise(span) <= 0.0 {
+        return None;
+    }
+    let (mut lo, mut hi) = (0.0f32, span);
+    for _ in 0..BISECT {
+        let mid = 0.5 * (lo + hi);
+        if rise(mid) > 0.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some(0.5 * (lo + hi))
+}
+
+/// The secant's edge is the shader's halvings' within their rounding: in
+/// every output, under a scene's thresholds and thresholds of one, over
+/// colors in the working cube, past it, dark, near grey, and with next to
+/// no lightness for their chroma.
+#[test]
+fn the_secants_edge_is_the_halvings() {
+    use rayon::prelude::*;
+    for space in Space::ALL {
+        for params in [Params::SCENE, Params::EDGE, Params::CUBE] {
+            let op = Op::for_output(&space.matrix(), params).unwrap();
+            let far = (0..200_000u32)
+                .into_par_iter()
+                .map(|i| {
+                    let mut h = i.wrapping_mul(0x9e37_79b9) | 1;
+                    let mut r = || {
+                        h ^= h << 13;
+                        h ^= h >> 17;
+                        h ^= h << 5;
+                        h as f32 / u32::MAX as f32
+                    };
+                    let (a, k) = ([r(), r(), r()], r());
+                    let c = match i % 5 {
+                        0 => a,
+                        1 => a.map(|v| v * 1.6 - 0.3),
+                        2 => a.map(|v| v * v * v * k),
+                        _ => a.map(|v| k + (v - 0.5) * 0.2),
+                    };
+                    let lab = match i % 5 {
+                        4 => [a[0] * 10f32.powf(-6.0 * k), a[1] - 0.5, a[2] - 0.5],
+                        _ => op.lab(c),
+                    };
+                    let ray = op.ray(lab);
+                    let Some((rise, span)) = op.rise_along(&ray, lab) else {
+                        return 0.0;
+                    };
+                    match (
+                        rise.edge(span),
+                        halved(&ray, span, rise.t0, rise.n, rise.chord),
+                    ) {
+                        (Some(a), Some(b)) => (a - b).abs(),
+                        (None, None) => 0.0,
+                        _ => f32::INFINITY,
+                    }
+                })
+                .reduce(|| 0.0, f32::max);
+            assert!(far < 1e-5, "{} {params:?}: {far:e}", space.name());
+        }
+    }
+}

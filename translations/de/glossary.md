@@ -163,3 +163,5 @@ the catalog.
 | Sample film base / sampled | Filmbasis aufnehmen / aufgenommen | as Sample and Pick; alt. "messen" |
 | Color negative / Black and white negative / Slide | Farbnegativ / Schwarzweißnegativ / Dia | |
 | Print film | Printfilm | alt. "Kopierfilm" |
+| Harmony (color wheel) | Harmonie | Analog, Komplementär, Triade |
+| Bracket (exposures to merge) | Belichtungsreihe | |

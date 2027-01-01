@@ -1,6 +1,7 @@
 //! The session's rating, flag, label, keyword, title, caption, and
 //! location changes, its capture time shifts, and its positions, for
-//! culling's undo.
+//! culling's undo, and what Stack, Unstack, Stack bursts, and Stack
+//! brackets did, for the same one.
 //!
 //! A develop edit has its history in the sidecar; the culling keys'
 //! changes have none there, since a rating is a fact about the frame
@@ -17,13 +18,16 @@
 //! and a step whose frame has gone is simply passed over. A frame is
 //! put back only while it still carries what the step left on it, so
 //! a rating that arrived since from another tool's XMP, or a paste,
-//! is not undone by a step that never made it.
+//! is not undone by a step that never made it. A step over the stacks
+//! has its own rule of the same kind ([`Regroup::back_on`]).
 
 use std::path::{Path, PathBuf};
 
 use greycard_edit::Order;
-use greycard_edit::meta::{Change, Flag, Label, Meta, Place, Text};
+use greycard_edit::meta::{Change, CopyrightStatus, Credit, Flag, Label, Meta, Place, Text};
+use greycard_library::collections::{Reference, hint_of};
 
+use crate::regroup::{Found, Regroup};
 use crate::tr;
 
 /// The fields the culling keys and the panel's words write, and the
@@ -36,11 +40,18 @@ pub struct Tags {
     pub flag: Flag,
     pub label: Label,
     pub keywords: Vec<String>,
-    /// Each of `Text::ALL`: the title, the caption, and the location's
-    /// four.
+    /// The title, the caption, and the location's four ([`words`]).
     pub texts: [String; 6],
+    /// Whole, so that a creator whose name holds a semicolon is put
+    /// back as one.
+    pub credit: Credit,
     pub time_shift: i64,
     pub position: Option<Place>,
+}
+
+/// The texts that are not the credit's, in `Text::ALL`'s order.
+fn words() -> [Text; 6] {
+    std::array::from_fn(|i| Text::ALL[i])
 }
 
 impl Tags {
@@ -50,7 +61,8 @@ impl Tags {
             flag: meta.flag,
             label: meta.label,
             keywords: meta.keywords.clone(),
-            texts: Text::ALL.map(|t| meta.text(t).to_string()),
+            texts: words().map(|t| meta.text(t).into_owned()),
+            credit: meta.credit.clone(),
             time_shift: meta.time_shift,
             position: meta.position,
         }
@@ -61,9 +73,10 @@ impl Tags {
         meta.flag = self.flag;
         meta.label = self.label;
         meta.keywords = self.keywords;
-        for (field, text) in Text::ALL.into_iter().zip(self.texts) {
+        for (field, text) in words().into_iter().zip(self.texts) {
             meta.put_text(field, &text);
         }
+        meta.credit = self.credit;
         meta.set_time_shift(self.time_shift);
         meta.position = self.position;
     }
@@ -77,7 +90,7 @@ pub fn notice(change: &Change) -> String {
     match change {
         // The undo list's name for a change: 'Undo: No stars'
         Change::Rating(0) => tr!("No stars"),
-        Change::Rating(n) => tr!("{n} star" | "{n} stars" % *n),
+        Change::Rating(n) | Change::RatingToggle(n) => tr!("{n} star" | "{n} stars" % *n),
         Change::Flag(Flag::Pick) => tr!("Pick"),
         Change::Flag(Flag::Reject) => tr!("Rejected"),
         Change::Flag(Flag::None) => tr!("Unflagged"),
@@ -92,6 +105,9 @@ pub fn notice(change: &Change) -> String {
             tr!("No keyword {word}", word = greycard_edit::meta::shown(word))
         }
         Change::Text(field, text) => text_notice(*field, text.is_empty()),
+        Change::Status(CopyrightStatus::Unknown) => tr!("No copyright status"),
+        Change::Status(CopyrightStatus::Copyrighted) => tr!("Copyrighted"),
+        Change::Status(CopyrightStatus::PublicDomain) => tr!("Public domain"),
         Change::TimeShift(by) => tr!("Capture time {}", signed(*by)),
         Change::ClearTimeShift => tr!("Capture time as the camera set it"),
         // The undo list's name for a position pasted or geotagged
@@ -119,9 +135,23 @@ fn text_notice(field: Text, cleared: bool) -> String {
         (Text::Title, false) => tr!("Titled"),
         (Text::Caption, true) => tr!("No caption"),
         (Text::Caption, false) => tr!("Captioned"),
+        (Text::Author, true) => tr!("No author"),
+        (Text::Author, false) => tr!("Author set"),
+        (Text::Copyright, true) => tr!("No copyright"),
+        (Text::Copyright, false) => tr!("Copyright set"),
+        (Text::UsageTerms, true) => tr!("No usage terms"),
+        (Text::UsageTerms, false) => tr!("Usage terms set"),
+        (Text::RightsUrl, true) => tr!("No copyright web page"),
+        (Text::RightsUrl, false) => tr!("Copyright web page set"),
+        (Text::Email, true) => tr!("No e-mail"),
+        (Text::Email, false) => tr!("E-mail set"),
+        (Text::Website, true) => tr!("No website"),
+        (Text::Website, false) => tr!("Website set"),
         // Any of the location's four, set or cleared.
-        (_, true) => tr!("No location"),
-        (_, false) => tr!("Location set"),
+        (Text::Sublocation | Text::City | Text::State | Text::Country, true) => tr!("No location"),
+        (Text::Sublocation | Text::City | Text::State | Text::Country, false) => {
+            tr!("Location set")
+        }
     }
 }
 
@@ -148,7 +178,7 @@ pub fn signed(secs: i64) -> String {
 pub fn hidden_by_filter(change: &Change, who: &str, many: bool, filter: &str) -> String {
     let done = match change {
         // In 'N frames rated 3 and hidden by the filter'
-        Change::Rating(n) => tr!("rated {n}", n = n),
+        Change::Rating(n) | Change::RatingToggle(n) => tr!("rated {n}", n = n),
         Change::Flag(Flag::Pick) => tr!("picked"),
         Change::Flag(Flag::Reject) => tr!("rejected"),
         Change::Flag(Flag::None) => tr!("unflagged"),
@@ -164,10 +194,10 @@ pub fn hidden_by_filter(change: &Change, who: &str, many: bool, filter: &str) ->
         ),
         Change::Text(Text::Title, text) if text.is_empty() => tr!("untitled"),
         Change::Text(Text::Title, _) => tr!("titled"),
-        // No filter reads the caption or the location, so neither can
-        // take a frame out of the list: the notice's own word, should
-        // one ever do so.
-        Change::Text(..) => notice(change),
+        // No filter reads the caption, the location, or the credit, so
+        // none can take a frame out of the list: the notice's own word,
+        // should one ever do so.
+        Change::Text(..) | Change::Status(_) => notice(change),
         Change::TimeShift(_) | Change::ClearTimeShift => tr!("moved in time"),
         // No filter reads the position: the notice's own word, should
         // one ever do so.
@@ -217,8 +247,20 @@ pub fn between(from: &Tags, to: &Tags) -> Option<Change> {
             .iter()
             .find(|w| !has(&to.keywords, w))
             .map(|w| Change::RemoveKeyword(w.clone()))
-    } else if let Some(i) = (0..Text::ALL.len()).find(|&i| from.texts[i] != to.texts[i]) {
-        Some(Change::Text(Text::ALL[i], to.texts[i].clone()))
+    } else if let Some(i) = (0..to.texts.len()).find(|&i| from.texts[i] != to.texts[i]) {
+        Some(Change::Text(words()[i], to.texts[i].clone()))
+    } else if from.credit != to.credit {
+        if from.credit.status != to.credit.status {
+            return Some(Change::Status(to.credit.status));
+        }
+        let said = |tags: &Tags| Meta {
+            credit: tags.credit.clone(),
+            ..Meta::default()
+        };
+        let (was, now) = (said(from), said(to));
+        (Text::ALL.into_iter())
+            .find(|&f| was.text(f) != now.text(f))
+            .map(|f| Change::Text(f, now.text(f).into_owned()))
     } else if from.time_shift != to.time_shift {
         Some(match to.time_shift {
             0 => Change::ClearTimeShift,
@@ -252,8 +294,51 @@ pub struct Moved {
     pub after: Tags,
 }
 
-/// One key's change, over every frame it moved.
-pub type Step = Vec<Moved>;
+/// One thing done, taken back whole.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// One key's change, over every frame it moved.
+    Marks(Vec<Moved>),
+    /// One stack action, over every stack it touched.
+    Stacks(Regroup),
+}
+
+impl From<Vec<Moved>> for Step {
+    fn from(marks: Vec<Moved>) -> Self {
+        Step::Marks(marks)
+    }
+}
+
+impl From<Regroup> for Step {
+    fn from(stacks: Regroup) -> Self {
+        Step::Stacks(stacks)
+    }
+}
+
+impl Step {
+    fn is_empty(&self) -> bool {
+        match self {
+            Step::Marks(moved) => moved.is_empty(),
+            Step::Stacks(regroup) => regroup.is_empty(),
+        }
+    }
+
+    /// The same step the other way: undone becomes redone.
+    fn reversed(self) -> Self {
+        match self {
+            Step::Marks(moved) => Step::Marks(moved.into_iter().map(Moved::reversed).collect()),
+            Step::Stacks(regroup) => Step::Stacks(regroup.reversed()),
+        }
+    }
+
+    /// The frames whose marks it moved.
+    fn marks(&self) -> &[Moved] {
+        match self {
+            Step::Marks(moved) => moved,
+            Step::Stacks(_) => &[],
+        }
+    }
+}
 
 /// The session's steps, each with when it was done on the clock the
 /// edit's lines keep too ([`Order`]), so that undo outside culling can
@@ -291,7 +376,8 @@ const KEPT: usize = 1000;
 
 impl History {
     /// A change just made. What was undone is gone, as in any undo.
-    pub fn record(&mut self, step: Step) {
+    pub fn record(&mut self, step: impl Into<Step>) {
+        let step = step.into();
         if step.is_empty() {
             return;
         }
@@ -358,7 +444,7 @@ impl History {
             step: step.clone(),
         });
         self.acted(id);
-        Some(step.into_iter().map(Moved::reversed).collect())
+        Some(step.reversed())
     }
 
     /// Whether there is any step to undo or redo.
@@ -400,7 +486,10 @@ impl History {
     /// shares no later step names). Decided by the history, not by
     /// what the frames carry now: a frame put back to the same value by
     /// later steps is still theirs to undo first.
-    pub fn reach(&self, back: bool, file: &Path) -> Option<Reach> {
+    ///
+    /// A step over the stacks is found by the path they keep `file` at,
+    /// `kept_at`.
+    pub fn reach_kept(&self, back: bool, file: &Path, kept_at: &str) -> Option<Reach> {
         let side = self.side(back);
         let carried = self
             .carried
@@ -408,19 +497,36 @@ impl History {
             .and_then(|(id, to)| (to == file).then_some(*id));
         for at in (0..side.len()).rev() {
             let entry = &side[at];
-            let names = entry.step.iter().any(|m| m.path == file);
+            let later = &side[at + 1..];
+            let step = match &entry.step {
+                Step::Marks(step) => step,
+                // The stacks go whole, and never before a later step
+                // over the same frames.
+                Step::Stacks(step) => {
+                    let blocked = later
+                        .iter()
+                        .any(|l| matches!(&l.step, Step::Stacks(l) if l.meets(step)));
+                    if step.names(kept_at) && !blocked {
+                        return Some(Reach { at, part: None });
+                    }
+                    continue;
+                }
+            };
+            let names = step.iter().any(|m| m.path == file);
             if !names && Some(entry.id) != carried {
                 continue;
             }
-            let later = &side[at + 1..];
-            let free: Vec<PathBuf> = entry
-                .step
+            let free: Vec<PathBuf> = step
                 .iter()
                 .map(|m| &m.path)
-                .filter(|p| !later.iter().any(|l| l.step.iter().any(|m| &m.path == *p)))
+                .filter(|p| {
+                    !later
+                        .iter()
+                        .any(|l| l.step.marks().iter().any(|m| &m.path == *p))
+                })
                 .cloned()
                 .collect();
-            if free.len() == entry.step.len() {
+            if free.len() == step.len() {
                 return Some(Reach { at, part: None });
             }
             if names {
@@ -440,6 +546,11 @@ impl History {
         None
     }
 
+    /// [`Self::reach_kept`] for a file the stacks keep where it is.
+    pub fn reach(&self, back: bool, file: &Path) -> Option<Reach> {
+        self.reach_kept(back, file, &hint_of(file))
+    }
+
     /// Take the step [`Self::reach`] found: undone (`back`) or redone,
     /// whole, or its share for `part`'s frames alone. A share is a step
     /// of its own on the other side; the rest stays where the step was,
@@ -455,16 +566,20 @@ impl History {
         };
         let side = if back { &mut self.undo } else { &mut self.redo };
         let entry = side.get_mut(reach.at)?;
-        let (taken, rest): (Step, Step) = std::mem::take(&mut entry.step)
+        let Step::Marks(step) = &mut entry.step else {
+            return None;
+        };
+        let (taken, rest): (Vec<Moved>, Vec<Moved>) = std::mem::take(step)
             .into_iter()
             .partition(|m| part.contains(&m.path));
-        entry.step = rest;
-        if entry.step.is_empty() {
+        *step = rest;
+        if step.is_empty() {
             side.remove(reach.at);
         }
         if taken.is_empty() {
             return None;
         }
+        let taken = Step::Marks(taken);
         let id = self.next_id;
         self.next_id += 1;
         let other = if back { &mut self.redo } else { &mut self.undo };
@@ -474,11 +589,43 @@ impl History {
             step: taken.clone(),
         });
         self.acted(id);
-        Some(if back {
-            taken
-        } else {
-            taken.into_iter().map(Moved::reversed).collect()
-        })
+        Some(if back { taken } else { taken.reversed() })
+    }
+
+    /// Every step over the stacks, on both sides.
+    fn regroups(&mut self) -> impl Iterator<Item = &mut Regroup> {
+        self.undo
+            .iter_mut()
+            .chain(&mut self.redo)
+            .filter_map(|e| match &mut e.step {
+                Step::Stacks(regroup) => Some(regroup),
+                Step::Marks(_) => None,
+            })
+    }
+
+    /// What an index pass found, followed by the stacks' steps as the
+    /// stacks follow it.
+    pub fn follow(&mut self, found: Found<'_>) {
+        for step in self.regroups() {
+            step.follow(found);
+        }
+    }
+
+    /// The members `goes` says, deleted or moved out of their folder,
+    /// out of the stacks' steps: none brings one back.
+    pub fn left(&mut self, goes: impl Fn(&Reference) -> bool) {
+        for step in self.regroups() {
+            step.left(&goes);
+        }
+    }
+
+    /// The stacks put back under ids of their own, by those they had.
+    pub fn renamed(&mut self, ids: &std::collections::HashMap<String, String>) {
+        if !ids.is_empty() {
+            for step in self.regroups() {
+                step.rename(ids);
+            }
+        }
     }
 
     /// The step just acted on took the window off its frame: the next
@@ -564,6 +711,13 @@ pub fn landing(
 mod tests {
     use super::*;
 
+    impl std::ops::Deref for Step {
+        type Target = [Moved];
+        fn deref(&self) -> &[Moved] {
+            self.marks()
+        }
+    }
+
     fn tags(rating: u8, flag: Flag) -> Tags {
         Tags {
             rating,
@@ -571,6 +725,7 @@ mod tests {
             label: Label::None,
             keywords: Vec::new(),
             texts: Default::default(),
+            credit: Default::default(),
             time_shift: 0,
             position: None,
         }
@@ -673,6 +828,28 @@ mod tests {
             notice(&Change::Text(Text::Caption, String::new())),
             "No caption"
         );
+    }
+
+    /// A change to one of the credit's fields is taken back whole: a
+    /// creator whose name holds a semicolon is one creator again. The
+    /// word for the step is the field's own.
+    #[test]
+    fn the_credit_is_put_back_as_it_was_and_named_by_its_field() {
+        let mut meta = Meta::default();
+        meta.credit.creator = vec!["Harbor; Sons".into(), "Jo".into()];
+        let before = Tags::of(&meta);
+        assert!(Change::Text(Text::Author, "Åsa".into()).apply(&mut meta));
+        let named = Tags::of(&meta);
+        assert!(Change::Status(CopyrightStatus::PublicDomain).apply(&mut meta));
+        let after = Tags::of(&meta);
+        let says = |from, to| notice(&between(from, to).expect("a change"));
+        assert_eq!(says(&before, &named), "Author set");
+        assert_eq!(says(&named, &after), "Public domain");
+        assert_eq!(says(&after, &named), "No copyright status");
+        before.clone().put(&mut meta);
+        assert_eq!(meta.credit.creator, ["Harbor; Sons", "Jo"]);
+        assert_eq!(Tags::of(&meta), before);
+        assert_eq!(between(&before, &Tags::of(&meta)), None);
     }
 
     #[test]
@@ -868,16 +1045,16 @@ mod tests {
             }
         );
         let taken = h.take(true, &reach).unwrap();
-        assert_eq!(taken, vec![moved("a", &none, &five)]);
+        assert_eq!(*taken, [moved("a", &none, &five)]);
         assert_eq!(h.reach(true, Path::new("a")), None, "not stuck on it");
         // Everything undone: b's three in order, newest first.
         let order: Vec<Step> = std::iter::from_fn(|| h.undo()).collect();
         assert_eq!(
             order,
             vec![
-                vec![moved("b", &none, &five)],
-                vec![moved("b", &five, &none)],
-                vec![moved("b", &none, &five)],
+                vec![moved("b", &none, &five)].into(),
+                vec![moved("b", &five, &none)].into(),
+                vec![moved("b", &none, &five)].into(),
             ]
         );
         // And redone: b's, then a's share last, as it was undone first.
@@ -897,7 +1074,7 @@ mod tests {
     /// A step put on the ratings `now`, each frame checked to be as
     /// the step expects, as an exact landing.
     fn put(now: &mut [u8; 3], step: &Step, log: &str) {
-        for m in step {
+        for m in step.iter() {
             let i = walked(&m.path);
             assert_eq!(now[i], m.after.rating, "landing: {log}");
             now[i] = m.before.rating;
@@ -947,7 +1124,7 @@ mod tests {
             match n(8) {
                 0 | 1 => {
                     let (set, v) = (1 + n(7), n(6) as u8);
-                    let step: Step = (0..3)
+                    let step: Vec<Moved> = (0..3)
                         .filter(|&i| set & (1 << i) != 0 && now[i] != v)
                         .map(|i| moved(WALKED[i], &tags(now[i], Flag::None), &tags(v, Flag::None)))
                         .collect();
@@ -1044,7 +1221,7 @@ mod tests {
     #[test]
     fn an_empty_change_is_not_a_step() {
         let mut h = History::default();
-        h.record(Vec::new());
+        h.record(Vec::<Moved>::new());
         assert!(h.undo().is_none());
     }
 }

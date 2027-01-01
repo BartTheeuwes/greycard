@@ -281,6 +281,8 @@ fn edit_in_exports_beside_the_raw_and_hands_the_file_over() {
         app.get_export_line(),
         "exported IMG_0001-edit.tif in 1.50 s"
     );
+    // The app has the file: the card does not offer it as well.
+    assert!(!app.get_export_reveals());
 
     // The file deleted and Edit in again: the same name, one watch.
     app.invoke_menu_edit_in(0);

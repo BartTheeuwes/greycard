@@ -830,13 +830,13 @@ fn fit_warp_keeping<W: Warp + std::fmt::Debug>(
         )));
     }
 
-    let a = pyramid(
+    let mut a = pyramid(
         log_plane(reference, options.floor_stops),
         width,
         height,
         options,
     );
-    let b = pyramid(
+    let mut b = pyramid(
         log_plane(moving, options.floor_stops),
         width,
         height,
@@ -874,8 +874,10 @@ fn fit_warp_keeping<W: Warp + std::fmt::Debug>(
             // A level too blurred to say anything is skipped, not failed.
             continue;
         }
-        let template = standardized(&a[level], reference_mean, contrast);
-        let moved = standardized(&b[level], moving_mean, contrast);
+        // In the level's own place: the finest is a third of what the
+        // fit holds, and nothing reads a level again.
+        let template = standardized(&mut a[level], reference_mean, contrast);
+        let moved = standardized(&mut b[level], moving_mean, contrast);
         let step = run_level(&template, &moved, t, options);
         t = step.transform;
         iterations += step.iterations;
@@ -1127,17 +1129,18 @@ fn moments(src: &Plane) -> (f64, f64) {
 /// brings in, a lens's vignetting — and a gain is a mismatch the fit
 /// would try to pay for with motion. One shared divisor is only a
 /// change of units.
-fn standardized(src: &Plane, mean: f64, deviation: f64) -> Plane {
+///
+/// The samples are taken from `src` and changed where they are; its size
+/// stays.
+fn standardized(src: &mut Plane, mean: f64, deviation: f64) -> Plane {
     let scale = if deviation.is_finite() && deviation > 0.0 {
         1.0 / deviation
     } else {
         0.0
     };
-    let data = src
-        .data
-        .par_iter()
-        .map(|v| ((*v as f64 - mean) * scale) as f32)
-        .collect();
+    let mut data = std::mem::take(&mut src.data);
+    data.par_iter_mut()
+        .for_each(|v| *v = ((*v as f64 - mean) * scale) as f32);
     Plane {
         data,
         width: src.width,

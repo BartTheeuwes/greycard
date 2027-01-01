@@ -895,7 +895,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn missing_stocks_and_lights_are_errors() {
+    fn missing_stocks_are_errors() {
         let pack = synthetic_pack();
         let p = Params::new();
         assert!(matches!(
@@ -910,25 +910,26 @@ pub(crate) mod tests {
             Model::new(&pack, "test_film", "test_film", &p),
             Err(Error::Stock { .. })
         ));
-        let mut tungsten = pack.clone();
-        tungsten
-            .profiles
+    }
+
+    #[test]
+    fn a_tungsten_negative_prints_under_a_projector() {
+        let mut pack = synthetic_pack();
+        pack.profiles
             .get_mut("test_film")
             .unwrap()
             .reference_illuminant = Illuminant::Incandescent;
-        assert!(matches!(
-            Model::new(&tungsten, "test_film", "test_paper", &p),
-            Err(Error::IlluminantData(_))
-        ));
-        let mut cine = pack.clone();
-        cine.profiles
+        pack.profiles
             .get_mut("test_paper")
             .unwrap()
             .viewing_illuminant = Illuminant::Kinoton75P;
-        assert!(matches!(
-            Model::new(&cine, "test_film", "test_paper", &p),
-            Err(Error::IlluminantData(_))
-        ));
+        let model = Model::new(&pack, "test_film", "test_paper", &Params::new()).unwrap();
+        assert!(
+            model
+                .render([0.18; 3], Path::Exact)
+                .into_iter()
+                .all(f64::is_finite)
+        );
     }
 
     /// The awkward numbers every stage is given.

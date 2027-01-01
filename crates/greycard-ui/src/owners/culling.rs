@@ -16,6 +16,9 @@ pub(crate) struct Culling {
     /// Whether a culling key moves the selection on to the next
     /// frame: the Move on switch, `settings.cull_move_on`.
     pub(crate) cull_move_on: bool,
+    /// Whether a rating key pressed again clears the rating it set:
+    /// `settings.rating_key_clears`.
+    pub(crate) rating_key_clears: bool,
     /// The Loupe's mode, Cull or Develop: the one it comes back in from
     /// Library, kept in the settings (`settings.loupe_cull`). Every way
     /// into Cull sets it and every way out (a slider reached, the tab
@@ -64,6 +67,14 @@ pub(crate) struct Culling {
     /// write once a second at most and never per frame
     /// (`startup::keep_last_file`).
     pub(crate) owed: Option<PathBuf>,
+    /// The file whose develop landed too soon after the last one kept to
+    /// be written then, canonical: written with `owed`, at the tick or
+    /// the close (`startup::remember_last_file`).
+    pub(crate) landed: Option<PathBuf>,
+    /// When a landed develop's file was last written to the settings.
+    pub(crate) landed_kept: Option<std::time::Instant>,
+    /// How long after that the next one waits.
+    pub(crate) landed_every: std::time::Duration,
     /// The frame the loupe last laid out for the view, which
     /// `develop.center` is a point of while the loupe draws, so a zoom
     /// carries the same point across the frame's own turn

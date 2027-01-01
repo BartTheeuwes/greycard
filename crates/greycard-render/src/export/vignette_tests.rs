@@ -169,8 +169,9 @@ fn the_scene_vignette_renders_as_before() {
 /// before the vignette's place, then taken again when the gamut op came
 /// in the clamp's place (`crate::gamut`), which moves the bytes of
 /// every finish but AgX's; the place's own change was held to the old
-/// hash before.
-const SCENE_HASH: u64 = 0xc284_48f7_3e04_fd65;
+/// hash before. Taken a third time when a secant came to find the gamut
+/// op's edge, which moves some samples by one step of 65,535.
+const SCENE_HASH: u64 = 0xedac_d207_2858_ef0b;
 
 fn placed(vignette: Vignette, place: Place) -> Vignette {
     Vignette { place, ..vignette }

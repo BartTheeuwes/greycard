@@ -5,12 +5,14 @@
 //! tokens and `{camera}` need the frame's [`Shot`], which the window takes
 //! from the library's index and reads from the file only for a frame
 //! the index has no row for ([`read_shot`]). `{title}` is the sidecar's,
-//! which the caller has. The pattern `{name}`
+//! which the caller has, and `{folder}` the frame's folder under its
+//! library root ([`folder_of`]). The pattern `{name}`
 //! names each file exactly as its source is named, as exports always
 //! were.
 
 use crate::naming::{self, Day, EXPORT_TOKENS, Fields, PatternError};
 use crate::sheet::NAME;
+use greycard_library::Roots;
 use std::path::{Path, PathBuf};
 
 /// What the date tokens and `{camera}` fill from: the camera's own capture
@@ -23,11 +25,21 @@ pub struct Shot {
     pub camera: String,
 }
 
-/// One frame of an export as its name is made: its file, its
-/// [`Shot`] (none when the pattern needs none), the shift of its
-/// capture time (`Meta::time_shift`, in seconds), and its title
-/// (`Meta::title`, empty when it has none or the pattern needs none).
-pub type Frame = (PathBuf, Option<Shot>, i64, String);
+/// One frame of an export as its name is made: its file, and what the
+/// pattern needs of it, each left at its default when it needs none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Frame {
+    pub source: PathBuf,
+    /// For a pattern that [`wants_shot`].
+    pub shot: Option<Shot>,
+    /// The shift of its capture time (`Meta::time_shift`), in seconds.
+    pub shift: i64,
+    /// `Meta::title`, for a pattern that [`wants_title`]; empty when it
+    /// has none.
+    pub title: String,
+    /// [`folder_of`] it, for a pattern that [`wants_folder`].
+    pub folder: String,
+}
 
 /// Whether the pattern needs a frame's [`Shot`].
 pub fn wants_shot(pattern: &str) -> bool {
@@ -47,6 +59,26 @@ pub fn wants_date(pattern: &str) -> bool {
 /// Whether the pattern needs a frame's title.
 pub fn wants_title(pattern: &str) -> bool {
     pattern.contains("{title}")
+}
+
+/// Whether the pattern needs a frame's folder.
+pub fn wants_folder(pattern: &str) -> bool {
+    pattern.contains("{folder}")
+}
+
+/// What `{folder}` is for the frames in `dir`: its levels under the
+/// library root it is in, joined by `/`, and nothing for the root
+/// itself. For a folder under no root, its own name, so that frames of
+/// two such folders are not sent to one. `dir` is canonical, as the
+/// roots are; the disk is not asked.
+pub fn folder_of(roots: &Roots, dir: &Path) -> String {
+    match roots.root_of(dir) {
+        Some(root) => naming::levels_under(root, dir).unwrap_or_default(),
+        None => dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
 }
 
 /// A frame's [`Shot`] from the file itself, for one the index has no
@@ -82,7 +114,14 @@ pub fn read_shot(path: &Path) -> Shot {
 /// day is the capture time moved by the shift, as the export's own
 /// dates are; with none, the day the file was last written, and with
 /// no file either, today.
-fn fields(source: &Path, shot: Option<&Shot>, shift: i64, title: &str, seq: usize) -> Fields {
+fn fields(frame: &Frame, seq: usize) -> Fields {
+    let Frame {
+        source,
+        shot,
+        shift,
+        title,
+        folder,
+    } = frame;
     let name = source
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -104,14 +143,14 @@ fn fields(source: &Path, shot: Option<&Shot>, shift: i64, title: &str, seq: usiz
             seq,
             total: 0,
             date_seq: 1,
-            folder: String::new(),
-            title: title.into(),
+            folder: folder.clone(),
+            title: title.clone(),
         };
     };
     let taken = shot
         .taken
         .as_deref()
-        .and_then(|t| greycard_core::exif::shifted(t, shift))
+        .and_then(|t| greycard_core::exif::shifted(t, *shift))
         .and_then(|t| Day::from_exif(&t));
     let day = taken.unwrap_or_else(|| modified_day(source));
     Fields {
@@ -126,8 +165,8 @@ fn fields(source: &Path, shot: Option<&Shot>, shift: i64, title: &str, seq: usiz
         seq,
         total: 0,
         date_seq: 1,
-        folder: String::new(),
-        title: title.into(),
+        folder: folder.clone(),
+        title: title.clone(),
     }
 }
 
@@ -168,24 +207,19 @@ fn own(source: &Path) -> String {
         .unwrap_or_else(|| "export".into())
 }
 
-/// The stem of `source`, the `seq`th of `count` frames, from
-/// `pattern`; the error when the pattern makes none. `shot` is the
-/// frame's [`Shot`] when the pattern [`wants_shot`], and `title` its
-/// title when it [`wants_title`].
+/// The stem of `frame`, the `seq`th of `count` frames, from
+/// `pattern`; the error when the pattern makes none.
 pub fn stem(
     pattern: &str,
-    source: &Path,
-    shot: Option<&Shot>,
-    shift: i64,
-    title: &str,
+    frame: &Frame,
     seq: usize,
     count: usize,
 ) -> Result<String, PatternError> {
     let pattern = read(pattern);
     if pattern == NAME {
-        return Ok(own(source));
+        return Ok(own(&frame.source));
     }
-    naming::export_stem(pattern, &fields(source, shot, shift, title, seq), count)
+    naming::export_stem(pattern, &fields(frame, seq), count)
 }
 
 /// Each frame's stem from `pattern`, in the set's order: `{seq}` is
@@ -197,19 +231,10 @@ pub fn stems(pattern: &str, frames: &[Frame]) -> (Vec<String>, Option<String>) {
     let stems = frames
         .iter()
         .enumerate()
-        .map(|(i, (source, shot, shift, title))| {
-            stem(
-                pattern,
-                source,
-                shot.as_ref(),
-                *shift,
-                title,
-                i + 1,
-                frames.len(),
-            )
-            .unwrap_or_else(|e| {
+        .map(|(i, frame)| {
+            stem(pattern, frame, i + 1, frames.len()).unwrap_or_else(|e| {
                 problem.get_or_insert_with(|| said(pattern, &e));
-                own(source)
+                own(&frame.source)
             })
         })
         .collect();
@@ -234,7 +259,7 @@ pub fn refused(pattern: &str) -> bool {
         seq: 1,
         total: 0,
         date_seq: 1,
-        folder: String::new(),
+        folder: "Folder".into(),
         title: "Title".into(),
     };
     naming::export_stem(read(pattern), &sample, 1).is_err()
@@ -254,6 +279,30 @@ fn said(pattern: &str, e: &PatternError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn frame(source: impl Into<PathBuf>, shot: Option<Shot>, shift: i64, title: &str) -> Frame {
+        Frame {
+            source: source.into(),
+            shot,
+            shift,
+            title: title.into(),
+            folder: String::new(),
+        }
+    }
+
+    /// [`super::stem`] of a frame with no folder.
+    fn stem(
+        pattern: &str,
+        source: &Path,
+        shot: Option<&Shot>,
+        shift: i64,
+        title: &str,
+        seq: usize,
+        count: usize,
+    ) -> Result<String, PatternError> {
+        let frame = frame(source, shot.cloned(), shift, title);
+        super::stem(pattern, &frame, seq, count)
+    }
 
     #[test]
     fn name_is_the_source_s_own_and_reads_nothing() {
@@ -327,25 +376,25 @@ mod tests {
             assert!(!refused(token), "{token} is a valid export name");
         }
         let frames = vec![
-            (
-                PathBuf::from("/nowhere/A.CR3"),
+            frame(
+                "/nowhere/A.CR3",
                 Some(Shot {
                     taken: Some("2026:12:31 23:30:00".into()),
                     milliseconds: None,
                     camera: String::new(),
                 }),
                 3600, // Deliberately do a 3600 second shift to test date rollover
-                String::new(),
+                "",
             ),
-            (
-                PathBuf::from("/nowhere/B.CR3"),
+            frame(
+                "/nowhere/B.CR3",
                 Some(Shot {
                     taken: Some("2026-09-04 12:00:00".into()),
                     milliseconds: None,
                     camera: String::new(),
                 }),
                 0,
-                String::new(),
+                "",
             ),
         ];
         let (names, problem) = stems(pattern, &frames);
@@ -434,14 +483,14 @@ mod tests {
             minute: 0,
             second: 0,
         };
-        assert_eq!(fields(&file, None, 0, "", 1).day, epoch);
+        assert_eq!(fields(&frame(&file, None, 0, ""), 1).day, epoch);
     }
 
     #[test]
     fn a_bad_pattern_names_as_the_source_and_says_why() {
         let frames: Vec<Frame> = vec![
-            (PathBuf::from("/nowhere/A.CR3"), None, 0, String::new()),
-            (PathBuf::from("/nowhere/B.CR3"), None, 0, String::new()),
+            frame("/nowhere/A.CR3", None, 0, ""),
+            frame("/nowhere/B.CR3", None, 0, ""),
         ];
         let (stems_got, problem) = stems("{name}-{lens}", &frames);
         assert_eq!(stems_got, ["A", "B"]);
@@ -457,19 +506,55 @@ mod tests {
         let (stems_got, problem) = stems("{seq}_{name}", &frames);
         assert_eq!(stems_got, ["1_A", "2_B"]);
         assert_eq!(problem, None);
-        // `{yyyy}` is a token now; `{folder}` is still the import's alone.
-        assert!(refused("{folder}") && refused("{name") && refused(" . "));
+        // `{date-seq}` is the import's alone.
+        assert!(refused("{date-seq}") && refused("{name") && refused(" . "));
         assert!(!refused("") && !refused("{date:%Y%m%d}-{seq:7}"));
     }
 
     #[test]
     fn total_is_the_size_of_each_export_set() {
         let frames: Vec<Frame> = vec![
-            (PathBuf::from("/nowhere/A.CR3"), None, 0, String::new()),
-            (PathBuf::from("/nowhere/B.CR3"), None, 0, String::new()),
+            frame("/nowhere/A.CR3", None, 0, ""),
+            frame("/nowhere/B.CR3", None, 0, ""),
         ];
         assert_eq!(stems("{seq} of {total}", &frames).0, ["1 of 2", "2 of 2"]);
         assert_eq!(stems("{seq} of {total}", &frames[..1]).0, ["1 of 1"]);
+    }
+
+    /// `{folder}` is the path under the frame's root, nothing in the
+    /// root itself, and the folder's own name under no root.
+    #[test]
+    fn a_folder_names_its_frame_s_place_under_its_root() {
+        assert!(wants_folder("{folder}/{name}") && !wants_folder("{name}"));
+        assert!(!wants_shot("{folder}/{name}"));
+        assert!(!refused("{folder}/{name}") && !refused("{folder}"));
+        let roots = Roots::from_list(vec!["/photos".into(), "/mnt/work".into()]);
+        let of = |dir: &str| folder_of(&roots, Path::new(dir));
+        assert_eq!(of("/photos/Travel/2024/Corsica"), "Travel/2024/Corsica");
+        assert_eq!(
+            of("/mnt/work/2026-10-19_24 Budapest"),
+            "2026-10-19_24 Budapest"
+        );
+        assert_eq!(of("/photos"), "");
+        assert_eq!(of("/photos2/Travel/Corsica"), "Corsica");
+        assert_eq!(of("/"), "");
+
+        let frames = [
+            "/photos/Travel/2024/A.ARW",
+            "/photos/B.ARW",
+            "/else/day/C.ARW",
+        ]
+        .map(|f| Frame {
+            folder: of(Path::new(f).parent().unwrap().to_str().unwrap()),
+            ..frame(f, None, 0, "")
+        });
+        assert_eq!(
+            stems("{folder}/{name}", &frames),
+            (
+                ["Travel/2024/A", "B", "day/C"].map(String::from).to_vec(),
+                None
+            )
+        );
     }
 
     /// Each frame with no title has its own file's name in its place.
@@ -479,9 +564,8 @@ mod tests {
         assert!(!wants_shot("{title}"));
         assert!(!refused("{title}") && !refused("{date}_{title}"));
         assert!(refused("{title:x}"));
-        let frame = |file: &str, title: &str| -> Frame {
-            (Path::new("/nowhere").join(file), None, 0, title.into())
-        };
+        let frame =
+            |file: &str, title: &str| frame(Path::new("/nowhere").join(file), None, 0, title);
         let frames = [
             frame("A.ARW", "Dusk"),
             frame("B.ARW", ""),
@@ -506,9 +590,9 @@ mod tests {
         let settings = Settings::default();
         let frames: Vec<Frame> = ["A.ARW", "B.ARW", "C.ARW"]
             .iter()
-            .map(|f| (Path::new("/nowhere").join(f), None, 0, "Dusk".into()))
+            .map(|f| frame(Path::new("/nowhere").join(f), None, 0, "Dusk"))
             .collect();
-        let sources: Vec<_> = frames.iter().map(|f| (f.0.clone(), None)).collect();
+        let sources: Vec<_> = frames.iter().map(|f| (f.source.clone(), None)).collect();
         let (names, _) = stems("{title}", &frames);
         let out = Path::new("/nowhere/out");
         for policy in [OnExists::Overwrite, OnExists::Increment, OnExists::Skip] {

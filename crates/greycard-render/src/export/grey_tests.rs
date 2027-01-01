@@ -568,3 +568,62 @@ fn the_border_and_the_mark_on_a_grey_picture() {
     }
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// What an export opens as here, from the shadows up, in every space and
+/// format: the tones it was written from. The shadows are where a curve
+/// taken for another shows most, 8 levels of 255 for gamma 2.2 as sRGB's.
+#[test]
+fn an_export_opens_with_its_tones() {
+    const TONES: [f32; 6] = [0.02, 0.05, 0.1, 0.2, 0.5, 0.8];
+    const SIDE: u32 = 64;
+    let (width, height) = (SIDE * TONES.len() as u32, SIDE);
+    let mut off = Vec::new();
+    for space in Space::ALL.into_iter().chain(Space::GREY) {
+        let channels = if space.is_grey() { 1 } else { 3 };
+        let own = TONES.map(|v| space.recode(v));
+        let samples = || {
+            (0..width * height)
+                .flat_map(|i| std::iter::repeat_n(own[(i % width / SIDE) as usize], channels))
+        };
+        for (format, quality) in [
+            (Format::Jpeg, 100),
+            (Format::Png, 100),
+            (Format::Tiff8, 100),
+            (Format::Tiff, 100),
+            (Format::JpegXl, 92),
+            (Format::JpegXl, 100),
+        ] {
+            let pixels = if matches!(format, Format::Tiff | Format::JpegXl) {
+                Pixels::Sixteen(samples().map(|v| (v * 65535.0).round() as u16).collect())
+            } else {
+                Pixels::Eight(samples().map(|v| (v * 255.0).round() as u8).collect())
+            };
+            let picture = Rendered {
+                width,
+                height,
+                pixels,
+                picture: None,
+            };
+            let settings = Settings {
+                quality,
+                ..settings(format, space)
+            };
+            let file = encode(&picture, &settings, None, &Origin::default()).unwrap();
+            let opened = greycard_core::picture::decode_picture(&file).unwrap();
+            for (i, want) in TONES.into_iter().enumerate() {
+                let light = opened.image.pixel(SIDE as usize * i + 32, 32);
+                let got = light.map(|v| 255.0 * greycard_core::color::srgb_encode(v));
+                // A level: an 8-bit file's rounding, and what a lossy one loses.
+                if got.iter().any(|g| (g - 255.0 * want).abs() > 1.0) {
+                    off.push(format!(
+                        "{} {} {quality}: {got:.1?} for {:.1}",
+                        space.name(),
+                        format.name(),
+                        255.0 * want
+                    ));
+                }
+            }
+        }
+    }
+    assert!(off.is_empty(), "{}", off.join("\n"));
+}

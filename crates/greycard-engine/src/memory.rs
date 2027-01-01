@@ -185,7 +185,8 @@ impl Held {
 /// | a mask's Sharpen: `DetailPlanes::sharpen` (f16), and the viewport's "sharpen delta" (R16Float) | both | 2 + 2 |
 /// | a range mask under the Detail section: `DetailPlanes::sample` (three f32), and the viewport's "range sample" (Rgba16Float) | both | 12 + 8 |
 /// | a refined mask: the refined masks' picture (`MaskPicture`, three f16) | memory | 6 |
-/// | a film: its whole print, the half floats sent to the window, held for a save's pictures (`FrameKept::printed`, four f16) | memory | 8 |
+/// | a film printed on the CPU: its whole print, the half floats sent to the window, held for a save's pictures (`FrameKept::printed`, four f16) | memory | 8 |
+/// | a film printed on the device: the picture it prints (`Keep::Developed`, three f32), which its next move starts from | memory | 12 |
 ///
 /// A mask's own raster ("brushes", R8Unorm, and its strokes in memory)
 /// is at most 4096 wide whatever the frame, and is not counted.
@@ -222,12 +223,14 @@ pub struct Cost {
     pub after_local_contrast: u64,
     pub after_dehaze: u64,
     /// A mask's Detail bands, its sharpen's delta, the range masks'
-    /// sample, the refined masks' picture, and a film's print.
+    /// sample, the refined masks' picture, a film's print in memory,
+    /// and the picture a film on the device prints.
     pub bands: Held,
     pub delta: Held,
     pub sample: Held,
     pub refined: Held,
     pub printed: Held,
+    pub to_print: Held,
 }
 
 /// The figures of [`Cost`].
@@ -264,6 +267,10 @@ pub const COST: Cost = Cost {
         memory: 8,
         device: 0,
     },
+    to_print: Held {
+        memory: 12,
+        device: 0,
+    },
 };
 
 /// What of an edit changes what the open frame holds: the Detail
@@ -280,7 +287,8 @@ pub struct Uses {
     /// X-Trans frame whose method blends ([`Cost::xtrans_blend`]).
     pub xtrans_blend: bool,
     /// A film, whose print is held for a save's pictures
-    /// ([`Cost::printed`]).
+    /// ([`Cost::printed`]), or on a device the picture it prints
+    /// ([`Cost::to_print`]).
     pub film: bool,
 }
 
@@ -353,7 +361,13 @@ impl Cost {
             on(uses.delta, self.delta),
             on(uses.sample, self.sample),
             on(uses.refined, self.refined),
-            on(uses.film, self.printed),
+            on(
+                uses.film,
+                match gpu {
+                    Gpu::None => self.printed,
+                    Gpu::Unified | Gpu::Discrete => self.to_print,
+                },
+            ),
         ];
         let memory: u64 = beside.iter().map(|h| h.memory).sum();
         match gpu {
@@ -713,9 +727,9 @@ mod tests {
         assert!(uses.local_contrast && uses.dehaze && !uses.bands);
     }
 
-    /// A film's print, held for a save's pictures, is eight bytes a
-    /// pixel of memory on every path while the film acts, and nothing
-    /// with it off.
+    /// While the film acts its print, held for a save's pictures, is
+    /// eight bytes a pixel of memory on the CPU, and the picture before
+    /// it twelve on a device; with it off, nothing.
     #[test]
     fn a_film_adds_its_print_in_memory() {
         let px = 1000;
@@ -723,9 +737,9 @@ mod tests {
             film: true,
             ..Uses::NONE
         };
-        for gpu in [Gpu::Unified, Gpu::Discrete, Gpu::None] {
+        for (gpu, each) in [(Gpu::Unified, 12), (Gpu::Discrete, 12), (Gpu::None, 8)] {
             let held = |uses| COST.charged(px, gpu, uses).0;
-            assert_eq!(held(film), held(Uses::NONE) + 8 * px, "{gpu:?}");
+            assert_eq!(held(film), held(Uses::NONE) + each * px, "{gpu:?}");
         }
         let mut edit = greycard_edit::Edit::default();
         edit.film.enabled = true;

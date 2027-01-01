@@ -398,7 +398,7 @@ impl Shown {
                     && let Some(state) = STATE.with(|s| s.borrow().clone())
                 {
                     let mut st = state.borrow_mut();
-                    st.develop.looks = greycard_edit_io::looks::list();
+                    crate::panel::assets::looks_now(&mut st);
                     if let Some(first) = st.develop.looks.first().map(|e| e.name.clone()) {
                         app.set_look_name(first.into());
                     }
@@ -491,6 +491,7 @@ fn sample_jobs(app: &App) {
         can_stop: id == 1,
         waiting,
         can_dismiss: false,
+        failures: Default::default(),
     };
     let rows = vec![
         row(

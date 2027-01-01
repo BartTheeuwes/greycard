@@ -1507,6 +1507,18 @@ impl Shape {
         )
     }
 
+    /// Whether the shape has anything for a model to go on: an Object
+    /// no one has picked anything for is nothing yet, not a mask still
+    /// to be made, and nor is one with only what it is not.
+    pub fn is_prompted(&self) -> bool {
+        match self {
+            Shape::Object { picks, boxes, .. } => {
+                picks.iter().any(|p| p.positive) || !boxes.is_empty()
+            }
+            _ => self.is_learned() && !self.is_unknown(),
+        }
+    }
+
     /// The value at (u, v) of a picture `aspect` (height over width)
     /// tall, which only a curved linear gradient reads; nothing for a
     /// raster shape, whose raster the caller has, or a range shape,
@@ -1640,6 +1652,25 @@ impl Mask {
         if self.invert { 1.0 - acc } else { acc }
     }
 
+    /// Hold the mask back where the live shapes `unmade` names, a
+    /// model's with no raster and no way to one, would decide it. Such a
+    /// shape's value is not known, and it is read as nothing, which in
+    /// an Add masks nothing but in a Subtract, or inverted, or under
+    /// the mask's own invert, masks more than the whole of it would:
+    /// highlights less a sky not found are the sky's highlights too. So
+    /// each is turned, by its invert, to the value that leaves the mask
+    /// the least it could be with the shape made: every join only rises
+    /// or only falls with the shape's value, so that is one end of it.
+    /// What the other shapes add after it stands.
+    pub fn hold_back(&mut self, unmade: impl Fn(usize, &Shape) -> bool) {
+        let whole = self.invert;
+        for (i, c) in self.components.iter_mut().enumerate() {
+            if c.enabled && !c.shape.is_unknown() && unmade(i, &c.shape) {
+                c.invert = (c.mode == Mode::Subtract) != whole;
+            }
+        }
+    }
+
     /// The components that count, with their index in the mask (the
     /// index a raster is held by): the switched-on ones, in order.
     pub fn live(&self) -> impl Iterator<Item = (usize, &Component)> {
@@ -1701,6 +1732,83 @@ pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mask held back for a shape that is not made is nowhere more
+    /// than it would be with the shape made, whatever that came to, and
+    /// is exactly the least of those: every join, the shape inverted or
+    /// not, the mask inverted or not, before and after a shape that is
+    /// made.
+    #[test]
+    fn a_mask_held_back_is_the_least_it_could_be() {
+        let of = |shape: Shape, mode, invert| Component {
+            shape,
+            mode,
+            invert,
+            enabled: true,
+        };
+        let sky = || Shape::Sky { picks: Vec::new() };
+        for mode in [Mode::Add, Mode::Subtract, Mode::Intersect] {
+            for bits in 0..8 {
+                let (invert, whole, after) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+                let mut mask = Mask {
+                    components: vec![
+                        of(Shape::Subject { fine: false }, Mode::Add, false),
+                        of(sky(), mode, invert),
+                    ],
+                    invert: whole,
+                    ..Default::default()
+                };
+                if after {
+                    let last = of(Shape::Background { fine: false }, Mode::Add, false);
+                    mask.components.push(last);
+                }
+                let at =
+                    |mask: &Mask, sky: f32| mask.at_with(0.5, 0.5, |i, _, _| [0.75, sky, 0.25][i]);
+                let least = (0..=10)
+                    .map(|k| at(&mask, k as f32 / 10.0))
+                    .fold(f32::INFINITY, f32::min);
+                let mut held = mask.clone();
+                held.hold_back(|_, s| matches!(s, Shape::Sky { .. }));
+                let got = at(&held, 0.0);
+                assert!(
+                    (got - least).abs() < 1e-6,
+                    "{mode:?} {invert} {whole} {after}: {got} against {least}"
+                );
+            }
+        }
+    }
+
+    /// A shape switched off, and one that is made, are left as they are.
+    #[test]
+    fn a_mask_is_held_back_only_for_what_is_not_made() {
+        let mut mask = Mask {
+            components: vec![
+                Component {
+                    shape: Shape::Sky { picks: Vec::new() },
+                    mode: Mode::Subtract,
+                    enabled: false,
+                    ..Default::default()
+                },
+                Component {
+                    shape: Shape::Subject { fine: false },
+                    mode: Mode::Subtract,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let was = mask.clone();
+        mask.hold_back(|_, s| matches!(s, Shape::Sky { .. }));
+        assert_eq!(mask, was);
+        let object = |picks| Shape::Object {
+            picks,
+            boxes: Vec::new(),
+            fine: false,
+        };
+        assert!(!object(Vec::new()).is_prompted());
+        assert!(Shape::Subject { fine: false }.is_prompted());
+        assert!(!Shape::DEPTH.is_prompted(), "a map, not a raster");
+    }
 
     /// Refine edge at its default is left out of the sidecar, so a
     /// mask writes as it did before there was one; set, it goes round;

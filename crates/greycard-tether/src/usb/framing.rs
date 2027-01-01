@@ -25,7 +25,7 @@ use crate::{Error, Result};
 
 /// How long a camera may take to answer. A slow lens focuses for eight
 /// seconds under a half press, and libgphoto2 has seen fifteen.
-const ANSWER: Duration = Duration::from_secs(20);
+pub(crate) const ANSWER: Duration = Duration::from_secs(20);
 
 /// The wait that shows nothing more is coming.
 const QUIET: Duration = Duration::from_millis(200);
@@ -44,7 +44,7 @@ pub(super) fn packet_fits(size: usize) -> bool {
 
 /// Whether a data phase that brought `got` bytes in `elapsed` is held
 /// open and not merely slow.
-fn overdue(elapsed: Duration, got: u64) -> bool {
+pub(crate) fn overdue(elapsed: Duration, got: u64) -> bool {
     elapsed > 2 * ANSWER + Duration::from_secs(got / SLOWEST)
 }
 

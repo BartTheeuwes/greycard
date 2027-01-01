@@ -244,6 +244,37 @@ fn a_grey_float_file_reads_grey() {
     }
 }
 
+/// A grey float file under a grey profile opens as the profile's light:
+/// its own values out of the curve, and one in XYB, which comes as light
+/// already, not through the curve again. Under gamma 1.8, far enough
+/// from sRGB's curve to tell the two apart in a lossy file.
+#[test]
+fn a_grey_float_file_is_under_its_profiles_curve() {
+    use super::super::tests::grey_profile;
+    const GAMMA: f32 = 461.0 / 256.0;
+    let curve = b"curv\0\0\0\0\0\0\0\x01\x01\xcd";
+    let (w, h) = (40, 30);
+    let light: Vec<f32> = (0..w * h).map(|i| i as f32 / (w * h) as f32).collect();
+    let own: Vec<f32> = light.iter().map(|v| v.powf(1.0 / GAMMA)).collect();
+    let config = EncodeConfig::default()
+        .with_distance(0.05)
+        .with_icc_profile(grey_profile(curve, b"XYZ ", "Grey here"));
+    let in_ycbcr = config
+        .clone()
+        .with_coding_transform(jixel::CodingTransform::YCbCr);
+    let in_xyb = config.with_color_encoding(ColorEncoding::srgb_linear());
+    for (what, samples, config) in [("YCbCr", &own, in_ycbcr), ("XYB", &light, in_xyb)] {
+        let file = encode_image_gray_f32(samples, w, h, &config).unwrap();
+        let got = read(&file);
+        for (px, want) in got.image.data.as_chunks::<3>().0.iter().zip(&light) {
+            assert!(
+                px.iter().all(|c| (c - want).abs() < 0.01),
+                "{what}: {px:?} for {want}"
+            );
+        }
+    }
+}
+
 /// A grey under another curve than sRGB's opens as the light it is, and
 /// one under sRGB's says so.
 #[test]

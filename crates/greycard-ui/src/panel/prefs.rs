@@ -10,6 +10,7 @@ use std::rc::Rc;
 use greycard_edit::Sidecar;
 use slint::ComponentHandle;
 
+use crate::panel::assets::preset_shown;
 use crate::worker::Worker;
 use crate::{App, Shared, State, chooser, grid, settings, tr};
 
@@ -144,8 +145,8 @@ static MOVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 /// Change one field of the settings file, unless this is a batch run
 /// or a test, which leave the user's settings alone. The close of the
-/// window keeps these fields (the sidecars' two and culling's move-on
-/// switch) from the file rather than the panel, so the file is the
+/// window keeps these fields (the sidecars' two and culling's two
+/// switches) from the file rather than the panel, so the file is the
 /// place they live.
 pub(crate) fn keep(st: &State, change: impl FnOnce(&mut settings::Settings)) {
     if st.window.batch || cfg!(test) {
@@ -459,7 +460,7 @@ fn default_preset_keys(st: &State) -> Vec<(String, String)> {
     let mut keys: Vec<(String, String)> = std::iter::once(none)
         .chain(st.develop.presets.iter().filter_map(|e| {
             let key = store?.key_of(&e.path)?;
-            Some((key, e.preset.name.clone()))
+            Some((key, preset_shown(&e.preset.name)))
         }))
         .collect();
     let chosen = &st.window.default_preset;

@@ -1207,7 +1207,27 @@ pub const MOST_BORDER: usize = (8 * MOST_HALF).div_ceil(HALF_CAP);
 
 /// One pass of a separable blur over a square tile, along its rows,
 /// reads clamped at the edge.
+///
+/// Each of [`kernel`]'s widths gets a copy of the loop with the number
+/// of taps known when it is compiled. The compiler then works several
+/// pixels at a time and adds each one's taps in the same order, so the
+/// bits are the same. With the number known only at run time it works
+/// one pixel at a time. A merge's other widths take that loop.
 fn blur_rows(src: &[f32], out: &mut [f32], size: usize, k: &[f32]) {
+    match k.len() {
+        3 => blur_rows_with(src, out, size, &k[..3]),
+        5 => blur_rows_with(src, out, size, &k[..5]),
+        7 => blur_rows_with(src, out, size, &k[..7]),
+        9 => blur_rows_with(src, out, size, &k[..9]),
+        13 => blur_rows_with(src, out, size, &k[..13]),
+        _ => blur_rows_with(src, out, size, k),
+    }
+}
+
+/// [`blur_rows`]'s loop. Always inlined, for the length of `k` at each
+/// call to reach it.
+#[inline(always)]
+fn blur_rows_with(src: &[f32], out: &mut [f32], size: usize, k: &[f32]) {
     let half = k.len() / 2;
     for (row, orow) in src.chunks_exact(size).zip(out.chunks_exact_mut(size)) {
         let clamped = |x: usize| {
@@ -1233,8 +1253,24 @@ fn blur_rows(src: &[f32], out: &mut [f32], size: usize, k: &[f32]) {
 }
 
 /// The other pass, down the columns: each output row is a weighted sum
-/// of whole source rows.
+/// of whole source rows. [`kernel`]'s widths take
+/// [`blur_columns_of`], a merge's others one pass over the row a tap.
 fn blur_columns(src: &[f32], out: &mut [f32], size: usize, k: &[f32]) {
+    if let Some(k) = k.as_array::<3>() {
+        return blur_columns_of(src, out, size, k);
+    }
+    if let Some(k) = k.as_array::<5>() {
+        return blur_columns_of(src, out, size, k);
+    }
+    if let Some(k) = k.as_array::<7>() {
+        return blur_columns_of(src, out, size, k);
+    }
+    if let Some(k) = k.as_array::<9>() {
+        return blur_columns_of(src, out, size, k);
+    }
+    if let Some(k) = k.as_array::<13>() {
+        return blur_columns_of(src, out, size, k);
+    }
     let half = k.len() / 2;
     for (y, orow) in out.chunks_exact_mut(size).enumerate() {
         orow.fill(0.0);
@@ -1244,6 +1280,24 @@ fn blur_columns(src: &[f32], out: &mut [f32], size: usize, k: &[f32]) {
             for (o, s) in orow.iter_mut().zip(srow) {
                 *o += kv * s;
             }
+        }
+    }
+}
+
+/// [`blur_columns`] for `K` taps: one pass over the output row, each
+/// pixel's taps added in the same order from the same zero.
+fn blur_columns_of<const K: usize>(src: &[f32], out: &mut [f32], size: usize, k: &[f32; K]) {
+    for (y, orow) in out.chunks_exact_mut(size).enumerate() {
+        let taps: [&[f32]; K] = std::array::from_fn(|i| {
+            let sy = (y + i).saturating_sub(K / 2).min(size - 1);
+            &src[sy * size..][..size]
+        });
+        for (x, o) in orow.iter_mut().enumerate() {
+            let mut acc = 0.0;
+            for (kv, srow) in k.iter().zip(&taps) {
+                acc += kv * srow[x];
+            }
+            *o = acc;
         }
     }
 }
@@ -1286,6 +1340,48 @@ mod tests {
             .map(|x| image.data[(y * image.width + x) * 3 + 1])
             .collect();
         row.windows(2).map(|w| w[1] - w[0]).fold(0.0, f32::max)
+    }
+
+    /// Every width a kernel can have, a merge's too, against the plain
+    /// sum over the clamped taps, to the bit: 3, 5, 7, 9, and 13 taps
+    /// have loops of their own.
+    #[test]
+    fn the_blurs_add_every_widths_taps_in_order() {
+        // The tiles of 32 and 128 with the narrowest border.
+        for size in [42usize, 138] {
+            let mut seed = 1u32;
+            let src: Vec<f32> = (0..size * size)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 8) as f32 / (1 << 24) as f32 - 0.1
+                })
+                .collect();
+            for half in 1..=MOST_HALF {
+                let mut k = kernel_of(half as f32 / 3.0, half);
+                // Not symmetric, so a turned kernel shows.
+                k[0] *= 1.5;
+                let taps = k.len();
+                let plain = |at: &dyn Fn(usize, usize, usize) -> usize| -> Vec<u32> {
+                    (0..size * size)
+                        .map(|p| {
+                            let sum = k.iter().enumerate().fold(0.0f32, |acc, (i, &kv)| {
+                                acc + kv * src[at(p % size, p / size, i)]
+                            });
+                            sum.to_bits()
+                        })
+                        .collect()
+                };
+                let clamped = |v: usize, i: usize| (v + i).saturating_sub(half).min(size - 1);
+                let bits = |out: &[f32]| out.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+                let mut out = vec![0f32; size * size];
+                blur_rows(&src, &mut out, size, &k);
+                let want = plain(&|x, y, i| y * size + clamped(x, i));
+                assert!(bits(&out) == want, "rows, {taps} taps, size {size}");
+                blur_columns(&src, &mut out, size, &k);
+                let want = plain(&|x, y, i| clamped(y, i) * size + x);
+                assert!(bits(&out) == want, "columns, {taps} taps, size {size}");
+            }
+        }
     }
 
     #[test]

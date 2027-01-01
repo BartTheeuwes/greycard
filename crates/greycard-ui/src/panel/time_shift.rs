@@ -272,6 +272,11 @@ pub(crate) fn time_words(st: &mut State, file: usize) -> String {
         return String::new();
     };
     let shift = st.sidecars.get(file).map_or(0, |s| s.meta.time_shift);
+    shifted_words(camera, shift)
+}
+
+/// The camera's time `camera` moved by `shift` seconds, and marked so.
+pub(crate) fn shifted_words(camera: String, shift: i64) -> String {
     match shift {
         0 => camera,
         by => match moved_time(&camera, by) {

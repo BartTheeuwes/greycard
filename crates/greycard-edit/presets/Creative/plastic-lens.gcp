@@ -1,0 +1,171 @@
+{
+  "version": 10,
+  "name": "Plastic Lens",
+  "sections": [
+    "color",
+    "black-and-white",
+    "curves",
+    "mixer",
+    "grading",
+    "grain",
+    "vignette",
+    "diffusion"
+  ],
+  "parts": [
+    "light.contrast",
+    "light.highlights",
+    "light.shadows",
+    "light.blacks",
+    "detail.clarity",
+    "detail.dehaze"
+  ],
+  "edit": {
+    "version": 10,
+    "process": 17,
+    "light": {
+      "tone": {
+        "contrast": 1.2,
+        "highlights": -0.35,
+        "shadows": 0.65,
+        "blacks": 0
+      }
+    },
+    "color": {
+      "enabled": true,
+      "saturation": 0.2,
+      "vibrance": 0
+    },
+    "bw": {
+      "enabled": false,
+      "weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "strength": 1.0
+    },
+    "curves": {
+      "enabled": true,
+      "rgb": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "red": [
+        [
+          0,
+          0
+        ],
+        [
+          0.25,
+          0.2
+        ],
+        [
+          0.75,
+          0.82
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "blue": [
+        [
+          0,
+          0.12
+        ],
+        [
+          0.5,
+          0.47
+        ],
+        [
+          1,
+          0.86
+        ]
+      ]
+    },
+    "mixer": {
+      "enabled": true,
+      "hue": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "saturation": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.1,
+        0.0,
+        0.0
+      ],
+      "luminance": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "grading": {
+      "enabled": true,
+      "shadows": {
+        "hue": 0,
+        "saturation": 0
+      },
+      "midtones": {
+        "hue": 0,
+        "saturation": 0
+      },
+      "highlights": {
+        "hue": 0,
+        "saturation": 0
+      },
+      "balance": 0.0
+    },
+    "detail": {
+      "clarity": 0,
+      "dehaze": 0
+    },
+    "grain": {
+      "enabled": true,
+      "amount": 0.3,
+      "size": 0.9,
+      "roughness": 0.6,
+      "kind": "cubic"
+    },
+    "vignette": {
+      "enabled": true,
+      "amount": -1.5,
+      "midpoint": 0.35,
+      "feather": 0.7
+    },
+    "effects": {
+      "diffusion": {
+        "amount": 0.12,
+        "radius": 0.01,
+        "enabled": true
+      }
+    }
+  }
+}

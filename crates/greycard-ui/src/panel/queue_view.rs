@@ -109,11 +109,16 @@ pub(crate) fn refused(st: &State, what: &str) -> bool {
 /// the destination's key: entries that say the same are one.
 pub(crate) fn heading(entry: &Entry) -> String {
     let sheet = entry.sheet.settings().describe();
-    match (&entry.folder, entry.sheet.subfolder().ok().flatten()) {
+    let sub = entry.sheet.subfolder().ok().flatten();
+    let folder = entry.folder.as_ref().map(|folder| match &sub {
+        Some(sub) => folder.join(sub),
+        None => folder.clone(),
+    });
+    match (folder, sub) {
         (Some(folder), _) => tr!(
             "{sheet}, to {folder}",
             sheet = sheet,
-            folder = crate::report::path_shown(folder)
+            folder = crate::report::path_shown(&folder)
         ),
         (None, Some(sub)) => tr!(
             "{sheet}, to {folder} beside each original",

@@ -42,7 +42,7 @@ fn the_row_is_laid_out_in_the_windows_look() {
     let kept = settings::StripLook {
         layout: Tiling::Even,
         names: false,
-        ratings: Ratings::Below,
+        ratings: RatingsAndFlagsDisplay::Below,
         marks: false,
         dividers: false,
     };
@@ -75,9 +75,9 @@ fn the_strip_is_as_tall_as_its_look_needs() {
     let foot = all - 4.0 - 18.0 - (strip::PHOTO + 2.0 * strip::RING) - 18.0;
     assert!(foot >= 12.0, "{foot}");
     assert_eq!(app.get_strip_photo_top(), 4.0 + 18.0 + strip::RING);
-    look.set_ratings(StripRatings::Photo);
+    look.set_ratings(UiRatingsAndFlagsDisplay::Photo);
     assert_eq!(app.get_strip_h(), all - 18.0);
-    look.set_ratings(StripRatings::Hidden);
+    look.set_ratings(UiRatingsAndFlagsDisplay::Hidden);
     assert_eq!(app.get_strip_h(), all - 18.0);
     look.set_names(false);
     assert_eq!(app.get_strip_h(), all - 36.0 + 3.0);
@@ -87,7 +87,7 @@ fn the_strip_is_as_tall_as_its_look_needs() {
     assert_eq!(app.get_strip_photo_top(), 0.0);
     // The lines chosen add nothing to a fitted strip.
     look.set_names(true);
-    look.set_ratings(StripRatings::Below);
+    look.set_ratings(UiRatingsAndFlagsDisplay::Below);
     assert_eq!(app.get_strip_h(), strip::PHOTO + 3.0 + foot);
     lay(&app, Tiling::Shaped);
     assert_eq!(app.get_strip_h(), all);
@@ -180,13 +180,13 @@ fn a_rating_is_read_where_its_place_puts_it() {
     };
     assert!(marks(&app).is_empty(), "the bottom line holds them");
     // Hidden, a tile shows them nowhere.
-    look.set_ratings(StripRatings::Hidden);
+    look.set_ratings(UiRatingsAndFlagsDisplay::Hidden);
     settle();
     assert!(marks(&app).is_empty(), "{:?}", marks(&app));
     // On a tile's photo, and below the photo read on it edge to edge.
     for (tiling, ratings) in [
-        (Tiling::Shaped, StripRatings::Photo),
-        (Tiling::Fitted, StripRatings::Below),
+        (Tiling::Shaped, UiRatingsAndFlagsDisplay::Photo),
+        (Tiling::Fitted, UiRatingsAndFlagsDisplay::Below),
     ] {
         lay(&app, tiling);
         look.set_ratings(ratings);
@@ -209,7 +209,7 @@ fn a_rating_is_read_where_its_place_puts_it() {
         );
     }
     // Hidden edge to edge too.
-    look.set_ratings(StripRatings::Hidden);
+    look.set_ratings(UiRatingsAndFlagsDisplay::Hidden);
     settle();
     assert!(marks(&app).is_empty(), "{:?}", marks(&app));
 }
@@ -238,10 +238,10 @@ fn a_stacks_control_shows_wherever_the_ratings_are() {
     assert_eq!(drawn(&app, "Filmstrip::cell-stack"), 1, "on the line");
     assert_eq!(drawn(&app, "Filmstrip::over-stack"), 0);
     for (tiling, ratings) in [
-        (Tiling::Shaped, StripRatings::Photo),
-        (Tiling::Shaped, StripRatings::Hidden),
-        (Tiling::Fitted, StripRatings::Below),
-        (Tiling::Fitted, StripRatings::Hidden),
+        (Tiling::Shaped, UiRatingsAndFlagsDisplay::Photo),
+        (Tiling::Shaped, UiRatingsAndFlagsDisplay::Hidden),
+        (Tiling::Fitted, UiRatingsAndFlagsDisplay::Below),
+        (Tiling::Fitted, UiRatingsAndFlagsDisplay::Hidden),
     ] {
         lay(&app, tiling);
         look.set_ratings(ratings);
@@ -359,13 +359,13 @@ fn the_bars_menu_chooses_the_look() {
         ]
     );
     pick(&app, "On the frame");
-    assert_eq!(look.get_ratings(), StripRatings::Photo);
+    assert_eq!(look.get_ratings(), UiRatingsAndFlagsDisplay::Photo);
     assert_eq!(
         super::look(&app),
         strip::Look::new(Tiling::Shaped, true, false)
     );
     place(&app, "Hidden");
-    assert_eq!(look.get_ratings(), StripRatings::Hidden);
+    assert_eq!(look.get_ratings(), UiRatingsAndFlagsDisplay::Hidden);
     place(&app, "Below the frame");
     assert_eq!(super::look(&app), strip::Look::default());
     open(&app);
@@ -393,7 +393,7 @@ fn the_bars_menu_chooses_the_look() {
         ]
     );
     pick(&app, "Hidden");
-    assert_eq!(look.get_ratings(), StripRatings::Hidden);
+    assert_eq!(look.get_ratings(), UiRatingsAndFlagsDisplay::Hidden);
     open(&app);
     pick(&app, "Edit badges");
     assert!(!look.get_marks());
@@ -412,7 +412,7 @@ fn the_bars_menu_chooses_the_look() {
     open(&app);
     let rows = said(&app);
     assert!(rows.contains(&row("File names", true, true)), "{rows:?}");
-    assert_eq!(look.get_ratings(), StripRatings::Hidden);
+    assert_eq!(look.get_ratings(), UiRatingsAndFlagsDisplay::Hidden);
 }
 
 /// A Mac's Control+click on the bar opens the filmstrip's menu, as a

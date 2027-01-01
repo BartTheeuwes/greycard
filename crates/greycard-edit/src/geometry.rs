@@ -1,7 +1,8 @@
 //! Orientation, straighten, perspective and crop: the picture turned
 //! by quarters, mirrored, turned about its center by a fine angle,
-//! its keystone taken out, and a rectangle of that leveled plane
-//! shown. Crop positions are fractions of the plane's width and
+//! its keystone taken out, an anamorphic lens's squeeze undone, and a
+//! rectangle of that leveled plane shown. Crop positions are fractions
+//! of the plane's width and
 //! height so an edit fits any size of the same frame.
 
 use serde::{Deserialize, Serialize};
@@ -197,6 +198,16 @@ pub struct Geometry {
     /// it reads, writes, and is keyed as it was.
     #[serde(skip_serializing_if = "full")]
     pub strength: f32,
+    /// The squeeze of an anamorphic lens undone: the source's longer
+    /// side ([`Geometry::unsqueeze`]) this many times as long, 1 for
+    /// none, up to [`MAX_DESQUEEZE`]. The plane itself is that much
+    /// longer, and the crop, the turn, the keystone, the stretch, and
+    /// the shear act on the picture desqueezed. Left out of a state at
+    /// 1, so a state from before it reads, writes, and is keyed as it
+    /// was.
+    /// Read held to those bounds ([`squeeze_held`]).
+    #[serde(skip_serializing_if = "unsqueezed", deserialize_with = "squeeze_held")]
+    pub desqueeze: f32,
     /// The crop, none for the whole frame (the largest that fits, when
     /// turned). Read leniently: a crop with a null or infinite side,
     /// which a build before §585 wrote from a fit into an unknown
@@ -240,6 +251,19 @@ fn full(v: &f32) -> bool {
     *v == FULL_STRENGTH
 }
 
+/// Whether a desqueeze is none.
+fn unsqueezed(v: &f32) -> bool {
+    *v == 1.0
+}
+
+/// A desqueeze as a file says it, held from 1 to [`MAX_DESQUEEZE`]:
+/// under it, zero, and negative are none, past it the most. A null is
+/// none, rather than a frame that will not open.
+fn squeeze_held<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let by = Option::<f64>::deserialize(d)?.filter(|v| !v.is_nan());
+    Ok((by.unwrap_or(1.0) as f32).clamp(1.0, MAX_DESQUEEZE))
+}
+
 impl Default for Geometry {
     fn default() -> Self {
         Self {
@@ -251,6 +275,7 @@ impl Default for Geometry {
             stretch: 0.0,
             shear: 0.0,
             strength: FULL_STRENGTH,
+            desqueeze: 1.0,
             crop: None,
             aspect: Aspect::Free,
             portrait: false,
@@ -276,6 +301,17 @@ pub const MAX_SHEAR: f32 = 20.0;
 /// The perspective's strength that takes the whole keystone out, and
 /// the most allowed, percent.
 pub const FULL_STRENGTH: f32 = 100.0;
+/// The largest desqueeze allowed: past any lens made for pictures, whose
+/// strongest squeeze by two.
+pub const MAX_DESQUEEZE: f32 = 3.0;
+/// The squeezes the panel offers, as lenses are named by them.
+pub const SQUEEZES: [f32; 4] = [1.33, 1.5, 1.8, 2.0];
+/// How much taller than wide a source stands before its height is the
+/// side a lens squeezed. Not at square: a reduced picture's sides are
+/// whole pixels, so a source a pixel off square could stand one way at
+/// its own size and the other at a smaller one. No sensor's or film's
+/// shape is near this one.
+const STANDS: f32 = 1.05;
 /// The most shear [`Geometry::auto_perspective`] sets, degrees.
 pub const AUTO_SHEAR: f32 = 5.0;
 /// The most turn [`Geometry::auto_perspective`] sets, degrees.
@@ -434,7 +470,8 @@ pub fn framed_by_camera(uncropped: bool, by_ratio: bool, camera: Option<Crop>) -
 
 impl Geometry {
     /// Whether the geometry leaves a source `w` by `h` as it is: no
-    /// turn, mirror, angle, keystone, stretch, shear, or crop, and no
+    /// turn, mirror, angle, keystone, stretch, shear, desqueeze, or
+    /// crop, and no
     /// aspect that fits
     /// a crop of its own ([`Geometry::effective_crop`]) to less than
     /// the whole of it. A ratio over no crop frames the picture as a
@@ -448,6 +485,7 @@ impl Geometry {
             || self.angle != 0.0
             || self.keystoned()
             || self.skewed()
+            || self.desqueezed()
             || self.crop.is_some()
         {
             return false;
@@ -482,14 +520,54 @@ impl Geometry {
     /// fitted over no crop. Elsewhere a crop is checked against the
     /// picture's own sides, the same at every size it is drawn smaller.
     pub fn crop_depends_on_size(&self) -> bool {
-        self.resamples() || self.frames_by_aspect()
+        self.leans() || self.frames_by_aspect()
     }
 
     /// Whether a plane pixel lands between source pixels: the fine
-    /// angle, the keystone, the stretch, and the shear do that;
-    /// quarter turns and the mirror land on them.
+    /// angle, the keystone, the stretch, the shear, and the desqueeze
+    /// do that; quarter turns and the mirror land on them.
     pub fn resamples(&self) -> bool {
+        self.leans() || self.desqueezed()
+    }
+
+    /// Whether the source's edges leave the plane's: the fine angle,
+    /// the keystone, the stretch, and the shear move them, and the
+    /// desqueeze, which the plane grows with, does not.
+    pub fn leans(&self) -> bool {
         self.angle != 0.0 || self.keystoned() || self.skewed()
+    }
+
+    /// Whether the desqueeze does anything.
+    pub fn desqueezed(&self) -> bool {
+        self.desqueeze > 1.0
+    }
+
+    /// How many times as long the desqueeze makes the width and the
+    /// height of a source `w` by `h`, one of the two always 1. The lens
+    /// squeezes along the camera's long side, which is the source's
+    /// height on a frame shot on end, so a frame's axis is read from
+    /// its shape: a paste onto a frame held the other way, and the
+    /// frame's own turn, need nothing said.
+    pub fn unsqueeze(&self, w: f32, h: f32) -> (f32, f32) {
+        if !self.desqueezed() {
+            return (1.0, 1.0);
+        }
+        let f = self.desqueeze.min(MAX_DESQUEEZE);
+        if h > w * STANDS { (1.0, f) } else { (f, 1.0) }
+    }
+
+    /// The size of a source `w` by `h` desqueezed, before anything
+    /// turns it.
+    fn wide(&self, w: f32, h: f32) -> (f32, f32) {
+        let (fx, fy) = self.unsqueeze(w, h);
+        (w * fx, h * fy)
+    }
+
+    /// A guide's stroke on a source `w` by `h`, on the source
+    /// desqueezed.
+    fn stroke_wide(&self, s: GuideStroke, w: f32, h: f32) -> GuideStroke {
+        let (fx, fy) = self.unsqueeze(w, h);
+        s.map(|(x, y)| (x * fx, y * fy))
     }
 
     /// Whether the perspective does anything: a tilt, at a strength
@@ -569,28 +647,41 @@ impl Geometry {
     }
 
     /// The leveled plane's size for a source `w` by `h`: the source's,
-    /// or turned on its side by an odd quarter turn.
+    /// desqueezed, or turned on its side by an odd quarter turn.
     pub fn plane_size(&self, w: f32, h: f32) -> (f32, f32) {
+        let (w, h) = self.wide(w, h);
         if self.turns % 2 == 1 { (h, w) } else { (w, h) }
     }
 
     /// The matrix taking a point of the plane, about its center, to
-    /// the source about its center: the stretch and the shear, the
-    /// fine turn, then the quarter turns (exact), then the mirror.
-    /// Rows.
-    pub fn matrix(&self) -> [[f32; 2]; 2] {
-        let m = self.rigid();
-        if !self.skewed() {
-            return m;
+    /// a source `w` by `h` about its center: the stretch and the
+    /// shear, the fine turn, the quarter turns (exact), the mirror,
+    /// then the desqueeze's axis back to the source's own pixels, last,
+    /// since it is the lens's and everything else acts on the picture
+    /// it leaves. Rows.
+    pub fn matrix(&self, w: f32, h: f32) -> [[f32; 2]; 2] {
+        let mut m = self.rigid();
+        if self.skewed() {
+            m = times(&m, &self.skew());
         }
-        times(&m, &self.skew())
+        if self.desqueezed() {
+            let (fx, fy) = self.unsqueeze(w, h);
+            m[0] = m[0].map(|v| v / fx);
+            m[1] = m[1].map(|v| v / fy);
+        }
+        m
     }
 
     /// What undoes [`Self::matrix`]: the turns' transpose, they being
-    /// orthogonal, after the stretch and the shear undone.
-    fn unmatrix(&self) -> [[f32; 2]; 2] {
+    /// orthogonal, after the stretch and the shear undone, on the
+    /// source desqueezed.
+    fn unmatrix(&self, w: f32, h: f32) -> [[f32; 2]; 2] {
         let m = self.rigid();
-        let back = [[m[0][0], m[1][0]], [m[0][1], m[1][1]]];
+        let mut back = [[m[0][0], m[1][0]], [m[0][1], m[1][1]]];
+        if self.desqueezed() {
+            let (fx, fy) = self.unsqueeze(w, h);
+            back = back.map(|r| [r[0] * fx, r[1] * fy]);
+        }
         if !self.skewed() {
             return back;
         }
@@ -627,7 +718,7 @@ impl Geometry {
     /// beyond the horizon lands far outside the source.
     pub fn to_source(&self, r: (f32, f32), w: f32, h: f32) -> (f32, f32) {
         let (pw, ph) = self.plane_size(w, h);
-        let m = self.matrix();
+        let m = self.matrix(w, h);
         let k = self.perspective(w, h);
         let (dx, dy) = (r.0 - pw / 2.0, r.1 - ph / 2.0);
         let d = (1.0 + k[0] * dx + k[1] * dy).max(HORIZON);
@@ -668,7 +759,7 @@ impl Geometry {
         slack: f32,
     ) -> Option<(f32, f32)> {
         let (pw, ph) = self.plane_size(w, h);
-        let m = self.matrix();
+        let m = self.matrix(w, h);
         let k = self.perspective(w, h);
         let sides = |p: (f32, f32)| -> [f64; 5] {
             let (dx, dy) = (f64::from(p.0 - pw / 2.0), f64::from(p.1 - ph / 2.0));
@@ -709,7 +800,7 @@ impl Geometry {
     /// beyond the plane's horizon lands far out in the plane.
     pub fn to_plane(&self, s: (f32, f32), w: f32, h: f32) -> (f32, f32) {
         let (pw, ph) = self.plane_size(w, h);
-        let m = self.unmatrix();
+        let m = self.unmatrix(w, h);
         let k = self.perspective(w, h);
         let (dx, dy) = (s.0 - w / 2.0, s.1 - h / 2.0);
         let (ux, uy) = (m[0][0] * dx + m[0][1] * dy, m[1][0] * dx + m[1][1] * dy);
@@ -722,7 +813,7 @@ impl Geometry {
     /// direction measured by mapping a second point instead goes wrong
     /// once that point passes the horizon, where the divisor is held.
     pub fn plane_jacobian(&self, s: (f32, f32), w: f32, h: f32) -> [[f32; 2]; 2] {
-        let m = self.unmatrix();
+        let m = self.unmatrix(w, h);
         let k = self.perspective(w, h);
         let (dx, dy) = (s.0 - w / 2.0, s.1 - h / 2.0);
         let u = [m[0][0] * dx + m[0][1] * dy, m[1][0] * dx + m[1][1] * dy];
@@ -860,9 +951,11 @@ impl Geometry {
     }
 
     /// Width over height of the picture as shown, for a source of
-    /// `shape` width over height: turned on its side by an odd quarter
-    /// turn.
+    /// `shape` width over height: desqueezed, and turned on its side by
+    /// an odd quarter turn.
     pub fn shown_shape(&self, shape: f32) -> f32 {
+        let (fx, fy) = self.unsqueeze(shape, 1.0);
+        let shape = shape * fx / fy;
         if self.turns % 2 == 1 {
             1.0 / shape
         } else {
@@ -1019,7 +1112,7 @@ impl Geometry {
         // exact at any size.
         let margin = LAID_MARGIN * pw.min(ph);
         let spared = |c: &Crop| {
-            if !g.resamples() {
+            if !g.leans() {
                 return g.holds(c, w, h);
             }
             let (mx, my) = (margin / pw, margin / ph);
@@ -1046,7 +1139,7 @@ impl Geometry {
                 })
                 .find(|f| f.w * pw >= least && f.h * ph >= least)
                 .unwrap_or_else(|| g.largest_holding((0.5, 0.5), ratio, w, h));
-            if g.resamples() {
+            if g.leans() {
                 // Drawn in about its center, its shape kept.
                 let k = 1.0 - 4.0 * margin / (fitted.w * pw).min(fitted.h * ph).max(1e-6);
                 let k = k.max(0.5);
@@ -1259,7 +1352,7 @@ impl Geometry {
         // still stops its margin short of the edges.
         if handle == Handle::Move
             && !self.past_edge
-            && self.resamples()
+            && self.leans()
             && let Some(moved) = self.moved_on_source(start, dx, dy, w, h)
         {
             return moved;
@@ -1320,7 +1413,7 @@ impl Geometry {
             return None;
         }
         let (pw, ph) = self.plane_size(w, h);
-        let m = self.matrix().map(|r| r.map(f64::from));
+        let m = self.matrix(w, h).map(|r| r.map(f64::from));
         let k = self.perspective(w, h).map(f64::from);
         let (x0, y0) = (
             f64::from(start.x * pw - pw / 2.0),
@@ -1697,7 +1790,7 @@ impl Geometry {
             w: 2.0 * a * scale / pw,
             h: 2.0 * b * scale / ph,
         };
-        let (mut lo, mut hi) = (0.0f32, w.max(h));
+        let (mut lo, mut hi) = (0.0f32, pw.max(ph));
         for _ in 0..48 {
             let mid = (lo + hi) / 2.0;
             if self.fits(&at(mid), w, h) {
@@ -1892,12 +1985,13 @@ impl Geometry {
     }
 
     /// The camera's frame (fractions of the source) on the leveled
-    /// plane, through the quarter turns and the mirror alone, which
-    /// are exact.
+    /// plane, through the quarter turns, the mirror, and the desqueeze
+    /// alone, which are exact.
     fn camera_on_plane(&self, camera: Crop, w: f32, h: f32) -> Crop {
         let plain = Geometry {
             turns: self.turns,
             flip: self.flip,
+            desqueeze: self.desqueeze,
             ..Geometry::default()
         };
         let (pw, ph) = self.plane_size(w, h);
@@ -1954,13 +2048,52 @@ impl Geometry {
 
     /// What the export writes and the viewport shows: the crop in
     /// source pixels of the leveled plane, `camera` as
-    /// [`Geometry::effective_crop`] takes it.
+    /// [`Geometry::effective_crop`] takes it. Each side is rounded to
+    /// the nearest pixel, a half up; a desqueezed frame's half, which
+    /// would put its last pixel's center on the picture's very edge,
+    /// down.
     pub fn frame(&self, w: f32, h: f32, camera: Option<Crop>) -> Frame {
         let (pw, ph) = self.plane_size(w, h);
         let c = self.effective_crop(w, h, camera);
+        if self.desqueezed() {
+            return self.desqueezed_frame(&c, w, h);
+        }
         Frame {
             origin: (c.x * pw, c.y * ph),
             size: ((c.w * pw).round().max(1.0), (c.h * ph).round().max(1.0)),
+        }
+    }
+
+    /// [`Geometry::frame`] of the crop `c` on a picture desqueezed.
+    /// Where the desqueeze is all that resamples, the side it leaves
+    /// alone starts on a whole pixel of the source, as a crop that
+    /// resamples nothing does, so that side is the source's own pixels
+    /// and only the stretched one is read between them.
+    fn desqueezed_frame(&self, c: &Crop, w: f32, h: f32) -> Frame {
+        let (fx, fy) = self.unsqueeze(w, h);
+        let (long_x, long_y) = if self.turns % 2 == 1 {
+            (fy > 1.0, fx > 1.0)
+        } else {
+            (fx > 1.0, fy > 1.0)
+        };
+        let (pw, ph) = self.plane_size(w, h);
+        let side = |at: f32, across: f32, plane: f32, long: bool| {
+            // Past a half by more than the arithmetic's rounding.
+            let size = (across * plane - plane * 4e-6).round().max(1.0);
+            let mut origin = at * plane;
+            if !long && !self.leans() {
+                origin = origin.round();
+                if !self.past_edge {
+                    origin = origin.min(plane - size).max(0.0);
+                }
+            }
+            (origin, size)
+        };
+        let (x, sw) = side(c.x, c.w, pw, long_x);
+        let (y, sh) = side(c.y, c.h, ph, long_y);
+        Frame {
+            origin: (x, y),
+            size: (sw, sh),
         }
     }
 
@@ -1979,7 +2112,7 @@ impl Geometry {
     /// those reaches the corners as it always did.
     pub fn bounds(&self, w: f32, h: f32) -> Frame {
         let (pw, ph) = self.plane_size(w, h);
-        let m = self.unmatrix();
+        let m = self.unmatrix(w, h);
         let k = self.perspective(w, h);
         // The divisor `to_plane` takes for a source point: linear in it.
         let divisor = |s: (f32, f32)| {
@@ -2009,9 +2142,12 @@ impl Geometry {
         }
         let hx = hx.min(BOUNDS_REACH * pw / 2.0);
         let hy = hy.min(BOUNDS_REACH * ph / 2.0);
+        // A desqueezed side is seldom whole pixels to the last bit: a
+        // hair past one is not another.
+        let hair = if self.desqueezed() { 0.01 } else { 0.0 };
         Frame {
             origin: (pw / 2.0 - hx, ph / 2.0 - hy),
-            size: ((2.0 * hx).ceil(), (2.0 * hy).ceil()),
+            size: ((2.0 * hx - hair).ceil(), (2.0 * hy - hair).ceil()),
         }
     }
 
@@ -2138,7 +2274,7 @@ impl Geometry {
     /// they cross, the center too, where a pair of one family does not
     /// ([`Self::guides_read`]).
     pub fn guides_differ(&self, [a, b]: [GuideStroke; 2], w: f32, h: f32) -> bool {
-        crossing(a, b, w, h)
+        self.meet(a, b, w, h)
             .is_some_and(|v| self.untwisted(v).is_some() || v[2].abs() > CROSSED.to_radians().sin())
     }
 
@@ -2148,7 +2284,14 @@ impl Geometry {
     /// it and the plane's axis. `None` for strokes that say nothing
     /// ([`Self::guided_by`]).
     fn vanishing(&self, a: GuideStroke, b: GuideStroke, w: f32, h: f32) -> Option<[f64; 3]> {
-        self.untwisted(crossing(a, b, w, h)?)
+        self.untwisted(self.meet(a, b, w, h)?)
+    }
+
+    /// Where two strokes' lines meet ([`crossing`]) on the source
+    /// desqueezed, which is what the turns and the tilts act on.
+    fn meet(&self, a: GuideStroke, b: GuideStroke, w: f32, h: f32) -> Option<[f64; 3]> {
+        let (sw, sh) = self.wide(w, h);
+        crossing(self.stroke_wide(a, w, h), self.stroke_wide(b, w, h), sw, sh)
     }
 
     /// A vanishing point homogeneous about the source's center, with
@@ -2221,6 +2364,9 @@ impl Geometry {
         {
             return Err(FourRefused::Later);
         }
+        // On the source desqueezed from here, as the crossings are.
+        let (sw, sh) = self.wide(w, h);
+        let lines = lines.map(|s| self.stroke_wide(s, w, h));
         // Two families stand apart, whatever the tilts: four lines
         // that run nearly one way are one.
         let widest = (0..4)
@@ -2247,11 +2393,11 @@ impl Geometry {
             if n == 1 && best.is_some() {
                 continue;
             }
-            let meet = |[i, j]: [usize; 2]| crossing(lines[i], lines[j], w, h);
+            let meet = |[i, j]: [usize; 2]| crossing(lines[i], lines[j], sw, sh);
             let (Some(up), Some(flat)) = (meet(upright), meet(level)) else {
                 continue;
             };
-            if !before_horizon(up, flat, &lines, w, h) {
+            if !before_horizon(up, flat, &lines, sw, sh) {
                 continue;
             }
             let (Some(up), Some(flat)) = (self.untwisted(up), self.untwisted(flat)) else {
@@ -2385,9 +2531,11 @@ impl Geometry {
             ..self.clone()
         };
         let (cx, cy) = (f64::from(w) / 2.0, f64::from(h) / 2.0);
+        let (fx, fy) = self.unsqueeze(w, h);
+        let (fx, fy) = (f64::from(fx), f64::from(fy));
         let centered = |v: Option<[f64; 3]>| {
             v.filter(|v| v.iter().all(|x| x.is_finite()))
-                .and_then(|[x, y, z]| base.untwisted([x - cx * z, y - cy * z, z]))
+                .and_then(|[x, y, z]| base.untwisted([(x - cx * z) * fx, (y - cy * z) * fy, z]))
         };
         let (upright, level) = if self.turns % 2 == 1 {
             (centered(along_x), centered(along_y))
@@ -2967,6 +3115,176 @@ mod tests {
             (back.0 - p.0).abs() < 1e-3 && (back.1 - p.1).abs() < 1e-3,
             "{back:?}"
         );
+    }
+
+    /// The desqueeze makes the plane the source at its factor along the
+    /// long side, to the pixel, and nothing else: each point of the
+    /// source lands that much farther along, and the crop's shares, a
+    /// quarter turn, and a frame on end want nothing said.
+    #[test]
+    fn a_desqueeze_scales_the_long_side_exactly() {
+        for f in SQUEEZES {
+            let g = Geometry {
+                desqueeze: f,
+                ..Geometry::default()
+            };
+            assert!(g.resamples() && !g.leans());
+            assert!(!g.is_identity_on(6000.0, 4000.0, None));
+            for (w, h, (fx, fy)) in [
+                (6000.0, 4000.0, (f, 1.0)),
+                (4000.0, 6000.0, (1.0, f)),
+                (4000.0, 4000.0, (f, 1.0)),
+            ] {
+                assert_eq!(g.unsqueeze(w, h), (fx, fy));
+                assert_eq!(g.plane_size(w, h), (w * fx, h * fy));
+                let whole = g.frame(w, h, None);
+                assert_eq!(whole.size, ((w * fx).round(), (h * fy).round()));
+                assert_eq!(whole.size, g.bounds(w, h).size);
+                for (x, y) in [(0.0, 0.0), (w, h), (w * 0.25, h * 0.7)] {
+                    let p = g.to_plane((x, y), w, h);
+                    assert!((p.0 - x * fx).abs() < 0.01 && (p.1 - y * fy).abs() < 0.01);
+                    let s = g.to_source(p, w, h);
+                    assert!((s.0 - x).abs() < 0.01 && (s.1 - y).abs() < 0.01);
+                }
+                // On its side, the same picture turned.
+                let q = g.turned(1);
+                assert_eq!(q.plane_size(w, h), (h * fy, w * fx));
+                let c = q.to_plane((0.0, 0.0), w, h);
+                assert!(c.0.abs() < 0.01 && (c.1 - w * fx).abs() < 0.01, "{c:?}");
+            }
+        }
+        let wide = Geometry {
+            desqueeze: 1.33,
+            ..Geometry::default()
+        };
+        assert_eq!(wide.frame(6000.0, 4000.0, None).size, (7980.0, 4000.0));
+        // Past the most, the most; under one, none.
+        let past = |f| Geometry {
+            desqueeze: f,
+            ..Geometry::default()
+        };
+        assert_eq!(past(9.0).unsqueeze(3.0, 2.0), (MAX_DESQUEEZE, 1.0));
+        assert_eq!(past(0.5).unsqueeze(3.0, 2.0), (1.0, 1.0));
+    }
+
+    /// Everything else acts on the picture desqueezed: under every turn,
+    /// mirror, angle, and keystone the map is the one of a source
+    /// already at the desqueezed size, its pixels then found back along
+    /// the one axis.
+    #[test]
+    fn a_desqueeze_comes_before_everything_else() {
+        for (w, h) in [(6000.0f32, 4000.0f32), (4000.0, 6000.0)] {
+            for turns in 0..4 {
+                for flip in [false, true] {
+                    let plain = Geometry {
+                        turns,
+                        flip,
+                        angle: 4.0,
+                        vertical: 12.0,
+                        horizontal: -7.0,
+                        stretch: 20.0,
+                        shear: 3.0,
+                        ..Geometry::default()
+                    };
+                    let g = Geometry {
+                        desqueeze: 1.5,
+                        ..plain.clone()
+                    };
+                    let (fx, fy) = g.unsqueeze(w, h);
+                    let (ww, wh) = (w * fx, h * fy);
+                    assert_eq!(g.plane_size(w, h), plain.plane_size(ww, wh));
+                    let (pw, ph) = g.plane_size(w, h);
+                    for (u, v) in [(0.5, 0.5), (0.2, 0.3), (0.8, 0.6), (0.4, 0.9)] {
+                        let p = (u * pw, v * ph);
+                        let s = g.to_source(p, w, h);
+                        let long = plain.to_source(p, ww, wh);
+                        assert!(
+                            (s.0 * fx - long.0).abs() < 0.05 && (s.1 * fy - long.1).abs() < 0.05,
+                            "{s:?} {long:?}"
+                        );
+                        let back = g.to_plane(s, w, h);
+                        assert!((back.0 - p.0).abs() < 0.1 && (back.1 - p.1).abs() < 0.1);
+                    }
+                }
+            }
+        }
+    }
+
+    /// No desqueezed frame puts a pixel's center on the picture's edge or
+    /// past it, where the export would write it black: whole, and cropped
+    /// flush to the far corner, whatever the sides come to.
+    #[test]
+    fn a_desqueezed_frame_stays_on_the_picture() {
+        for f in [1.25f32, 1.33, 1.5, 1.8, 2.0, 2.37] {
+            for side in (5990..6010).chain(1001..1020).chain(14_190..14_210) {
+                for (w, h) in [(side as f32, 1000.0f32), (900.0, side as f32)] {
+                    for turns in 0..2 {
+                        for crop in [None, Some(Crop::of([0.1, 0.13, 0.9, 0.87]))] {
+                            let g = Geometry {
+                                desqueeze: f,
+                                turns,
+                                crop,
+                                ..Geometry::default()
+                            };
+                            let r = g.frame(w, h, None);
+                            for at in [(0.5, 0.5), (r.size.0 - 0.5, r.size.1 - 0.5)] {
+                                let at = (r.origin.0 + at.0, r.origin.1 + at.1);
+                                let s = g.to_source(at, w, h);
+                                assert!(
+                                    s.0 >= 0.0 && s.1 >= 0.0 && s.0 < w && s.1 < h,
+                                    "{s:?} on {w} by {h}: {g:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What a file says of a desqueeze is held to what one can be, and
+    /// nonsense in it never keeps a frame from opening.
+    #[test]
+    fn a_desqueeze_is_read_held_to_its_bounds() {
+        for (said, want) in [
+            ("1.33", 1.33),
+            ("3", MAX_DESQUEEZE),
+            ("9", MAX_DESQUEEZE),
+            ("1e30", MAX_DESQUEEZE),
+            ("1e300", MAX_DESQUEEZE),
+            ("0", 1.0),
+            ("0.5", 1.0),
+            ("-2", 1.0),
+            ("null", 1.0),
+        ] {
+            let g: Geometry = serde_json::from_str(&format!(r#"{{"desqueeze":{said}}}"#)).unwrap();
+            assert_eq!(g.desqueeze, want, "{said}");
+        }
+    }
+
+    /// A level line drawn on the picture desqueezed is what the guides
+    /// read: two strokes level there ask for no turn, though they are
+    /// not at the angle they seem on the source.
+    #[test]
+    fn the_guides_read_the_picture_desqueezed() {
+        let (w, h) = (6000.0f32, 4000.0f32);
+        let g = Geometry {
+            desqueeze: 2.0,
+            ..Geometry::default()
+        };
+        // Leaning by ten degrees on the picture shown.
+        let t = 10f32.to_radians().tan();
+        let across = |y: f32| -> GuideStroke {
+            [(1000.0, y), (11000.0, y + 10000.0 * t)].map(|p| g.to_source(p, w, h))
+        };
+        let set = g
+            .guided_by(across(500.0), across(1800.0), Guide::Horizontal, w, h)
+            .unwrap();
+        let mut leveled = g.clone();
+        leveled.angle = set.angle;
+        let [a, b] = across(500.0).map(|s| leveled.to_plane(s, w, h));
+        assert!((a.1 - b.1).abs() < 1.0, "{a:?} {b:?} at {}", set.angle);
+        assert!((set.angle.abs() - 10.0).abs() < 0.05, "{}", set.angle);
     }
 
     #[test]
@@ -3730,7 +4048,7 @@ mod tests {
         every_keystone(|g, w, h| {
             let before = bounds_before(&g, w, h);
             let (pw, ph) = g.plane_size(w, h);
-            let m = g.matrix();
+            let m = g.matrix(w, h);
             let k = g.perspective(w, h);
             let front = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)].iter().all(|c| {
                 let (dx, dy) = (c.0 - w / 2.0, c.1 - h / 2.0);

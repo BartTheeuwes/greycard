@@ -71,8 +71,9 @@ use crate::{App, export};
 use anyhow::Result;
 
 /// The MONITOR section's choice as the panel has it: the choice, the
-/// monitor named for System, and the file.
-type Choice = (SharedString, SharedString, SharedString);
+/// monitor named for System, the file, and the window's monitor, which
+/// two monitors of one model are told apart by.
+type Choice = (SharedString, SharedString, SharedString, SharedString);
 
 /// The tag made for a choice, made once per change of it rather than
 /// per frame. `space` is `None` for a layer left untagged.
@@ -101,6 +102,7 @@ fn choice_of(app: &App) -> Choice {
         app.get_display_profile(),
         app.get_display_monitor(),
         app.get_display_file(),
+        app.get_window_monitor(),
     )
 }
 

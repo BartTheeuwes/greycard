@@ -96,10 +96,12 @@ pub fn tool_result(sent: &Edit, start: Edit, corrects_lens: bool) -> Edit {
     }
     if corrects_lens {
         out.lens.enabled = false;
-        // A quarter turn and a mirror move the whole frame, which the
-        // tool's correction does not change: they come along.
+        // A quarter turn, a mirror, and a desqueeze move the whole
+        // frame, which the tool's correction does not change: they
+        // come along.
         out.geometry.turns = sent.geometry.turns;
         out.geometry.flip = sent.geometry.flip;
+        out.geometry.desqueeze = sent.geometry.desqueeze;
     } else {
         // The whole geometry, not only what a paste's Crop carries, and
         // the repairs placed on it, under the turn they were placed in.

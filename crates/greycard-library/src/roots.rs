@@ -1211,10 +1211,15 @@ mod tests {
         roots.add(&b).unwrap();
         roots.save(&path).unwrap();
         assert_eq!(Roots::load(&path).unwrap(), roots);
+        // Written again on a full disk: the list that was there stays,
+        // and no temporary file does.
+        greycard_edit::fail_next_write(true);
+        assert!(Roots::default().save(&path).is_err());
+        assert_eq!(Roots::load(&path).unwrap(), roots);
         let parts: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(parts.is_empty(), "{parts:?}");
         // The library's own file can go, and the roots stay.

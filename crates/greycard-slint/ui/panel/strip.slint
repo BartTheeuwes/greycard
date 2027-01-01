@@ -6,7 +6,8 @@ import { Theme } from "../theme.slint";
 import { PopMenu, PopItem, PopLine, PopSub } from "../kit/menu.slint";
 import { StripPlace, Thumb, ThumbCell } from "../structs.slint";
 import { CellFit, CellFlag, CellStars, FrameDrag, KindPill, MarkFit, NameTip, ScrollBand, ThumbBadges, ThumbMarks, ThumbStack, ThumbTag } from "../controls.slint";
-import { StripLook, StripRatings, StripTiling } from "../stores/strip-look.slint";
+import { StripLook, StripTiling } from "../stores/strip-look.slint";
+import { RatingsAndFlagsDisplay } from "../stores/thumb-look.slint";
 import { StripLookRows } from "../widgets/strip-look-menu.slint";
 
 export component Filmstrip inherits Rectangle {
@@ -198,12 +199,16 @@ export component Filmstrip inherits Rectangle {
                 y: root.strip-pad;
                 width: self.p.width;
                 height: root.cell-h;
-                // The current frame, and the set it is one of: every
-                // frame in the set wears a full ring round its picture,
-                // the set's the accent at 60%, the current one's the
-                // accent itself (Light's darker blue on Light).
+                // The current frame, and the set it is one of, marked
+                // as the grid marks them where the cell has a line to
+                // make it a plate: the set's grey ground, the current
+                // frame's a step stronger, and a full ring in the accent
+                // or the frame's label. A cell with no plate has no
+                // ground to tell the two apart, so the ring does, in
+                // two strengths of the accent (`CellFit.ring-color`).
                 property <bool> on: i == root.selected;
                 property <bool> in-set: on || t.chosen;
+                property <bool> plated: self.in-set && StripLook.plate;
                 property <length> ring: StripLook.ring;
                 // To a screen reader an item of the strip named by its
                 // file, chosen or not, whose press picks it as a click
@@ -240,9 +245,15 @@ export component Filmstrip inherits Rectangle {
                 property <length> pic-y: self.frame-y + self.ring;
                 // A labeled frame's whole cell tinted toward its label,
                 // as the grid's plate is, where the cell has a line to
-                // make it a plate, or else a band under the picture.
-                background: t.label == 0 || !StripLook.plate ? transparent : Theme.plate-tint(Theme.surface, t.label);
+                // make it a plate, or else a band under the picture. In
+                // the set the plate has the set's ground and no tint,
+                // over the panel's own, not an open stack's band.
+                background: CellFit.plate-base(Theme.surface, StripLook.plate, in-set, t.label);
                 border-radius: StripLook.fitted ? 0px : Theme.radius-sm;
+                Rectangle {
+                    border-radius: parent.border-radius;
+                    background: CellFit.plate-veil(cell.plated, on);
+                }
                 if t.label != 0 && !StripLook.plate: Rectangle {
                     x: cell.pic-x;
                     y: cell.under-y;
@@ -267,9 +278,43 @@ export component Filmstrip inherits Rectangle {
                     height: photo-h + 2 * ring;
                     border-radius: StripLook.fitted ? 0px : Theme.radius-sm;
                     background: tt.has-hover && !in-set ? Theme.hover : transparent;
-                    border-width: in-set && !StripLook.fitted ? 2px : 0;
-                    border-color: on ? Theme.accent-text : Theme.selection-ring;
+                    // No ring on a fitted picture: `ring` is 0 there.
+                    border-width: in-set ? ring : 0px;
+                    border-color: CellFit.ring-color(cell.plated, on, t.label);
                     animate background { duration: Theme.quick; }
+                    // The ring's edge against the set's ground, a line
+                    // outside it, where the palette has one. A wide
+                    // picture's ring fills the cell from side to side,
+                    // and the line then has only the divider's gap to
+                    // lie in. With no divider it is cut off at the
+                    // cell's sides, or it would cover the next cell's
+                    // ring.
+                    if cell.plated: Rectangle {
+                        property <length> side: StripLook.dividers ? CellFit.ring-edge
+                            : min(cell.p.inset, CellFit.ring-edge);
+                        x: -self.side;
+                        y: -CellFit.ring-edge;
+                        width: parent.width + 2 * self.side;
+                        height: parent.height + 2 * CellFit.ring-edge;
+                        clip: true;
+                        Rectangle {
+                            x: parent.side - CellFit.ring-edge;
+                            width: frame.width + 2 * CellFit.ring-edge;
+                            border-radius: Theme.radius-sm + CellFit.ring-edge;
+                            border-width: CellFit.ring-edge;
+                            border-color: Theme.ring-edge;
+                        }
+                    }
+                    // In the set, a picture drawn faint fades to the
+                    // panel's surface as it does out of it, not to the
+                    // set's grey, which would fog it.
+                    if cell.plated && CellFit.faint(t.offline, t.flag): Rectangle {
+                        x: ring;
+                        y: ring;
+                        width: photo-w;
+                        height: photo-h;
+                        background: Theme.surface;
+                    }
                     // The picture, inset by the ring alone.
                     Image {
                         x: ring;
@@ -280,7 +325,7 @@ export component Filmstrip inherits Rectangle {
                         // A frame whose root is offline: there, but not
                         // to be had until the drive is back. A rejected
                         // frame recedes too, less far.
-                        opacity: t.offline ? 0.4 : (t.flag == 2 ? CellFit.rejected-opacity : 1);
+                        opacity: CellFit.picture-opacity(t.offline, t.flag);
                         image-fit: contain;
                     }
                     // Where the picture would be, as the grid marks it.
@@ -290,6 +335,9 @@ export component Filmstrip inherits Rectangle {
                         width: photo-w;
                         height: photo-h;
                         border-radius: Theme.radius-sm;
+                        // Its own ground, as the grid's has: the words
+                        // are lost on the set's grey.
+                        background: Theme.surface;
                         border-width: 1px;
                         border-color: Theme.border-strong;
                         Text {
@@ -303,8 +351,8 @@ export component Filmstrip inherits Rectangle {
                     // A fitted picture has no room round it: its ring, and
                     // the pointer's, are drawn over its edge.
                     if StripLook.fitted && (in-set || tt.has-hover): Rectangle {
-                        border-width: 2px;
-                        border-color: on ? Theme.accent-text : in-set ? Theme.selection-ring : Theme.border-strong;
+                        border-width: StripLook.tile-ring;
+                        border-color: in-set ? CellFit.ring-color(false, on, 0) : Theme.border-strong;
                     }
                 }
                 // The top line: the file's name without its extension,
@@ -320,7 +368,7 @@ export component Filmstrip inherits Rectangle {
                         visible: t.kind != "";
                         kind: t.kind;
                         paired: t.paired;
-                        lit: on;
+                        lit: cell.plated;
                         glyph: CellFit.badge-glyph;
                         x: parent.width - self.width;
                         y: (parent.height - self.height) / 2;
@@ -561,6 +609,7 @@ export component Filmstrip inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         rating: t.rating;
                         stars: root.meta-stars;
+                        lit: cell.plated;
                         live: parent.live;
                         menu-up: root.menu-shown();
                         // Shrink on narrow stacked cells before colliding with hovered flags.
@@ -574,6 +623,8 @@ export component Filmstrip inherits Rectangle {
                     cell-stack := ThumbStack {
                         flat: true;
                         top-only: true;
+                        lit: cell.plated;
+                        ground: Theme.surface;
                         glyph: CellFit.badge-glyph;
                         x: parent.width - self.width;
                         y: (parent.height - self.height) / 2;
@@ -590,6 +641,7 @@ export component Filmstrip inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         shown: parent.flags-fit || !parent.live;
                         flag: t.flag;
+                        lit: cell.plated;
                         live: parent.live && parent.flags-fit;
                         menu-up: root.menu-shown();
                         glyph: CellFit.max-glyph;
@@ -604,7 +656,7 @@ export component Filmstrip inherits Rectangle {
                 // shown for stacked frames) and a compact rating/flag badge on
                 // the bottom-left when ratings are placed on the frame. The
                 // rating badge hides if both would overlap on a very narrow frame.
-                if !StripLook.ratings-on && (t.stack > 1 || (StripLook.ratings-at == StripRatings.photo && (t.rating > 0 || t.flag > 0))): Rectangle {
+                if !StripLook.ratings-on && (t.stack > 1 || (StripLook.ratings-at == RatingsAndFlagsDisplay.photo && (t.rating > 0 || t.flag > 0))): Rectangle {
                     x: cell.pic-x;
                     y: cell.pic-y;
                     width: photo-w;
@@ -622,7 +674,7 @@ export component Filmstrip inherits Rectangle {
                         }
                     }
                     over-marks := ThumbBadges {
-                        visible: StripLook.ratings-at == StripRatings.photo && (t.rating > 0 || t.flag > 0)
+                        visible: StripLook.ratings-at == RatingsAndFlagsDisplay.photo && (t.rating > 0 || t.flag > 0)
                             && self.width + 4px + (t.stack > 1 ? over-stack.width + 3px : 0px) <= parent.width;
                         x: 2px;
                         y: parent.height - self.height - 2px;

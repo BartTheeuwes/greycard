@@ -35,7 +35,7 @@ fn a_buffer_taken_again_reads_as_zeros_everywhere() {
     let mut rng = Lcg(7);
     for round in 0..200 {
         let len = 1 + rng.below(3 * CLASS) as usize;
-        let mut taken = buffers.take(len);
+        let mut taken = buffers.take(len).unwrap();
         for _ in 0..rng.below(12) {
             let at = rng.below(len as u64 + 1) as usize;
             let n = rng.below(256 * 1024).min((len - at) as u64) as usize;
@@ -52,7 +52,7 @@ fn a_buffer_taken_again_reads_as_zeros_everywhere() {
         let (cap, n) = buffers.pooled();
         assert_eq!(n, 1, "round {round}: pooled");
         // Taken for a file its capacity long, the most it may show.
-        let again = buffers.take(cap as usize);
+        let again = buffers.take(cap as usize).unwrap();
         assert_eq!(buffers.pooled().1, 0, "round {round}: from the pool");
         assert_eq!(again.len() as u64, cap);
         assert!(again.iter().all(|&b| b == 0), "round {round}");
@@ -68,16 +68,16 @@ fn a_buffer_taken_again_reads_as_zeros_everywhere() {
 fn a_small_files_buffer_shows_none_of_a_large_files_bytes() {
     let buffers = Buffers::leaked(8 * CLASS);
     let large = (2 * CLASS + 12345) as usize;
-    let mut taken = buffers.take(large);
+    let mut taken = buffers.take(large).unwrap();
     taken.write(0..large).fill(0xa5);
     drop(taken.into_filled());
-    let mut small = buffers.take(1000);
+    let mut small = buffers.take(1000).unwrap();
     assert_eq!(small.len(), 1000);
     assert_eq!(buffers.pooled().1, 0, "the large one, from the pool");
     assert!(small.iter().all(|&b| b == 0));
     small.write(0..10).fill(1);
     drop(small);
-    let whole = buffers.take(3 * CLASS as usize);
+    let whole = buffers.take(3 * CLASS as usize).unwrap();
     assert!(whole.iter().all(|&b| b == 0));
 }
 
@@ -86,7 +86,7 @@ fn a_small_files_buffer_shows_none_of_a_large_files_bytes() {
 #[test]
 fn a_buffer_the_decoder_keeps_is_not_pooled() {
     let buffers = Buffers::leaked(8 * CLASS);
-    let filled = buffers.take(100).into_filled();
+    let filled = buffers.take(100).unwrap().into_filled();
     let source = filled.source();
     drop(filled);
     assert_eq!(buffers.pooled().1, 0);
@@ -95,13 +95,29 @@ fn a_buffer_the_decoder_keeps_is_not_pooled() {
     drop(source);
 }
 
+/// A buffer taken for one use is its length, leaves the pool as it was,
+/// and is let go.
+#[test]
+fn a_buffer_taken_unpooled_is_let_go() {
+    let buffers = Buffers::leaked(8 * CLASS);
+    drop(buffers.take(100).unwrap());
+    let pooled = buffers.pooled();
+    let mut taken = buffers.take_unpooled(1000).unwrap();
+    taken.write(0..10).fill(1);
+    assert_eq!(buffers.live(), (1000, 1));
+    assert_eq!(buffers.pooled(), pooled);
+    drop(taken.into_filled());
+    assert_eq!(buffers.live(), (0, 0));
+    assert_eq!(buffers.pooled(), pooled);
+}
+
 /// A buffer over half the budget is not pooled.
 #[test]
 fn a_buffer_over_half_the_budget_is_not_pooled() {
     let buffers = Buffers::leaked(3 * CLASS);
-    drop(buffers.take(2 * CLASS as usize));
+    drop(buffers.take(2 * CLASS as usize).unwrap());
     assert_eq!(buffers.pooled().1, 0);
-    drop(buffers.take(CLASS as usize));
+    drop(buffers.take(CLASS as usize).unwrap());
     assert_eq!(buffers.pooled().1, 1);
 }
 
@@ -175,7 +191,7 @@ fn the_foreground_never_waits() {
     let (done, release) = std::sync::mpsc::channel::<()>();
     // Another thread holds the whole budget.
     let holder = std::thread::spawn(move || {
-        let taken = buffers.take(CLASS as usize);
+        let taken = buffers.take(CLASS as usize).unwrap();
         tell.send(()).unwrap();
         release.recv().unwrap();
         drop(taken);
@@ -184,7 +200,7 @@ fn the_foreground_never_waits() {
     let (tx, rx) = std::sync::mpsc::channel();
     let tx2 = tx.clone();
     std::thread::spawn(move || {
-        let taken = foreground(|| buffers.take(1000));
+        let taken = foreground(|| buffers.take(1000).unwrap());
         tx.send("foreground").unwrap();
         drop(taken);
     });
@@ -194,7 +210,7 @@ fn the_foreground_never_waits() {
         "the foreground waited"
     );
     std::thread::spawn(move || {
-        let taken = buffers.take(1000);
+        let taken = buffers.take(1000).unwrap();
         tx2.send("background").unwrap();
         drop(taken);
     });
@@ -211,7 +227,7 @@ fn a_holder_never_waits_for_a_second_buffer() {
     let buffers = Buffers::leaked(CLASS);
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let first = buffers.take(1000);
+        let first = buffers.take(1000).unwrap();
         let second = buffers.permit(CLASS);
         tx.send(()).unwrap();
         drop((first, second));
@@ -240,7 +256,7 @@ fn a_rayon_worker_never_waits() {
         .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     pool.spawn(move || {
-        drop(buffers.take(1000));
+        drop(buffers.take(1000).unwrap());
         tx.send(()).unwrap();
     });
     let through = rx.recv_timeout(Duration::from_secs(5));
@@ -256,7 +272,7 @@ fn hold_all(
     let (tell, held) = std::sync::mpsc::channel();
     let (done, release) = std::sync::mpsc::channel::<()>();
     let holder = std::thread::spawn(move || {
-        let taken = buffers.take(buffers.budget() as usize);
+        let taken = buffers.take(buffers.budget() as usize).unwrap();
         tell.send(()).unwrap();
         let _ = release.recv();
         drop(taken);
@@ -276,7 +292,7 @@ fn a_buffer_never_given_back_stops_nobody_for_good() {
     for _ in 0..2 {
         let tx = tx.clone();
         std::thread::spawn(move || {
-            let taken = buffers.take(1000);
+            let taken = buffers.take(1000).unwrap();
             tx.send(()).unwrap();
             drop(taken);
         });
@@ -300,7 +316,7 @@ fn a_backlog_goes_through_one_a_let_through() {
     for _ in 0..3 {
         let tx = tx.clone();
         std::thread::spawn(move || {
-            let taken = buffers.take(1000);
+            let taken = buffers.take(1000).unwrap();
             tx.send(start.elapsed()).unwrap();
             drop(taken);
         });
@@ -330,7 +346,7 @@ fn a_reserve_never_waits_and_its_buffer_takes_its_place() {
     std::thread::spawn(move || {
         let place = reserve_in(buffers, CLASS).expect("room");
         assert_eq!(buffers.live(), (CLASS, 1));
-        let taken = buffers.take(1000);
+        let taken = buffers.take(1000).unwrap();
         assert_eq!(buffers.live().0, CLASS, "the buffer in the place's bytes");
         drop(taken);
         // Still holding the place: a whole-file read after never waits.
@@ -362,7 +378,7 @@ fn a_reserve_that_fits_is_had_though_readers_wait() {
         drop(permit);
     });
     held.recv().unwrap();
-    let waiter = std::thread::spawn(move || drop(buffers.take(3 * CLASS as usize)));
+    let waiter = std::thread::spawn(move || drop(buffers.take(3 * CLASS as usize).unwrap()));
     std::thread::sleep(Duration::from_millis(300));
     let got = std::thread::spawn(move || reserve_in(buffers, CLASS).is_some())
         .join()
@@ -381,7 +397,7 @@ fn a_read_set_aside_never_waits_and_is_counted_apart() {
     let (done, holder) = hold_all(buffers);
     let (tx, rx) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
-        let taken = aside(|| buffers.take(1000));
+        let taken = aside(|| buffers.take(1000).unwrap());
         tx.send((buffers.aside_out(), buffers.live())).unwrap();
         drop(taken);
     });
@@ -407,7 +423,7 @@ fn a_reader_waiting_at_the_gate_beats() {
         let beat: Arc<dyn Fn()> = Arc::new(move || {
             counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         });
-        super::super::beating_reads(beat, || drop(buffers.take(1000)));
+        super::super::beating_reads(beat, || drop(buffers.take(1000).unwrap()));
     });
     std::thread::sleep(Duration::from_millis(1200));
     done.send(()).unwrap();
@@ -422,7 +438,7 @@ fn a_reader_waiting_at_the_gate_beats() {
 #[test]
 fn a_waiter_pops_no_pooled_buffer_that_does_not_make_its_room() {
     let buffers = Buffers::leaked(4 * CLASS);
-    drop(buffers.take(CLASS as usize));
+    drop(buffers.take(CLASS as usize).unwrap());
     assert_eq!(buffers.pooled(), (CLASS, 1));
     let (tell, held) = std::sync::mpsc::channel();
     let (done, release) = std::sync::mpsc::channel::<()>();
@@ -433,7 +449,7 @@ fn a_waiter_pops_no_pooled_buffer_that_does_not_make_its_room() {
         drop(taken);
     });
     held.recv().unwrap();
-    let waiter = std::thread::spawn(move || drop(buffers.take(2 * CLASS as usize)));
+    let waiter = std::thread::spawn(move || drop(buffers.take(2 * CLASS as usize).unwrap()));
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(buffers.pooled(), (CLASS, 1), "still pooled and counted");
     done.send(()).unwrap();
@@ -446,7 +462,7 @@ fn a_waiter_pops_no_pooled_buffer_that_does_not_make_its_room() {
 #[test]
 fn a_write_past_the_end_is_not_kept() {
     let buffers = Buffers::leaked(4 * CLASS);
-    let mut taken = buffers.take(100);
+    let mut taken = buffers.take(100).unwrap();
     let past = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         taken.write(50..200).fill(1);
     }));
@@ -459,9 +475,31 @@ fn a_write_past_the_end_is_not_kept() {
 #[test]
 fn an_idle_pool_empties_on_the_tick() {
     let buffers = Buffers::leaked(4 * CLASS);
-    drop(buffers.take(100));
+    drop(buffers.take(100).unwrap());
     assert_eq!(buffers.pooled().1, 1);
     buffers.lock().pooled[0].1 -= IDLE;
     drop(buffers.lock().expire());
     assert_eq!(buffers.pooled().1, 0);
+}
+
+/// A buffer the system has not got is an error, and holds no place at
+/// the gate after it: the next one is had at once.
+#[test]
+fn a_buffer_that_cannot_be_had_is_an_error() {
+    let buffers = Buffers::leaked(4 * CLASS);
+    for len in [
+        usize::MAX,
+        usize::MAX / 2,
+        MOST_HELD as usize + 1,
+        MOST_HELD as usize,
+    ] {
+        let kind = buffers.take(len).err().map(|e| e.kind());
+        assert_eq!(kind, Some(std::io::ErrorKind::OutOfMemory), "{len}");
+        assert_eq!(buffers.live(), (0, 0), "{len}");
+    }
+    let taken = buffers.take(100).unwrap();
+    assert_eq!(buffers.live(), (CLASS, 1));
+    drop(taken);
+    drop(buffers.permit(u64::MAX));
+    assert_eq!(buffers.live(), (0, 0));
 }

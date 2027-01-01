@@ -1544,6 +1544,7 @@ fn the_tiles_shift_the_cells_and_the_keys_skip_them() {
                     cols,
                     app.get_thumbs().row_count() as i32,
                     &[],
+                    app.get_grid_label(),
                     crate::panel::browser::grid_shape(&app),
                 )
                 .window(scroll, height, top);

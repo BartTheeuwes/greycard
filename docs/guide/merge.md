@@ -15,6 +15,16 @@ brightest frame and the highlights of the darkest.
   says each frame as it is read; a 45-megapixel frame takes a few
   seconds. Each merge is a job on the jobs list at the right of the
   top bar, in the order asked; one asked while another runs waits.
+- Select several closed stacks, as **Stack brackets** makes them, or
+  several brackets' frames, and the item reads **Merge 2 brackets to
+  HDR**, or however many there are: it merges each bracket by itself,
+  one after another, and skips the rest and those merged already. To
+  blend them all into one picture instead, choose **Merge to one HDR**
+  under it, which takes every frame of the closed stacks and the frames
+  selected of the rest; their stacks become one, and **Undo** puts them
+  back. The brackets' merges are one job on the jobs list: its Stop ends
+  it after the merge in hand, and a bracket that could not be merged is
+  listed under it with the reason.
 - The merge is a DNG beside the first frame, named after it:
   `IMG_0001-HDR.dng`, or `IMG_0001-HDR-1.dng` when that name is taken.
   When the frames share one folder and you are not in a collection, it
@@ -67,8 +77,9 @@ stitched into one wide frame.
   moved, or something close to the lens, comes from one frame rather
   than twice. Turning the camera about the lens itself, on a tripod's
   panorama head, leaves the least to hide.
-- The result is cropped to the largest rectangle the frames cover, and
-  is held to 100 megapixels for now.
+- The result is cropped to the largest rectangle the frames cover. Its
+  size is limited by the memory free at the merge: 250 megapixels from a
+  100 megapixel camera take about 11 GB. The most is 500 megapixels.
 - The merge is a float DNG beside the first frame, named after it:
   `IMG_0001-pano.dng`, numbered when the name is taken, and on top of a
   stack with its frames, as a merge to HDR is. It is seen from the frame

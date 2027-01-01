@@ -34,6 +34,7 @@
 
 use rayon::prelude::*;
 
+use super::clumps;
 use super::sites::{Phases, Tap, linear, of_color, planar_weights};
 use crate::error::{Error, Result};
 use crate::raw::CfaPattern;
@@ -90,9 +91,53 @@ pub struct NoiseEstimate {
     pub blocks: [usize; 3],
     /// Level bins with enough blocks to vote, per channel.
     pub bins: [usize; 3],
+    /// What each channel's variance in `model` was raised by over what
+    /// its photosites show against their neighbors, for noise that
+    /// comes in clumps ([`super::clumps`]). 1 on all but such frames.
+    pub raised: [f32; 3],
+    /// The share of `model`'s variance a photosite has: under 1 only
+    /// where it was raised.
+    pub share: [f32; 3],
+    /// `model` before the raise, where there was one.
+    before: Option<NoiseModel>,
 }
 
 impl NoiseEstimate {
+    /// A model with no raise, resting on `blocks` in `bins`.
+    pub fn of(model: NoiseModel, blocks: [usize; 3], bins: [usize; 3]) -> Self {
+        NoiseEstimate {
+            model,
+            blocks,
+            bins,
+            raised: [1.0; 3],
+            share: [1.0; 3],
+            before: None,
+        }
+    }
+
+    /// The model before any raise, as the photosites show it against
+    /// their neighbors: what the hot-pixel repair and the dual
+    /// demosaic's threshold go by, which read a site against them too.
+    pub fn measured(&self) -> NoiseModel {
+        self.before.unwrap_or(self.model)
+    }
+
+    /// This estimate with each channel's variance raised by `raised`
+    /// over what was measured, of which a photosite has `share`.
+    pub fn raised_by(self, raised: [f32; 3], share: [f32; 3]) -> Self {
+        let before = self.measured();
+        NoiseEstimate {
+            model: NoiseModel {
+                a: std::array::from_fn(|c| before.a[c] * raised[c]),
+                b: std::array::from_fn(|c| before.b[c] * raised[c]),
+            },
+            raised,
+            share,
+            before: Some(before),
+            ..self
+        }
+    }
+
     /// One model for all three channels: each channel's line weighted
     /// by the blocks it rests on. A monochrome plane measured as a
     /// mosaic measures one noise three times.
@@ -103,14 +148,14 @@ impl NoiseEstimate {
         }
         let mean =
             |v: [f32; 3]| (0..3).map(|c| v[c] * self.blocks[c] as f32).sum::<f32>() / total as f32;
-        NoiseEstimate {
-            model: NoiseModel {
+        NoiseEstimate::of(
+            NoiseModel {
                 a: [mean(self.model.a); 3],
                 b: [mean(self.model.b); 3],
             },
-            blocks: [total; 3],
-            bins: [self.bins.iter().copied().max().unwrap_or(0); 3],
-        }
+            [total; 3],
+            [self.bins.iter().copied().max().unwrap_or(0); 3],
+        )
     }
 }
 
@@ -118,13 +163,13 @@ const BLOCK: usize = 16;
 /// Per channel, per level bin: each block's (mean level, noise variance,
 /// samples).
 type Bins = [Vec<Vec<(f32, f32, usize)>>; 3];
-const BINS: usize = 32;
+pub(super) const BINS: usize = 32;
 /// Blocks a bin needs before its quietest quarter means anything.
 const MIN_BLOCKS_PER_BIN: usize = 8;
 /// Same-color samples a block needs to be counted.
 const MIN_SAMPLES: usize = 32;
 /// A sample at or above this is clipped; its block is left out.
-const CLIP: f32 = 0.98;
+pub(super) const CLIP: f32 = 0.98;
 /// The residual against four neighbors has 1 + 4/16 of the variance.
 const RESIDUAL_GAIN: f32 = 1.25;
 
@@ -136,14 +181,34 @@ pub fn measures(pattern: &CfaPattern) -> bool {
 /// Estimate the noise model of a Bayer or an X-Trans mosaic. `samples`
 /// are levels normalized to 0..1, before white balance. A frame with no
 /// unclipped blocks gives a silent model, not an error. A channel whose
-/// levels show no shot noise takes the others' ([`share_shot_noise`]).
+/// levels show no shot noise takes the others' ([`share_shot_noise`]),
+/// and a noisy Bayer frame has the variance of each color whose noise
+/// comes in clumps raised to what the clumps show ([`super::clumps`]).
 pub fn estimate_noise(
     samples: &[f32],
     width: usize,
     height: usize,
     pattern: &CfaPattern,
 ) -> Result<NoiseEstimate> {
-    fit_mosaic(samples, width, height, pattern).map(|(fit, levels)| share_shot_noise(fit, levels))
+    let (fit, levels) = fit_mosaic(samples, width, height, pattern)?;
+    let mut estimate = share_shot_noise(fit, levels);
+    if clumps::is_noisy(&estimate.model)
+        && let Some(found) = clumps::measure(samples, width, height, pattern)
+    {
+        let raised = found.raise(estimate.model.sigma(1, MID_GREY));
+        log::debug!("noise: clumps {found:.2?}, raised by {raised:.2?}");
+        if raised != [1.0; 3] {
+            estimate = estimate.raised_by(raised, found.share(raised));
+        }
+    }
+    Ok(estimate)
+}
+
+/// The noise of a monochrome sensor's plane, whose photosites are all
+/// one color: read as a mosaic, one model for its three channels.
+pub fn estimate_plane_noise(samples: &[f32], width: usize, height: usize) -> Result<NoiseEstimate> {
+    let (fit, levels) = fit_mosaic(samples, width, height, &CfaPattern::rggb())?;
+    Ok(share_shot_noise(fit, levels).pooled())
 }
 
 /// The least fraction of the sensor's slope a channel's may read
@@ -223,11 +288,7 @@ fn fit_mosaic(
         )));
     }
     if width < BLOCK + 4 || height < BLOCK + 4 {
-        let silent = NoiseEstimate {
-            model: NoiseModel::default(),
-            blocks: [0; 3],
-            bins: [0; 3],
-        };
+        let silent = NoiseEstimate::of(NoiseModel::default(), [0; 3], [0; 3]);
         return Ok((silent, [0.0; 3]));
     }
     let at = |i: usize| samples[i];
@@ -327,7 +388,7 @@ impl ShapeBins {
 
 /// The bin of the fit a block or a pixel of `level` falls in: evenly in
 /// the square root of the level.
-fn level_bin(level: f32) -> usize {
+pub(super) fn level_bin(level: f32) -> usize {
     ((level.max(0.0).sqrt() * BINS as f32) as usize).min(BINS - 1)
 }
 
@@ -429,7 +490,89 @@ impl PictureNoise {
     pub fn is_silent(&self) -> bool {
         self.axes.is_silent()
     }
+
+    /// The noise as the profiled denoise takes it: one line for all
+    /// three channels, as if each had noise of its own. The luma axis's,
+    /// since a rendered picture's grain is mostly shared by its channels
+    /// (a camera smooths the color harder), and a channel's own variance
+    /// is then as little as a third of what the luma carries; or the
+    /// mean of the three axes', a channel's own, where the color is the
+    /// noisier. For noise with no correlation the two are the same.
+    ///
+    /// Beside it, the share of that line's variance a channel really
+    /// has, at mid grey: what the denoise's inverse is to correct for
+    /// (`DenoiseOptions::kept`), or it lifts the shadows.
+    pub fn per_channel(&self) -> (NoiseModel, f32) {
+        let one = |of: &dyn Fn([f32; 3]) -> f32| NoiseModel {
+            a: [of(self.axes.a); 3],
+            b: [of(self.axes.b); 3],
+        };
+        let luma = one(&|v| v[0]);
+        let mean = one(&|v| v.iter().sum::<f32>() / 3.0);
+        let (own, shared) = (mean.variance(0, MID_GREY), luma.variance(0, MID_GREY));
+        if own >= shared {
+            (mean, 1.0)
+        } else {
+            (luma, own / shared)
+        }
+    }
 }
+
+/// The noise model of a rendered picture (a JPEG, a TIFF), which comes
+/// with none: measured on the whole of it in linear values
+/// ([`estimate_picture_noise`], by its quietest blocks:
+/// [`Quiet::Least`]), for the profiled denoise, and the share of it
+/// each channel has ([`PictureNoise::per_channel`]).
+pub fn rendered_noise(data: &[f32], width: usize, height: usize) -> (NoiseModel, f32) {
+    let known = vec![true; width * height];
+    measure_picture(data, width, height, &known, Quiet::Least).per_channel()
+}
+
+/// Which of a bin's blocks a picture's noise is read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quiet {
+    /// The quietest quarter, as a mosaic's: a fill's, whose window may
+    /// hold few blocks, and whose grain is to match its surround.
+    Quarter,
+    /// The quietest [`LEAST_SHARE`], of all the blocks or of the even
+    /// ones ([`EVEN`]), whichever reads the lower. Where a frame is
+    /// leaves or moss from edge to edge, a quarter of a bin's blocks is
+    /// still leaves; a whole frame has blocks enough to ask for fewer.
+    /// Texture only adds variance, so the lower reading is the nearer.
+    /// Its shape is not read.
+    Least,
+}
+
+/// The share of a bin's blocks [`Quiet::Least`] reads.
+const LEAST_SHARE: f64 = 0.02;
+/// The blocks it reads at least, where a quarter of the bin has them.
+const LEAST_BLOCKS: usize = 8;
+/// A block is even when none of its quarters has more than this many
+/// times the variance of another: grain is as strong all over a block,
+/// an edge or a leaf is not.
+const EVEN: f64 = 1.7;
+/// A picture with more than this share of its blocks perfectly still is
+/// a drawing or a screenshot, whose other blocks are lettering and
+/// edges, unless those are as alike as grain ([`GRAIN_SPREAD`]) and enough
+/// of them even ([`EVEN_SHARE`]).
+const STILL_SHARE: f64 = 0.05;
+/// The share of a picture's blocks that are even where it is grain: a
+/// fifth or more in camera JPEGs, a twentieth in lettering, and a
+/// seventh in the most regular we drew.
+const EVEN_SHARE: f64 = 0.18;
+/// The most a level's middle block varies over its quarter one where
+/// what it holds is grain, whose blocks are all about as noisy;
+/// texture's are twice apart and more. Camera JPEGs of plain grain
+/// mostly read 1.1 to 1.25.
+const GRAIN_SPREAD: f32 = 1.35;
+/// Where a level is grain, blocks this many times quieter than its
+/// quarter one are another matter, a patch blurred or smoothed after,
+const PATCH_UNDER: f32 = 4.0;
+/// if they are no more than this share of the level.
+const PATCH_SHARE: f64 = 0.1;
+/// A block with this share of its pixels at black says nothing: its
+/// noise is cut off there, or it is lettering on black.
+const BLACK_SHARE: usize = 4;
 
 /// Estimate the noise of a picture of three interleaved channels a
 /// pixel, a demosaiced one in its own linear values, from the pixels
@@ -461,6 +604,17 @@ pub fn estimate_picture_noise(
     width: usize,
     height: usize,
     known: &[bool],
+) -> PictureNoise {
+    measure_picture(data, width, height, known, Quiet::Quarter)
+}
+
+/// [`estimate_picture_noise`], from the blocks `quiet` names.
+fn measure_picture(
+    data: &[f32],
+    width: usize,
+    height: usize,
+    known: &[bool],
+    quiet: Quiet,
 ) -> PictureNoise {
     if width < BLOCK + 4 || height < BLOCK + 4 || data.len() != width * height * 3 {
         return PictureNoise::default();
@@ -505,8 +659,9 @@ pub fn estimate_picture_noise(
     };
     // Per block: its mean level, each axis's variance from the residual
     // at distance two and at distance one, the luminance's at one and
-    // two, and whether it reaches toward a channel's peak.
-    type Block = (f32, [f32; 3], [f32; 3], [f32; 2], bool);
+    // two, whether each axis is even across it ([`EVEN`]), and whether
+    // it reaches toward a channel's peak.
+    type Block = (f32, [f32; 3], [f32; 3], [f32; 2], [bool; 3], bool);
     let blocks: Vec<Block> = block_rows
         .par_iter()
         .flat_map_iter(|&by| {
@@ -516,18 +671,21 @@ pub fn estimate_picture_noise(
                     continue;
                 }
                 let mut sum = 0.0f64;
-                let mut sq = [0.0f64; 3];
+                let mut quarters = [[0.0f64; 4]; 3];
                 let mut sq1 = [0.0f64; 3];
                 let mut sql = [0.0f64; 2];
                 let mut high = false;
+                let mut black = 0;
                 for y in by..by + BLOCK {
                     for x in bx..bx + BLOCK {
                         let i = y * width + x;
+                        let quarter = (y - by) / (BLOCK / 2) * 2 + (x - bx) / (BLOCK / 2);
                         let p = &data[i * 3..i * 3 + 3];
                         if (0..3).any(|c| p[c] >= near_peak[c]) {
                             continue 'block;
                         }
                         high |= (0..3).any(|c| p[c] >= toward_peak[c]);
+                        black += usize::from(p.iter().all(|&v| v <= 0.0));
                         sum += (p[0] + p[1] + p[2]) as f64 / 3.0;
                         let v = yuv(i);
                         let n = [
@@ -539,7 +697,7 @@ pub fn estimate_picture_noise(
                         let m = [yuv(i - 1), yuv(i + 1), yuv(i - width), yuv(i + width)];
                         for k in 0..3 {
                             let r = v[k] - (n[0][k] + n[1][k] + n[2][k] + n[3][k]) * 0.25;
-                            sq[k] += (r * r) as f64;
+                            quarters[k][quarter] += (r * r) as f64;
                             let r = v[k] - (m[0][k] + m[1][k] + m[2][k] + m[3][k]) * 0.25;
                             sq1[k] += (r * r) as f64;
                         }
@@ -552,33 +710,57 @@ pub fn estimate_picture_noise(
                         }
                     }
                 }
+                if quiet == Quiet::Least && black * BLACK_SHARE >= BLOCK * BLOCK {
+                    continue;
+                }
                 let n = (BLOCK * BLOCK) as f64;
                 let var = |s: [f64; 3]| s.map(|s| (s / n) as f32 / RESIDUAL_GAIN);
+                let sq = quarters.map(|q| q.iter().sum::<f64>());
+                let even = quarters.map(|q| {
+                    let most = q.iter().copied().fold(0.0, f64::max);
+                    most <= EVEN * q.iter().copied().fold(f64::INFINITY, f64::min)
+                });
                 out.push((
                     (sum / n) as f32,
                     var(sq),
                     var(sq1),
                     sql.map(|s| (s / n) as f32),
+                    even,
                     high,
                 ));
             }
             out
         })
         .collect();
-    let fit = |keep: &dyn Fn(usize, f32, f32, bool) -> bool, line: Line| {
+    let binned = |keep: &dyn Fn(usize, f32, f32, bool) -> bool, evens: bool| {
         let mut bins: Bins = std::array::from_fn(|_| vec![Vec::new(); BINS]);
         let mut counts = [0usize; 3];
-        for &(level, var, .., high) in &blocks {
+        for &(level, var, _, _, even, high) in &blocks {
             let bin = level_bin(level);
             for k in 0..3 {
-                if var[k] > STILL && keep(k, level, var[k], high) {
+                if var[k] > STILL && (even[k] || !evens) && keep(k, level, var[k], high) {
                     bins[k][bin].push((level, var[k], BLOCK * BLOCK));
                     counts[k] += 1;
                 }
             }
         }
-        fit_bins(vec![(bins, counts)], line).model
+        (bins, counts)
     };
+    // A rendered picture has no made-up highlights, and a plain sky over
+    // texture would fall under the floor below.
+    if quiet == Quiet::Least {
+        let (all, moving) = binned(&|_, _, _, _| true, false);
+        let (even, evens) = binned(&|_, _, _, _| true, true);
+        // Grain is even across a block too, as lettering is not.
+        let alike = grain_share(&all[0]) > 0.5 && evens[0] as f64 > EVEN_SHARE * moving[0] as f64;
+        let axes = fit_least(all, even);
+        let still = blocks.iter().filter(|b| b.1[0] <= STILL).count();
+        let drawn = still as f64 > STILL_SHARE * blocks.len() as f64 && !alike;
+        return PictureNoise {
+            axes: if drawn { NoiseModel::default() } else { axes },
+            ..Default::default()
+        };
+    }
     // The floor is for made-up highlights, so it is held only where a
     // block reaches toward a channel's peak: below that, a picture all
     // texture lifts the first fit, and a dark bin's true quiet blocks
@@ -586,11 +768,11 @@ pub fn estimate_picture_noise(
     // made-up highlights, a few bins far under the grain, cannot hold
     // it down to their own; the second by relative error, so a few
     // bins of texture far over it cannot lift it.
-    let first = fit(&|_, _, _, _| true, Line::Counts);
+    let first = fit_bins(vec![binned(&|_, _, _, _| true, false)], Line::Counts).model;
     let kept = |k: usize, level: f32, var: f32, high: bool| {
         !high || var * QUIET_FLOOR >= first.variance(k, level.max(0.0))
     };
-    let axes = fit(&kept, Line::Relative);
+    let axes = fit_bins(vec![binned(&kept, false)], Line::Relative).model;
     // The shape from the blocks the second fit keeps that lie near
     // it, since texture reads coarser than grain, binned by level as
     // the fit is, so it is read where the hole is ([`ShapeBins::at`]):
@@ -598,7 +780,7 @@ pub fn estimate_picture_noise(
     // than the red and the blue after a demosaic, as the eye does; the
     // chroma's from its two axes together.
     let mut shape = ShapeBins::default();
-    for &(level, far, near, luminance, high) in &blocks {
+    for &(level, far, near, luminance, _, high) in &blocks {
         let bin = level_bin(level);
         for k in 0..3 {
             let l = level.max(0.0);
@@ -959,14 +1141,87 @@ fn fit_bins_at(rows: BlockRows, line: Line) -> (NoiseEstimate, [f32; 3]) {
         model.b[c] = b as f32;
     }
 
-    (
-        NoiseEstimate {
-            model,
-            blocks,
-            bins: bins_used,
-        },
-        levels,
-    )
+    (NoiseEstimate::of(model, blocks, bins_used), levels)
+}
+
+/// [`Quiet::Least`]'s line per axis: per bin the quietest few of all
+/// the blocks or of the `even` ones, whichever reads the lower, and
+/// [`relative_line`] through them.
+fn fit_least(all: Bins, even: Bins) -> NoiseModel {
+    let mut model = NoiseModel::default();
+    for (k, (all, even)) in all.into_iter().zip(even).enumerate() {
+        let points: Vec<_> = all
+            .into_iter()
+            .zip(even)
+            .filter_map(|(all, even)| {
+                let blocks = all.len() as f64;
+                let (level, var) = least_of(all)?;
+                let even = least_of(even).map_or(var, |(_, v)| v);
+                Some((level, var.min(even), blocks))
+            })
+            .collect();
+        if points.is_empty() {
+            continue;
+        }
+        let (a, b) = relative_line(&points);
+        model.a[k] = a as f32;
+        model.b[k] = b as f32;
+    }
+    model
+}
+
+/// Whether a bin's blocks, sorted by variance, are as alike as grain
+/// ([`GRAIN_SPREAD`]).
+fn is_grain(sorted: &[(f32, f32, usize)]) -> bool {
+    let at = |of: usize| sorted[sorted.len() / of].1;
+    at(2) <= GRAIN_SPREAD * at(4)
+}
+
+/// The share of the blocks of `bins` in bins that are grain
+/// ([`is_grain`]).
+fn grain_share(bins: &[Vec<(f32, f32, usize)>]) -> f64 {
+    let (mut grain, mut all) = (0, 0);
+    for bin in bins.iter().filter(|b| b.len() >= MIN_BLOCKS_PER_BIN) {
+        let mut bin = bin.clone();
+        bin.sort_by(|a, b| a.1.total_cmp(&b.1));
+        all += bin.len();
+        grain += if is_grain(&bin) { bin.len() } else { 0 };
+    }
+    grain as f64 / all.max(1) as f64
+}
+
+/// The mean level and the noise variance of a bin's quietest
+/// [`LEAST_SHARE`] of blocks, or `None` for a bin of too few. Where the
+/// bin is grain, a few blocks far under it are left out first
+/// ([`PATCH_UNDER`]).
+fn least_of(mut bin: Vec<(f32, f32, usize)>) -> Option<(f64, f64)> {
+    if bin.len() < MIN_BLOCKS_PER_BIN {
+        return None;
+    }
+    bin.sort_by(|a, b| a.1.total_cmp(&b.1));
+    if is_grain(&bin) {
+        let quarter = bin[bin.len() / 4].1;
+        let patch = bin.partition_point(|b| b.1 * PATCH_UNDER < quarter);
+        if patch as f64 <= PATCH_SHARE * bin.len() as f64 {
+            bin.drain(..patch);
+        }
+    }
+    let share = (bin.len() as f64 * LEAST_SHARE) as usize;
+    let count = share.max(LEAST_BLOCKS.min(bin.len() / 4)).max(2);
+    let of = |f: &dyn Fn(&(f32, f32, usize)) -> f64| {
+        bin[..count].iter().map(f).sum::<f64>() / count as f64
+    };
+    let (level, var, n) = (
+        of(&|q| q.0 as f64),
+        of(&|q| q.1 as f64),
+        of(&|q| q.2 as f64),
+    );
+    // The mean of a normal's lowest share p lies about
+    // sqrt(-2 ln p) - 0.38 spreads under its mean, to 0.02 from a
+    // quarter down to a hundredth; the quarter's 1.271 is `fit_bins`'s.
+    let p = count as f64 / bin.len() as f64;
+    let bias = 1.0 - ((-2.0 * p.ln()).sqrt() - 0.38) * (2.0 / n).sqrt();
+    Some((level, var / bias.max(0.5)))
 }
 
 /// Least squares of variance on level through `points`, each (level,
@@ -1434,11 +1689,7 @@ pub(crate) mod tests {
     /// A fit of slopes `a` and read noises `b`, each channel resting
     /// on the same blocks over `bins` bins.
     fn fitted(a: [f32; 3], b: [f32; 3], bins: [usize; 3]) -> NoiseEstimate {
-        NoiseEstimate {
-            model: NoiseModel { a, b },
-            blocks: bins.map(|n| n * 100),
-            bins,
-        }
+        NoiseEstimate::of(NoiseModel { a, b }, bins.map(|n| n * 100), bins)
     }
 
     const LEVELS: [f32; 3] = [0.02, 0.02, 0.003];
@@ -1891,6 +2142,153 @@ pub(crate) mod tests {
         }
         let clean: Vec<f32> = level.iter().flat_map(|&v| [v; 3]).collect();
         assert!(estimate_picture_noise(&clean, w, h, &known).is_silent());
+    }
+
+    /// The profiled denoise's line for a picture: the luma's where the
+    /// grain is shared by the channels, a channel's own where the color
+    /// is noisier, and the same either way for uncorrelated noise.
+    #[test]
+    fn a_pictures_line_a_channel_follows_the_noisier_reading() {
+        let of = |a: [f32; 3]| {
+            let axes = NoiseModel { a, b: a };
+            PictureNoise {
+                axes,
+                ..Default::default()
+            }
+            .per_channel()
+        };
+        let near = |(model, kept): (NoiseModel, f32), a: f32, k: f32| {
+            assert!((model.a[1] / a - 1.0).abs() < 1e-5, "{model:?}");
+            assert!((kept / k - 1.0).abs() < 1e-5, "{kept}");
+        };
+        near(of([3e-4, 0.0, 0.0]), 3e-4, 1.0 / 3.0);
+        near(of([2e-4; 3]), 2e-4, 1.0);
+        near(of([1e-4, 4e-4, 4e-4]), 3e-4, 1.0);
+    }
+
+    /// A frame of leaves from edge to edge, in clumps with a few
+    /// plain blocks between them: the denoise's line reads the grain,
+    /// where a quarter of each bin reads the leaves. On a frame with no
+    /// texture the two agree.
+    #[test]
+    fn a_frame_of_texture_is_read_by_its_plain_blocks() {
+        let (w, h) = (768, 512);
+        let truth = picture_truth();
+        let plain = ramp(w, h);
+        let leaves: Vec<f32> = plain
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| {
+                let (x, y) = (i % w, i / w);
+                if ((x / 48) * 7 + (y / 48) * 11) % 7 == 0 {
+                    return v;
+                }
+                let cell = ((x / 3) * 7919 + (y / 3) * 104729) % 97;
+                v * (1.0 + 0.5 * (cell as f32 / 97.0 - 0.5))
+            })
+            .collect();
+        let read = |level: &[f32]| {
+            let data = noisy_picture(level, &truth, 41);
+            let known = vec![true; w * h];
+            [Quiet::Quarter, Quiet::Least]
+                .map(|q| measure_picture(&data, w, h, &known, q).axes.sigma(0, 0.3))
+                .map(|s| s / truth.axes.sigma(0, 0.3))
+        };
+        let [quarter, least] = read(&leaves);
+        assert!(quarter > 1.5, "the scene is no test: {quarter}");
+        assert!((least - 1.0).abs() < 0.15, "{least}");
+        for of_plain in read(&plain) {
+            assert!((of_plain - 1.0).abs() < 0.08, "{of_plain}");
+        }
+    }
+
+    /// Lettering on flat grey, as a screenshot has it, and on black, is
+    /// not noise: the still blocks round it say there is none. A mat
+    /// round a grainy picture does not hide its grain.
+    #[test]
+    fn lettering_is_not_noise_and_a_mat_hides_none() {
+        let (w, h) = (768, 512);
+        let page = |ground: f32, ink: f32| -> Vec<f32> {
+            (0..w * h)
+                .flat_map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    let written = y % 24 < 14 && (y / 24) % 7 != 6 && x % 300 > 20;
+                    let stroke = ((x / 9) * 7919 + (y / 24) * 104729) % 13;
+                    let on = written && stroke > 0 && x % 9 == 2 + stroke % 5;
+                    [if on { ink } else { ground }; 3]
+                })
+                .collect()
+        };
+        for (ground, ink) in [(0.6, 0.05), (0.05, 0.5), (0.0, 0.5)] {
+            let mut data = page(ground, ink);
+            // The page's brightest, away from the lettering.
+            data[..3].fill(1.0);
+            let (model, _) = rendered_noise(&data, w, h);
+            assert!(model.is_silent(), "{ground}: {model:?}");
+        }
+        let truth = picture_truth();
+        let mut data = noisy_picture(&ramp(w, h), &truth, 5);
+        for (i, px) in data.chunks_mut(3).enumerate() {
+            if !(96..w - 96).contains(&(i % w)) {
+                px.fill(0.4);
+            }
+        }
+        let known = vec![true; w * h];
+        let axes = measure_picture(&data, w, h, &known, Quiet::Least).axes;
+        let of = axes.sigma(0, 0.3) / truth.axes.sigma(0, 0.3);
+        assert!((of - 1.0).abs() < 0.12, "{of}");
+    }
+
+    /// A strip blurred after the fact does not pass for the noise of a
+    /// grainy frame.
+    #[test]
+    fn a_blurred_strip_does_not_hide_the_grain() {
+        let (w, h) = (768, 512);
+        let truth = picture_truth();
+        let level = ramp(w, h);
+        let mut data = noisy_picture(&level, &truth, 17);
+        for y in 200..224 {
+            for x in 0..w {
+                let i = y * w + x;
+                for v in &mut data[i * 3..i * 3 + 3] {
+                    *v = level[i] + 0.1 * (*v - level[i]);
+                }
+            }
+        }
+        let known = vec![true; w * h];
+        let axes = measure_picture(&data, w, h, &known, Quiet::Least).axes;
+        let of = axes.sigma(0, 0.3) / truth.axes.sigma(0, 0.3);
+        assert!((of - 1.0).abs() < 0.12, "{of}");
+    }
+
+    /// A plain bright sky over texture is where the noise is read, not
+    /// taken for made-up highlights and left out.
+    #[test]
+    fn a_bright_sky_over_texture_is_read() {
+        let (w, h) = (768, 512);
+        let truth = PictureNoise {
+            axes: NoiseModel {
+                a: [2e-5; 3],
+                b: [2e-7; 3],
+            },
+            ..Default::default()
+        };
+        let level: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let across = x as f32 / w as f32;
+                if y < 128 {
+                    return 0.35 + 0.45 * across;
+                }
+                let cell = ((x / 2) * 7919 + (y / 2) * 104729) % 97;
+                (0.04 + 0.6 * across) * (1.0 + 0.6 * (cell as f32 / 97.0 - 0.5))
+            })
+            .collect();
+        let data = noisy_picture(&level, &truth, 23);
+        let known = vec![true; w * h];
+        let axes = measure_picture(&data, w, h, &known, Quiet::Least).axes;
+        let of = axes.sigma(0, 0.5) / truth.axes.sigma(0, 0.5);
+        assert!((0.8..1.25).contains(&of), "{of}");
     }
 
     /// Smooth highlights past 1 in a third of the window, as a

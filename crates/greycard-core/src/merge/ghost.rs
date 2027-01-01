@@ -64,6 +64,10 @@ pub const BUDGET: usize = 512 << 20;
 const HELD: usize = std::mem::size_of::<Held>();
 /// A pending entry's bytes.
 const PENDING: usize = std::mem::size_of::<(u32, f32, [f32; 3])>();
+/// The most a frame's part in the lists takes of a pixel, in bytes: the
+/// ledger has it where the reference clipped and the pending elsewhere,
+/// never both.
+pub const ENTRY: usize = if HELD > PENDING { HELD } else { PENDING };
 /// A pixel's weight left at or under this fraction of what it held
 /// before its take-out is rounding, not a frame: the pixel is emptied.
 /// The rounding of a few subtractions is some 1e-7 of the most the sum
@@ -82,7 +86,7 @@ pub struct Judge<'a> {
 /// A frame's sample in the ledger: where the reference clipped and the
 /// frame did not, its value on the reference's scale. Its weight in
 /// the sums is worked out again from the value ([`Seen::weight`]).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Held {
     /// The pixel's index in the frame.
     at: u32,
@@ -238,15 +242,16 @@ impl Ghosts {
         // ledger ends where this frame's would, for every frame.
         let (held, _) = self.held();
         let room = self.budget.saturating_sub(held) / HELD;
-        let (cutoff, short) = ledger_end(frame, judge, w, self.cutoff, room);
+        let (cutoff, short, held_here) = ledger_end(frame, judge, w, self.cutoff, room);
         if short {
             self.cutoff = cutoff;
             for s in &mut self.frames {
                 s.ledger.retain(|h| (h.at as usize) < cutoff);
+                s.ledger.shrink_to_fit();
             }
             self.say("the reference's clipped pixels past the ledger merge as without deghosting");
         }
-        let ledger = ledger(frame, judge, w, self.cutoff);
+        let ledger = ledger(frame, judge, w, &held_here);
         let mut seen = Seen {
             id,
             exposure: frame.exposure,
@@ -261,12 +266,13 @@ impl Ghosts {
             acc.add_kept(frame, Some(&keep));
         } else {
             let (ledger, pending_now) = self.held();
-            let count = pending_count(frame, &reject, w);
+            let counts = pending_counts(frame, &reject, w);
+            let count: usize = counts.iter().sum();
             if ledger + pending_now + seen.ledger.len() * HELD + count * PENDING > self.budget {
                 seen.whole = true;
                 self.say("a frame is kept whole should a later frame move");
             } else {
-                seen.pending = pending(frame, &reject, w);
+                seen.pending = pending(frame, &reject, w, &counts);
             }
             acc.add(frame);
         }
@@ -489,67 +495,92 @@ fn box_blur(plane: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     out
 }
 
+/// A list of each row's entries in row order, `counts` of them a row and
+/// `fill` writing a row's: the whole made at its size once, where a
+/// parallel collect holds each thread's part, grown by doubling, beside
+/// it.
+fn listed<T: Copy + Default + Send>(
+    counts: &[usize],
+    fill: impl Fn(usize, &mut dyn FnMut(T)) + Sync,
+) -> Vec<T> {
+    let mut out = vec![T::default(); counts.iter().sum()];
+    let mut rest = out.as_mut_slice();
+    let mut rows = Vec::with_capacity(counts.len());
+    for &n in counts {
+        let (row, after) = rest.split_at_mut(n);
+        rows.push(row);
+        rest = after;
+    }
+    rows.into_par_iter().enumerate().for_each(|(y, row)| {
+        let mut places = row.iter_mut();
+        fill(y, &mut |entry| {
+            *places.next().expect("counted by the same test") = entry;
+        });
+        debug_assert!(places.next().is_none());
+    });
+    out
+}
+
 /// What `reject` would take of `frame` out of the sums, where it would
-/// take anything.
-fn pending(frame: &Frame<'_>, reject: &[f32], w: usize) -> Vec<(u32, f32, [f32; 3])> {
+/// take anything: `counts` entries a row ([`pending_counts`]).
+fn pending(
+    frame: &Frame<'_>,
+    reject: &[f32],
+    w: usize,
+    counts: &[usize],
+) -> Vec<(u32, f32, [f32; 3])> {
     let e = frame.exposure;
-    reject
-        .par_chunks(w)
-        .enumerate()
-        .flat_map_iter(|(y, row)| {
-            row.iter().enumerate().filter_map(move |(x, &r)| {
-                if r <= 0.0 {
-                    return None;
-                }
-                let i = y * w + x;
-                let wt = weight_of(frame, i)?;
-                let p = &frame.rgb[i * 3..i * 3 + 3];
-                // As the accumulator adds them, so taking them out
-                // takes out what went in.
-                let full = [0, 1, 2].map(|c| wt * (f64::from(p[c]) / e) as f32);
-                let kept = wt * (1.0 - r);
-                let gone = wt - kept;
-                Some((i as u32, gone, full.map(|s| s * (gone / wt))))
-            })
-        })
-        .collect()
+    listed(counts, |y, put| {
+        for (i, &r) in (y * w..).zip(&reject[y * w..(y + 1) * w]) {
+            if r <= 0.0 {
+                continue;
+            }
+            let Some(wt) = weight_of(frame, i) else {
+                continue;
+            };
+            let p = &frame.rgb[i * 3..i * 3 + 3];
+            // As the accumulator adds them, so taking them out
+            // takes out what went in.
+            let full = [0, 1, 2].map(|c| wt * (f64::from(p[c]) / e) as f32);
+            let kept = wt * (1.0 - r);
+            let gone = wt - kept;
+            put((i as u32, gone, full.map(|s| s * (gone / wt))));
+        }
+    })
 }
 
 /// `frame`'s samples where the reference clipped and it did not, in
-/// pixel order.
-fn ledger(frame: &Frame<'_>, judge: &Judge<'_>, w: usize, cutoff: usize) -> Vec<Held> {
+/// pixel order: `counts` of them a row, for the rows the ledger holds
+/// ([`ledger_end`]).
+fn ledger(frame: &Frame<'_>, judge: &Judge<'_>, w: usize, counts: &[usize]) -> Vec<Held> {
     let e = frame.exposure;
-    judge.mask[..cutoff]
-        .par_chunks(w)
-        .enumerate()
-        .flat_map_iter(|(y, row)| {
-            row.iter().enumerate().filter_map(move |(x, &clipped)| {
-                let i = y * w + x;
-                if !clipped || weight_of(frame, i).is_none() {
-                    return None;
-                }
-                let p = &frame.rgb[i * 3..i * 3 + 3];
-                Some(Held {
-                    at: i as u32,
-                    value: [0, 1, 2].map(|c| (f64::from(p[c]) / e) as f32),
-                })
-            })
-        })
-        .collect()
+    listed(counts, |y, put| {
+        for i in y * w..(y + 1) * w {
+            if !judge.mask[i] || weight_of(frame, i).is_none() {
+                continue;
+            }
+            let p = &frame.rgb[i * 3..i * 3 + 3];
+            put(Held {
+                at: i as u32,
+                value: [0, 1, 2].map(|c| (f64::from(p[c]) / e) as f32),
+            });
+        }
+    })
 }
 
 /// Where `frame`'s ledger ends: before `cutoff`, at the end of the
-/// last row whose entries fit `room`, and whether that is short of
-/// `cutoff`. Counted before anything is kept, so the ledger never holds
-/// more than the budget even for a moment.
+/// last row whose entries fit `room`, whether that is short of
+/// `cutoff`, and the entries in each row before it. Counted before
+/// anything is kept, so the ledger never holds more than the budget even
+/// for a moment.
 fn ledger_end(
     frame: &Frame<'_>,
     judge: &Judge<'_>,
     w: usize,
     cutoff: usize,
     room: usize,
-) -> (usize, bool) {
-    let rows: Vec<usize> = judge.mask[..cutoff]
+) -> (usize, bool, Vec<usize>) {
+    let mut rows: Vec<usize> = judge.mask[..cutoff]
         .par_chunks(w)
         .enumerate()
         .map(|(y, row)| {
@@ -562,15 +593,16 @@ fn ledger_end(
     let mut total = 0;
     for (y, n) in rows.iter().enumerate() {
         if total + n > room {
-            return (y * w, true);
+            rows.truncate(y);
+            return (y * w, true, rows);
         }
         total += n;
     }
-    (cutoff, false)
+    (cutoff, false, rows)
 }
 
-/// How many pixels `reject` would take anything from.
-fn pending_count(frame: &Frame<'_>, reject: &[f32], w: usize) -> usize {
+/// How many pixels of each row `reject` would take anything from.
+fn pending_counts(frame: &Frame<'_>, reject: &[f32], w: usize) -> Vec<usize> {
     reject
         .par_chunks(w)
         .enumerate()
@@ -580,7 +612,7 @@ fn pending_count(frame: &Frame<'_>, reject: &[f32], w: usize) -> usize {
                 .filter(|&(x, &r)| r > 0.0 && weight_of(frame, y * w + x).is_some())
                 .count()
         })
-        .sum()
+        .collect()
 }
 
 #[cfg(test)]
@@ -927,7 +959,10 @@ mod tests {
                 frames.iter().for_each(|f| acc.add(f));
                 let parts: Vec<(f32, [f32; 3])> = order
                     .iter()
-                    .flat_map(|&k| pending(&frames[k], &reject, 1))
+                    .flat_map(|&k| {
+                        let counts = pending_counts(&frames[k], &reject, 1);
+                        pending(&frames[k], &reject, 1, &counts)
+                    })
                     .map(|(_, wt, s)| (wt, s))
                     .collect();
                 take_out(&mut acc, 0, &parts);
@@ -957,7 +992,7 @@ mod tests {
         acc.add(&faint);
         let kept = weight_of(&faint, 0).unwrap();
         assert!(kept < acc.weight[0] / 4000.0, "{kept} of {}", acc.weight[0]);
-        let parts: Vec<_> = pending(&bright, &reject, 1)
+        let parts: Vec<_> = pending(&bright, &reject, 1, &pending_counts(&bright, &reject, 1))
             .into_iter()
             .map(|(_, wt, s)| (wt, s))
             .collect();
@@ -1034,5 +1069,76 @@ mod tests {
         g.run(&mut acc);
         assert_eq!(g.finish(&mut acc), [(0, Some(0.0))]);
         assert_eq!(acc.finish().data, plain.finish().data);
+    }
+
+    /// The ledger and the pending list hold what one pass over the
+    /// pixels in order would give them, to the bit, the ledger to its
+    /// end alone, and each at its size with nothing set aside.
+    #[test]
+    fn the_lists_are_made_at_their_size_in_pixel_order() {
+        let bright = |x, y, c| 3.0 * scene(x, y, c);
+        let reference = frame(1.0, 1, bright);
+        let dark = frame(
+            0.25,
+            2,
+            |x, y, c| {
+                if mover(x, y) { 0.9 } else { bright(x, y, c) }
+            },
+        );
+        let (ref_mask, mask) = (clip_mask(&reference, W, H), clip_mask(&dark, W, H));
+        let judge = Judge {
+            rgb: &reference,
+            mask: &ref_mask,
+            noise: NOISE,
+        };
+        let frame = Frame {
+            rgb: &dark,
+            mask: &mask,
+            exposure: 0.25,
+            noise: NOISE,
+        };
+        let reject = rejection(&frame, &judge, W, H);
+        let mut taken = Vec::new();
+        let mut held = Vec::new();
+        for i in 0..W * H {
+            let Some(wt) = weight_of(&frame, i) else {
+                continue;
+            };
+            let p = [0, 1, 2].map(|c| (f64::from(dark[i * 3 + c]) / 0.25) as f32);
+            if ref_mask[i] {
+                held.push((i as u32, p.map(f32::to_bits)));
+            }
+            if reject[i] > 0.0 {
+                let gone = wt - wt * (1.0 - reject[i]);
+                let sums = p.map(|v| (wt * v * (gone / wt)).to_bits());
+                taken.push((i as u32, gone.to_bits(), sums));
+            }
+        }
+        assert!(taken.len() > 100 && held.len() > 100);
+
+        let made = pending(&frame, &reject, W, &pending_counts(&frame, &reject, W));
+        assert_eq!(made.capacity(), made.len());
+        let made: Vec<_> = made
+            .iter()
+            .map(|(i, w, s)| (*i, w.to_bits(), s.map(f32::to_bits)))
+            .collect();
+        assert_eq!(made, taken);
+
+        for room in [usize::MAX, held.len() / 2] {
+            let (cutoff, short, counts) = ledger_end(&frame, &judge, W, W * H, room);
+            assert_eq!(short, room < held.len());
+            let made = ledger(&frame, &judge, W, &counts);
+            assert_eq!(made.capacity(), made.len());
+            let made: Vec<_> = made
+                .iter()
+                .map(|h| (h.at, h.value.map(f32::to_bits)))
+                .collect();
+            let kept: Vec<_> = held
+                .iter()
+                .copied()
+                .filter(|h| (h.0 as usize) < cutoff)
+                .collect();
+            assert_eq!(made, kept);
+        }
     }
 }

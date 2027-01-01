@@ -16,13 +16,16 @@
 //! is [`pano`]'s, and the focus stack [`focus`]'s.
 
 pub mod focus;
+pub mod give;
 pub mod pano;
+pub mod room;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
+use greycard_ai::ram::Freed;
 use greycard_core::decode::RawMetadata;
 use greycard_core::develop::ca::CaFit;
 use greycard_core::dng::{LinearDngOptions, Merged, write_merged_dng};
@@ -35,6 +38,7 @@ use greycard_core::register::{self, Edge, Kernel, Model};
 use greycard_core::{CameraImage, WhiteBalance};
 use greycard_edit::Edit;
 
+use self::give::Editor;
 use crate::stages::{CaFitRef, MergeCa, MergeInput, Purpose, Stage, stages};
 use crate::walk::{Buf, Input, Kept, Models, NoHold, plan, walk};
 
@@ -71,6 +75,15 @@ pub struct Options {
     /// The kernel a moved frame is resampled with; none for Lanczos-3.
     /// A recipe written before it was kept resampled bilinearly.
     pub kernel: Option<Kernel>,
+    /// The bytes of memory the merge is held to ([`room`]); none for
+    /// what the system says is available when it begins.
+    pub memory: Option<u64>,
+    /// Where a freed block goes; none to try it
+    /// ([`greycard_ai::ram::freed_memory`]).
+    pub freed: Option<Freed>,
+    /// The window's editor, whose own memory goes before the merge is
+    /// refused for want of it; none where nothing else is held.
+    pub editor: Option<Editor>,
 }
 
 /// Whether a merge takes what moved in the scene between its frames
@@ -253,6 +266,15 @@ pub struct Report {
     pub noise_profile: [f64; 2],
     /// Whether the frames were denoised.
     pub denoised: bool,
+    /// What the merge was reckoned to want at its peak, in bytes
+    /// ([`room::Bracket::wants`]).
+    pub wants_bytes: u64,
+    /// The same where the allocator keeps what it is given back
+    /// ([`room::Bracket::wants_kept`]).
+    pub wants_kept_bytes: u64,
+    /// The same where it keeps it until it is told to give it back
+    /// ([`room::Bracket::wants_until_told`]).
+    pub wants_until_told_bytes: u64,
     /// The seconds each part took, in order.
     pub seconds: Vec<(&'static str, f64)>,
     /// What the merge went without or did that a tripod bracket should
@@ -671,9 +693,13 @@ pub fn hdr_of(
     // The reference, walked first and held.
     progress.step(Step::Frame { index: 1, of });
     let t = Instant::now();
-    let (r, ref_frame, ref_meta) = walk_frame(
-        sources,
-        reference,
+    let (raw, metadata) = sources.load(reference)?;
+    let bracket = hdr_room(of, &raw, edit, options, models)?;
+    let wants_bytes = bracket.wants();
+    let (r, ref_frame, ref_meta) = walk_loaded(
+        &sources.name(reference),
+        raw,
+        metadata,
         edit,
         MergeInput {
             white: None,
@@ -686,9 +712,9 @@ pub fn hdr_of(
             },
             lens: Vec::new(),
         },
-        None,
         models,
     )?;
+    greycard_ai::runtime::trim_heap();
     seconds.push(("reference", t.elapsed().as_secs_f64()));
     if let Some(why) = &r.stood_in {
         warnings.push(format!("the learned denoiser stood down: {why}"));
@@ -891,6 +917,10 @@ pub fn hdr_of(
         seconds.push(("frame", walked_s));
         seconds.push(("fit", fit_s));
         seconds.push(("merge", t.elapsed().as_secs_f64() + measure_s));
+        // This frame's buffers, given back before the next one's walk
+        // asks for others.
+        drop(f);
+        greycard_ai::runtime::trim_heap();
         reports[k] = Some(FrameReport {
             name: sources.name(k),
             exif: relative[k],
@@ -902,6 +932,8 @@ pub fn hdr_of(
             noise,
         });
     }
+    // Two bytes a pixel the writing need not hold.
+    drop(ca);
     let sensor = model(&pairs);
     if !reference_in {
         add_reference(&mut acc, sensor);
@@ -1011,13 +1043,14 @@ pub fn hdr_of(
     // no half file under the name, and never touches a file of that
     // name that was there.
     let part = reserved.part();
-    let written = (|| -> Result<()> {
+    greycard_ai::runtime::trim_heap();
+    let write = || -> Result<()> {
         let file = std::fs::File::create(&part)?;
         let mut writer = std::io::BufWriter::new(file);
         write_merged_dng(
             &mut writer,
             &ref_frame,
-            &image,
+            image,
             r.gains,
             &dng,
             &Merged {
@@ -1030,7 +1063,8 @@ pub fn hdr_of(
         greycard_core::fs::sync_file(writer.get_ref(), &part, true)?;
         drop(writer);
         Ok(())
-    })();
+    };
+    let written = pano::packed_within((w, h), wants_bytes, write)?;
     if let Err(e) = written {
         return Err(e.context(format!("writing {}", out.display())));
     }
@@ -1048,10 +1082,67 @@ pub fn hdr_of(
         headroom_stops: headroom.log2(),
         noise_profile: profile,
         denoised,
+        wants_bytes,
+        wants_kept_bytes: bracket.wants_kept(),
+        wants_until_told_bytes: bracket.wants_until_told(),
         seconds,
         warnings,
         learned_skipped: LearnedSkipped::of_frames(skipped),
     })
+}
+
+/// Whether the machine holds the merge of `of` frames like `raw`, the
+/// first one read, under `options`: asked before it is walked, and
+/// refused as a panorama's walk is. It wants [`room::Bracket::wants`],
+/// or more where the allocator keeps what it is given back. A machine
+/// that will not say its memory is not asked.
+fn hdr_room(
+    of: usize,
+    raw: &RawFrame,
+    edit: &Edit,
+    options: &Options,
+    models: &mut dyn Models,
+) -> Result<room::Bracket> {
+    let size = (raw.width, raw.height);
+    let threads = rayon::current_num_threads();
+    let bracket = room::Bracket {
+        frames: of,
+        size,
+        deghosts: options.deghost != Deghost::Off,
+        develop: room::Develop::of(&raw.layout, edit),
+        network: options
+            .denoiser
+            .and_then(|m| pano::network_of(m, raw, models)),
+        threads,
+    };
+    let freed = options.freed.unwrap_or_else(greycard_ai::ram::freed_memory);
+    let asked = match freed {
+        Freed::GivenBack => bracket.wants(),
+        Freed::WhenTold => bracket.wants_until_told(),
+        Freed::Kept => bracket.wants_kept(),
+    };
+    let needs = asked.saturating_add(pano::KEEP_FREE);
+    let memory =
+        give::available(needs, options.memory, options.editor.as_ref()).map(pano::addressable);
+    log::info!(
+        "merge: a bracket of {of} frames of {}x{} on {threads} threads wants about {} MiB (a \
+         freed block here is {freed:?}); {}",
+        size.0,
+        size.1,
+        asked >> 20,
+        match memory {
+            Some(m) => format!(
+                "{} MiB available, {} to be left",
+                m >> 20,
+                pano::KEEP_FREE >> 20
+            ),
+            None => "the system does not say what is available".into(),
+        }
+    );
+    if let Some(memory) = memory {
+        pano::frames_fit(asked, memory)?;
+    }
+    Ok(bracket)
 }
 
 /// What a merge made again changes of its recipe.
@@ -1063,6 +1154,9 @@ pub struct Overrides {
     /// Where the file goes; none for over the merged file itself, which
     /// keeps its name and its sidecar.
     pub out: Option<PathBuf>,
+    /// The window's editor, whose own memory goes before the merge is
+    /// refused for want of it; none where nothing else is held.
+    pub editor: Option<Editor>,
 }
 
 /// What a merge made again did: the bracket's report, the
@@ -1302,6 +1396,9 @@ pub fn again(
                 // A recipe written before the kernel was kept resampled
                 // bilinearly.
                 kernel: Some(recipe.kernel.unwrap_or(Kernel::Bilinear)),
+                memory: None,
+                freed: None,
+                editor: overrides.editor.clone(),
             },
             models,
             progress,
@@ -1319,6 +1416,9 @@ pub fn again(
                 lenses: None,
                 kernel: laid.kernel,
                 geometry: Some(laid),
+                memory: None,
+                freed: None,
+                editor: overrides.editor.clone(),
             },
             models,
             progress,
@@ -1339,6 +1439,7 @@ pub fn again(
                 reconstruct: stacked.reconstructed,
                 spill: stacked.spill,
                 placed: Some(stacked.placed),
+                editor: overrides.editor.clone(),
                 ..focus::Options::default()
             },
             models,
@@ -1711,6 +1812,27 @@ impl Models for DenoiseModels {
         Ok(rgb)
     }
 
+    /// Loaded to be asked: what is offered is not always what a load
+    /// settles on, and the first frame's walk is about to load it. One
+    /// that will not load runs nowhere.
+    fn denoiser_memory(
+        &mut self,
+        model: &'static greycard_ai::Model,
+    ) -> crate::walk::DenoiserMemory {
+        use crate::walk::DenoiserMemory::{Card, Process, Shared};
+        let Ok(denoiser) = self.ai.denoiser(model) else {
+            return Card;
+        };
+        let (provider, tile) = (denoiser.provider(), denoiser.tiling().tile);
+        if provider == greycard_ai::Provider::Cpu {
+            Process
+        } else if crate::ai::has_its_own_memory(provider) {
+            Card
+        } else {
+            Shared(crate::ai::denoise_needs_of(model, tile))
+        }
+    }
+
     fn fill(
         &mut self,
         _: &greycard_edit::retouch::Patch,
@@ -1751,11 +1873,59 @@ mod tests {
     use super::*;
     use greycard_core::image::WorkingImage;
     use greycard_core::merge::testing::{
-        checker, mosaic_of, scene, two_patches, write_dng, write_dng_at,
+        checker, mosaic_of, scene, two_patches, write_dng, write_dng_at, write_float_dng,
     };
 
     const W: usize = 256;
     const H: usize = 160;
+
+    /// A merge's models say where their denoiser settled once loaded, not
+    /// where it was offered, and nowhere for one that is not there.
+    #[test]
+    fn a_merges_denoiser_says_whose_memory_it_works_in() {
+        if let Err(why) = greycard_ai::runtime::status() {
+            return greycard_ai::runtime::absent_in_test(why);
+        }
+        use crate::walk::DenoiserMemory::{Card, Process, Shared};
+        use greycard_ai::Provider::{CoreMl, Cpu, Npu, WebGpu};
+        let on = |provider, unified| {
+            crate::ai::set_test_unified(Some(unified));
+            let mut models = DenoiseModels::new();
+            models.ai.denoiser_by_test = Some(Arc::new(move || {
+                let path = concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../greycard-ai/tests/fixtures/replicate.onnx"
+                );
+                let cpu = [greycard_ai::Provider::Cpu];
+                let mut d = greycard_ai::Denoiser::load(path.as_ref(), &cpu).unwrap();
+                d.say_on(provider);
+                d
+            }));
+            let tile = models.ai.denoiser(&greycard_ai::DENOISE_FAST).unwrap();
+            let needs = crate::ai::denoise_needs_of(&greycard_ai::DENOISE_FAST, tile.tiling().tile);
+            (
+                models.denoiser_memory(&greycard_ai::DENOISE_FAST),
+                Shared(needs),
+            )
+        };
+        assert_eq!(on(Cpu, false).0, Process);
+        assert_eq!(on(Cpu, true).0, Process);
+        if !cfg!(target_os = "macos") {
+            assert_eq!(on(WebGpu, false).0, Card);
+        }
+        for (provider, unified) in [(WebGpu, true), (CoreMl, false), (Npu, false)] {
+            let (said, shared) = on(provider, unified);
+            assert_eq!(said, shared, "{provider:?}");
+        }
+        crate::ai::set_test_unified(None);
+        let mut none = DenoiseModels::new();
+        let dir = crate::testing::scratch_dir("merge-no-denoiser");
+        none.ai = crate::ai::Ai::for_test(
+            greycard_ai::Store::at(dir.join("models")),
+            vec![greycard_ai::Provider::Cpu],
+        );
+        assert_eq!(none.denoiser_memory(&greycard_ai::DENOISE_FAST), Card);
+    }
 
     /// A merge's file starts with the reference's edit less what a file
     /// with no mosaic cannot run: the learned denoiser and the
@@ -1769,6 +1939,66 @@ mod tests {
         assert_eq!(edit.highlight_fill, None);
         assert_eq!(edit.color.saturation, 10.0);
         assert_eq!(pano::edit_for_pano(&reference).highlight_fill, None);
+    }
+
+    /// A bracket the machine has not the memory for is refused before a
+    /// frame is walked, in the words a panorama's walk is, and leaves
+    /// neither a file nor its folder; with just what it is reckoned to
+    /// want and the reserve it is made, to the same bytes, and where what
+    /// is freed is kept it is asked for more.
+    #[test]
+    fn a_bracket_past_the_memory_is_refused_before_it_is_walked() {
+        let (dir, files) = bracket("memory", [0; 3]);
+        let run = |memory: u64, freed: Freed| {
+            let steps = std::cell::RefCell::new(Vec::new());
+            let made = hdr(
+                &files,
+                &Edit::default(),
+                &Options {
+                    memory: Some(memory),
+                    freed: Some(freed),
+                    on_exists: OnExists::Overwrite,
+                    ..Options::default()
+                },
+                &mut crate::walk::NoModels,
+                &|s: Step| steps.borrow_mut().push(s),
+            );
+            (made, steps.into_inner())
+        };
+        let (made, _) = run(u64::MAX, Freed::GivenBack);
+        let free = made.unwrap();
+        let bytes = std::fs::read(&free.out).unwrap();
+        std::fs::remove_file(&free.out).unwrap();
+
+        let (made, steps) = run(pano::KEEP_FREE, Freed::GivenBack);
+        let said = made.unwrap_err().to_string();
+        assert!(
+            said.starts_with("these frames need about 1.")
+                && said.ends_with(" GB of memory and 1.0 GB is free; close other programs"),
+            "{said}"
+        );
+        assert_eq!(steps, [Step::Frame { index: 1, of: 3 }]);
+        let left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| !files.iter().any(|f| f.ends_with(n)))
+            .collect();
+        assert_eq!(left, [""; 0]);
+
+        let enough = free.wants_bytes + pano::KEEP_FREE;
+        assert!(run(enough - 1, Freed::GivenBack).0.is_err());
+        let held = run(enough, Freed::GivenBack).0.unwrap();
+        assert!(std::fs::read(&held.out).unwrap() == bytes);
+        for (freed, wants) in [
+            (Freed::WhenTold, free.wants_until_told_bytes),
+            (Freed::Kept, free.wants_kept_bytes),
+        ] {
+            let more = wants + pano::KEEP_FREE;
+            assert!(more > enough);
+            assert!(run(more - 1, freed).0.is_err());
+            assert!(run(more, freed).0.is_ok());
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A bracket of three made-up frames in a scratch folder: the true
@@ -2136,6 +2366,57 @@ mod tests {
             panic!("float samples");
         };
         (samples, back.dng.merged.expect("our tag"))
+    }
+
+    /// A float frame's NaN photosites leave no hole in the merge: they
+    /// are repaired as the frame is read, in the reference and in
+    /// another frame alike. An infinite one is clipped, and the merge
+    /// takes the others' there.
+    #[test]
+    fn a_float_brackets_non_finite_photosites_leave_no_hole() {
+        let (dir, files) = bracket("non-finite", [0; 3]);
+        let floats: Vec<Vec<f32>> = files
+            .iter()
+            .map(|f| {
+                greycard_core::decode::decode_path(f)
+                    .unwrap()
+                    .samples
+                    .to_f32()
+            })
+            .collect();
+        let shutters = [(1, 400), (1, 100), (1, 25)];
+        let merge_of = |defects: &[(usize, usize, f32)]| {
+            for (k, f) in files.iter().enumerate() {
+                let mut v = floats[k].clone();
+                for &(_, at, bad) in defects.iter().filter(|d| d.0 == k) {
+                    v[at] = bad;
+                }
+                write_float_dng(f, v, (W, H), shutters[k], "Bracket");
+            }
+            let options = Options {
+                on_exists: OnExists::Overwrite,
+                ..Default::default()
+            };
+            samples_and_tag(&merged(&files, &options).out).0
+        };
+        let clean = merge_of(&[]);
+        let at = |x: usize, y: usize| y * W + x;
+        let defects = [
+            (1, at(W / 4, H / 2), f32::NAN),
+            (1, at(W / 4 + 1, H / 2), f32::NAN),
+            (0, at(W / 2, H / 4), f32::NAN),
+            (2, at(W / 3, H / 3), f32::INFINITY),
+        ];
+        let got = merge_of(&defects);
+        // In shares of the sample itself, off the deep shadows.
+        let worst = got
+            .iter()
+            .zip(&clean)
+            .map(|(a, b)| (a - b).abs() / b.max(0.01))
+            .fold(0f32, f32::max);
+        println!("the merge of the broken bracket: {worst:.3} off the clean one at worst");
+        assert!(worst < 0.5, "{worst}");
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// The file keeps its recipe: the options, each frame's hash, and
@@ -2707,7 +2988,7 @@ mod tests {
         write_merged_dng(
             std::io::BufWriter::new(std::fs::File::create(&out).unwrap()),
             &raw,
-            &image,
+            image,
             [2.0, 1.0, 1.5],
             &LinearDngOptions {
                 headroom: Some(2.0),

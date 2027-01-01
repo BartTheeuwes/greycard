@@ -171,6 +171,7 @@ fn again(args: AgainArgs) -> Result<u8> {
     let overrides = merge::Overrides {
         denoise: args.denoise.map(|t| (t != "none").then_some(t)),
         out: args.out,
+        editor: None,
     };
     let again = merge::again(
         &args.file,
@@ -320,6 +321,9 @@ fn hdr(args: HdrArgs) -> Result<u8> {
         registration: None,
         deghost: args.deghost,
         kernel: None,
+        memory: None,
+        freed: None,
+        editor: None,
     };
     let report = merge::hdr(
         &args.frames,

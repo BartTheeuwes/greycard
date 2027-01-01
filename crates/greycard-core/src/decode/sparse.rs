@@ -57,12 +57,12 @@ pub(crate) struct Sparse<R> {
     file: R,
     len: u64,
     buf: Taken,
-    /// Which [`BLOCK`]s are in `buf`.
-    have: Vec<bool>,
+    /// Which [`BLOCK`]s are in `buf`: 1 for one that is, else 0.
+    have: Vec<u8>,
     pos: u64,
     /// Bytes read from the file.
     read: u64,
-    /// How many of `have` are true: all of them, and a fetch is done
+    /// How many of `have` are 1: all of them, and a fetch is done
     /// before it looks.
     held: usize,
     /// Blocks looked at by fetches, for a test that a list of pieces
@@ -76,23 +76,38 @@ pub(crate) struct Sparse<R> {
 
 impl<R: Read + Seek> Sparse<R> {
     /// A sparse copy of `file`, `len` bytes long, nothing read yet.
-    /// None for a file too long to hold as one buffer.
+    /// An error for a file too long to hold as one buffer.
     /// Waits at the gate for its buffer ([`super::buffers`]).
-    pub(crate) fn new(file: R, len: u64) -> Option<Self> {
+    pub(crate) fn new(file: R, len: u64) -> std::io::Result<Self> {
         Self::new_in(file, len, super::buffers::global())
     }
 
     /// [`Sparse::new`] with its buffer from `buffers`.
-    pub(crate) fn new_in(file: R, len: u64, buffers: &'static Buffers) -> Option<Self> {
-        let size = usize::try_from(len).ok()?;
-        let blocks = usize::try_from(len.div_ceil(BLOCK)).ok()?;
-        Some(Sparse {
+    pub(crate) fn new_in(file: R, len: u64, buffers: &'static Buffers) -> std::io::Result<Self> {
+        Self::with_buffer(file, len, |size| buffers.take(size))
+    }
+
+    /// [`Sparse::new`] with a buffer let go after, not pooled.
+    pub(crate) fn unpooled(file: R, len: u64) -> std::io::Result<Self> {
+        Self::with_buffer(file, len, |size| {
+            super::buffers::global().take_unpooled(size)
+        })
+    }
+
+    fn with_buffer(
+        file: R,
+        len: u64,
+        take: impl FnOnce(usize) -> std::io::Result<Taken>,
+    ) -> std::io::Result<Self> {
+        let too_long = |_| std::io::Error::from(std::io::ErrorKind::OutOfMemory);
+        let size = usize::try_from(len).map_err(too_long)?;
+        let blocks = usize::try_from(len.div_ceil(BLOCK)).map_err(too_long)?;
+        Ok(Sparse {
             file,
             len,
-            // From the pool, all zeros: pages never read are never
-            // written.
-            buf: buffers.take(size),
-            have: vec![false; blocks],
+            // All zeros: pages never read are never written.
+            buf: take(size)?,
+            have: crate::fs::zeroed(blocks)?,
             pos: 0,
             read: 0,
             held: 0,
@@ -112,12 +127,12 @@ impl<R: Read + Seek> Sparse<R> {
         let mut block = first;
         while block <= last {
             self.checks += 1;
-            if self.have[block as usize] {
+            if self.have[block as usize] != 0 {
                 block += 1;
                 continue;
             }
             let run = block;
-            while block <= last && !self.have[block as usize] {
+            while block <= last && self.have[block as usize] == 0 {
                 block += 1;
             }
             let from = run * BLOCK;
@@ -132,7 +147,7 @@ impl<R: Read + Seek> Sparse<R> {
                 return Err(e);
             }
             self.read += to - from;
-            self.have[run as usize..block as usize].fill(true);
+            self.have[run as usize..block as usize].fill(1);
             self.held += (block - run) as usize;
         }
         Ok(())
@@ -216,7 +231,7 @@ impl<R: Read + Seek> Sparse<R> {
     pub(crate) fn filled(&self, byte: u8) -> Vec<u8> {
         let mut buf = self.buf.to_vec();
         for (block, have) in self.have.iter().enumerate() {
-            if !have {
+            if *have == 0 {
                 let from = block * BLOCK as usize;
                 let to = (from + BLOCK as usize).min(buf.len());
                 buf[from..to].fill(byte);
@@ -465,12 +480,13 @@ impl Walked {
 /// decoder reads none of them for its preview, its thumbnail, or its
 /// metadata, only for its raw image or its own writer. A value of any
 /// other tag the walk leaves out makes the walk incomplete.
-const UNREAD_BULK: [u16; 18] = [
+const UNREAD_BULK: [u16; 19] = [
     0x02bc, // XMP
     0x83bb, // IPTC
     0x8649, // ImageResources (Photoshop)
     0x8773, // ICC profile
     0x927c, // MakerNote
+    0x935c, // ImageSourceData (Photoshop's layers)
     0xc634, // DNGPrivateData
     0xc68c, // OriginalRawFileData
     0xc68f, // AsShotICCProfile
@@ -776,6 +792,15 @@ fn type_size(kind: u16) -> Option<u64> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    /// A length no buffer can have is an error.
+    #[test]
+    fn a_length_no_buffer_can_have_is_an_error() {
+        for len in [u64::MAX, u64::MAX / 2] {
+            let sparse = Sparse::new(Cursor::new(vec![7u8; 100]), len);
+            assert!(sparse.is_err(), "{len}");
+        }
+    }
 
     /// A file of `len` bytes, each its offset's low byte plus one, so
     /// a zero is a byte never read.

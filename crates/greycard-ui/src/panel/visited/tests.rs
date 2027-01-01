@@ -273,6 +273,28 @@ fn the_stacks_move_when_the_place_asked_for_lands() {
     assert_eq!(v.here, Some(folder("a")));
 }
 
+/// A stack put back by an undo has an id of its own: the places that
+/// compared it find it by that one, and no other is touched.
+#[test]
+fn a_stack_put_back_is_found_by_the_places_that_compared_it() {
+    let stop = |id: &str| Stop {
+        place: folder("a"),
+        screen: GRID,
+        frame: None,
+        compared: Compared::Stack(id.into()),
+    };
+    let mut v = Visited {
+        back: [stop("old"), stop("other")].into(),
+        forward: [stop("old")].into(),
+        compared: Compared::Stack("old".into()),
+        ..Visited::default()
+    };
+    v.renamed(&[("old".to_string(), "new".to_string())].into());
+    assert_eq!(v.back, [stop("new"), stop("other")]);
+    assert_eq!(v.forward, [stop("new")]);
+    assert_eq!(v.compared, Compared::Stack("new".into()));
+}
+
 /// A press superseded by another open before its place lands: the
 /// place asked for never shown is not history, and the one shown is.
 #[test]

@@ -880,7 +880,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         ));
         out.push((vec!["amaze.wgsl"], crate::amaze::source()));
         out.push((
-            vec!["film.wgsl", "film_frame.wgsl"],
+            vec!["film.wgsl", "half.wgsl", "film_frame.wgsl"],
             crate::film_frame::source(),
         ));
         for (_, source) in crate::mimizan::tests::sources() {

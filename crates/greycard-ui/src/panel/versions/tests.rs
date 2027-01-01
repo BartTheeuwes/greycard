@@ -2134,3 +2134,269 @@ fn a_new_list_ends_a_versions_compare() {
     assert_eq!(cull.compare, 4);
     assert_eq!(app.get_compare(), 4);
 }
+
+/// Whether the frame menu opened on the current frame offers New
+/// version and New version from the original, which go together, and
+/// that the menu bar's rule (`can-version`) says the same.
+fn offered(app: &App) -> bool {
+    app.set_menu_at(app.get_selected());
+    crate::testing::press(app, slint::platform::Key::Shift);
+    assert!(app.get_menu_up(), "the frame menu is up");
+    let on = |msgid: &str| {
+        let title = crate::i18n::text(msgid);
+        crate::testing::menu_entries(app)
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(title.as_str()))
+            .unwrap_or_else(|| panic!("no {msgid}"))
+            .accessible_enabled()
+            .unwrap_or(true)
+    };
+    let new = on("New version");
+    assert_eq!(on("New version from the original"), new);
+    assert_eq!(app.get_can_version(), new, "the menu bar's");
+    crate::testing::press(app, slint::platform::Key::Escape);
+    crate::testing::settle(app);
+    assert!(!app.get_menu_up());
+    new
+}
+
+/// The grid after the Loupe on the camera's JPEG offers a new version,
+/// and makes it of the frame's own edit: the panel, still at another
+/// frame's, gives it nothing. In the Loupe and in Compare, where the
+/// panel is a stand-in, none is offered and none is made.
+#[test]
+fn a_version_is_made_in_the_grid_after_the_loupe_and_not_in_it() {
+    let app = window(2);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = state_for(&app, folder(2));
+    app.invoke_select(1);
+    app.set_exposure(0.5);
+    save(&app, &state);
+    app.invoke_select(0);
+    app.set_exposure(2.0);
+    save(&app, &state);
+    // The Loupe is entered on the first, and the second chosen there:
+    // the panel is still the first's.
+    crate::testing::open_loupe(&app);
+    app.invoke_select(1);
+    app.set_busy(false);
+    assert!(app.get_culling() && !app.get_grid_open());
+    assert_eq!(app.get_exposure(), 2.0, "the panel is another frame's");
+    let none_made = |place: &str| {
+        assert!(!offered(&app), "{place}");
+        for from_original in [false, true] {
+            app.invoke_version_new_asked(from_original, false);
+            assert_eq!(state.borrow().cells.len(), 2, "{place}");
+        }
+        assert!(!app.get_collection_sheet_open(), "{place}");
+    };
+    none_made("the Loupe");
+    crate::testing::press(&app, "c");
+    crate::testing::settle(&app);
+    assert!(app.get_compare() > 1);
+    none_made("Compare");
+
+    crate::testing::press(&app, "g");
+    crate::testing::settle(&app);
+    assert!(app.get_grid_open());
+    assert!(app.get_culling(), "culling stays on under the grid");
+    app.invoke_select(1);
+    assert!(offered(&app), "the grid");
+    app.invoke_version_new_asked(false, false);
+    {
+        let st = state.borrow();
+        assert_eq!(cells(&st).len(), 3);
+        assert_eq!(st.current, Some(2), "the new cell is chosen");
+        let line = st.line(2).unwrap();
+        assert_eq!(line.current().light.exposure, 0.5, "its own edit");
+        assert_eq!(st.line(0).unwrap().current().light.exposure, 2.0);
+        assert_eq!(st.line(1).unwrap().current().light.exposure, 0.5);
+    }
+    // Its name is asked for there too, and taken.
+    assert!(app.get_collection_sheet_open());
+    app.set_collection_sheet_name("Warm".into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(state.borrow().sidecars[1].versions[0].name, "Warm");
+    // Develop opens on the version, under its own edit.
+    app.invoke_workspace_asked("develop".into());
+    assert!(!app.get_culling());
+    assert_eq!(app.get_exposure(), 0.5);
+}
+
+/// The first frame of a run that comes back to the grid, the last run's
+/// Loupe having been on the camera's JPEG: culling comes on under the
+/// grid as the frame opens, and a new version is offered all the same,
+/// there and in the lightbox.
+#[test]
+fn a_version_is_offered_in_the_grid_a_launch_comes_back_to() {
+    let app = window(2);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = state_for(&app, folder(2));
+    app.set_grid_open(true);
+    crate::panel::cull::take_remembered_mode(&mut state.borrow_mut(), true, false);
+    app.invoke_select(0);
+    app.set_busy(false);
+    crate::testing::settle(&app);
+    assert!(app.get_grid_open() && app.get_culling());
+    assert!(offered(&app), "the grid");
+    app.invoke_lightbox_enter();
+    assert!(app.get_lightbox() && app.get_can_version(), "the lightbox");
+    app.invoke_lightbox_leave();
+    app.invoke_version_new_asked(true, false);
+    let st = state.borrow();
+    assert_eq!(st.cells.len(), 3);
+    assert_eq!(*st.line(1).unwrap().current(), Edit::default());
+}
+
+/// With culling on under the grid, a version swaps with the original,
+/// each line whole, and the panel's edit is on neither.
+#[test]
+fn a_swap_in_the_grid_after_the_loupe_exchanges_the_lines() {
+    let app = window(2);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, worker) = state_for(&app, folder(2));
+    app.invoke_select(0);
+    app.set_exposure(0.5);
+    save(&app, &state);
+    version_of(&state, &app, &worker, 0, "Warm");
+    app.invoke_select(1);
+    app.set_exposure(1.0);
+    save(&app, &state);
+    app.invoke_select(2);
+    app.set_exposure(2.0);
+    save(&app, &state);
+    crate::testing::open_loupe(&app);
+    crate::testing::press(&app, "g");
+    crate::testing::settle(&app);
+    assert!(app.get_grid_open() && app.get_culling());
+    app.invoke_select(1);
+    app.invoke_frame_menu_asked(1);
+    app.invoke_version_swap_asked();
+    let st = state.borrow();
+    let exposure = |c: usize| st.line(c).unwrap().current().light.exposure;
+    assert_eq!([exposure(0), exposure(1), exposure(2)], [1.0, 0.5, 2.0]);
+    assert_eq!(st.current, Some(1), "the version still chosen");
+}
+
+/// The panel's edit not yet saved as the Loupe opens is its own frame's
+/// and no other's: a version made in the grid after of the frame gone
+/// on to, of the one edited, and of one of several chosen, has the edit
+/// of the frame it is of.
+#[test]
+fn a_version_in_the_grid_takes_no_other_frames_unsaved_edit() {
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = state_for(&app, folder(3));
+    app.invoke_select(0);
+    // Set and not saved: the save timer has yet to run.
+    app.set_exposure(2.0);
+    crate::testing::open_loupe(&app);
+    app.invoke_select(1);
+    crate::testing::press(&app, "g");
+    crate::testing::settle(&app);
+    assert!(app.get_grid_open() && app.get_culling());
+    let line_of = |file: usize, version: Option<&str>| {
+        let st = state.borrow();
+        let c = st.cell_of(file, version).unwrap();
+        st.line(c).unwrap().current().light.exposure
+    };
+    let newest = |file: usize| {
+        let st = state.borrow();
+        st.sidecars[file].versions.last().unwrap().id.clone()
+    };
+    app.invoke_version_new_asked(false, false);
+    app.set_collection_sheet_open(false);
+    assert_eq!(line_of(1, Some(&newest(1))), 0.0, "the frame gone on to");
+    // All three chosen, the menu opened on the one edited.
+    let (row, picked) = {
+        let st = state.borrow();
+        let own: Vec<usize> = (0..3).map(|f| st.own_cell(f).unwrap()).collect();
+        (row_of(&st, own[0]).unwrap(), own)
+    };
+    app.invoke_select(picked[2] as i32);
+    state.borrow_mut().views.picked = picked;
+    app.invoke_frame_menu_asked(row as i32);
+    app.invoke_version_new_asked(false, true);
+    app.set_collection_sheet_open(false);
+    assert_eq!(line_of(0, Some(&newest(0))), 2.0, "the frame edited");
+    assert_eq!(
+        [line_of(0, None), line_of(1, None), line_of(2, None)],
+        [2.0, 0.0, 0.0]
+    );
+    let made: Vec<usize> = (0..3)
+        .map(|f| state.borrow().sidecars[f].versions.len())
+        .collect();
+    assert_eq!(made, [1, 1, 0], "one, of the frame the menu was on");
+}
+
+/// A swap in the grid on the frame Compare has pinned leaves it chosen,
+/// not the frame beside it.
+#[test]
+fn a_swap_in_the_grid_on_the_frame_compare_pins_stays_on_it() {
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, worker) = state_for(&app, folder(3));
+    version_of(&state, &app, &worker, 0, "Warm");
+    app.invoke_select(1);
+    crate::testing::open_loupe(&app);
+    crate::testing::press(&app, "c");
+    crate::testing::settle(&app);
+    {
+        let st = state.borrow();
+        let pair = st.culling.cull.as_ref().unwrap().pair.unwrap();
+        assert_eq!(pair.kept, 1, "Warm pinned");
+    }
+    crate::testing::press(&app, "g");
+    crate::testing::settle(&app);
+    app.invoke_select(1);
+    app.invoke_frame_menu_asked(1);
+    app.invoke_version_swap_asked();
+    assert_eq!(state.borrow().current, Some(1));
+    assert_eq!(app.get_selected(), 1);
+}
+
+/// Compare versions left on under the grid holds each tile's picture of
+/// its edit: a swap there lets both go, and asks for them again.
+#[test]
+fn a_swap_in_the_grid_lets_go_of_compare_versions_pictures() {
+    let app = window(2);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, worker) = state_for(&app, folder(2));
+    app.invoke_select(0);
+    app.set_exposure(0.5);
+    save(&app, &state);
+    version_of(&state, &app, &worker, 0, "Warm");
+    app.invoke_frame_menu_asked(1);
+    app.invoke_version_compare_asked();
+    let old: Vec<_> = (0..2)
+        .map(|c| {
+            let mut p = crate::cull::Preview::new(16, 12, vec![0; 16 * 12 * 4], (16, 12), false);
+            p.edited = true;
+            let p = Arc::new(p);
+            let mut st = state.borrow_mut();
+            let cull = st.culling.cull.as_mut().unwrap();
+            cull.cache.insert(c, p.clone());
+            p
+        })
+        .collect();
+    app.set_grid_open(true);
+    crate::testing::settle(&app);
+    assert!(app.get_culling());
+    app.invoke_frame_menu_asked(1);
+    app.invoke_version_swap_asked();
+    let st = state.borrow();
+    let cull = st.culling.cull.as_ref().unwrap();
+    assert!(cull.versions_of.is_some(), "still the file's compare");
+    for (c, old) in old.iter().enumerate() {
+        let held = cull.cache.get(c);
+        assert!(held.is_none_or(|p| !Arc::ptr_eq(p, old)), "cell {c}");
+        let asked = st.culling.prefetch.asked();
+        assert!(asked.iter().any(|w| w.file == c), "cell {c}: {asked:?}");
+    }
+}

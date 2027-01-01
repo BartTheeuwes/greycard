@@ -867,6 +867,7 @@ fn others(q: &Queue, frame_open: bool) -> bool {
             .is_some_and(|left| left.is_zero())
         || !q.exports.is_empty()
         || !q.people_on.is_empty()
+        || !q.merge_asks.is_empty()
 }
 
 /// What a prefetch gives way to: what the queue holds (`queued`, from

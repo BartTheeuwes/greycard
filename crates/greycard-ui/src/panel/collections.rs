@@ -165,7 +165,7 @@ pub(crate) fn menu_asked(st: &State) {
         .list
         .iter()
         .filter_map(|c| {
-            let n = pairs.iter().filter(|&&p| c.has(p)).count();
+            let n = c.count_of(&pairs);
             (n > 0).then(|| CollectionHeld {
                 name: full_name(&c.set, &c.name).into(),
                 id: c.id.as_str().into(),
@@ -824,7 +824,7 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
             String::new(),
         ),
         Asked::Rename(id) => (
-            tr!("Rename the collection"),
+            tr!("Rename collection"),
             tr!("A slash puts it in sets: Clients/2026/Cover"),
             true,
             tr!("Rename"),
@@ -1053,10 +1053,8 @@ fn key(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
                 .collections
                 .collection(id)
                 .expect("looked at above");
-            !frames.is_empty()
-                && frames
-                    .iter()
-                    .all(|(h, _, v)| c.has((h.as_str(), v.as_deref())))
+            let pairs = pairs_of(&frames);
+            !pairs.is_empty() && c.count_of(&pairs) == pairs.len()
         });
         (target, frames, all_in)
     };

@@ -142,8 +142,9 @@ pub struct Set {
     /// Where the frames go: the folder chosen, for the finished line.
     /// None when each goes beside its own file.
     pub folder: Option<PathBuf>,
-    /// With no folder, the subfolder of each frame's own folder it goes
-    /// into, made when it is not there; none for beside the file.
+    /// The subfolder the frames go into, made when it is not there: of
+    /// `folder`, or with none of each frame's own folder. None for right
+    /// in the folder, or beside the file.
     pub sub: Option<PathBuf>,
     pub settings: Settings,
     pub on_exists: OnExists,
@@ -203,8 +204,8 @@ impl Set {
         Self { preset, ..self }
     }
 
-    /// The set, each frame into `sub` under its own folder when it has
-    /// no folder of its own.
+    /// The set, each frame into `sub`: under the set's folder, or under
+    /// the frame's own when the set has none.
     pub fn with_sub(self, sub: Option<PathBuf>) -> Self {
         Self { sub, ..self }
     }
@@ -1128,7 +1129,14 @@ pub fn named_as<'a>(
             let ext = settings.format.extension();
             let own = || folder_of(source).to_path_buf();
             let (mut folder, beside) = match (folder, sub) {
-                (Some(f), _) => (f.to_path_buf(), is_own(own(), f)),
+                (Some(f), None) => (f.to_path_buf(), is_own(own(), f)),
+                // Inside the chosen folder, which may itself be where the
+                // frames are.
+                (Some(f), Some(sub)) => {
+                    let into = f.join(sub);
+                    let beside = is_own(own(), &into);
+                    (into, beside)
+                }
                 (None, Some(sub)) => (own().join(sub), false),
                 (None, None) => (own(), true),
             };
@@ -1272,15 +1280,29 @@ pub fn progress_line(index: usize, total: usize, name: &str) -> String {
 /// their files" or "beside their files".
 pub fn place(folder: Option<&Path>, sub: Option<&Path>) -> String {
     match (folder, sub) {
-        (Some(f), _) => format!("to {}", f.display()),
+        (Some(f), Some(sub)) => format!("to {}", f.join(sub).display()),
+        (Some(f), None) => format!("to {}", f.display()),
         (None, Some(sub)) => format!("into {} beside their files", sub.display()),
         (None, None) => "beside their files".into(),
     }
 }
 
 /// The status line once the set is done with: how many were written,
-/// where (`place`), and what did not go.
+/// where (`place`), and what did not go: a lone failure with its
+/// reason, more of them by their count.
 pub fn finished_line(tally: &Tally, total: usize, place: &str, seconds: f64) -> String {
+    let mut s = finished_counts(tally, total, place, seconds);
+    match tally.failed.as_slice() {
+        [] => {}
+        [(name, why)] => s.push_str(&format!(" ({name}: {why})")),
+        _ => s.push_str(" (see the log)"),
+    }
+    s
+}
+
+/// [`finished_line`] with the failures as a count alone, for a place
+/// that lists each one under it.
+pub fn finished_counts(tally: &Tally, total: usize, place: &str, seconds: f64) -> String {
     let mut s = if tally.canceled > 0 {
         format!("export stopped: {} of {total} exported", tally.exported)
     } else {
@@ -1297,11 +1319,6 @@ pub fn finished_line(tally: &Tally, total: usize, place: &str, seconds: f64) -> 
     s.push_str(&crate::ai::parts_words(true, tally.parts));
     if !tally.failed.is_empty() {
         s.push_str(&format!(", {} failed", tally.failed.len()));
-        if let [(name, why)] = tally.failed.as_slice() {
-            s.push_str(&format!(" ({name}: {why})"));
-        } else {
-            s.push_str(" (see the log)");
-        }
     }
     s
 }
@@ -1419,6 +1436,10 @@ mod tests {
         assert_eq!(
             line,
             "exported 2 frames to /tmp/out in 2.5 s, 2 failed (see the log)"
+        );
+        assert_eq!(
+            finished_counts(&t, 4, &place(Some(Path::new("/tmp/out")), None), 2.5),
+            "exported 2 frames to /tmp/out in 2.5 s, 2 failed"
         );
         // One failure is said in full.
         let one = Tally {
@@ -1607,7 +1628,7 @@ mod tests {
                 a.join("export/DSC-0042-2.jpg"),
             ]
         );
-        // A chosen folder wins over the subfolder.
+        // With a chosen folder, the subfolder is inside it.
         let chosen = names(
             &[a.join("IMG_1.CR3")],
             Some(b),
@@ -1615,9 +1636,12 @@ mod tests {
             Format::Jpeg,
             OnExists::Increment,
         );
-        assert_eq!(chosen, vec![b.join("IMG_1.jpg")]);
+        assert_eq!(chosen, vec![b.join("export/IMG_1.jpg")]);
         assert_eq!(place(None, Some(sub)), "into export beside their files");
-        assert_eq!(place(Some(b), Some(sub)), "to b");
+        assert_eq!(
+            place(Some(b), Some(sub)),
+            format!("to {}", b.join("export").display())
+        );
     }
 
     /// A High Res Shot's merge and its single frame into one folder:

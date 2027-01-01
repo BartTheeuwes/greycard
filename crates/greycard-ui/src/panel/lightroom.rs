@@ -756,12 +756,17 @@ fn took_up(state: &Rc<Shared>, app: &App) {
             return;
         };
         let carrying = st.views.collections.carrier.is_some();
+        // Read again only once what is asked of the files is in them:
+        // from a disk that stopped answering, not until the next launch.
+        let written = st.views.stacks.wait();
         st.views.collections =
             crate::collections::Store::load(crate::collections::Store::dir_beside(&path));
         crate::panel::collections::show(&st, app);
-        st.views.stacks = crate::stacks::Store::load(greycard_library::stacks::dir_in(
-            &crate::collections::Store::dir_beside(&path),
-        ));
+        if written {
+            let stacks =
+                greycard_library::stacks::dir_in(&crate::collections::Store::dir_beside(&path));
+            st.views.stacks = crate::panel::stacks::load(app, stacks);
+        }
         if carrying {
             crate::panel::carried::attach(&mut st, &path);
         }

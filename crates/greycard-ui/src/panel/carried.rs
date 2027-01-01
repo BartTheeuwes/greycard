@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use greycard_library::carry::{self, Item, Parsed};
 
@@ -119,6 +120,12 @@ pub(crate) fn take(
         if turns == 0 {
             tracing::warn!("carried sets: joins did not settle; the rest left");
             break;
+        }
+        // Taken apart here, its deletion still on its way to the carrier,
+        // which takes it to every folder the stack was written to. Asked
+        // before the carrier is: the writer tells it, then forgets.
+        if stacks.going(&theirs) {
+            continue;
         }
         // A copy a deletion here has seen: passed over, and the deletion
         // carried to the folder it was found in.
@@ -238,7 +245,7 @@ pub(crate) fn attach(st: &mut State, library: &Path) {
     let carrier = crate::carried::Carrier::start(&dir, roots);
     #[cfg(test)]
     let carrier = crate::carried::Carrier::in_place(&dir, roots);
-    let carrier = Rc::new(carrier);
+    let carrier = Arc::new(carrier);
     st.views.collections.carrier = Some(carrier.clone());
     st.views.stacks.carrier = Some(carrier);
     st.views.collections.carry_all();
@@ -269,7 +276,7 @@ mod tests {
 
     fn machine_with(data: &Path, carrier: Carrier) -> Machine {
         let dir = data.join(crate::collections::DIR);
-        let carrier = Rc::new(carrier);
+        let carrier = Arc::new(carrier);
         let mut collections = crate::collections::Store::load(dir.clone());
         collections.carrier = Some(carrier.clone());
         let mut stacks = crate::stacks::Store::load(greycard_library::stacks::dir_in(&dir));
@@ -996,6 +1003,200 @@ mod tests {
             .clear(report.sets_stale);
         assert!(!part.exists());
         assert_eq!(carry::read_folder(&f).len(), 1);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Unstack undone with the copies carried: the stack stays on this
+    /// machine and reaches the other, though the deletion of it is in
+    /// the folder and either machine has seen it. Made again, both lose
+    /// it.
+    #[test]
+    fn a_stack_put_back_outlives_the_deletion_carried_before_it() {
+        let dir = crate::testing::scratch_dir("carried-undo");
+        let f = dir.join("shoot");
+        let frames = shoot(&f, 3);
+        let mut a = machine(&dir.join("a"));
+        let mut b = machine(&dir.join("b"));
+        let id = a
+            .stacks
+            .make(vec![r(2, &frames[2]), r(0, &frames[0]), r(1, &frames[1])]);
+        settle(&mut a, &mut b, &[&f]);
+        assert_eq!(b.stacks().len(), 1);
+        let members = a.stacks()[0].1.clone();
+        let step = a.stacks.unstack_all([id.as_str()]);
+        settle(&mut a, &mut b, &[&f]);
+        assert!(b.stacks().is_empty(), "the deletion is carried");
+        let turned = a.stacks.step_back(&step);
+        assert_eq!(turned.renamed.len(), 1);
+        settle(&mut a, &mut b, &[&f]);
+        assert_eq!(a.stacks(), b.stacks());
+        assert_eq!(a.stacks()[0].1, members, "put back, its top first");
+        let names: Vec<String> = carry::read_folder(&f).into_iter().map(|f| f.name).collect();
+        assert!(names.contains(&format!("{}.stack.json", turned.renamed[&id])));
+        let mut again = step.reversed();
+        again.rename(&turned.renamed);
+        a.stacks.step_back(&again);
+        settle(&mut a, &mut b, &[&f]);
+        assert!(a.stacks().is_empty() && b.stacks().is_empty());
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A pass that brings a copy of a stack just taken apart, before the
+    /// writer has kept its deletion: no new stack.
+    #[test]
+    fn a_copy_met_while_the_deletion_waits_is_not_taken() {
+        let dir = crate::testing::scratch_dir("carried-going");
+        let f = dir.join("shoot");
+        let frames = shoot(&f, 4);
+        let mut a = machine(&dir.join("a"));
+        // The writer held up in its call to the window.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let stacks = std::mem::take(&mut a.stacks);
+        let carrier = stacks.carrier.clone();
+        a.stacks = stacks.threaded(move || {
+            let _ = wait.recv();
+        });
+        a.stacks.carrier = carrier;
+        let lost = a.stacks.make(vec![r(2, &frames[2]), r(3, &frames[3])]);
+        let id = a.stacks.make(vec![r(0, &frames[0]), r(1, &frames[1])]);
+        a.stacks.wait();
+        let copies: Vec<carry::File> = carry::read_folder(&f)
+            .into_iter()
+            .filter(|c| c.name.starts_with(&id))
+            .collect();
+        assert_eq!(copies.len(), 1);
+        let own = dir.join("a").join(crate::collections::DIR);
+        let own = greycard_library::stacks::dir_in(&own);
+        std::fs::remove_file(greycard_library::stacks::file_of(&own, &lost)).unwrap();
+        a.stacks.set_open(&lost, true);
+        a.stacks.unstack(&id);
+        assert!(take(&mut a.collections, &mut a.stacks, &copies).is_empty());
+        assert!(a.stacks.stack(&id).is_none());
+        go.send(()).unwrap();
+        drop(go);
+        a.stacks.wait();
+        assert!(take(&mut a.collections, &mut a.stacks, &copies).is_empty());
+        assert!(a.stacks.stack(&id).is_none());
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// More stacks taken apart at once than the deletions kept: each is
+    /// known, so no copy of one comes back.
+    #[test]
+    fn every_deletion_of_one_action_is_kept() {
+        let dir = crate::testing::scratch_dir("carried-many-gone");
+        let mut a = machine(&dir.join("a"));
+        let stacks = (0..600)
+            .map(|i| {
+                let at = |j| dir.join("shoot").join(format!("{i}-{j}.CR3"));
+                vec![r(i, &at(0)), r(i, &at(1))]
+            })
+            .collect();
+        let carrier = a.stacks.carrier.take();
+        let (ids, _) = a.stacks.make_all(stacks);
+        a.stacks.carrier = carrier;
+        a.stacks.unstack_all(ids.iter().map(String::as_str));
+        let carrier = a.stacks.carrier.clone().unwrap();
+        assert!(ids.iter().all(|id| carrier.knows_gone(id)));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Six hundred stacks taken apart in one action with their share
+    /// away, and one more after: every deletion is kept past the bound
+    /// until it reaches the share, so none comes back from it, here or
+    /// on the other machine. Those that have reached it are bounded.
+    #[test]
+    fn deletions_a_share_has_not_had_are_kept_past_the_bound() {
+        let dir = crate::testing::scratch_dir("carried-owed");
+        let (f, away) = (dir.join("shoot"), dir.join("away"));
+        std::fs::create_dir_all(&f).unwrap();
+        let data = dir.join("a");
+        let mut a = machine(&data);
+        let refs = |i: usize| {
+            let at = |j| f.join(format!("{i}-{j}.CR3"));
+            vec![r(i, &at(0)), r(i, &at(1))]
+        };
+        let (ids, _) = a.stacks.make_all((0..600).map(refs).collect());
+        let last = a.stacks.make(refs(600));
+        let mut b = machine(&dir.join("b"));
+        let mut lib = greycard_library::Library::open_in_memory().unwrap();
+        b.pass(&mut lib, &[&f]);
+        assert_eq!(b.stacks.list.len(), 601);
+
+        greycard_core::testing::rename_retry(&f, &away);
+        a.stacks.unstack_all(ids.iter().map(String::as_str));
+        a.stacks.unstack(&last);
+        drop(a);
+        greycard_core::testing::rename_retry(&away, &f);
+        let mut a = machine(&data);
+        let knows = |a: &Machine| {
+            let carrier = a.stacks.carrier.as_ref().unwrap();
+            ids.iter().filter(|id| carrier.knows_gone(id)).count()
+        };
+        assert_eq!(knows(&a), 600);
+        let mut lib = greycard_library::Library::open_in_memory().unwrap();
+        assert!(!a.pass(&mut lib, &[&f]));
+        assert!(a.stacks.list.is_empty());
+        let mut lib = greycard_library::Library::open_in_memory().unwrap();
+        b.pass(&mut lib, &[&f]);
+        assert!(b.stacks.list.is_empty(), "{}", b.stacks.list.len());
+
+        // Each has reached the share now: the next trims them.
+        let one = a.stacks.make(refs(601));
+        a.stacks.unstack(&one);
+        assert!(knows(&a) < 512, "{}", knows(&a));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Undo and redo with the copies carried, over and over in no order:
+    /// the other machine ends with the same stacks.
+    #[test]
+    fn two_machines_agree_after_many_undos() {
+        let dir = crate::testing::scratch_dir("carried-walk");
+        let f = dir.join("shoot");
+        let frames = shoot(&f, 9);
+        let mut a = machine(&dir.join("a"));
+        let mut b = machine(&dir.join("b"));
+        let mut tags = crate::tags::History::default();
+        let mut seed = 7u64;
+        let mut n = |most: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % most
+        };
+        for turn in 0..160 {
+            match n(5) {
+                0 | 1 => {
+                    let from = n(7);
+                    let refs = (from..from + 2 + n(2)).map(|i| r(i, &frames[i]));
+                    let (_, step) = a.stacks.make_all(vec![refs.collect()]);
+                    tags.record(step);
+                }
+                2 => {
+                    let ids: Vec<String> = a.stacks.list.iter().map(|s| s.id.clone()).collect();
+                    let step = a.stacks.unstack_all(ids.iter().map(String::as_str));
+                    tags.record(step);
+                }
+                way => {
+                    let step = if way == 3 { tags.undo() } else { tags.redo() };
+                    if let Some(crate::tags::Step::Stacks(step)) = step {
+                        let turned = a.stacks.step_back(&step);
+                        tags.renamed(&turned.renamed);
+                    }
+                }
+            }
+            if turn % 20 == 19 {
+                let ours = a.stacks();
+                settle(&mut a, &mut b, &[&f]);
+                assert_eq!(
+                    a.stacks(),
+                    ours,
+                    "turn {turn}: the pass changes nothing here"
+                );
+                assert_eq!(a.stacks(), b.stacks(), "turn {turn}");
+            }
+        }
         crate::testing::remove_dir_retry(&dir);
     }
 }

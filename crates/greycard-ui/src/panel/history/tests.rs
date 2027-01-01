@@ -37,6 +37,44 @@ fn edit_and_marks(st: &State, i: usize) -> (usize, u8, greycard_edit::meta::Flag
     (s.position(), s.meta.rating, s.meta.flag)
 }
 
+/// A history row that records a shipped preset reads the preset's
+/// name in the window's language; every other label stays as it
+/// was recorded.
+#[test]
+fn a_preset_history_row_shows_the_preset_in_the_window_language() {
+    struct Hold;
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            crate::i18n::select_on_this_thread(None);
+        }
+    }
+    let _hold = Hold;
+    assert_eq!(
+        shown_history_label("Preset: Muted Slide"),
+        "Preset: Muted Slide"
+    );
+    crate::i18n::select_on_this_thread(Some("zh_TW"));
+    assert_eq!(
+        shown_history_label("Preset: Muted Slide"),
+        "預設集：柔和正片"
+    );
+    assert_eq!(
+        shown_history_label("Preset ×3: Warm Negative"),
+        "預設集 ×3：暖調負片"
+    );
+    assert_eq!(shown_history_label("Exposure +0.50"), "Exposure +0.50");
+    crate::i18n::select_on_this_thread(Some("zh_CN"));
+    assert_eq!(
+        shown_history_label("Preset: Red-Filter Mono"),
+        "预设：红滤镜黑白"
+    );
+    crate::i18n::select_on_this_thread(Some("zh_HK"));
+    assert_eq!(
+        shown_history_label("Preset: Warm Negative"),
+        "預設：暖調負片"
+    );
+}
+
 /// Issue 115: a frame rejected in Develop under a filter that
 /// hides the rejects is gone from the strip, and Ctrl+Z takes the
 /// reject back, brings the frame back, and goes to it, without
@@ -947,6 +985,41 @@ fn undo_takes_back_a_quick_brush_s_stroke_and_leaves_its_size() {
     assert_eq!(quick_mask(&state), (1, 0.2));
 }
 
+/// A size set just before the mask is deleted, no save between, is what
+/// the mask comes back with.
+#[test]
+fn a_deleted_quick_brush_comes_back_as_it_was_last_set() {
+    let (app, state, _worker) = quick_brush_in_hand();
+    app.set_brush_size(0.1);
+    crate::testing::delete_mask(&app);
+    save(&app, &state);
+    assert!(state.borrow().sidecars[0].current().adjustments.is_empty());
+    app.invoke_undo();
+    assert_eq!(quick_mask(&state), (1, 0.1));
+    assert_eq!(rows(&app).len(), 3, "the size made no step");
+
+    // With two sliders moved first: the one's step is owed still, and is
+    // recorded by the delete's save.
+    app.invoke_target_changed(1);
+    assert_eq!(app.get_brush_size(), 0.1);
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    app.set_contrast(0.3);
+    app.invoke_view_changed();
+    app.set_brush_size(0.2);
+    crate::testing::delete_mask(&app);
+    save(&app, &state);
+    app.invoke_undo();
+    assert_eq!(quick_mask(&state), (1, 0.2));
+    assert_eq!(
+        state.borrow().sidecars[0].current().adjustments[0]
+            .look
+            .light
+            .exposure,
+        0.5
+    );
+}
+
 /// A row clicked forward goes where Redo does, the size set since not a
 /// change that cuts what was undone.
 #[test]
@@ -1788,6 +1861,66 @@ fn walk(state: &Rc<Shared>) -> (Vec<f32>, usize) {
     (all, s.position())
 }
 
+/// The chosen mask stays chosen through an Undo that brings back one
+/// above it and a Redo that takes that away again, so the sliders are its
+/// own; a mask the step takes away leaves none chosen, not its neighbor.
+#[test]
+fn an_undo_keeps_the_chosen_mask_and_not_its_place() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    for ev in [0.2, 0.4] {
+        app.invoke_new_mask();
+        app.set_exposure(ev);
+        app.invoke_view_changed();
+        save(&app, &state);
+    }
+    // The chosen mask's name, and what its slider shows.
+    let chosen = || {
+        let st = state.borrow();
+        let target = st.develop.target;
+        assert_eq!(app.get_target(), target.map_or(0, |t| t as i32 + 1));
+        target.map(|t| {
+            let name = st.develop.edit.adjustments[t].name.clone();
+            (name, app.get_exposure())
+        })
+    };
+    let first = || Some(("Mask 1".to_string(), 0.2));
+    let second = || Some(("Mask 2".to_string(), 0.4));
+
+    // The first deleted, the second chosen in its place.
+    app.invoke_target_changed(1);
+    assert_eq!(chosen(), first());
+    crate::testing::delete_mask(&app);
+    save(&app, &state);
+    app.invoke_target_changed(1);
+    assert_eq!(chosen(), second());
+    app.invoke_undo();
+    assert_eq!(state.borrow().develop.edit.adjustments.len(), 2);
+    assert_eq!(chosen(), second(), "the first is back above it");
+    app.invoke_redo();
+    assert_eq!(state.borrow().develop.edit.adjustments.len(), 1);
+    assert_eq!(chosen(), second(), "and gone again");
+
+    // A slider moved after the Undo is the chosen mask's.
+    app.invoke_undo();
+    app.set_exposure(0.6);
+    app.invoke_view_changed();
+    save(&app, &state);
+    let shown: Vec<f32> = (state.borrow().sidecars[0].current().adjustments.iter())
+        .map(|a| a.look.light.exposure)
+        .collect();
+    assert_eq!(shown, [0.2, 0.6]);
+
+    // A copy of the first, chosen between the two: undone, it is gone.
+    app.invoke_mask_duplicated(0);
+    assert_eq!(state.borrow().develop.target, Some(1));
+    app.invoke_undo();
+    assert_eq!(state.borrow().develop.edit.adjustments.len(), 2);
+    assert_eq!(chosen(), None, "not the mask after it");
+}
+
 /// A click back in the history with a mask chosen, over states
 /// that differ only in what the finish draws (the global look
 /// here): nothing recorded by whatever comes after it, and the
@@ -1805,7 +1938,9 @@ fn a_click_back_keeps_the_rows_above_it_through_what_follows() {
     app.invoke_new_mask();
     app.invoke_target_changed(1);
     save(&app, &state);
-    // Four global steps, each saved as the save timer saves it.
+    // Four global steps, each saved as the save timer saves it, on
+    // the Develop tab, where Global is chosen.
+    app.set_panel_tab("Develop".into());
     app.invoke_target_changed(0);
     for ev in [0.2, 0.4, 0.6, 0.8] {
         app.set_exposure(ev);
@@ -1815,6 +1950,7 @@ fn a_click_back_keeps_the_rows_above_it_through_what_follows() {
     let steps = vec![0.0, 0.0, 0.2, 0.4, 0.6, 0.8];
     assert_eq!(walk(&state), (steps.clone(), 5));
     // The mask chosen again, as it was when the rows were clicked.
+    app.set_panel_tab("Masks".into());
     app.invoke_target_changed(1);
 
     // Two back, and the panel reads as that state.
@@ -2660,6 +2796,7 @@ fn a_flip_back_keeps_a_step_an_export_waiting_on_its_folder_holds() {
     let (app, state) = flip_window();
     let dir = crate::testing::scratch_dir("flip-back-folder");
     state.borrow_mut().work.export_last_folder = Some(dir.join("gone"));
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
     let n = state.borrow().sidecars[0].states();
     flip_lens(&app);
     HELD.with(|h| *h.borrow_mut() = Some(Vec::new()));
@@ -2846,6 +2983,20 @@ fn each_setting_moved_within_the_rest_is_a_step_of_its_own() {
     rest();
     let now = looks(&state);
     assert_eq!(now[now.len() - 2..], [(0.6, 0.4), (0.6, 0.1)], "{now:?}");
+
+    // Nor after a second move and undo, which leave the line as the
+    // first undo did: as many states, the same one current.
+    for ev in [0.7, 0.8] {
+        app.set_exposure(ev);
+        app.invoke_view_changed();
+        quick();
+        app.invoke_undo();
+    }
+    app.set_shadows(0.2);
+    app.invoke_view_changed();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now[now.len() - 2..], [(0.6, 0.1), (0.6, 0.2)], "{now:?}");
 }
 
 /// Something that lands under the panel after the change that asked for

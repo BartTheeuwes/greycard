@@ -45,6 +45,7 @@ use greycard_edit::{Edit, Preset, WhiteBalance};
 use slint::{ComponentHandle, ModelRc};
 
 use crate::clipboard::Clipboard;
+use crate::panel::assets::preset_shown;
 use crate::panel::browser::{
     chosen_frames, file_name, migrate_frame, show_badges, show_thumb, thumb_turns,
 };
@@ -106,21 +107,28 @@ fn stood_at(st: &State, c: usize) -> Stood {
         .unwrap_or_default()
 }
 
-/// The files among `cells` (and `also`) a crop going onto them needs
-/// read for how they stand, the session not knowing yet: each once,
-/// none where `choice` carries no crop.
+/// The files among `cells` (and `also`, where a crop goes) that need
+/// read for how they stand before `preset` goes onto them, the session
+/// not knowing yet: each once. Every one for a crop, and for an
+/// anamorphic lens's squeeze those whose own crop it refits
+/// (`Preset::needs_stance`), and for a film that names no format those
+/// with no film yet, whose size picks it.
 fn stances_unread(
     st: &State,
-    choice: &Choice,
+    preset: &Preset,
     cells: &[usize],
     also: Option<&Path>,
 ) -> Vec<PathBuf> {
-    if !choice.sections.contains(&Section::Crop) {
-        return Vec::new();
-    }
+    let also = also.filter(|_| preset.sections.contains(&Section::Crop));
     let mut paths: Vec<PathBuf> = Vec::new();
     for p in cells
         .iter()
+        .filter(|&&c| {
+            preset.needs_stance(&geometry_at(st, c))
+                || (preset.leaves_film_format()
+                    && !film_at(st, c).chosen()
+                    && raw_size_known(st, c).is_none())
+        })
         .filter_map(|&c| st.path_at(c))
         .map(PathBuf::as_path)
         .chain(also)
@@ -132,31 +140,61 @@ fn stances_unread(
     paths
 }
 
+/// The geometry of cell `c`'s line as it is, a new edit's where it has
+/// none.
+fn geometry_at(st: &State, c: usize) -> greycard_edit::Geometry {
+    st.line(c)
+        .map(|l| l.current().geometry.clone())
+        .unwrap_or_default()
+}
+
 /// `preset` as it reaches cell `c`, for its crop: fitted to where the
 /// frame stands and its geometry (`Preset::crop_onto`), the geometry
 /// `edit`'s where the caller holds the frame's edit (the panel's), else
 /// its line's. Without the crop, said in the log, where the frame's
-/// shape is not known. Nothing is read here. Itself where it carries no
-/// crop.
+/// shape is not known. Nothing is read here. With no crop to carry, a
+/// lens's squeeze takes the frame's own crop back to its ratio; itself
+/// where it carries neither.
 fn crop_for(st: &State, preset: &Preset, c: usize, edit: Option<&Edit>) -> Preset {
-    if !preset.sections.contains(&Section::Crop) {
-        return preset.clone();
-    }
     let onto = match edit {
         Some(e) => e.geometry.clone(),
-        None => st
-            .line(c)
-            .map(|l| l.current().geometry.clone())
-            .unwrap_or_default(),
+        None => geometry_at(st, c),
     };
+    if !preset.needs_stance(&onto) {
+        return preset.clone();
+    }
     let fitted = preset.crop_onto(&onto, stood_at(st, c));
-    if !fitted.sections.contains(&Section::Crop) {
+    if preset.sections.contains(&Section::Crop) && !fitted.sections.contains(&Section::Crop) {
         tracing::info!(
             "{}: its shape or the copied frame's is not known, or no crop fits it; the crop was left off it",
             frame_name(st, c)
         );
     }
     fitted
+}
+
+/// The film of cell `c`'s line as it is, a new edit's where it has none.
+fn film_at(st: &State, c: usize) -> greycard_edit::Film {
+    st.line(c)
+        .map(|l| l.current().film.clone())
+        .unwrap_or_default()
+}
+
+/// The size cell `c`'s raw develops at, as far as the session knows
+/// without a read; `None` for a picture.
+fn raw_size_known(st: &State, c: usize) -> Option<(u32, u32)> {
+    st.path_at(c)
+        .and_then(|p| super::browser::known_raw_size(st, p))
+}
+
+/// `preset` as it reaches cell `c`, for what turns on how large its frame
+/// is and how it stands: its film's format where it names none
+/// (`preset_fit::film_fitted`), and its crop ([`crop_for`]), over `edit`
+/// where the caller holds the frame's, else its line's.
+fn frame_for(st: &State, preset: &Preset, c: usize, edit: Option<&Edit>) -> Preset {
+    let onto = edit.map_or_else(|| film_at(st, c), |e| e.film.clone());
+    let sized = crate::preset_fit::film_fitted(preset, &onto, || raw_size_known(st, c));
+    crop_for(st, &sized, c, edit)
 }
 
 /// [`preset_for_curve`] with the raw's As shot given, read before
@@ -622,7 +660,7 @@ fn lay_shifted_over_targets(
                 });
                 let shot = whites.get(&c).copied().flatten();
                 let preset = &preset_for_target(st, own.as_ref().unwrap_or(preset), c, shot);
-                let preset = &crop_for(st, preset, c, None);
+                let preset = &frame_for(st, preset, c, None);
                 st.line_mut(c).is_some_and(|mut line| {
                     greycard_edit::apply_preset_to_line(&mut line, preset, learned_from, label)
                 })
@@ -896,6 +934,24 @@ pub(crate) fn sync_now(
     crate::panel::plate::say(&mut st, app, said);
 }
 
+/// Whether laying `sections` of `edit` carries a named camera profile,
+/// whose fit the profile directory's listing says.
+fn names_profile(sections: &[Section], edit: &Edit) -> bool {
+    sections.contains(&Section::Camera) && matches!(edit.camera.profile, ProfileChoice::Named(_))
+}
+
+/// The frames at `cells`, for a request made of them again.
+fn keys_of(
+    st: &State,
+    cells: impl IntoIterator<Item = Option<usize>>,
+) -> Vec<crate::versions::Key> {
+    cells
+        .into_iter()
+        .flatten()
+        .filter_map(|c| st.key_of(c))
+        .collect()
+}
+
 /// A middle click's sync from a frame, held while it waits on its
 /// reads ([`Sheets::frame_sync_waiting`]); let go however its action
 /// ends, run or dropped unrun.
@@ -1047,7 +1103,9 @@ fn run_sync(
                 let cells: Vec<usize> = std::iter::once(from)
                     .chain(targets.iter().copied())
                     .collect();
-                let stances = stances_unread(&st, &choice, &cells, None);
+                let stances = source_edit(&mut st, app, from)
+                    .map(|e| Preset::between_frames(&e, &choice))
+                    .map_or_else(Vec::new, |p| stances_unread(&st, &p, &cells, None));
                 let mut unread: Vec<crate::rows::Wanted> =
                     mosaics_unread(&mut st, app, from, &targets, &choice)
                         .into_iter()
@@ -1065,15 +1123,46 @@ fn run_sync(
                 crate::rows::Scope::Line,
                 crate::rows::Request::Sync,
                 Box::new(move |state, app, worker, at| {
-                    let _held = held;
-                    let Some(from) = at.first().copied().flatten() else {
-                        app.set_status(
-                            tr!("the frame to sync from is gone; nothing synced").into(),
-                        );
-                        return;
+                    let named = {
+                        let mut st = state.borrow_mut();
+                        at.first()
+                            .copied()
+                            .flatten()
+                            .filter(|_| choice.sections.contains(&Section::Camera))
+                            .and_then(|from| source_edit(&mut st, app, from))
+                            .is_some_and(|edit| names_profile(&choice.sections, &edit))
                     };
-                    let targets: Vec<usize> = at.into_iter().skip(1).flatten().collect();
-                    sync_now(state, app, worker, from, &targets, &choice, modes);
+                    let frames = {
+                        let st = state.borrow();
+                        let Some(from) = at.first().copied().flatten() else {
+                            app.set_status(
+                                tr!("the frame to sync from is gone; nothing synced").into(),
+                            );
+                            return;
+                        };
+                        let targets = at.into_iter().skip(1);
+                        keys_of(&st, std::iter::once(Some(from)).chain(targets))
+                    };
+                    crate::rows::after_profiles(
+                        state,
+                        app,
+                        worker,
+                        named,
+                        frames,
+                        crate::rows::Scope::Line,
+                        crate::rows::Request::Sync,
+                        Box::new(move |state, app, worker, at| {
+                            let _held = held;
+                            let Some(from) = at.first().copied().flatten() else {
+                                app.set_status(
+                                    tr!("the frame to sync from is gone; nothing synced").into(),
+                                );
+                                return;
+                            };
+                            let targets: Vec<usize> = at.into_iter().skip(1).flatten().collect();
+                            sync_now(state, app, worker, from, &targets, &choice, modes);
+                        }),
+                    );
                 }),
             );
         }),
@@ -1403,16 +1492,51 @@ pub(crate) fn preset_pressed(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>,
         crate::rows::Scope::Line,
         crate::rows::Request::Preset,
         Box::new(move |state, app, worker, at| {
-            let frames: Vec<usize> = at.into_iter().flatten().collect();
-            let profiles = crate::panel::assets::profiles_for_sync(app);
-            apply_preset_to(
-                &mut state.borrow_mut(),
+            // A lens's squeeze going: how the frames whose crops it
+            // refits stand, read off this thread first.
+            let (unread, frames) = {
+                let st = state.borrow();
+                let cells: Vec<usize> = at.iter().copied().flatten().collect();
+                let unread = stances_unread(&st, &preset, &cells, None);
+                (unread, keys_of(&st, at))
+            };
+            crate::rows::after_mosaics(
+                state,
                 app,
                 worker,
-                &preset,
-                &frames,
-                &profiles,
-                probe,
+                unread
+                    .into_iter()
+                    .map(crate::rows::Wanted::Stance)
+                    .collect(),
+                frames,
+                crate::rows::Scope::Line,
+                crate::rows::Request::Preset,
+                Box::new(move |state, app, worker, at| {
+                    let named = names_profile(&preset.sections, &preset.edit);
+                    let frames = keys_of(&state.borrow(), at);
+                    crate::rows::after_profiles(
+                        state,
+                        app,
+                        worker,
+                        named,
+                        frames,
+                        crate::rows::Scope::Line,
+                        crate::rows::Request::Preset,
+                        Box::new(move |state, app, worker, at| {
+                            let frames: Vec<usize> = at.into_iter().flatten().collect();
+                            let profiles = crate::panel::assets::profiles_for_sync(app);
+                            apply_preset_to(
+                                &mut state.borrow_mut(),
+                                app,
+                                worker,
+                                &preset,
+                                &frames,
+                                &profiles,
+                                probe,
+                            );
+                        }),
+                    );
+                }),
             );
         }),
     );
@@ -1433,6 +1557,21 @@ pub(crate) fn apply_preset_to(
     probe: impl Fn(&State, usize) -> Option<greycard_core::decode::Probe>,
 ) {
     let preset = &curve_settled(preset, profiles);
+    crate::panel::mask::offer_for_preset(st, app, preset);
+    let before = crate::panel::mask::learned_rows(&st.develop.edit);
+    lay_preset(st, app, worker, preset, frames, profiles, probe);
+    crate::panel::mask::laid(st, &before);
+}
+
+fn lay_preset(
+    st: &mut State,
+    app: &App,
+    worker: &Worker,
+    preset: &Preset,
+    frames: &[usize],
+    profiles: &[camera::Entry],
+    probe: impl Fn(&State, usize) -> Option<greycard_core::decode::Probe>,
+) {
     let Some(c) = st.current.filter(|c| frames.contains(c)) else {
         // The pressed-on frames, none of them on screen: as a sync's
         // targets, every one.
@@ -1484,6 +1623,12 @@ pub(crate) fn apply_preset_to(
     let own = preset_for_curve(st, preset, c);
     let (current_preset, current_left_off) = preset_for_body(st, &own, c, profiles, &probe);
     let (current_preset, current_demosaic_off) = preset_for_mosaic(st, &current_preset, c);
+    let shown = st
+        .culling
+        .cull
+        .is_none()
+        .then(|| read_edit(app, &st.develop.edit, st.develop.target));
+    let current_preset = frame_for(st, &current_preset, c, shown.as_ref());
     // The same tail a set's report gives a left-off frame
     // (`preset_onto_words`, through `profile_left_off_words`), built
     // from a `Synced` of one frame so the words are exactly the same
@@ -1519,7 +1664,7 @@ pub(crate) fn apply_preset_to(
             if applied == edit {
                 let said = tr!(
                     "{} is on already{left_off_tail}",
-                    preset.name,
+                    preset_shown(&preset.name),
                     left_off_tail = left_off_tail
                 );
                 let tail = !left_off_tail.is_empty();
@@ -1541,7 +1686,7 @@ pub(crate) fn apply_preset_to(
             leave_cull(st, app, worker, None);
             let said = tr!(
                 "{} applied{left_off_tail}",
-                preset.name,
+                preset_shown(&preset.name),
                 left_off_tail = left_off_tail
             );
             let tail = !left_off_tail.is_empty();
@@ -1555,7 +1700,7 @@ pub(crate) fn apply_preset_to(
         if applied == edit {
             let said = tr!(
                 "{} is on already{left_off_tail}",
-                preset.name,
+                preset_shown(&preset.name),
                 left_off_tail = left_off_tail
             );
             let tail = !left_off_tail.is_empty();
@@ -1572,7 +1717,7 @@ pub(crate) fn apply_preset_to(
         }
         let said = tr!(
             "{} applied{left_off_tail}",
-            preset.name,
+            preset_shown(&preset.name),
             left_off_tail = left_off_tail
         );
         // With the left-off tail it is a warning, and stays.
@@ -1773,6 +1918,7 @@ pub(crate) fn preset_onto_words(
     total: usize,
     synced: &Synced,
 ) -> String {
+    let name = preset_shown(name);
     let mut said = if moved == 0 {
         tr!("{name} is on already", name = name)
     } else {
@@ -2087,6 +2233,35 @@ pub(crate) fn paste_mask_onto(
     synced
 }
 
+/// [`paste_clip_onto`] as the window's Paste runs it, and its time in the
+/// log.
+fn paste_now(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Worker,
+    clip: &Clipboard,
+    chosen: &[usize],
+    choice: &Choice,
+) {
+    let profiles = crate::panel::assets::profiles_for_sync(app);
+    let start = std::time::Instant::now();
+    let synced = paste_clip_onto(
+        &mut state.borrow_mut(),
+        app,
+        worker,
+        clip,
+        chosen,
+        choice,
+        &profiles,
+        probe,
+    );
+    tracing::info!(
+        "pasted onto {} frames in {:.1} ms",
+        synced.moved.len(),
+        start.elapsed().as_secs_f64() * 1e3
+    );
+}
+
 /// What a paste lays over the frames it reaches: the preset, the edit
 /// its Noise brings the learned denoiser from, each step's words, and
 /// what the status line says went ("1 section from IMG_0001.CR3").
@@ -2129,7 +2304,7 @@ fn lay_paste(
         current_left_off = left_off;
         current_demosaic_off = demosaic_off;
         let edit = read_edit(app, &st.develop.edit, st.develop.target);
-        let fits = crop_for(st, &fits, c, Some(&edit));
+        let fits = frame_for(st, &fits, c, Some(&edit));
         let applied = crate::clipboard::laid(&fits, pasted.learned_from, &edit);
         if applied != edit {
             if let Some(edit) = panel_state(st, edit)
@@ -2494,8 +2669,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         // session does not know.
                         let (unread, frames) = {
                             let st = state.borrow();
-                            let unread =
-                                stances_unread(&st, &choice, &chosen, Some(&clip.from.path));
+                            let unread = stances_unread(
+                                &st,
+                                &clip.preset(&choice),
+                                &chosen,
+                                Some(&clip.from.path),
+                            );
                             let frames: Vec<crate::versions::Key> =
                                 chosen.iter().filter_map(|&c| st.key_of(c)).collect();
                             (unread, frames)
@@ -2512,23 +2691,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                             crate::rows::Scope::Line,
                             crate::rows::Request::Paste,
                             Box::new(move |state, app, worker, at| {
-                                let chosen: Vec<usize> = at.into_iter().flatten().collect();
-                                let profiles = crate::panel::assets::profiles_for_sync(app);
-                                let start = std::time::Instant::now();
-                                let synced = paste_clip_onto(
-                                    &mut state.borrow_mut(),
+                                let named = names_profile(&choice.sections, &clip.edit);
+                                let frames = keys_of(&state.borrow(), at);
+                                crate::rows::after_profiles(
+                                    state,
                                     app,
                                     worker,
-                                    &clip,
-                                    &chosen,
-                                    &choice,
-                                    &profiles,
-                                    probe,
-                                );
-                                tracing::info!(
-                                    "pasted onto {} frames in {:.1} ms",
-                                    synced.moved.len(),
-                                    start.elapsed().as_secs_f64() * 1e3
+                                    named,
+                                    frames,
+                                    crate::rows::Scope::Line,
+                                    crate::rows::Request::Paste,
+                                    Box::new(move |state, app, worker, at| {
+                                        let chosen: Vec<usize> = at.into_iter().flatten().collect();
+                                        paste_now(state, app, worker, &clip, &chosen, &choice);
+                                    }),
                                 );
                             }),
                         );

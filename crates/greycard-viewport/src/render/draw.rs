@@ -1811,3 +1811,143 @@ fn above_floor(full: (u32, u32), k: u32) -> bool {
     let (w, h) = reduce::reduced_size(full.0, full.1, k);
     w.max(h) >= FLOOR_SIDE
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Params;
+    use std::collections::HashMap;
+    use std::mem::offset_of;
+
+    #[test]
+    fn the_params_are_laid_out_as_the_shader_reads_them() {
+        let module = naga::front::wgsl::parse_str(include_str!("../viewport.wgsl"))
+            .expect("viewport.wgsl parses");
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Params"))
+            .expect("viewport.wgsl has Params");
+        let naga::TypeInner::Struct { members, span } = &ty.inner else {
+            panic!("Params is not a struct");
+        };
+        assert_eq!(*span as usize, std::mem::size_of::<Params>());
+
+        let mut expected: HashMap<String, usize> = HashMap::new();
+        for (name, offset) in [
+            ("view", offset_of!(Params, view)),
+            ("image", offset_of!(Params, image)),
+            ("center", offset_of!(Params, center)),
+            ("frame_origin", offset_of!(Params, frame_origin)),
+            ("frame_size", offset_of!(Params, frame_size)),
+            ("plane", offset_of!(Params, plane)),
+            ("turn0", offset_of!(Params, turn0)),
+            ("turn1", offset_of!(Params, turn1)),
+            ("persp", offset_of!(Params, persp)),
+            ("cubic", offset_of!(Params, cubic)),
+            ("clip", offset_of!(Params, clip)),
+            ("zoom", offset_of!(Params, zoom)),
+            ("exposure", offset_of!(Params, exposure)),
+            ("curve", offset_of!(Params, curve)),
+            ("contrast", offset_of!(Params, contrast)),
+            ("highlights", offset_of!(Params, highlights)),
+            ("shadows", offset_of!(Params, shadows)),
+            ("whites", offset_of!(Params, whites)),
+            ("blacks", offset_of!(Params, blacks)),
+            ("mixer", offset_of!(Params, mixer)),
+            ("shaded", offset_of!(Params, shaded)),
+            ("locals", offset_of!(Params, locals)),
+            ("show_mask", offset_of!(Params, show_mask)),
+            ("color", offset_of!(Params, color)),
+            ("saturation", offset_of!(Params, saturation)),
+            ("vibrance", offset_of!(Params, vibrance)),
+            ("source_turn", offset_of!(Params, source_turn)),
+            ("m0", offset_of!(Params, m0)),
+            ("m1", offset_of!(Params, m1)),
+            ("m2", offset_of!(Params, m2)),
+            ("w0", offset_of!(Params, w0)),
+            ("w1", offset_of!(Params, w1)),
+            ("w2", offset_of!(Params, w2)),
+            ("vignette", offset_of!(Params, vignette)),
+            ("grain0", offset_of!(Params, grain0)),
+            ("grain1", offset_of!(Params, grain1)),
+            ("grain2", offset_of!(Params, grain2)),
+            ("grain3", offset_of!(Params, grain3)),
+            ("canvas", offset_of!(Params, canvas)),
+            ("bw", offset_of!(Params, bw)),
+            ("tint", offset_of!(Params, tint)),
+            ("guide", offset_of!(Params, guide)),
+            ("frame_range", offset_of!(Params, frame_range)),
+            ("tile", offset_of!(Params, tile)),
+            ("look", offset_of!(Params, look)),
+            ("look_min", offset_of!(Params, look_min)),
+            ("look_max", offset_of!(Params, look_max)),
+            ("range", offset_of!(Params, range)),
+            ("detail", offset_of!(Params, detail)),
+            ("detail_k", offset_of!(Params, detail_k)),
+            ("detail_clip", offset_of!(Params, detail_clip)),
+            ("white", offset_of!(Params, white)),
+            ("agx", offset_of!(Params, agx)),
+            ("range_sample", offset_of!(Params, range_sample)),
+            ("minify", offset_of!(Params, minify)),
+            ("tone", offset_of!(Params, tone)),
+            ("osharp", offset_of!(Params, osharp)),
+            ("osharp_taps", offset_of!(Params, osharp_taps)),
+            ("osharp_sigma", offset_of!(Params, osharp_sigma)),
+            ("osharp_n", offset_of!(Params, osharp_n)),
+            ("osharp_threshold", offset_of!(Params, osharp_threshold)),
+            ("osharp_reads", offset_of!(Params, osharp_reads)),
+            ("profile", offset_of!(Params, profile)),
+            ("vignette_place", offset_of!(Params, vignette_place)),
+            ("g_rail", offset_of!(Params, g_rail)),
+            ("g_bound", offset_of!(Params, g_bound)),
+            ("g_roll", offset_of!(Params, g_roll)),
+            ("wide_box", offset_of!(Params, wide_box)),
+            ("grain_box", offset_of!(Params, grain_box)),
+            ("edge_size", offset_of!(Params, edge_size)),
+            ("edge_reach", offset_of!(Params, edge_reach)),
+            ("edge_within", offset_of!(Params, edge_within)),
+        ] {
+            assert!(expected.insert(name.into(), offset).is_none(), "{name}");
+        }
+        for (name, offset, count) in [
+            ("ok_in", offset_of!(Params, ok_in), 3),
+            ("ok_out", offset_of!(Params, ok_out), 3),
+            ("mix_hue", offset_of!(Params, mix_hue), 2),
+            ("mix_sat", offset_of!(Params, mix_sat), 2),
+            ("mix_lum", offset_of!(Params, mix_lum), 2),
+            ("bw_w", offset_of!(Params, bw_w), 2),
+            ("look_in", offset_of!(Params, look_in), 3),
+            ("look_out", offset_of!(Params, look_out), 3),
+            ("pro_in", offset_of!(Params, pro_in), 3),
+            ("pro_out", offset_of!(Params, pro_out), 3),
+            ("g_srgb", offset_of!(Params, g_srgb), 3),
+            ("g_unsrgb", offset_of!(Params, g_unsrgb), 3),
+            ("g_from", offset_of!(Params, g_from), 3),
+            ("g_lms", offset_of!(Params, g_lms), 3),
+            ("g_cube", offset_of!(Params, g_cube), 3),
+        ] {
+            for k in 0..count {
+                let member_name = format!("{name}{k}");
+                assert!(
+                    expected
+                        .insert(member_name.clone(), offset + 16 * k)
+                        .is_none(),
+                    "{member_name}"
+                );
+            }
+        }
+
+        for member in members {
+            let name = member.name.as_deref().expect("named Params member");
+            let offset = expected
+                .remove(name)
+                .unwrap_or_else(|| panic!("unexpected shader member Params.{name}"));
+            assert_eq!(member.offset as usize, offset, "Params.{name}");
+        }
+        assert!(
+            expected.is_empty(),
+            "Rust Params fields missing from shader: {:?}",
+            expected.keys().collect::<Vec<_>>()
+        );
+    }
+}

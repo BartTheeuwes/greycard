@@ -39,10 +39,12 @@ fn settle_panel(st: &mut State, app: &App) {
 }
 
 /// Why no version can be made of cell `c` now, for the status line:
-/// culling (the panel is a stand-in there), a delete under way, or a
-/// sidecar that is not in hand. None when it can.
+/// the camera's JPEG in the Loupe or Compare (the panel is a stand-in
+/// there), a delete under way, or a sidecar that is not in hand. None
+/// when it can. Culling left on under the grid or the lightbox refuses
+/// nothing: the frame's edit is in its sidecar, and is what is copied.
 fn refused(st: &mut State, app: &App, c: usize) -> Option<String> {
-    if st.culling.cull.is_some() {
+    if app.get_cull_in_view() {
         return Some(tr!("a version is made from the editor, not while culling"));
     }
     unready(st, app, c)
@@ -163,7 +165,7 @@ fn ask_name(st: &mut State, app: &App, path: &Path, id: &str, name: &str, fresh:
         if fresh {
             tr!("Name the new version")
         } else {
-            tr!("Rename the version")
+            tr!("Rename version")
         }
         .into(),
     );
@@ -314,10 +316,25 @@ pub(crate) fn swap(st: &mut State, app: &App, worker: &Worker, from_menu: bool) 
         show_badges(st, app, g);
         crate::edited::refresh(st, g);
     }
+    // Compare versions left on under the grid: its tiles' pictures are
+    // of the lines as they were, and both edits' may be kept already,
+    // with nothing made that would say so.
+    if let Some(cull) = st.culling.cull.as_mut() {
+        for g in own.into_iter().chain([c]) {
+            if cull.shows_edit(g) {
+                cull.outdated(g);
+            }
+        }
+        crate::panel::cull::cull_refresh(st);
+    }
     if let Some(x) = st.current.filter(|_| on_screen) {
         // The panel's line is another now: opened afresh on it, with
-        // nothing of the panel saved over the line it held.
-        st.current = None;
+        // nothing of the panel saved over the line it held. Culling
+        // saves no panel, and takes no current frame for the open one
+        // gone from the list (`cull::row_to_open`).
+        if st.culling.cull.is_none() {
+            st.current = None;
+        }
         if let Some(row) = row_of(st, x) {
             open_row(st, app, worker, row as i32, false);
         }

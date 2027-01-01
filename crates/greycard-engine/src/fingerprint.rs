@@ -96,6 +96,7 @@ fn of_set(settings: &Settings, build: &str) -> String {
         format,
         quality,
         long_edge,
+        enlarge,
         space,
         // What is written, not what the switch says: off writes no
         // profile only in sRGB (`Settings::embeds_profile`).
@@ -110,6 +111,11 @@ fn of_set(settings: &Settings, build: &str) -> String {
     h.text("format", format.name());
     h.num("quality", u64::from(*quality));
     h.num("long edge", long_edge.map_or(0, u64::from));
+    // Only where it acts: a set exported before there was an Enlarge
+    // keeps its fingerprints.
+    if settings.enlarges() {
+        h.text("enlarge", enlarge.name());
+    }
     match space {
         Output::Space(space) => h.text("space", space.name()),
         Output::File(file) => {
@@ -189,6 +195,13 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         web_statement,
         email,
         website,
+        phone,
+        address,
+        contact_city,
+        contact_region,
+        contact_postcode,
+        contact_country,
+        data_mining,
         title,
         caption,
         keywords,
@@ -244,6 +257,13 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         ("web statement", web_statement),
         ("email", email),
         ("website", website),
+        ("phone", phone),
+        ("address", address),
+        ("contact city", contact_city),
+        ("contact region", contact_region),
+        ("contact postcode", contact_postcode),
+        ("contact country", contact_country),
+        ("data mining", data_mining),
     ] {
         if let Some(v) = v {
             h.text(name, v);
@@ -367,7 +387,7 @@ mod tests {
         tagged.set_keywords(vec!["harbor".into()]);
         assert_ne!(of(&s, &frame(&source, &tagged)), base, "the keywords");
         // Each part of the credit is written, so each prints.
-        let credits: [fn(&mut greycard_edit::meta::Credit); 7] = [
+        let credits: [fn(&mut greycard_edit::meta::Credit); 14] = [
             |c| c.set_creator(vec!["A".into()]),
             |c| c.copyright = "A".into(),
             |c| c.status = greycard_edit::meta::CopyrightStatus::PublicDomain,
@@ -375,6 +395,13 @@ mod tests {
             |c| c.rights_url = "A".into(),
             |c| c.email = "A".into(),
             |c| c.website = "A".into(),
+            |c| c.phone = "A".into(),
+            |c| c.address = "A".into(),
+            |c| c.contact_city = "A".into(),
+            |c| c.contact_region = "A".into(),
+            |c| c.contact_postcode = "A".into(),
+            |c| c.contact_country = "A".into(),
+            |c| c.data_mining = "A".into(),
         ];
         let mut prints = std::collections::BTreeSet::from([base.clone()]);
         for set_one in credits {
@@ -382,7 +409,7 @@ mod tests {
             set_one(&mut credited.credit);
             prints.insert(of(&s, &frame(&source, &credited)));
         }
-        assert_eq!(prints.len(), 8, "each its own");
+        assert_eq!(prints.len(), 15, "each its own");
         // The same flat words, one list a path: the paths are written
         // too, so they print.
         let mut flat = meta.clone();
@@ -486,7 +513,7 @@ mod tests {
             margin: 0.02,
             opacity: 0.5,
         };
-        let settings: [(&str, Settings); 11] = [
+        let settings: [(&str, Settings); 12] = [
             (
                 "format",
                 Settings {
@@ -505,6 +532,13 @@ mod tests {
                 "long edge",
                 Settings {
                     long_edge: Some(2048),
+                    ..d.clone()
+                },
+            ),
+            (
+                "enlarge",
+                Settings {
+                    enlarge: greycard_render::export::Enlarge::X150,
                     ..d.clone()
                 },
             ),

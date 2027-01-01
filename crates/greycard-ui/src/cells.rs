@@ -105,6 +105,7 @@ struct Key {
     columns: i32,
     count: i32,
     heads: Vec<i32>,
+    label: u32,
     shape: i32,
 }
 
@@ -397,6 +398,7 @@ pub(crate) fn layout(
     columns: i32,
     count: i32,
     heads: &[i32],
+    label: f32,
     shape: i32,
 ) -> Rc<grid::Layout> {
     let shared = shared(app);
@@ -406,6 +408,7 @@ pub(crate) fn layout(
         columns,
         count,
         heads: heads.to_vec(),
+        label: label.to_bits(),
         shape: if shape == SQUARE {
             SQUARE
         } else {
@@ -419,10 +422,10 @@ pub(crate) fn layout(
     }
     let started = std::time::Instant::now();
     let made = Rc::new(if key.shape == SQUARE {
-        grid::Layout::square(cell, columns, count, heads)
+        grid::Layout::square(cell, columns, count, heads, label)
     } else {
         let aspects = &store.aspects;
-        grid::Layout::new(cell, columns, count, heads, |i| {
+        grid::Layout::new(cell, columns, count, heads, label, |i| {
             aspects.get(i as usize).copied().unwrap_or(0.0)
         })
     });

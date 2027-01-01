@@ -215,7 +215,7 @@ impl Kept {
     }
 
     fn canonical(&self, cell: usize) -> String {
-        std::fs::canonicalize(&self.files[cell])
+        dunce::canonicalize(&self.files[cell])
             .unwrap()
             .to_string_lossy()
             .into_owned()
@@ -444,6 +444,59 @@ fn cull_drawing_its_old_frame_after_develop_moved_writes_it_again() {
     assert_eq!(kept.last_file(), kept.canonical(0), "Cull's again");
 }
 
+/// Develops landing one after another write the settings once a second:
+/// the first at once, the one it rests on at the tick, and those passed
+/// over never; the close keeps one still held back, and a frame chosen
+/// in Cull since goes over it.
+#[test]
+fn develops_landing_fast_write_the_settings_once_a_tick() {
+    let kept = Kept::bare("last-file-fast", 4);
+    to_develop(&mut kept.state.borrow_mut(), &kept.app, &kept.worker);
+    kept.state.borrow_mut().culling.landed_every = std::time::Duration::from_secs(3600);
+    let land = |frame: usize| {
+        let mut st = kept.state.borrow_mut();
+        st.current = Some(frame);
+        crate::panel::startup::remember_last_file(&mut st);
+    };
+    land(0);
+    assert_eq!(kept.last_file(), kept.canonical(0), "the first at once");
+    let synced = greycard_edit::synced_writes();
+    for frame in [1, 2, 3] {
+        land(frame);
+    }
+    assert_eq!(kept.last_file(), kept.canonical(0), "held back");
+    assert_eq!(greycard_edit::synced_writes(), synced, "no write");
+    // A folder opened meanwhile lands on the frame seen last, not on
+    // the one in the file.
+    assert_eq!(
+        crate::panel::startup::last_file(&kept.state.borrow()),
+        Some(PathBuf::from(kept.canonical(3)))
+    );
+    kept.tick();
+    assert_eq!(kept.last_file(), kept.canonical(3), "at the tick");
+    assert_eq!(
+        crate::panel::startup::last_file(&kept.state.borrow()),
+        Some(PathBuf::from(kept.canonical(3))),
+        "by the file"
+    );
+    kept.plant("planted");
+    kept.tick();
+    assert_eq!(kept.last_file(), "planted", "once");
+
+    land(1);
+    crate::panel::startup::after_loop(&kept.app, &kept.state, &kept.choices);
+    assert_eq!(kept.last_file(), kept.canonical(1), "at the close");
+
+    land(2);
+    {
+        let mut st = kept.state.borrow_mut();
+        to_cull(&mut st, &kept.app, &kept.worker);
+    }
+    kept.step_bare(0);
+    kept.tick();
+    assert_eq!(kept.last_file(), kept.canonical(0), "Cull's, chosen after");
+}
+
 /// The writes after the loop returns (`after_loop`, for a loop
 /// whose exit hook did not run) keep the frame Cull rests on.
 #[test]
@@ -482,7 +535,7 @@ fn the_loops_exit_keeps_cull_s_frame_once() {
     crate::panel::startup::at_exit(&kept.app, &kept.state, &kept.choices);
     kept.plant("planted");
     kept.step_bare(2);
-    crate::panel::startup::exiting();
+    crate::panel::startup::exiting(false);
     assert_eq!(kept.last_file(), kept.canonical(2), "at the exit");
     kept.plant("planted");
     crate::panel::startup::keep_last_file(&mut kept.state.borrow_mut(), &kept.app);
@@ -492,6 +545,120 @@ fn the_loops_exit_keeps_cull_s_frame_once() {
     kept.step_bare(3);
     crate::panel::startup::keep_last_file(&mut kept.state.borrow_mut(), &kept.app);
     assert_eq!(kept.last_file(), kept.canonical(3), "after the loop");
+}
+
+/// Set in the process [`a_quit_in_the_loop_ends_its_own_process`] is run
+/// in, to what the worker is at: `busy` or `idle`.
+#[cfg(unix)]
+const QUIT_WITH: &str = "GREYCARD_TEST_QUIT_WITH";
+
+/// Not a test of its own: a Mac's Quit, in the process
+/// [`a_quit_in_the_loop_saves_and_leaves_a_busy_worker_no_exit_handler`]
+/// starts. An exit handler, as the GPU's driver has, says it ran.
+#[cfg(unix)]
+#[test]
+#[ignore = "ends its process; run by the test beside it"]
+fn a_quit_in_the_loop_ends_its_own_process() {
+    extern "C" fn at_the_exit() {
+        eprintln!("QUIT exit handlers ran");
+    }
+    let Ok(with) = std::env::var(QUIT_WITH) else {
+        return;
+    };
+    let kept = Kept::bare("quit-in-the-loop", 4);
+    crate::panel::startup::at_exit(&kept.app, &kept.state, &kept.choices);
+    kept.plant("planted");
+    kept.step_bare(2);
+    println!("QUIT dir {}", kept.dir.display());
+    println!("QUIT chosen {}", kept.canonical(2));
+    let (entered, in_job) = std::sync::mpsc::channel();
+    let entered = std::sync::Mutex::new(entered);
+    let worker = Rc::new(crate::worker::Worker::new(move |o| {
+        if let crate::worker::Outcome::Failed { .. } = o {
+            entered.lock().unwrap().send(()).unwrap();
+            // In a job for good, as a develop may be in the driver.
+            loop {
+                std::thread::park();
+            }
+        }
+    }));
+    if with == "busy" {
+        worker.send(crate::worker::Job::Open {
+            path: kept.files[0].clone(),
+            version: None,
+            edit: Default::default(),
+            generation: 1,
+            seed_blend: false,
+            turn: 0,
+            stance_known: false,
+            learned: Vec::new(),
+        });
+        in_job
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the worker takes the open");
+    }
+    crate::STATE.with(|s| *s.borrow_mut() = Some(kept.state.clone()));
+    crate::WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+    // SAFETY: a plain function, run at the exit on this process's own
+    // main thread.
+    assert_eq!(unsafe { libc::atexit(at_the_exit) }, 0);
+    crate::panel::startup::exiting(true);
+    println!("QUIT returned, the worker ended: {}", worker.finished());
+    // As AppKit does once the hook returns.
+    std::process::exit(0);
+}
+
+/// A Mac's Quit, which ends the process as the loop's exit hook returns:
+/// the hook's writes are made, then the worker is stopped. One still in
+/// a job is left by an end that runs no exit handler, since the GPU's
+/// driver has one that takes it down under the worker; with the worker
+/// stopped the system's own exit follows, as it did.
+#[cfg(unix)]
+#[test]
+fn a_quit_in_the_loop_saves_and_leaves_a_busy_worker_no_exit_handler() {
+    for (with, handlers) in [("busy", false), ("idle", true)] {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "panel::cull::tests::a_quit_in_the_loop_ends_its_own_process",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(QUIT_WITH, with)
+            .output()
+            .expect("the quit runs");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            out.status.success(),
+            "{with}: {:?}\n{said}\n{err}",
+            out.status
+        );
+        let of = |key: &str| {
+            said.lines()
+                .find_map(|l| l.split_once(key))
+                .unwrap_or_else(|| panic!("{with}: no {key}\n{said}\n{err}"))
+                .1
+                .to_string()
+        };
+        let dir = PathBuf::from(of("QUIT dir "));
+        crate::settings::use_file(Some(dir.join("settings.json")));
+        let last = crate::settings::Settings::load().shared.last_file;
+        crate::settings::use_file(None);
+        crate::testing::remove_dir_retry(&dir);
+        assert_eq!(last, of("QUIT chosen "), "{with}: the hook's writes");
+        assert_eq!(
+            err.contains("QUIT exit handlers ran"),
+            handlers,
+            "{with}: {err}"
+        );
+        assert_eq!(
+            said.contains("QUIT returned, the worker ended: true"),
+            handlers,
+            "{with}: {said}"
+        );
+    }
 }
 
 /// The lightbox's loupe over Cull is Cull: its frame is kept as
@@ -538,7 +705,7 @@ impl Kept {
     /// The session ended as the loop's exit ends it (`at_exit`).
     fn end(&self) {
         crate::panel::startup::at_exit(&self.app, &self.state, &self.choices);
-        crate::panel::startup::exiting();
+        crate::panel::startup::exiting(false);
     }
 
     /// The frame the next run starts on: the last file the settings
@@ -546,7 +713,7 @@ impl Kept {
     /// launch does; none when there is none to restore.
     fn next_run(&self) -> Option<String> {
         let kept = crate::settings::Settings::load().shared.last_file;
-        let last = crate::panel::startup::launch_paths("", &kept).1?;
+        let last = crate::panel::startup::launch_paths("", &kept, "").1?;
         let files = crate::files::list_files(last.parent().unwrap(), false).unwrap();
         start_on(files, Some(last))
     }
@@ -569,7 +736,7 @@ fn start_on(files: Vec<PathBuf>, last: Option<PathBuf>) -> Option<String> {
     let st = state.borrow();
     let path = st.path_of(st.launch.select_at_start?);
     Some(
-        std::fs::canonicalize(path)
+        dunce::canonicalize(path)
             .unwrap()
             .to_string_lossy()
             .into_owned(),
@@ -2785,7 +2952,7 @@ fn views_as_drawn_before(
                 pixel: scale,
                 center: (center.0 * scale, center.1 * scale),
                 on_grid: true,
-                matrix: geometry.matrix(),
+                matrix: geometry.matrix(tw, th),
                 plane: geometry.plane_size(tw, th),
                 frame_origin: frame.origin,
                 frame_size: frame.size,
@@ -5540,7 +5707,7 @@ fn e_enters_culling_return_and_escape_leave_it_and_c_compares() {
     app.set_compare(1);
     press(&app, "3");
     press(&app, "x");
-    assert_eq!(*rated.borrow(), ["3", "x"]);
+    assert_eq!(*rated.borrow(), ["3", "X"]);
     press(&app, Key::Return);
     assert_eq!(*leaves.borrow(), 1);
     press(&app, Key::Escape);
@@ -6295,7 +6462,7 @@ fn the_shot_lines_follow_the_focus_in_culling() {
     enter_cull(&mut state.borrow_mut(), &app, 2);
     assert_eq!(
         app.get_shot_camera(),
-        "Canon EOS R5 \u{b7} RF35mm F1.4 L VCM"
+        "Canon EOS R5 \u{b7} RF 35mm F1.4L VCM"
     );
     assert_eq!(
         app.get_shot_exposure(),
@@ -8004,6 +8171,105 @@ fn a_rating_in_library_works_and_moves_on_with_no_toggle() {
     press(&app, "5");
     assert_eq!(state.borrow().sidecars[0].meta.rating, 5);
     assert_eq!(state.borrow().current, Some(0));
+}
+
+/// The setting that has a rating key pressed again clear the rating, in
+/// every view the keys work in: off, the second press leaves it; on,
+/// the second press clears it, and another key's stars replace it.
+#[test]
+fn a_rating_key_pressed_again_clears_only_with_the_setting_on() {
+    let (app, state, _worker) = modes_window();
+    assert!(!app.get_rating_key_clears(), "off by default");
+    let rating = |i: usize| state.borrow().sidecars[i].meta.rating;
+    let check = |view: &str| {
+        let i = state.borrow().current.expect("a frame");
+        app.set_rating_key_clears(false);
+        app.invoke_rating_key_clears_changed();
+        press(&app, "3");
+        press(&app, "3");
+        assert_eq!(rating(i), 3, "{view}: off, it stays");
+        app.set_rating_key_clears(true);
+        app.invoke_rating_key_clears_changed();
+        press(&app, "3");
+        assert_eq!(rating(i), 0, "{view}: on, it clears");
+        press(&app, "1");
+        assert_eq!(rating(i), 1, "{view}: set");
+        press(&app, "3");
+        assert_eq!(rating(i), 3, "{view}: another key's stars");
+        press(&app, "0");
+        press(&app, "0");
+        assert_eq!(rating(i), 0, "{view}: 0 is no toggle");
+        assert_eq!(state.borrow().current, Some(i), "{view}: stayed");
+    };
+    assert_eq!(seen(&app, &state), Seen::Develop);
+    check("Develop");
+    crate::testing::click_workspace_tab(&app, "library");
+    assert_eq!(seen(&app, &state), Seen::Library);
+    check("grid");
+    app.invoke_lightbox_enter();
+    assert!(app.get_lightbox());
+    check("lightbox");
+    app.invoke_lightbox_leave();
+    crate::testing::open_loupe(&app);
+    assert_eq!(seen(&app, &state), Seen::CullCamera);
+    check("Loupe");
+    pick_picture(&app, "developed");
+    assert_eq!(seen(&app, &state), Seen::CullDeveloped);
+    check("Loupe, developed");
+    pick_picture(&app, "camera");
+    press(&app, "c");
+    crate::testing::settle(&app);
+    assert!(app.get_compare() > 1);
+    check("Compare");
+}
+
+/// With the setting on: a mixed selection is made uniform before a
+/// press clears it, a held key is one press, undo brings the stars
+/// back, Move on steps after a clear as after any key, and the frame
+/// menu's Rating still sets what it names.
+#[test]
+fn a_rating_key_that_clears_keeps_the_other_keys_rules() {
+    let (app, state, _worker) = modes_window();
+    crate::testing::click_workspace_tab(&app, "library");
+    app.set_rating_key_clears(true);
+    app.invoke_rating_key_clears_changed();
+    let ratings = || -> Vec<u8> {
+        let st = state.borrow();
+        st.sidecars.iter().map(|s| s.meta.rating).collect()
+    };
+    press(&app, "3");
+    app.invoke_frame_clicked(3, true, false);
+    press(&app, "3");
+    assert_eq!(ratings(), [0, 0, 3, 3, 0, 0], "mixed: all set");
+    press(&app, "3");
+    assert_eq!(ratings(), [0; 6], "all the same: cleared");
+    assert_eq!(crate::testing::toast(&app), "No stars");
+    app.invoke_undo();
+    assert_eq!(ratings(), [0, 0, 3, 3, 0, 0], "one step back");
+    app.invoke_undo();
+    assert_eq!(ratings(), [0, 0, 3, 0, 0, 0], "each its own stars");
+    press(&app, Key::Escape);
+
+    // Held: the repeats do not flicker the rating.
+    app.invoke_select(0);
+    let text: slint::SharedString = "2".into();
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: text.clone() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    assert_eq!(ratings()[0], 2);
+
+    // The menu names a value.
+    app.invoke_menu_meta("rating".into(), 2);
+    assert_eq!(ratings()[0], 2);
+
+    app.set_cull_move_on(true);
+    app.invoke_cull_move_on_changed();
+    press(&app, "2");
+    assert_eq!(ratings()[0], 0);
+    assert_eq!(state.borrow().current, Some(1), "moved on");
 }
 
 /// A rating in Library's loupe (culling) moves on.
@@ -12836,4 +13102,41 @@ fn one_frame_left_in_compare_on_developed_keeps_its_tile() {
     kept.redraw();
     assert_eq!(state.borrow().culling.compare_tiles.iter().count(), 1);
     assert_eq!(app.get_picture_pill(), "", "the tile has its own");
+}
+
+/// Film switched on in Cull goes to the culled frame at the format that
+/// frame's size picks, not the last-opened one's; one that has its film
+/// already keeps its own format.
+#[test]
+fn a_film_switched_on_in_cull_picks_by_the_culled_frame() {
+    use greycard_edit::FilmFormat;
+    let app = window(3);
+    let (state, _worker) = state_for(&app, folder(3));
+    app.invoke_select(0);
+    crate::panel::film::offer(&app, greycard_engine::film::made_pack());
+    let mut st = state.borrow_mut();
+    for (f, long) in [(0, 6000), (1, 21_016), (2, 21_016)] {
+        let path = st.path_of(f).clone();
+        st.develop.opened_sizes.retain(|(p, _)| *p != path);
+        st.develop.opened_sizes.push((path, Some((long, 4000))));
+    }
+    let mut own = Edit::default();
+    own.film.negative = "test_film".into();
+    own.film.paper = "test_paper".into();
+    own.film.base = Some(0.0);
+    st.sidecars[2].record(own);
+    enter_cull(&mut st, &app, 1);
+    let plain = st.develop.edit.clone();
+    for (frame, want) in [
+        (0, FilmFormat::Mm35),
+        (1, FilmFormat::SixNine),
+        (2, FilmFormat::Mm35),
+    ] {
+        st.current = Some(frame);
+        crate::panel::film::show(&app, &plain.film);
+        app.set_film_enabled(true);
+        let edit = control_over_frame(&mut st, &app).expect("the switch moved");
+        assert!(edit.film.acts());
+        assert_eq!(edit.film.format, want, "{frame}");
+    }
 }

@@ -68,6 +68,7 @@ export component MonitorSection inherits Section {
     in-out property <bool> collapsed-monitor;
     in-out property <string> display-profile;
     in-out property <string> display-monitor;
+    in-out property <bool> monitor-follows;
     in-out property <string> display-file;
     in property <[string]> monitors;
     in property <string> display-note;
@@ -97,7 +98,15 @@ export component MonitorSection inherits Section {
         name: @tr("Monitor");
         options: root.monitors;
         current <=> root.display-monitor;
-        selected(m) => { root.display-changed(); }
+        selected(m) => {
+            root.monitor-follows = false;
+            root.display-changed();
+        }
+    }
+    if root.display-profile == "System" && root.monitors.length > 1: Toggle {
+        label: @tr("Follow the window");
+        checked <=> root.monitor-follows;
+        toggled => { root.display-changed(); }
     }
     if root.display-profile == "File": HorizontalLayout {
         spacing: Theme.space-2;

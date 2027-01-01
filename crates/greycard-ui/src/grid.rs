@@ -15,9 +15,41 @@
 pub const GAP: f32 = 4.0;
 /// The padding round the whole grid, logical pixels.
 pub const PAD: f32 = 12.0;
-/// The room a cell's lines take around its picture, logical pixels:
-/// the name's line above it (18 px) and the stars' line below (20 px).
-pub const LABEL: f32 = 38.0;
+/// The name's line above a cell's picture, logical pixels.
+pub const NAME_LINE: f32 = 18.0;
+/// The line below a cell's picture, with the stars, the flag, and the
+/// stack's control, logical pixels.
+pub const RATING_LINE: f32 = 20.0;
+/// The room both lines take around a cell's picture, logical pixels.
+/// The lightbox's tiles fill it, so its rows always have it.
+pub const LABEL: f32 = NAME_LINE + RATING_LINE;
+
+/// Which lines a cell of the grid has around its picture. Each one that
+/// is hidden gives its height back to every row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    /// The line above the picture, with the file's name and kind.
+    pub names: bool,
+    /// The line below the picture, with the stars, the flag, and the
+    /// stack's control.
+    pub ratings: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look {
+            names: true,
+            ratings: true,
+        }
+    }
+}
+
+impl Look {
+    /// The room the shown lines take around a cell's picture.
+    pub const fn label(self) -> f32 {
+        (if self.names { NAME_LINE } else { 0.0 }) + (if self.ratings { RATING_LINE } else { 0.0 })
+    }
+}
 /// The cell sizes the zoom steps through, logical pixels. The first
 /// is the smallest a name still reads under, the last as large as a
 /// thumbnail made from a camera's own preview is worth showing.
@@ -55,10 +87,10 @@ pub fn wants_bigger(made: u32, want: u32) -> bool {
     want * 4 >= made * 5
 }
 
-/// Row pitch: picture room (square cell or shaped [`picture_room`]), top and
-/// bottom caption lines, and the inter-row gap.
-pub fn row_pitch(room: f32) -> f32 {
-    room + LABEL + GAP
+/// Row pitch: picture room (square cell or shaped [`picture_room`]), the
+/// `label` its lines take, and the inter-row gap.
+pub fn row_pitch(room: f32, label: f32) -> f32 {
+    room + label + GAP
 }
 
 /// A folder tile's height: half a cell's picture, whatever the cell.
@@ -153,7 +185,7 @@ pub fn visible(
     count: i32,
     top: f32,
 ) -> Option<(i32, i32)> {
-    Layout::square(cell, columns, count, &[]).visible(offset, height, top)
+    Layout::square(cell, columns, count, &[], LABEL).visible(offset, height, top)
 }
 
 /// The rows the grid has cells for past those on screen, above and
@@ -171,7 +203,7 @@ pub fn window(
     count: i32,
     top: f32,
 ) -> (usize, usize) {
-    Layout::square(cell, columns, count, &[]).window(offset, height, top)
+    Layout::square(cell, columns, count, &[], LABEL).window(offset, height, top)
 }
 
 /// [`Layout::reveal`] over square cells.
@@ -185,7 +217,7 @@ pub fn reveal(
     selected: i32,
     top: f32,
 ) -> f32 {
-    Layout::square(cell, columns, count, &[]).reveal(offset, height, selected, top)
+    Layout::square(cell, columns, count, &[], LABEL).reveal(offset, height, selected, top)
 }
 
 /// The empty half-width beside a full row, so the cells sit in the
@@ -199,7 +231,7 @@ pub fn slack(width: f32, cell: f32, columns: i32) -> f32 {
 /// [`Layout::max_scroll`] over square cells.
 #[cfg(test)]
 pub fn max_scroll(height: f32, cell: f32, columns: i32, count: i32, top: f32) -> f32 {
-    Layout::square(cell, columns, count, &[]).max_scroll(height, top)
+    Layout::square(cell, columns, count, &[], LABEL).max_scroll(height, top)
 }
 
 /// The scroll bar's thumb keeps this far from the ends of its band,
@@ -456,7 +488,7 @@ pub fn visible_in(
     top: f32,
     heads: &[i32],
 ) -> Option<(i32, i32)> {
-    Layout::square(cell, columns, count, heads).visible(offset, height, top)
+    Layout::square(cell, columns, count, heads, LABEL).visible(offset, height, top)
 }
 
 /// [`window`] under `heads`, over square cells.
@@ -470,7 +502,7 @@ pub fn window_in(
     top: f32,
     heads: &[i32],
 ) -> (usize, usize) {
-    Layout::square(cell, columns, count, heads).window(offset, height, top)
+    Layout::square(cell, columns, count, heads, LABEL).window(offset, height, top)
 }
 
 /// [`max_scroll`] under `heads`, over square cells.
@@ -483,7 +515,7 @@ pub fn max_scroll_in(
     top: f32,
     heads: &[i32],
 ) -> f32 {
-    Layout::square(cell, columns, count, heads).max_scroll(height, top)
+    Layout::square(cell, columns, count, heads, LABEL).max_scroll(height, top)
 }
 
 /// How far a cell's picture is inset from the cell's edges, logical
@@ -509,10 +541,10 @@ pub fn picture_room(cell: f32, aspect: f32) -> f32 {
     (2.0 * INSET + inner * aspect).round().min(cell).max(0.0)
 }
 
-/// The pitch of the grid's rows, every one a square's room, which a
-/// wheel's notch is a third of.
-pub fn common_pitch(cell: f32) -> f32 {
-    row_pitch(picture_room(cell, 1.0))
+/// The pitch of the grid's rows, every one a square's room and the
+/// `label` of its lines, which a wheel's notch is a third of.
+pub fn common_pitch(cell: f32, label: f32) -> f32 {
+    row_pitch(picture_room(cell, 1.0), label)
 }
 
 /// Where a frame sits on the shaped grid: its column, its grid row,
@@ -530,7 +562,7 @@ pub struct Place {
 
 /// The grid's rows laid out once: each row's first frame, its top, and
 /// its picture room, the tallest picture in it at the cell's width; a
-/// row's pitch is that room, the name's, and the gap. The tops are a
+/// row's pitch is that room, its lines' label, and the gap. The tops are a
 /// prefix sum, so where a frame sits and which rows a scroll shows are
 /// a lookup and a binary search, not a walk over the folder.
 ///
@@ -556,19 +588,28 @@ pub struct Layout {
     body: f32,
     /// The shortest row's pitch.
     least: f32,
+    /// The room a cell's lines take around its picture.
+    label: f32,
 }
 
 impl Layout {
-    /// `count` frames in `columns` columns of `cell`, frame `i` of
-    /// shape `aspect(i)` (height over width; zero or less for not
-    /// known, laid out as [`UNKNOWN_ASPECT`]).
+    /// `count` frames in `columns` columns of `cell`, each cell's lines
+    /// taking `label` around its picture, frame `i` of shape `aspect(i)`
+    /// (height over width; zero or less for not known, laid out as
+    /// [`UNKNOWN_ASPECT`]).
     pub fn new(
         cell: f32,
         columns: i32,
         count: i32,
         heads: &[i32],
+        label: f32,
         aspect: impl Fn(i32) -> f32,
     ) -> Self {
+        let label = if label.is_finite() {
+            label.max(0.0)
+        } else {
+            LABEL
+        };
         let mut out = Self {
             columns: columns.max(1),
             count: 0,
@@ -580,6 +621,7 @@ impl Layout {
             heads: Vec::new(),
             body: 0.0,
             least: 0.0,
+            label,
         };
         if count <= 0 || columns <= 0 || !cell.is_finite() || cell <= 0.0 {
             return out;
@@ -606,7 +648,7 @@ impl Layout {
                 let room = (first..last)
                     .map(|i| picture_room(cell, aspect(i)))
                     .fold(0.0, f32::max);
-                let pitch = row_pitch(room);
+                let pitch = row_pitch(room, label);
                 least = least.min(pitch);
                 out.starts.push(first);
                 out.tops.push(y);
@@ -624,8 +666,8 @@ impl Layout {
 
     /// Every frame a square: the grid's rows, each one known height
     /// whatever its pictures' shapes, and the lightbox's tiles.
-    pub fn square(cell: f32, columns: i32, count: i32, heads: &[i32]) -> Self {
-        Self::new(cell, columns, count, heads, |_| 1.0)
+    pub fn square(cell: f32, columns: i32, count: i32, heads: &[i32], label: f32) -> Self {
+        Self::new(cell, columns, count, heads, label, |_| 1.0)
     }
 
     /// How many rows.
@@ -741,7 +783,7 @@ impl Layout {
         };
         let line = p.line as usize;
         let y = PAD + top + p.y;
-        let bottom = y + self.rooms[line] + LABEL;
+        let bottom = y + self.rooms[line] + self.label;
         let lead = if line == 0 && bottom + PAD <= height {
             0.0
         } else if self.headed[line] {
@@ -763,7 +805,7 @@ impl Layout {
     pub fn shows(&self, offset: f32, height: f32, i: i32, top: f32) -> bool {
         self.place(i).is_some_and(|p| {
             let y = PAD + top + p.y;
-            y >= offset && y + self.rooms[p.line as usize] + LABEL <= offset + height
+            y >= offset && y + self.rooms[p.line as usize] + self.label <= offset + height
         })
     }
 }
@@ -837,7 +879,7 @@ mod tests {
         // 4 columns, 11 frames, 176 cells: rows are 218 apart and the
         // first begins 12 down.
         let (cols, count, cell) = (4, 11, 176.0);
-        assert_eq!(row_pitch(cell), 218.0);
+        assert_eq!(row_pitch(cell, LABEL), 218.0);
         // At the top, a 500 tall sheet shows rows 0 to 2.
         assert_eq!(visible(0.0, 500.0, cell, cols, count, 0.0), Some((0, 10)));
         // Half a row down still shows the first row's top edge.
@@ -1232,7 +1274,7 @@ mod tests {
         assert_eq!(step_in(0, 0, -1, cols, count, &heads), 0);
         // The sheet is two headings and three rows long.
         let cell = 176.0;
-        let pitch = row_pitch(cell);
+        let pitch = row_pitch(cell, LABEL);
         assert_eq!(
             max_scroll_in(100.0, cell, cols, count, 0.0, &heads),
             2.0 * PAD + 3.0 * pitch + 2.0 * HEAD - GAP - 100.0
@@ -1260,7 +1302,7 @@ mod tests {
         // Revealing the second run's first frame from the foot brings
         // its heading in above it.
         let max = max_scroll_in(250.0, cell, cols, count, 0.0, &heads);
-        let layout = Layout::square(cell, cols, count, &heads);
+        let layout = Layout::square(cell, cols, count, &heads, LABEL);
         let to = layout.reveal(max, 250.0, 5, 0.0);
         assert_eq!(to, third - HEAD - PAD);
         // A frame below the fold comes up against the foot.
@@ -1279,19 +1321,40 @@ mod tests {
         assert_eq!(picture_room(cell, 0.0), 120.0);
         // The grid's rows are square, and the wheel's notch a third
         // of one.
-        assert_eq!(common_pitch(cell), cell + LABEL + GAP);
+        assert_eq!(common_pitch(cell, LABEL), cell + LABEL + GAP);
+        // A line the look hides gives its height back to every row.
+        assert_eq!(Look::default().label(), LABEL);
+        let names = Look {
+            names: true,
+            ratings: false,
+        };
+        assert_eq!(names.label(), NAME_LINE);
+        let bare = Look {
+            names: false,
+            ratings: false,
+        };
+        assert_eq!(common_pitch(cell, bare.label()), cell + GAP);
+        // The rows of a sheet with no lines: a cell and the gap apart,
+        // and a frame's reveal ends at its picture's foot.
+        let l = Layout::square(cell, 4, 40, &[], bare.label());
+        assert_eq!(l.place(4).unwrap().y, cell + GAP);
+        let lined = Layout::square(cell, 4, 40, &[], LABEL);
+        assert_eq!(
+            lined.reveal(0.0, 400.0, 12, 0.0) - l.reveal(0.0, 400.0, 12, 0.0),
+            3.0 * LABEL + LABEL
+        );
         // A camera's thumbnail, 176 by 117, rounds to the same room.
         assert_eq!(picture_room(cell, 117.0 / 176.0), 120.0);
         // A portrait is held to the square it had.
         assert_eq!(picture_room(cell, 1.5), cell);
         for aspect in [2.0 / 3.0, 0.0] {
-            let l = Layout::new(cell, 4, 8, &[], |_| aspect);
+            let l = Layout::new(cell, 4, 8, &[], LABEL, |_| aspect);
             assert_eq!(l.line(0), Some((0.0, 120.0)));
             assert_eq!(l.line(1), Some((162.0, 120.0)));
-            assert_eq!(row_pitch(120.0), row_pitch(cell) - 56.0);
+            assert_eq!(row_pitch(120.0, LABEL), row_pitch(cell, LABEL) - 56.0);
         }
         // The sheet is two of those rows long.
-        let l = Layout::new(cell, 4, 8, &[], |_| 0.0);
+        let l = Layout::new(cell, 4, 8, &[], LABEL, |_| 0.0);
         assert_eq!(
             l.max_scroll(100.0, 0.0),
             2.0 * PAD + 2.0 * 162.0 - GAP - 100.0
@@ -1305,7 +1368,7 @@ mod tests {
     fn a_portrait_raises_its_row_only() {
         let cell = 176.0;
         let aspect = |i: i32| if i == 5 { 1.5 } else { 2.0 / 3.0 };
-        let l = Layout::new(cell, 4, 12, &[], aspect);
+        let l = Layout::new(cell, 4, 12, &[], LABEL, aspect);
         assert_eq!(l.line(0), Some((0.0, 120.0)));
         assert_eq!(l.line(1), Some((162.0, cell)));
         assert_eq!(l.line(2), Some((162.0 + 218.0, 120.0)));
@@ -1408,7 +1471,7 @@ mod tests {
             (5, 8, 8, vec![]),
         ] {
             let aspect = shapes(seed);
-            let l = Layout::new(cell, columns, count, &heads, &aspect);
+            let l = Layout::new(cell, columns, count, &heads, LABEL, &aspect);
             let w = walk(cell, columns, count, &heads, &aspect);
             assert_eq!(l.lines(), w.firsts.len());
             assert_eq!(l.starts, w.firsts);
@@ -1480,7 +1543,7 @@ mod tests {
     fn a_layout_of_twenty_thousand_is_quick() {
         let aspect = shapes(7);
         let started = std::time::Instant::now();
-        let l = Layout::new(176.0, 8, 20_000, &[], &aspect);
+        let l = Layout::new(176.0, 8, 20_000, &[], LABEL, &aspect);
         let took = started.elapsed();
         assert_eq!(l.lines(), 2500);
         println!("layout of 20000 frames: {:.3} ms", took.as_secs_f64() * 1e3);

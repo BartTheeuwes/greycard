@@ -1982,14 +1982,17 @@ pub enum Listing {
 
 impl Listing {
     /// `folder` listed now, keeping only the names that hold `.gcd`
-    /// (without regard to ASCII case on Windows and macOS): every name
-    /// that can stand for a sidecar holds its own, so a large folder's
-    /// raws are dropped once here, not matched against each frame.
+    /// (without regard to ASCII case on Windows and macOS) or start as a
+    /// staged write's, which a long name's cut may leave without it
+    /// ([`staged_start`]): every name that can stand for a sidecar does
+    /// one or the other, so a large folder's raws are dropped once here,
+    /// not matched against each frame.
     pub fn of(folder: &Path) -> Self {
         let holds_gcd = |n: &std::ffi::OsStr| {
-            n.as_encoded_bytes()
-                .windows(EXTENSION.len())
-                .any(|w| same(w, EXTENSION.as_bytes()))
+            let n = n.as_encoded_bytes();
+            n.starts_with(STAGED.as_bytes())
+                || n.windows(EXTENSION.len())
+                    .any(|w| same(w, EXTENSION.as_bytes()))
         };
         match std::fs::read_dir(folder) {
             Ok(entries) => entries
@@ -2026,7 +2029,7 @@ impl Names {
         let name = Sidecar::path_for(raw).file_name()?.to_str()?.to_string();
         Some(Names {
             starts: [
-                format!("{STAGED}{name}."),
+                staged_start(&name),
                 format!(".{name}."),
                 format!(".syncthing.{name}"),
                 format!("~syncthing~{name}"),
@@ -2079,9 +2082,24 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 /// under a temporary name beside it, then renamed over it
 /// ([`Staged`]). A crash leaves the old file or the new one, never an
 /// empty one, and a failure leaves the old one and no temporary file.
-/// The sidecars are written so, and the rejects queue.
+/// The sidecars are written so, and every other file whose loss would
+/// lose the user something. A link at `path` is replaced by the file;
+/// [`rewrite_synced`] writes through one.
 pub fn replace_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Staged::write(path, bytes)?.commit()
+}
+
+/// [`replace_synced`] for a file the user may have linked elsewhere or
+/// closed to others: a link at `path` stays, and the file it leads to
+/// is the one replaced, by one with its permissions. A link that leads
+/// nowhere is replaced.
+pub fn rewrite_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let staged = Staged::write(&path, bytes)?;
+    if let Ok(old) = std::fs::metadata(&path) {
+        std::fs::set_permissions(staged.temp(), old.permissions())?;
+    }
+    staged.commit()
 }
 
 /// A file written whole and synced under a temporary name beside the
@@ -2113,7 +2131,7 @@ impl Staged {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let temp = path.with_file_name(staged_name(&name, std::process::id(), n));
-        write_synced_step(&temp, bytes).map_err(|(step, e)| {
+        write_synced(&temp, bytes).map_err(|(step, e)| {
             log::warn!("{}", failed_words(step, &temp, path, &e));
             e
         })?;
@@ -2208,17 +2226,18 @@ pub fn synced_writes() -> u64 {
     SYNCED.with(std::cell::Cell::get)
 }
 
-/// Write `bytes` to a new file at `path` and wait until they are on
-/// the disk: the temporary half of a write renamed into place, which
-/// must be whole before it takes the old file's name, or a crash
-/// before the filesystem flushes could keep the rename and lose the
-/// data. The contents are what must land (`sync_data`); the directory
-/// entry goes with the rename. A volume that refuses the full flush,
-/// as network shares on macOS do, gets the plain one
-/// ([`greycard_core::fs::sync_file`]); any other failure is the
-/// write's, and the file is removed.
-pub fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    write_synced_step(path, bytes).map_err(|(_, e)| e)
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    static FAIL_NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Have this thread's next [`write_synced`] stop half way with a full
+/// disk's error: a test's failed write, the same on every system and
+/// for every user, where a read-only folder is not. True when the last
+/// one asked for was still waiting, so no write came.
+#[cfg(any(test, feature = "testing"))]
+pub fn fail_next_write(fail: bool) -> bool {
+    FAIL_NEXT.replace(fail)
 }
 
 /// The start of a staged write's temporary name, before the name of the
@@ -2232,7 +2251,32 @@ pub const STAGED: &str = ".~";
 /// The temporary name a staged write of the file named `name` takes:
 /// `.~<name>.<pid>-<n>.tmp`, this process's `n`th.
 fn staged_name(name: &str, pid: u32, n: u64) -> String {
-    format!("{STAGED}{name}.{pid}-{n}.tmp")
+    format!("{}{pid}-{n}.tmp", staged_start(name))
+}
+
+/// [`staged_name`] up to the process: `.~<name>.`, the name cut where
+/// the whole would be past the 255 bytes a file name may have, so a file
+/// whose own name just fits can still be written.
+fn staged_start(name: &str) -> String {
+    const MOST: usize = 255 - ".~.4294967295-18446744073709551615.tmp".len();
+    let mut end = name.len().min(MOST);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{STAGED}{}.", &name[..end])
+}
+
+/// The name of the file a staged write named `temp` was to replace, by
+/// [`staged_name`]; none for any other name. For a folder whose
+/// leftovers, a killed process's, are cleared.
+pub fn staged_for(temp: &str) -> Option<&str> {
+    let (name, tag) = temp
+        .strip_prefix(STAGED)?
+        .strip_suffix(".tmp")?
+        .rsplit_once('.')?;
+    let (pid, n) = tag.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(pid) && digits(n)).then_some(name)
 }
 
 /// A step of a staged write, as the log names the one that failed.
@@ -2270,15 +2314,32 @@ fn failed_words(step: Step, temp: &Path, target: &Path, e: &std::io::Error) -> S
     )
 }
 
-/// [`write_synced`], with the step that failed: the file's create, the
+/// Write `bytes` to a new file at `path` and wait until they are on
+/// the disk: the temporary half of a write renamed into place, which
+/// must be whole before it takes the old file's name, or a crash
+/// before the filesystem flushes could keep the rename and lose the
+/// data. The contents are what must land (`sync_data`); the directory
+/// entry goes with the rename. A volume that refuses the full flush,
+/// as network shares on macOS do, gets the plain one
+/// ([`greycard_core::fs::sync_file`]); any other failure is the
+/// write's, and the file is removed.
+/// The error comes with the step that failed: the file's create, the
 /// write, or the flush.
-fn write_synced_step(path: &Path, bytes: &[u8]) -> std::result::Result<(), (Step, std::io::Error)> {
+fn write_synced(path: &Path, bytes: &[u8]) -> std::result::Result<(), (Step, std::io::Error)> {
     use std::io::Write;
     #[cfg(feature = "testing")]
     SYNCED.with(|n| n.set(n.get() + 1));
     let mut f = std::fs::File::create(path).map_err(|e| (Step::Create, e))?;
+    #[cfg(any(test, feature = "testing"))]
+    let cut = FAIL_NEXT.take().then_some(bytes.len() / 2);
+    #[cfg(not(any(test, feature = "testing")))]
+    let cut: Option<usize> = None;
     let written = f
-        .write_all(bytes)
+        .write_all(&bytes[..cut.unwrap_or(bytes.len())])
+        .and_then(|()| match cut {
+            Some(_) => Err(std::io::ErrorKind::StorageFull.into()),
+            None => Ok(()),
+        })
         .map_err(|e| (Step::Write, e))
         .and_then(|()| greycard_core::fs::sync_file(&f, path, false).map_err(|e| (Step::Flush, e)));
     drop(f);
@@ -2421,6 +2482,169 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A name just inside a file system's limit still has a temporary
+    /// one, cut at a character, which reads as a write on its way; and a
+    /// temporary name says what it was to replace.
+    #[test]
+    fn a_long_name_is_staged_and_a_staged_name_read_back() {
+        let dir = scratch("staged-long");
+        for name in [
+            format!("{}.cube", "x".repeat(250)),
+            format!("{}.cube", "\u{e9}".repeat(125)),
+        ] {
+            assert_eq!(name.len(), 255);
+            assert!(staged_name(&name, u32::MAX, u64::MAX).len() <= 255);
+            let path = dir.join(&name);
+            replace_synced(&path, b"one").unwrap();
+            replace_synced(&path, b"two").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        }
+        let raw = format!("{}.CR3", "y".repeat(240));
+        let temp = staged_name(&format!("{raw}.gcd"), 1, 0);
+        let names = Names::of(Path::new(&raw)).unwrap();
+        assert!(names.on_its_way(temp.as_bytes()));
+        // And by the folder's listing, though the cut took its `.gcd`.
+        assert!(!temp.contains(EXTENSION), "{temp}");
+        let raw = dir.join(raw);
+        std::fs::write(&raw, b"raw").unwrap();
+        assert!(Sidecar::surely_none(&raw));
+        std::fs::write(dir.join(&temp), b"").unwrap();
+        assert!(!Sidecar::surely_none(&raw), "a write on its way");
+
+        assert_eq!(staged_for(&staged_name("a.json", 42, 7)), Some("a.json"));
+        for other in [
+            "a.json",
+            ".~a.json.tmp",
+            ".~a.json.42.tmp",
+            ".~a.json.42-x.tmp",
+            ".~a.json.42-7.part",
+            ".a.json.42-7.tmp",
+        ] {
+            assert_eq!(staged_for(other), None, "{other}");
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A write that stops half way leaves the old file whole and no
+    /// temporary one, by either writer.
+    #[test]
+    fn a_write_cut_short_leaves_the_old_file() {
+        let dir = scratch("staged-cut");
+        let path = dir.join("a.json");
+        replace_synced(&path, b"the old").unwrap();
+        for write in [replace_synced, rewrite_synced] {
+            fail_next_write(true);
+            let e = write(&path, b"the new").unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::StorageFull);
+            assert_eq!(std::fs::read(&path).unwrap(), b"the old");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        rewrite_synced(&path, b"the new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"the new");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Writers at once: every read finds one of them whole, and so does
+    /// the end.
+    #[test]
+    fn writers_at_once_never_mix() {
+        let dir = scratch("staged-race");
+        let path = dir.join("a.json");
+        let whole = |b: &[u8]| b.len() == 4096 && b.iter().all(|x| *x == b[0]);
+        replace_synced(&path, &[b'0'; 4096]).unwrap();
+        std::thread::scope(|s| {
+            for w in *b"12" {
+                let path = &path;
+                s.spawn(move || {
+                    for _ in 0..20 {
+                        replace_synced(path, &[w; 4096]).unwrap();
+                    }
+                });
+            }
+            for _ in 0..50 {
+                // On Windows a read may meet the rename, and is refused.
+                if let Ok(b) = std::fs::read(&path) {
+                    assert!(whole(&b));
+                }
+            }
+        });
+        assert!(whole(&std::fs::read(&path).unwrap()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A linked file: [`rewrite_synced`] writes where the link leads,
+    /// with that file's permissions, and the link stays;
+    /// [`replace_synced`] puts a file in the link's place, and what it
+    /// led to is untouched.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_written_through_or_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("staged-link");
+        let away = dir.join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        let (real, link) = (away.join("real.json"), dir.join("a.json"));
+        std::fs::write(&real, b"old").unwrap();
+        std::fs::set_permissions(&real, PermissionsExt::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        rewrite_synced(&link, b"new").unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+        let mode = real.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        replace_synced(&link, b"mine").unwrap();
+        assert!(!link.is_symlink());
+        assert_eq!(std::fs::read(&link).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Where there is no file to write through to: a link that leads
+    /// nowhere is replaced, a relative one is followed from its own
+    /// folder, and a loop, a folder, and a folder not there leave what
+    /// was there, with no temporary file.
+    #[cfg(unix)]
+    #[test]
+    fn links_and_folders_in_the_way_of_a_rewrite() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("staged-odd");
+        let away = dir.join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        let count = |d: &Path| std::fs::read_dir(d).unwrap().count();
+
+        let relative = dir.join("relative.json");
+        std::fs::write(away.join("real.json"), b"old").unwrap();
+        symlink("away/real.json", &relative).unwrap();
+        rewrite_synced(&relative, b"new").unwrap();
+        assert!(relative.is_symlink());
+        assert_eq!(std::fs::read(away.join("real.json")).unwrap(), b"new");
+        assert_eq!(count(&away), 1);
+
+        let nowhere = dir.join("nowhere.json");
+        symlink(away.join("gone").join("x.json"), &nowhere).unwrap();
+        rewrite_synced(&nowhere, b"new").unwrap();
+        assert!(!nowhere.is_symlink());
+        assert_eq!(std::fs::read(&nowhere).unwrap(), b"new");
+
+        // A loop leads nowhere too.
+        let (a, b) = (dir.join("a.json"), dir.join("b.json"));
+        symlink(&a, &b).unwrap();
+        symlink(&b, &a).unwrap();
+        rewrite_synced(&a, b"new").unwrap();
+        assert_eq!(std::fs::read(&b).unwrap(), b"new");
+
+        let before = count(&dir);
+        let to_folder = dir.join("folder.json");
+        symlink(&away, &to_folder).unwrap();
+        assert!(rewrite_synced(&to_folder, b"new").is_err());
+        assert!(rewrite_synced(&away, b"new").is_err());
+        assert!(rewrite_synced(&dir.join("none").join("a.json"), b"new").is_err());
+        assert!(to_folder.is_symlink() && away.is_dir());
+        assert_eq!((count(&dir), count(&away)), (before + 1, 1));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A staged write that fails says which step, on which files, with
     /// the OS's code; the error itself is as it was.
     #[test]
@@ -2428,7 +2652,7 @@ mod tests {
         let dir = scratch("staged-failed");
         let gone = dir.join("gone").join("a.CR3.gcd");
         let temp = gone.with_file_name(staged_name("a.CR3.gcd", 1, 0));
-        let (step, e) = write_synced_step(&temp, b"{}").unwrap_err();
+        let (step, e) = write_synced(&temp, b"{}").unwrap_err();
         assert_eq!(step, Step::Create);
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
         let said = failed_words(step, &temp, &gone, &e);
@@ -2527,7 +2751,7 @@ mod tests {
         }
         assert!(Sidecar::surely_none(&raw), "strays only");
         // The listing keeps only names holding `.gcd`, in any case where
-        // folders ignore it.
+        // folders ignore it, and staged writes.
         std::fs::write(dir.join("IMG_0003.CR3"), b"").unwrap();
         std::fs::write(dir.join("IMG_0004.CR3.GCD"), b"").unwrap();
         let Listing::Names(kept) = Listing::of(&dir) else {
@@ -3587,6 +3811,7 @@ mod before_versions {
             place: false,
             paths: false,
             credit: false,
+            contact: false,
             unturned: None,
             said: None,
             stood: None,

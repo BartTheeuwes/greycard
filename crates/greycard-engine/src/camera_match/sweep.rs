@@ -137,6 +137,8 @@ fn survey(out: &Path) -> Vec<Group> {
                     taken: none(f[3]),
                     lens: none(f[4]),
                     path: PathBuf::from(f[5]),
+                    jpeg: None,
+                    lift: None,
                 });
         }
         let mut groups: Vec<Group> = groups.into_values().collect();

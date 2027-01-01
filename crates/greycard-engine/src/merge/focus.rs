@@ -61,6 +61,8 @@ use greycard_core::{
 };
 use greycard_edit::Edit;
 
+use super::give::{self, Editor};
+use super::room::Develop;
 use super::{CaFits, Files, LearnedSkipped, Progress, Step, hashes, hold, name_of, walk_frame};
 use crate::stages::{CaFitRef, MergeCa, MergeInput};
 use crate::walk::Models;
@@ -93,6 +95,9 @@ pub struct Options {
     /// The machine's available memory in bytes, in place of asking the
     /// system: for a test of the refusal.
     pub memory: Option<u64>,
+    /// The window's editor, whose own memory goes before the merge is
+    /// refused for want of it; none where nothing else is held.
+    pub editor: Option<Editor>,
     /// The learned denoiser in each frame's demosaic's place, as a
     /// bracket's; none unless asked.
     pub denoiser: Option<&'static greycard_ai::Model>,
@@ -130,6 +135,7 @@ impl Default for Options {
             out: None,
             on_exists: OnExists::default(),
             memory: None,
+            editor: None,
             denoiser: None,
             ca: CaFits::Once,
             placed: None,
@@ -161,6 +167,11 @@ pub fn reference_of(count: usize, reference: Reference) -> Option<usize> {
 /// not); this is that and a tenth.
 pub const BYTES_A_PIXEL: u64 = 115;
 
+/// [`BYTES_A_PIXEL`] when Mimizan demosaics the frames, which searches
+/// its prior on the whole frame beside the accumulators: 291 to 293
+/// counted by the allocator (`tests/focus_memory.rs`), and a tenth.
+pub const BYTES_A_PIXEL_MIMIZAN: u64 = 323;
+
 /// [`BYTES_A_PIXEL`] when each frame is walked with the learned
 /// denoiser: the network's picture and the plain demosaic beside it,
 /// the runtime, and its tiles. A stack of 24-megapixel frames made
@@ -176,13 +187,15 @@ pub const BYTES_A_FRAME: u64 = 1 << 20;
 
 /// What a stack of `frames` frames of `pixels` pixels wants at its
 /// peak: [`BYTES_A_PIXEL`] of one frame, or [`BYTES_A_PIXEL_LEARNED`]
-/// when the frames are `learned` denoised, and [`BYTES_A_FRAME`] a
-/// frame.
-pub fn wants(frames: usize, pixels: usize, learned: bool) -> u64 {
-    let a_pixel = if learned {
-        BYTES_A_PIXEL_LEARNED
-    } else {
-        BYTES_A_PIXEL
+/// when the frames are `learned` denoised, or [`BYTES_A_PIXEL_MIMIZAN`]
+/// by Mimizan (12 more beside the network's picture), and
+/// [`BYTES_A_FRAME`] a frame.
+pub fn wants(frames: usize, pixels: usize, develop: Develop, learned: bool) -> u64 {
+    let a_pixel = match (develop, learned) {
+        (Develop::Mimizan, false) => BYTES_A_PIXEL_MIMIZAN,
+        (Develop::Mimizan, true) => BYTES_A_PIXEL_MIMIZAN + 12,
+        (Develop::Demosaic | Develop::Linear, true) => BYTES_A_PIXEL_LEARNED,
+        (Develop::Demosaic | Develop::Linear, false) => BYTES_A_PIXEL,
     };
     (pixels as u64)
         .saturating_mul(a_pixel)
@@ -194,11 +207,17 @@ pub fn wants(frames: usize, pixels: usize, learned: bool) -> u64 {
 /// the machine's memory would take the process down with it. The
 /// caller asks the memory available now, not the machine's whole. A
 /// machine that will not say its memory is not asked.
-pub fn room(frames: usize, pixels: usize, memory: Option<u64>, learned: bool) -> Result<()> {
+pub fn room(
+    frames: usize,
+    pixels: usize,
+    develop: Develop,
+    memory: Option<u64>,
+    learned: bool,
+) -> Result<()> {
     let Some(memory) = memory else {
         return Ok(());
     };
-    let wants = wants(frames, pixels, learned);
+    let wants = wants(frames, pixels, develop, learned);
     if wants > memory {
         let gb = |b: u64| b as f64 / 1e9;
         bail!(
@@ -365,6 +384,15 @@ pub fn frames(
         top: 1.0,
     };
     let learned = options.denoiser.is_some();
+    // Whether the machine holds a stack of frames like this one, the
+    // editor's own memory let go first where it is short.
+    let fits = |frame: &RawFrame| {
+        let (pixels, develop) = (frame.width * frame.height, Develop::of(&frame.layout, edit));
+        let needs = wants(of, pixels, develop, learned);
+        let memory = give::available(needs, options.memory, options.editor.as_ref())
+            .or_else(greycard_ai::ram::physical);
+        room(of, pixels, develop, memory, learned)
+    };
     // Made again: the reference's tags and white read first, as its
     // placing read would take them. Every read is a blend unless the
     // stack's prior is gathered again, whose reads come first and are
@@ -380,8 +408,7 @@ pub fn frames(
         let file = &files[r];
         let (mut frame, metadata) = greycard_core::decode::decode_path_with_metadata(file)
             .with_context(|| format!("decoding {}", file.display()))?;
-        let memory = options.memory.or_else(greycard_ai::ram::available);
-        room(of, frame.width * frame.height, memory, learned)?;
+        fits(&frame)?;
         checked = true;
         // The white is the frame's own, whatever the demosaic.
         let quick = DevelopSettings {
@@ -402,8 +429,7 @@ pub fn frames(
             let (mut frame, metadata) = greycard_core::decode::decode_path_with_metadata(file)
                 .with_context(|| format!("decoding {}", file.display()))?;
             if !checked {
-                let memory = options.memory.or_else(greycard_ai::ram::available);
-                room(of, frame.width * frame.height, memory, learned)?;
+                fits(&frame)?;
                 checked = true;
             }
             if chained.is_none() && (known.is_some() || scored.get()) {
@@ -1402,6 +1428,7 @@ mod tests {
             &super::super::Overrides {
                 denoise: Some(Some("fast".into())),
                 out: None,
+                editor: None,
             },
             &Edit::default(),
             &mut crate::testing::PlainDenoiser,
@@ -1849,20 +1876,50 @@ mod tests {
         // tags, and the size is what decides. A hundred frames of 24
         // and of 60 megapixels fit in 16 GB; one frame's working set
         // past what is free does not.
-        assert_eq!(wants(21, 24_000_000, false), 2_760_000_000 + 21 * (1 << 20));
         assert_eq!(
-            wants(100, 24_000_000, false) - wants(2, 24_000_000, false),
+            wants(21, 24_000_000, Develop::Demosaic, false),
+            2_760_000_000 + 21 * (1 << 20)
+        );
+        assert_eq!(
+            wants(100, 24_000_000, Develop::Demosaic, false)
+                - wants(2, 24_000_000, Develop::Demosaic, false),
             98 << 20
         );
         assert_eq!(
-            wants(5, 24_000_000, true) - wants(5, 24_000_000, false),
+            wants(5, 24_000_000, Develop::Demosaic, true)
+                - wants(5, 24_000_000, Develop::Demosaic, false),
             24_000_000 * (BYTES_A_PIXEL_LEARNED - BYTES_A_PIXEL)
         );
-        assert!(room(100, 24_000_000, Some(16_000_000_000), false).is_ok());
-        assert!(room(100, 60_000_000, Some(16_000_000_000), false).is_ok());
-        assert!(room(2, 24_000_000, Some(2_000_000_000), false).is_err());
-        assert!(room(50, 45_000_000, None, true).is_ok());
-        let e = room(21, 24_000_000, Some(1_000_000_000), false).unwrap_err();
+        assert!(
+            room(
+                100,
+                24_000_000,
+                Develop::Demosaic,
+                Some(16_000_000_000),
+                false
+            )
+            .is_ok()
+        );
+        assert!(
+            room(
+                100,
+                60_000_000,
+                Develop::Demosaic,
+                Some(16_000_000_000),
+                false
+            )
+            .is_ok()
+        );
+        assert!(room(2, 24_000_000, Develop::Demosaic, Some(2_000_000_000), false).is_err());
+        assert!(room(50, 45_000_000, Develop::Demosaic, None, true).is_ok());
+        let e = room(
+            21,
+            24_000_000,
+            Develop::Demosaic,
+            Some(1_000_000_000),
+            false,
+        )
+        .unwrap_err();
         assert_eq!(
             e.to_string(),
             "this stack needs about 2.8 GB of memory and 1.0 GB is free: close other \
@@ -1885,6 +1942,24 @@ mod tests {
         assert!(e.to_string().contains("close other programs"), "{e}");
         assert_eq!(*heard.borrow(), [Step::Frame { index: 1, of: 2 }]);
         assert!(!dir.join("IMG_0-stack.dng").exists());
+        // The editor's own let go first, and refused only past that.
+        let needs = wants(2, 192 * 128, Develop::Demosaic, false);
+        for (gives, made) in [([needs - 1, needs - 1], false), ([0, needs], true)] {
+            let gives = give::Gives::new(&gives);
+            let ran = stack(
+                &files,
+                &Edit::default(),
+                &Options {
+                    editor: Some(Editor(gives.clone())),
+                    ..Options::default()
+                },
+                &mut NoModels,
+                &|_: Step| {},
+            );
+            assert_eq!(ran.is_ok(), made);
+            assert_eq!(*gives.asked.lock().unwrap(), [needs]);
+            assert_eq!(dir.join("IMG_0-stack.dng").exists(), made);
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

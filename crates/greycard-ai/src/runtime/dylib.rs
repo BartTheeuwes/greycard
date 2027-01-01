@@ -33,6 +33,13 @@
 //! order is: the library named by hand, the shipped one where the
 //! processor can run it, a fetched one, and else off.
 //!
+//! The same release serves on Windows on x86-64 where the shipped
+//! library is there and will not load, whatever the reason: Smart App
+//! Control refuses it unsigned, say, and Microsoft's is signed. There
+//! the shipped library is tried as part of the decision
+//! (`runtime::ours_loads`), so nothing takes the GPU for granted on a
+//! machine that will never load it.
+//!
 //! On a platform greycard ships no runtime for at all ([`SHIPS`] is
 //! false: Windows on ARM, where pyke's one build has DirectML, which
 //! greycard does not use, and none has WebGPU), there is no shipped
@@ -117,6 +124,14 @@ pub enum Unavailable {
     NotAt { path: PathBuf },
     /// It is there and would not load.
     WouldNotLoad { path: PathBuf, why: String },
+    /// The shipped library is there and was refused when the decision
+    /// tried it: `blocked` where a policy of Windows' is why, and
+    /// `runtime` Microsoft's CPU-only one to fetch in its place. The
+    /// path and the system's words are the log's ([`Refusal::line`]).
+    OursWouldNotLoad {
+        blocked: bool,
+        runtime: Option<&'static Runtime>,
+    },
 }
 
 /// The command line's word for fetching the CPU-only runtime, which
@@ -129,7 +144,9 @@ impl Unavailable {
     pub fn fetchable(&self) -> Option<&'static Runtime> {
         match self {
             Unavailable::Fetchable { runtime, .. } => Some(runtime),
-            Unavailable::NotShipped { runtime } => *runtime,
+            Unavailable::NotShipped { runtime } | Unavailable::OursWouldNotLoad { runtime, .. } => {
+                *runtime
+            }
             _ => None,
         }
     }
@@ -209,6 +226,12 @@ impl fmt::Display for Unavailable {
                     path.display()
                 )
             }
+            Unavailable::OursWouldNotLoad { blocked: true, .. } => {
+                f.write_str("Windows blocked greycard's own ONNX Runtime")
+            }
+            Unavailable::OursWouldNotLoad { blocked: false, .. } => {
+                f.write_str("Windows could not load greycard's own ONNX Runtime")
+            }
         }
     }
 }
@@ -220,6 +243,69 @@ fn listed(items: &[&str]) -> String {
         [one] => one.to_string(),
         [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
     }
+}
+
+/// Why the system would not load a library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refusal {
+    /// The loader's reason, on one line.
+    pub why: String,
+    /// Windows' number for it, where the error carries one.
+    pub number: Option<i32>,
+}
+
+impl Refusal {
+    /// From the loader's error. `libloading` keeps the number to
+    /// itself, so it is read out of the text, from every line of it:
+    /// [`chain`] keeps the first of each, and Windows' own text can run
+    /// to several with the number after the last.
+    pub fn of(e: &(dyn std::error::Error + 'static)) -> Self {
+        let number =
+            std::iter::successors(Some(e), |e| e.source()).find_map(|e| os_error(&e.to_string()));
+        let mut why = chain(e);
+        if let Some(n) = number
+            && os_error(&why).is_none()
+        {
+            why.push_str(&format!(" (os error {n})"));
+        }
+        Self { why, number }
+    }
+
+    /// Whether a policy of Windows' refused the file, rather than the
+    /// file being broken or something it needs missing.
+    pub fn blocked(&self) -> bool {
+        self.number.is_some_and(blocks)
+    }
+
+    /// The log's line for the shipped library at `path`.
+    pub fn line(&self, path: &Path) -> String {
+        let (path, why) = (path.display(), &self.why);
+        if self.blocked() {
+            format!("Windows blocked greycard's own ONNX Runtime at {path}: {why}")
+        } else {
+            format!("Windows could not load greycard's own ONNX Runtime at {path}: {why}")
+        }
+    }
+}
+
+/// The number in the "(os error N)" the standard library ends a system
+/// error's text with.
+fn os_error(text: &str) -> Option<i32> {
+    let (_, after) = text.rsplit_once("(os error ")?;
+    after.split_once(')')?.0.parse().ok()
+}
+
+/// Whether Windows' error `number` says a policy refused the file, by
+/// winerror.h's names.
+fn blocks(number: i32) -> bool {
+    matches!(
+        number,
+        577                 // ERROR_INVALID_IMAGE_HASH
+            | 1260          // ERROR_ACCESS_DISABLED_BY_POLICY
+            | 4551          // ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION
+            | 4556..=4559   // ERROR_SYSTEM_INTEGRITY_REPUTATION_*
+            | 4580..=4582 // the same
+    )
 }
 
 /// What the decision is made from, gathered by [`probe`] on a real
@@ -245,15 +331,17 @@ pub(crate) struct Facts<'a> {
 /// The library to load, or why there is none to: a library named by
 /// `GREYCARD_ORT_DYLIB` first, and taken on its word; then the library
 /// greycard ships, where `candidates` says it is, if the processor can
-/// run it; then a CPU-only runtime fetched into the store, which
+/// run it and it `loads`; then a CPU-only runtime fetched into the store, which
 /// `fetched` answers with (asked only when it is reached, as it hashes
 /// the file); and else off, saying whether that runtime can be had.
 /// Where greycard ships no runtime for the platform, the second step
 /// is not taken. `exists` is asked of each path, so a test can lay out
-/// a directory that is not there.
+/// a directory that is not there; `loads` of the shipped library alone,
+/// once it is known to exist and only when it would be the one chosen.
 pub(crate) fn decide(
     facts: &Facts<'_>,
     exists: impl Fn(&Path) -> bool,
+    loads: impl FnOnce(&Path) -> Result<(), Refusal>,
     fetched: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<Found, Unavailable> {
     let exe_dir = facts.exe.and_then(Path::parent);
@@ -280,18 +368,30 @@ pub(crate) fn decide(
     } else {
         Vec::new()
     };
+    let mut refused = None;
     if facts.missing.is_empty()
         && let Some(path) = looked.iter().find(|p| exists(p))
     {
-        return Ok(Found {
-            path: path.clone(),
-            from: Source::Shipped,
-        });
+        match loads(path) {
+            Ok(()) => {
+                return Ok(Found {
+                    path: path.clone(),
+                    from: Source::Shipped,
+                });
+            }
+            Err(refusal) => refused = Some(refusal),
+        }
     }
     if let Some(path) = fetched() {
         return Ok(Found {
             path,
             from: Source::Fetched,
+        });
+    }
+    if let Some(refusal) = refused {
+        return Err(Unavailable::OursWouldNotLoad {
+            blocked: refusal.blocked(),
+            runtime: facts.runtime,
         });
     }
     if !facts.shipped {
@@ -394,14 +494,17 @@ pub(crate) fn probe() -> Result<Found, Unavailable> {
             shipped: SHIPS,
         },
         Path::is_file,
-        || {
-            let runtime = runtime?;
-            let store = crate::Store::user().ok()?;
-            store
-                .have_runtime(runtime)
-                .then(|| store.runtime_library(runtime))
-        },
+        super::ours_loads,
+        || fetched_in(&crate::Store::user().ok()?, runtime?),
     )
+}
+
+/// The library of `runtime` in `store`, if it is there as its
+/// publisher published it.
+fn fetched_in(store: &crate::Store, runtime: &Runtime) -> Option<PathBuf> {
+    store
+        .have_runtime(runtime)
+        .then(|| store.runtime_library(runtime))
 }
 
 /// The x86-64-v3 instructions pyke's build of ONNX Runtime assumes
@@ -486,9 +589,14 @@ mod tests {
         }
     }
 
+    /// A library that loads, as every one is taken to off Windows.
+    fn loads(_: &Path) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     /// The decision's path, with no CPU-only runtime fetched.
     fn decided(facts: &Facts<'_>, exists: impl Fn(&Path) -> bool) -> Result<PathBuf, Unavailable> {
-        decide(facts, exists, || None).map(|f| f.path)
+        decide(facts, exists, loads, || None).map(|f| f.path)
     }
 
     const RUNTIME: &Runtime = &crate::registry::ONNXRUNTIME_CPU_LINUX_X64;
@@ -507,7 +615,7 @@ mod tests {
             ..facts(&["AVX2", "BMI2"], None, exe)
         };
         // Not fetched yet: fetchable, whatever is beside.
-        let off = decide(&short, there, || None).unwrap_err();
+        let off = decide(&short, there, loads, || None).unwrap_err();
         assert_eq!(off.fetchable(), Some(RUNTIME));
         let line = off.to_string();
         assert!(line.starts_with("the AI features are off until"), "{line}");
@@ -529,7 +637,7 @@ mod tests {
         );
         // Without a runtime to fetch (a platform the registry has none
         // for): off as before, and nothing offered.
-        let none = decide(&facts(&["AVX2"], None, exe), there, || None).unwrap_err();
+        let none = decide(&facts(&["AVX2"], None, exe), there, loads, || None).unwrap_err();
         assert!(matches!(none, Unavailable::Processor { .. }));
         assert_eq!(none.fetchable(), None);
         assert!(!none.to_string().contains(FETCH_RUNTIME));
@@ -538,7 +646,7 @@ mod tests {
         let store = PathBuf::from("/home/u/.cache/greycard/models/rt").join(LIBRARY);
         let fetched = || Some(store.clone());
         assert_eq!(
-            decide(&short, there, fetched),
+            decide(&short, there, loads, fetched),
             Ok(Found {
                 path: store.clone(),
                 from: Source::Fetched
@@ -571,7 +679,7 @@ mod tests {
             Some(store.clone())
         };
         assert_eq!(
-            from(decide(&with(&[], env), everything, fetched)),
+            from(decide(&with(&[], env), everything, loads, fetched)),
             Ok(Source::Named)
         );
         assert!(
@@ -579,7 +687,7 @@ mod tests {
             "the fetched one is not hashed when not wanted"
         );
         assert_eq!(
-            from(decide(&with(&["AVX2"], env), everything, || Some(
+            from(decide(&with(&["AVX2"], env), everything, loads, || Some(
                 store.clone()
             ))),
             Ok(Source::Named)
@@ -592,13 +700,13 @@ mod tests {
             Some(store.clone())
         };
         assert_eq!(
-            from(decide(&with(&[], None), only_beside, fetched)),
+            from(decide(&with(&[], None), only_beside, loads, fetched)),
             Ok(Source::Shipped)
         );
         assert!(!asked.get());
         // One that cannot: the fetched one, though the shipped is there.
         assert_eq!(
-            from(decide(&with(&["BMI2"], None), only_beside, || Some(
+            from(decide(&with(&["BMI2"], None), only_beside, loads, || Some(
                 store.clone()
             ))),
             Ok(Source::Fetched)
@@ -606,19 +714,21 @@ mod tests {
         // A processor that can, with nothing beside (a build without
         // the script): a fetched one still serves.
         assert_eq!(
-            from(decide(&with(&[], None), nothing, || Some(store.clone()))),
+            from(decide(&with(&[], None), nothing, loads, || Some(
+                store.clone()
+            ))),
             Ok(Source::Fetched)
         );
         // Nothing anywhere: off, fetchable only where the processor is
         // why; a build without its library is told how to make it.
         assert!(
-            decide(&with(&["BMI2"], None), nothing, || None)
+            decide(&with(&["BMI2"], None), nothing, loads, || None)
                 .unwrap_err()
                 .fetchable()
                 .is_some()
         );
         assert!(matches!(
-            decide(&with(&[], None), nothing, || None),
+            decide(&with(&[], None), nothing, loads, || None),
             Err(Unavailable::NotBeside { .. })
         ));
     }
@@ -654,7 +764,7 @@ mod tests {
             Some(store.clone())
         };
         assert_eq!(
-            decide(&unshipped(env), everything, fetched),
+            decide(&unshipped(env), everything, loads, fetched),
             Ok(Found {
                 path: named.clone(),
                 from: Source::Named
@@ -664,13 +774,13 @@ mod tests {
         // Then the fetched one, though a library sits beside: none is
         // shipped here, so one there is nobody's to trust.
         assert_eq!(
-            from(decide(&unshipped(None), only_beside, || Some(
+            from(decide(&unshipped(None), only_beside, loads, || Some(
                 store.clone()
             ))),
             Ok(Source::Fetched)
         );
         // Then off, the kind that offers the fetch, whatever is beside.
-        let off = decide(&unshipped(None), only_beside, || None).unwrap_err();
+        let off = decide(&unshipped(None), only_beside, loads, || None).unwrap_err();
         assert_eq!(
             off,
             Unavailable::NotShipped {
@@ -702,6 +812,7 @@ mod tests {
                 ..unshipped(None)
             },
             only_beside,
+            loads,
             || None,
         )
         .unwrap_err();
@@ -817,6 +928,192 @@ mod tests {
         // A path that is not there is kept as given.
         assert_eq!(real_exe(dir.join("gone")), dir.join("gone"));
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The shipped library is there and the system will not load it:
+    /// off until Microsoft's is fetched, by a line that says which of
+    /// the two it was and carries neither path nor number; and once it
+    /// is in the store, that one, on the CPU.
+    #[test]
+    fn a_shipped_library_that_will_not_load_gives_way_to_the_fetched_one() {
+        let runtime = &crate::registry::ONNXRUNTIME_CPU_WINDOWS_X64;
+        let exe = Path::new("/opt/greycard/greycard-ui");
+        let beside = Path::new("/opt/greycard").join(LIBRARY);
+        let there = |p: &Path| p == beside;
+        let windows = Facts {
+            runtime: Some(runtime),
+            ..facts(&[], None, exe)
+        };
+        let refusal = |number: i32| Refusal {
+            why: format!("LoadLibraryExW failed: Some words. (os error {number})"),
+            number: Some(number),
+        };
+        for (number, blocked, reason) in [
+            (4551, true, "Windows blocked greycard's own ONNX Runtime"),
+            (
+                126,
+                false,
+                "Windows could not load greycard's own ONNX Runtime",
+            ),
+        ] {
+            let off = decide(&windows, there, |_| Err(refusal(number)), || None).unwrap_err();
+            assert_eq!(
+                off,
+                Unavailable::OursWouldNotLoad {
+                    blocked,
+                    runtime: Some(runtime)
+                }
+            );
+            assert_eq!(off.fetchable(), Some(runtime));
+            assert_eq!(off.reason(), reason);
+            assert_eq!(
+                off.to_string(),
+                format!(
+                    "the AI features are off until Microsoft's ONNX Runtime for the CPU is \
+                     downloaded ({FETCH_RUNTIME}): {reason}"
+                )
+            );
+
+            let store = PathBuf::from("/models/rt").join(LIBRARY);
+            assert_eq!(
+                decide(
+                    &windows,
+                    there,
+                    |_| Err(refusal(number)),
+                    || Some(store.clone())
+                ),
+                Ok(Found {
+                    path: store.clone(),
+                    from: Source::Fetched
+                })
+            );
+        }
+    }
+
+    /// Only a shipped library about to be chosen is tried: not one
+    /// named by hand, not one the processor cannot run, and not one
+    /// that is missing, which keeps its own line and is offered no
+    /// download. One that loads is chosen and the store is not asked.
+    #[test]
+    fn only_the_shipped_library_about_to_be_chosen_is_tried() {
+        let exe = Path::new("/opt/greycard/greycard-ui");
+        let beside = Path::new("/opt/greycard").join(LIBRARY);
+        let there = |p: &Path| p == beside;
+        let with = |missing: &'static [&'static str], env: Option<&'static OsStr>| Facts {
+            runtime: Some(&crate::registry::ONNXRUNTIME_CPU_WINDOWS_X64),
+            ..facts(missing, env, exe)
+        };
+        let never = |_: &Path| -> Result<(), Refusal> { panic!("tried") };
+
+        let named = decide(&with(&[], Some(OsStr::new("/a"))), |_| true, never, || None);
+        assert_eq!(named.unwrap().from, Source::Named);
+        let short = decide(&with(&["AVX2"], None), there, never, || None);
+        assert!(matches!(short, Err(Unavailable::Fetchable { .. })));
+        let gone = decide(&with(&[], None), |_| false, never, || None).unwrap_err();
+        assert!(matches!(gone, Unavailable::NotBeside { .. }));
+        assert_eq!(gone.fetchable(), None);
+        assert!(gone.to_string().contains("beside greycard"), "{gone}");
+
+        let tried = std::cell::RefCell::new(Vec::new());
+        let found = decide(
+            &with(&[], None),
+            there,
+            |p| {
+                tried.borrow_mut().push(p.to_path_buf());
+                Ok(())
+            },
+            || panic!("the store is not asked"),
+        );
+        assert_eq!(found.unwrap().from, Source::Shipped);
+        assert_eq!(tried.into_inner(), [beside]);
+    }
+
+    /// A runtime in the store is taken by its hash: not from an empty
+    /// store, and not one whose bytes are not its publisher's.
+    #[test]
+    fn a_fetched_runtime_is_taken_from_the_store_by_its_hash() {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-dylib-fetched-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        greycard_core::testing::remove_dir_retry(&dir);
+        let store = crate::Store::at(&dir);
+        let runtime = Runtime {
+            library: crate::registry::Member {
+                path: "onnxruntime.dll",
+                name: "onnxruntime.dll",
+                bytes: 3,
+                // Of "abc".
+                sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            },
+            ..crate::registry::ONNXRUNTIME_CPU_WINDOWS_X64
+        };
+        let library = dir
+            .join("onnxruntime-1.28.0-cpu-windows-x64")
+            .join("onnxruntime.dll");
+        assert_eq!(fetched_in(&store, &runtime), None);
+        std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+        std::fs::write(&library, b"abd").unwrap();
+        assert_eq!(fetched_in(&store, &runtime), None);
+        std::fs::write(&library, b"abc").unwrap();
+        assert_eq!(fetched_in(&store, &runtime), Some(library));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// An error with one under it, as `libloading`'s is on Windows.
+    #[derive(Debug)]
+    struct Failed(&'static str, Option<Box<Failed>>);
+    impl fmt::Display for Failed {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+    impl std::error::Error for Failed {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_deref().map(|e| e as _)
+        }
+    }
+
+    /// The number is read from any line of the system's text and kept
+    /// in the one line that is said; the log tells a block from any
+    /// other failure, and both carry the number and the path.
+    #[test]
+    fn a_refusal_carries_the_systems_number_and_says_a_block_apart() {
+        let of = |text: &'static str| {
+            Refusal::of(&Failed(
+                "LoadLibraryExW failed",
+                Some(Box::new(Failed(text, None))),
+            ))
+        };
+        let path = Path::new("/g/onnxruntime.dll");
+        let blocked = of("An Application Control policy has blocked this file. (os error 4551)");
+        assert_eq!(blocked.number, Some(4551));
+        assert_eq!(
+            blocked.line(path),
+            "Windows blocked greycard's own ONNX Runtime at /g/onnxruntime.dll: LoadLibraryExW \
+             failed: An Application Control policy has blocked this file. (os error 4551)"
+        );
+        let lines = of("Blocked by policy.\r\nBad reputation.\r\n (os error 4556)");
+        assert!(lines.blocked());
+        assert_eq!(
+            lines.why,
+            "LoadLibraryExW failed: Blocked by policy. (os error 4556)"
+        );
+        let missing = of("The specified module could not be found. (os error 126)");
+        assert_eq!(missing.number, Some(126));
+        assert_eq!(
+            missing.line(path),
+            "Windows could not load greycard's own ONNX Runtime at /g/onnxruntime.dll: LoadLibraryExW \
+             failed: The specified module could not be found. (os error 126)"
+        );
+        // No number, as `dlopen` gives none: its words as they are.
+        let elf = of("invalid ELF header");
+        assert_eq!((elf.number, elf.blocked()), (None, false));
+        assert_eq!(elf.why, "LoadLibraryExW failed: invalid ELF header");
+        for n in [193, 2, 5, 0, 4550, 4552, 4560] {
+            assert!(!blocks(n), "{n}");
+        }
     }
 
     /// `ort`'s load error says `dlopen` failed; why is the error it

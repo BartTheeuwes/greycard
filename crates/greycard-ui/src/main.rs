@@ -78,9 +78,9 @@ mod window_fit;
 // binary; named here as they were when they were the binary's own.
 pub(crate) use greycard_ui::{
     archive, carried, collections, cull, delete, display, edit_in, export_menu, export_name,
-    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log,
-    move_frames, naming, outline, placeholder, preset_fit, scrolling, selection, sort, strip, tags,
-    tool_results, wheel, zoom,
+    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log, look,
+    move_frames, naming, outline, placeholder, preset_fit, regroup, scrolling, selection, sort,
+    strip, tags, tool_results, wheel, zoom,
 };
 
 // The window's words: `crate::tr!` here as in the library, and the
@@ -485,7 +485,7 @@ struct Cli {
     #[arg(long)]
     scope: Option<String>,
     /// Weigh the scopes by the chosen adjustment's mask from the
-    /// start (the panel's Selection toggle), for a screenshot with
+    /// start (the panel's Mask toggle), for a screenshot with
     /// --show-mask
     #[arg(long)]
     scope_selection: bool,
@@ -841,6 +841,7 @@ impl State {
                 facets_wanted: Vec::new(),
                 awaiting_index: false,
                 last_folder: None,
+                restored: None,
                 select_at_start: None,
                 not_reopened: None,
                 overrides_at_start: None,
@@ -925,6 +926,7 @@ impl State {
                 export_checks: 0,
                 export_looking: None,
                 export_one_line: None,
+                export_reveal: Default::default(),
                 export_said: None,
                 export_pending: None,
                 export_pending_policy: export::OnExists::Overwrite,
@@ -940,6 +942,7 @@ impl State {
                 edit_in: Default::default(),
                 merge_relist: false,
                 merge_edits: HashMap::new(),
+                brackets: Default::default(),
                 sync: sync::Sync::default(),
                 saves: Default::default(),
                 unsaved: Default::default(),
@@ -948,6 +951,7 @@ impl State {
             culling: owners::Culling {
                 cull: None,
                 cull_move_on: false,
+                rating_key_clears: false,
                 loupe_cull: false,
                 show_developed: false,
                 developed: None,
@@ -973,6 +977,14 @@ impl State {
                 compare_tiles: Rc::new(VecModel::default()),
                 drawn: None,
                 owed: None,
+                landed: None,
+                landed_kept: None,
+                // A test's landings are kept at once; one asks for more.
+                landed_every: if cfg!(test) {
+                    std::time::Duration::ZERO
+                } else {
+                    panel::startup::CHOICES_EVERY
+                },
                 laid: None,
                 // The scopes come back as the previews do.
                 scope: {
@@ -1082,6 +1094,8 @@ impl State {
                 live: None,
                 send_now: false,
                 held_reduced: Default::default(),
+                film_waits: Vec::new(),
+                film_mask_landed: false,
                 held_in_full: false,
                 save_timer: slint::Timer::default(),
                 moving: None,
@@ -1194,6 +1208,8 @@ impl State {
                 reasks: Default::default(),
                 quiet: Default::default(),
                 opened_shapes: HashMap::new(),
+                preset_shapes: HashMap::new(),
+                none_found: Vec::new(),
                 sought: Default::default(),
                 store: None,
                 lens: LensReport::NoDatabase,
@@ -1206,6 +1222,8 @@ impl State {
                 camera: (String::new(), String::new()),
                 other_names: Vec::new(),
                 looks: Vec::new(),
+                looks_kept: Default::default(),
+                by_name: Default::default(),
                 look: None,
                 look_for: None,
                 profile_tone: None,
@@ -1302,12 +1320,14 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::landscape::install(app, &state);
     panel::browser::install(app, &state, &worker);
     panel::words::install(app, &state, &worker);
+    panel::fields::install(app, &state, &worker);
     panel::color::install(app, &state, &worker);
     panel::viewport::install(app, &state, &worker);
     panel::deliver::install(app, &state, &worker);
     panel::export_profiles::install(app, &state);
     panel::export_menu::install(app, &state, &worker);
     panel::export_queue::install(app, &state, &worker);
+    panel::export_reveal::install(app, &state);
     panel::queue_view::install(app, &state, &worker);
     panel::edit::install(app, &state, &worker);
     panel::order::install(app);
@@ -1326,6 +1346,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::menu::install(app, &state, &worker);
     panel::strip_bar::install(app, &state, &worker);
     panel::strip_look::install(app, &state);
+    panel::grid_look::install(app, &state);
     panel::pop_menu::install(app);
     picture_tip::install(app, &state);
     toast::install(app, &state.borrow().window.toasts);

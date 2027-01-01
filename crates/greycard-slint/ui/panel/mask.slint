@@ -1,18 +1,21 @@
-// The Masks tab: the Adjustments list, pinned above the tab's
-// scrolling sections so Global or another mask is one click from any
-// slider, and the chosen mask's own controls, its shapes, and the one
-// row that adds another to it, the first of those sections.
-
+// The Masks tab: the masks list, pinned above the tab's scrolling
+// sections so another mask or shape is one click from any slider, and
+// the chosen mask's own controls and its chosen shape's settings, the
+// first of those sections.
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme, LabelColumn } from "../theme.slint";
-import { Tips, TipArea, Section, EditSlider, RangeSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys, TextField, MaskModels, DragEdge } from "../controls.slint";
+import { Tips, TipArea, Section, EditSlider, RangeSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, TextField, MaskModels, DragEdge } from "../controls.slint";
+import { Eye, IconButton, ToggleButton } from "../kit/mod.slint";
+import { IntersectSub, PeopleMenuPopup, QuickBrushMenuPopup, ShapePickerMenu } from "../widgets/mask-menus.slint";
+import { MaskAction, MasksState, ShapeAction } from "../stores/masks.slint";
 
 // A model at work on a mask or a shape, in its row: a throbber where
 // a row's icons are, a quarter of a ring in the accent turning once a
 // second on its track, as the jobs' ring turns while it cannot say how
 // far it has got.
 component Finding inherits Rectangle {
+    in property <length> icon-size: Theme.icon;
     width: Theme.control-height - 4px;
     property <angle> from: mod(animation-tick() / 1ms, 1000) / 1000 * 360deg;
     // On a view box of 20 with a radius of 8: the stroke stays inside.
@@ -21,8 +24,8 @@ component Finding inherits Rectangle {
     property <float> end-x: 10 + 8 * sin(self.from + 90deg);
     property <float> end-y: 10 - 8 * cos(self.from + 90deg);
     Path {
-        width: Theme.icon;
-        height: Theme.icon;
+        width: root.icon-size;
+        height: root.icon-size;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         viewbox-width: 20;
@@ -33,8 +36,8 @@ component Finding inherits Rectangle {
         commands: "M 10 2 A 8 8 0 1 1 10 18 A 8 8 0 1 1 10 2";
     }
     Path {
-        width: Theme.icon;
-        height: Theme.icon;
+        width: root.icon-size;
+        height: root.icon-size;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         viewbox-width: 20;
@@ -43,26 +46,176 @@ component Finding inherits Rectangle {
         stroke: Theme.accent;
         stroke-width: 1.5px;
         stroke-line-cap: round;
-        commands: "M " + root.start-x + " " + root.start-y + " A 8 8 0 0 1 " + root.end-x + " " + root.end-y;
+        // Elements, as the jobs' ring: no number goes through a string.
+        MoveTo { x: root.start-x; y: root.start-y; }
+        ArcTo { x: root.end-x; y: root.end-y; radius-x: 8; radius-y: 8; large-arc: false; sweep: true; }
     }
 }
 
-// The list: Global, then each mask with its switch, the chosen one
-// with its bin; then New mask. It never scrolls with the sections
-// under it. Left to the window, it holds at most six rows, and fewer
-// in a short window, before it scrolls inside itself, so a long list
-// or a short window leaves the sections their room. A drag on its foot
-// sets how many rows it shows, kept between runs; a double-click there
-// gives the count back to the window. Folded, its header names the
-// chosen row. A right-click on a mask offers a copy of it below, or
-// the mask clipboard; on any row, once the clipboard holds a mask, its
-// paste.
+// The Masks tab with no mask yet: a shape picked here makes the first
+// mask with that shape in it, in one click.
+export component MaskEmptyPicker inherits VerticalLayout {
+    // The Depth shape's model is in the store or can be had.
+    in property <bool> depth-offered;
+    // Whether the mask clipboard holds a mask, which a button here
+    // then pastes as this frame's first.
+    in property <bool> mask-held;
+    // Whether a frame is selected so a Quick Brush can paint on it.
+    in property <bool> has-frame;
+    callback create-with-shape(string);
+    callback create-with-part(string);
+    callback create-with-landscape();
+    callback quick-brush(string);
+    callback paste-mask();
+    callback menu-opening();
+    padding: Theme.space-2;
+    spacing: Theme.space-2;
+    Text {
+        text: @tr("New mask");
+        color: Theme.text;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-semibold;
+        letter-spacing: 0.7px;
+        vertical-alignment: center;
+        height: 24px;
+    }
+    // The learned shapes, two a row.
+    VerticalLayout {
+        spacing: Theme.space-1 + 2px;
+        HorizontalLayout {
+            spacing: Theme.space-1 + 2px;
+            subject-button := PanelButton {
+                text: @tr("Subject");
+                icon: @image-url("../icons/user-round.svg");
+                fetches: MaskModels.subject-missing;
+                clicked => { root.create-with-shape("Subject"); }
+            }
+            sky-button := PanelButton {
+                text: @tr("Sky");
+                icon: @image-url("../icons/cloud.svg");
+                fetches: MaskModels.sky-missing;
+                clicked => { root.create-with-shape("Sky"); }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-1 + 2px;
+            background-button := PanelButton {
+                text: @tr("Background");
+                icon: @image-url("../icons/image.svg");
+                fetches: MaskModels.subject-missing;
+                clicked => { root.create-with-shape("Background"); }
+            }
+            landscape-button := PanelButton {
+                text: @tr("Landscape");
+                icon: @image-url("../icons/mountain.svg");
+                fetches: MaskModels.sky-missing;
+                clicked => { root.create-with-landscape(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-1 + 2px;
+            object-button := PanelButton {
+                text: @tr("Object");
+                icon: @image-url("../icons/mouse-pointer-click.svg");
+                fetches: MaskModels.object-missing;
+                clicked => { root.create-with-shape("Object"); }
+            }
+            parts-button := PanelButton {
+                text: @tr("People");
+                icon: @image-url("../icons/users-round.svg");
+                fetches: MaskModels.people-missing;
+                clicked => {
+                    root.menu-opening();
+                    empty-parts-menu.open(0px, self.height);
+                }
+                empty-parts-menu := PeopleMenuPopup {
+                    part-picked(p) => { root.create-with-part(p); }
+                }
+            }
+        }
+        if root.depth-offered: HorizontalLayout {
+            spacing: Theme.space-1 + 2px;
+            depth-button := PanelButton {
+                text: @tr("Depth");
+                icon: @image-url("../icons/layers.svg");
+                clicked => { root.create-with-shape("Depth"); }
+            }
+            Rectangle { }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+    // The drawn shapes.
+    HorizontalLayout {
+        spacing: Theme.space-1 + 2px;
+        brush-button := PanelButton {
+            text: @tr("Brush");
+            icon: @image-url("../icons/brush.svg");
+            clicked => { root.create-with-shape("Brush"); }
+        }
+        linear-button := PanelButton {
+            text: @tr("Linear");
+            icon: @image-url("../icons/mask-linear.svg");
+            clicked => { root.create-with-shape("Linear"); }
+        }
+        radial-button := PanelButton {
+            text: @tr("Radial");
+            icon: @image-url("../icons/mask-radial.svg");
+            clicked => { root.create-with-shape("Radial"); }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+    // The ranges.
+    HorizontalLayout {
+        spacing: Theme.space-1 + 2px;
+        luminance-button := PanelButton {
+            text: @tr("Luminance");
+            icon: @image-url("../icons/sun.svg");
+            clicked => { root.create-with-shape("Luminance"); }
+        }
+        color-button := PanelButton {
+            text: @tr("Color");
+            icon: @image-url("../icons/palette.svg");
+            clicked => { root.create-with-shape("Color"); }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+    // Covers the whole frame, ready to edit as is or subtract shapes from.
+    fill-frame-button := PanelButton {
+        // New mask: a mask over all of the picture
+        text: @tr("Fill frame");
+        icon: @image-url("../icons/mask-fill-frame.svg");
+        clicked => { root.create-with-shape("Fill frame"); }
+    }
+    // A brush with its mask's edit already set, from a menu of them.
+    quick-brush-button := PanelButton {
+        text: @tr("Quick Brush");
+        icon: @image-url("../icons/brush.svg");
+        enabled: root.has-frame;
+        clicked => {
+            root.menu-opening();
+            empty-quick-brush-menu.open(0px, self.height);
+        }
+        empty-quick-brush-menu := QuickBrushMenuPopup {
+            picked(which) => { root.quick-brush(which); }
+        }
+    }
+    // A mask copied on another frame: pasted here as this one's first.
+    if root.mask-held: paste-button := PanelButton {
+        text: @tr("Paste mask");
+        clicked => { root.paste-mask(); }
+    }
+}
+
+// Masks list showing each mask row and the selected mask's shapes below it,
+// with Add/Subtract buttons and Show overlay beneath. Scrolls independently
+// of the sections below and auto-sizes up to six mask rows unless resized.
 export component AdjustmentsList inherits Section {
     in-out property <[string]> adjustment-names;
     in-out property <int> target;
     in-out property <[bool]> adjustment-on;
-    // One per mask: a shape of it waits on its model, which its row
-    // says whichever mask is chosen.
+    // One per mask: true while any shape in that mask is waiting on a
+    // model. Shown on the mask row while its shapes are folded or
+    // unselected.
     in property <[bool]> adjustment-pending;
     in-out property <bool> collapsed-adjustments;
     callback target-changed(int);
@@ -72,14 +225,25 @@ export component AdjustmentsList inherits Section {
     in-out property <int> mask-lit: -1;
     callback lit-changed();
     changed adjustment-names => { root.mask-lit = -1; root.lit-changed(); }
-    callback new-mask();
-    in property <bool> has-frame;
-    callback quick-brush(string);
-    callback delete-adjustment();
+    // The shape whose row is under the pointer, or -1: the view shows
+    // it alone in red, whatever Show overlay says.
+    in-out property <int> shape-lit: -1;
+    callback shape-lit-changed();
+    changed component-names => {
+        root.shape-lit = -1;
+        root.shape-lit-changed();
+        root.fit-rows();
+    }
     in property <bool> ctrl-click-menu;
     // Whether the mask clipboard holds a mask, which the menu then
     // offers to paste.
     in property <bool> mask-held;
+    // The menu's mask: whether it is inverted, and how many masks have
+    // no shape.
+    in property <bool> menu-inverted;
+    in property <int> empty-masks;
+    // Whether the menu's mask has a shape, for Intersect with.
+    in property <bool> menu-has-shapes;
     // A mask, by its index among the masks: copied below itself, or
     // onto the mask clipboard; the clipboard's mask pasted.
     callback duplicate-mask(int);
@@ -87,33 +251,176 @@ export component AdjustmentsList inherits Section {
     // Every mask, as Copy settings with only the masks checked.
     callback copy-masks();
     callback paste-mask();
+    // Mask row context menu and shortcut actions on mask index `int`.
+    callback mask-action(MaskAction, int);
+    // The chosen mask's name, edited in its row: by Rename in its
+    // menu, and at once for a mask the menu bar's New mask made.
+    in-out property <string> adjustment-name;
+    callback renamed();
+    in-out property <bool> name-wanted: false;
+    // The chosen mask's row holds its name's field.
+    property <bool> naming;
+    // Track whether the inline name field is registered with `Typing.boxes`
+    // so it increments and decrements once, and releases keyboard focus if
+    // destroyed while focused (for example, when switching masks).
+    property <bool> name-counted;
+    function name-focus(on: bool) {
+        if (on != root.name-counted) {
+            root.name-counted = on;
+            Typing.box-focus(on);
+        }
+    }
+    changed naming => {
+        if (!root.naming && root.name-counted) {
+            root.name-focus(false);
+            Typing.done += 1;
+        }
+    }
     callback focus-keys();
     callback menu-done();
     pure callback menu-shown() -> bool;
+    // The Depth shape's model is in the store or can be had.
+    in property <bool> depth-offered;
+    // One per shape: its learned mask failed on every try, and a
+    // warning in its row asks for it again.
+    in property <[bool]> shape-failed;
+    callback retry-shape(int);
+    // One per shape: its learned mask is asked for and not yet made,
+    // and a throbber in its row turns until it is.
+    in property <[bool]> shape-pending;
+    in-out property <[string]> component-names;
+    in-out property <[bool]> component-on;
+    in-out property <[bool]> shape-invert;
+    // Selected shape row, or -1 when the mask itself is selected.
+    in-out property <int> component;
+    property <bool> mask-itself: root.component < 0 || root.component-names.length == 0;
+    in-out property <bool> show-mask;
+    callback show-mask-toggled();
+    callback view-changed();
+    callback component-changed(int);
+    callback shape-toggled(int);
+    callback add-shape(string, string);
+    // A part from the People menu, by its label, joined by the mode.
+    callback add-part(string, string);
+    // The Landscape entry, joined by the mode: the model runs once on
+    // the picture, and a menu of only what it found opens from Rust
+    // once the answer is in, each entry's words and the kind it makes.
+    callback find-landscape(string);
+    callback add-landscape(string);
+    in-out property <[string]> landscape-offers;
+    in-out property <[string]> landscape-kinds;
+    in-out property <bool> landscape-menu-shown;
+    // Whether the menu raised is still the chosen mask's to open.
+    pure callback landscape-menu-wanted() -> bool;
+    // Raised from Rust, for a snapshot of the People menu.
+    in-out property <bool> parts-menu-shown;
+    // A new mask with a shape, a part, or a landscape in it at once,
+    // from New mask's menu.
+    callback create-with-shape(string);
+    callback create-with-part(string);
+    callback create-with-landscape();
+    // Whether a frame is selected so a Quick Brush can paint on it.
+    in property <bool> has-frame;
+    // A Quick Brush picked from the New mask menu, by its id.
+    callback quick-brush(string);
+    // A menu about to open: the window's keys take the focus first, as
+    // Fit's menu does, so the click that closes it is no click, and a
+    // pick leaves the keys with them, not with the button.
+    callback menu-opening();
+    // How Add or Subtract joins the shape its menu picks.
+    property <string> pending-op: "Add";
     // The row the menu was asked on.
     property <int> menu-row;
-    function open-menu(i: int, x: length, y: length) {
-        if (i == 0 && !root.mask-held) { return; }
+    // Whether the selected mask's shapes are folded under its row. Resets
+    // to false whenever another mask is selected.
+    property <bool> shapes-folded;
+    property <length> shape-pitch: Theme.control-height - 4px + 2px;
+    // Index of the shape whose menu is open.
+    property <int> menu-shape;
+    function open-shape-menu(si: int, x: length, y: length) {
+        root.focus-keys();
+        // Select the shape before opening its menu. Shape rows do not shift
+        // when selected.
+        if (si != root.component) { root.component-changed(si); }
+        root.menu-shape = si;
+        root.menu-counts();
+        shape-menu.open(x - frame.absolute-position.x, y - frame.absolute-position.y);
+    }
+    // A right-click chooses its row's mask first. The ⋯ button does
+    // not, so the rows stay where they are under the pointer.
+    function open-menu(i: int, x: length, y: length, choose: bool) {
+        if (i == 0) { return; }
         root.focus-keys();
         root.menu-row = i;
+        if (choose) { root.choose-menu-row(); }
+        // Refresh the menu's state for its mask before opening.
+        root.mask-action(MaskAction.menu, i - 1);
+        root.menu-counts();
         menu.open(x - frame.absolute-position.x, y - frame.absolute-position.y);
     }
+    // An entry that works on the chosen mask, or ends with its mask
+    // chosen, chooses the menu's mask first. Choosing puts down a
+    // dropper or a tool taken up for the mask chosen before.
+    function choose-menu-row() {
+        if (root.menu-row != root.target || !root.mask-itself) { root.target-changed(root.menu-row); }
+    }
+    // The same, with the mask's shapes unfolded, for an entry that adds
+    // one. Selecting can remove an unused Quick Brush mask above this
+    // one, so the entry then works on `target`, not on `menu-row`.
+    function work-in-menu-row() {
+        root.choose-menu-row();
+        root.shapes-folded = false;
+    }
+    // Close any open menu if an empty model result removes a mask or shape,
+    // because the menu's row index could point to a different item.
+    property <int> mask-count: root.adjustment-names.length;
+    property <int> shape-count: root.component-names.length;
+    // Row counts captured when a menu opens. Because right-click selects
+    // its mask before recording these counts, switching masks does not
+    // trigger a spurious close.
+    property <int> menu-mask-count;
+    property <int> menu-shape-count;
+    function menu-counts() {
+        root.menu-mask-count = root.mask-count;
+        root.menu-shape-count = root.shape-count;
+    }
+    changed mask-count => {
+        if (root.mask-count != root.menu-mask-count) { root.rows-moved(); }
+    }
+    // Incremented when a shape is removed from an unselected mask, which
+    // changes neither `mask-count` nor `shape-count`.
+    in property <int> rows-epoch;
+    changed rows-epoch => { root.rows-moved(); }
+    changed shape-count => {
+        if (root.shape-count != root.menu-shape-count) { root.rows-moved(); }
+    }
+    function rows-moved() {
+        if (menu.shown || shape-menu.shown) {
+            menu.shut-it();
+            shape-menu.shut-it();
+            root.menu-done();
+        }
+    }
+    function open-op-menu(op: string, button-x: length, button-bottom: length) {
+        root.pending-op = op;
+        root.menu-opening();
+        shape-op-menu.open(button-x - frame.absolute-position.x, button-bottom - frame.absolute-position.y);
+    }
 
-    // The height between the panel's tab bar and its footer. How many
-    // rows show before the list scrolls follows it: as many as leave
-    // the sections a view of at least 214 px, about six sliders, from
-    // one to six. With 800 px under the top bar that is one row, a
-    // view of 214 px where three rows left 154 (issue 157); from
-    // 1000 px up, six. The list gives up rows before the sections' view and the
-    // footer are squeezed.
+    // The height between the panel's head and the window's foot. How
+    // many rows show before the list scrolls follows it: as many as
+    // leave the sections a view of at least 214 px, about six sliders,
+    // from one to six, besides the chosen mask's shapes and Add under
+    // its row. The list gives up rows before the sections' view and
+    // the footer are squeezed.
     in property <length> room: 1000px;
     property <int> max-rows: 6;
     // What the list takes besides its rows: its block's padding (8 +
-    // 8) and the line under it (1), the header (16) with its padding
-    // (8 + 8), the box's padding round the body (8 + 8), the list's
-    // border (2), the air under it (4), and the button that adds a
-    // mask (an input's height, 32): 103 px.
-    property <length> chrome: Theme.space-2 * 2 + 1px + Theme.space-2 + Theme.icon + Theme.space-2 + Theme.space-2 * 2 + 2px + Theme.space-1 + Theme.input-height;
+    // 8) and the line under it (1), the header (New mask's 22) with its
+    // padding (8 + 8), the box's padding round the body (8 + 8), the
+    // list's border (2), and Show overlay under it (28): 101 px.
+    property <length> chrome: Theme.space-2 * 2 + 1px + Theme.space-2 + Theme.control-height-sm + Theme.space-2
+        + Theme.space-2 * 2 + 2px + Theme.control-height;
     // The least view of the sections a row is given up for.
     property <length> sections-view: 214px;
     // The rows the list's foot was dragged to, 0 for none. A drag
@@ -121,43 +428,134 @@ export component AdjustmentsList inherits Section {
     // sliders, and the list up to twelve rows.
     in-out property <int> rows-set: 0;
     property <length> least-view: 120px;
-    property <int> most-rows: clamp(floor((root.room - root.chrome - root.least-view) / root.pitch), 1, 12);
+    property <int> most-rows: clamp(floor((root.room - root.chrome - root.least-view - root.extra) / root.pitch), 1, 12);
+    // The chosen mask's block under its row, with `n` shapes: the
+    // gap under the row (2), the block's padding (2 + 3), a shape's
+    // pitch each, and Add with the gap over it (2 + 22).
+    function block(n: int) -> length {
+        return Theme.control-height + 3px + n * root.shape-pitch;
+    }
+    // The room the chosen mask's block is given: all of it where it
+    // fits, and never less than three shapes and Add, so the list can
+    // always edit its mask. Set with the rows.
+    property <length> extra: root.block(0);
     // Set when the room changes, not bound: the window's height itself
     // answers to what is laid out in it, this list among it, and a
     // binding would be a loop.
     function fit-rows() {
+        let view = root.rows-set > 0 ? root.least-view : root.sections-view;
+        let n = root.component-names.length;
+        root.extra = root.shapes-folded ? 0px
+            : max(root.block(min(n, 3)), min(root.block(n), root.room - root.chrome - view - root.pitch));
         root.max-rows = root.rows-set > 0 ? min(root.rows-set, root.most-rows)
-            : clamp(floor((root.room - root.chrome - root.sections-view) / root.pitch), 1, 6);
+            : clamp(floor((root.room - root.chrome - view - root.extra) / root.pitch), 1, 6);
     }
     changed room => { root.fit-rows(); }
     changed rows-set => { root.fit-rows(); }
+    changed shapes-folded => { root.fit-rows(); }
     // The rows on show when the foot was pressed, and the count set
     // then (0 for the window's).
     property <int> rows-from;
     property <int> set-from;
     // A row's pitch in the list.
     property <length> pitch: Theme.control-height + 2px;
+    // The most the list's box may take: its rows and the chosen
+    // mask's block.
+    property <length> most-height: root.max-rows * root.pitch + root.extra;
 
-    title: @tr("ADJUSTMENTS");
-    note: root.collapsed ? root.adjustment-names[root.target] : "";
+    title: @tr("MASKS");
+    note: root.collapsed && root.target > 0 ? root.adjustment-names[root.target] : "";
     collapsed <=> root.collapsed-adjustments;
+    action: @tr("New mask");
+    action-menu: true;
+    action-clicked => {
+        root.menu-opening();
+        // Anchor to the section header rather than `new-shape-menu`,
+        // because the section body is positioned off-screen while
+        // collapsed.
+        new-shape-menu.open(
+            root.absolute-position.x + max(0px, root.width - 170px) - new-shape-menu.absolute-position.x,
+            root.absolute-position.y + Theme.section-head - new-shape-menu.absolute-position.y);
+    }
+    // The Landscape menu, raised from Rust when the answer is in, and
+    // opened a turn later from a timer, not from a change handler:
+    // those run mid-update, even inside a frame's draw. Opened only if
+    // Rust still wants it then.
+    Timer {
+        interval: 1ms;
+        running: root.landscape-menu-shown;
+        triggered => {
+            root.landscape-menu-shown = false;
+            if (root.landscape-menu-wanted()) {
+                root.menu-opening();
+                landscape-menu.open(Theme.space-2, Theme.section-head + Theme.space-2);
+            }
+        }
+    }
+    landscape-menu := PopMenu {
+        width: 0px;
+        height: 0px;
+        for offer[i] in root.landscape-offers: PopItem {
+            text: offer;
+            activated => { root.add-landscape(root.landscape-kinds[i]); }
+        }
+    }
+    new-shape-menu := ShapePickerMenu {
+        depth-offered: root.depth-offered;
+        quick-brushes: true;
+        quick-brushes-enabled: root.has-frame;
+        shape-picked(s) => { root.create-with-shape(s); }
+        part-picked(p) => { root.create-with-part(p); }
+        landscape-picked => { root.create-with-landscape(); }
+        quick-brush(which) => { root.quick-brush(which); root.menu-done(); }
+    }
+    parts-menu := PeopleMenuPopup {
+        part-picked(p) => { root.add-part(p, root.pending-op); }
+    }
+    property <bool> parts-wanted: root.parts-menu-shown;
+    changed parts-wanted => {
+        if (self.parts-wanted) {
+            root.parts-menu-shown = false;
+            root.menu-opening();
+            parts-menu.open(Theme.space-2, Theme.section-head + Theme.space-2);
+        }
+    }
     // The chosen row kept in sight, whether chosen here, from a shape
-    // drawn on the picture or by New mask at the list's foot, and no
-    // empty space left under the last row: on a change of target, of
-    // the rows (a delete, an undo, another photo), of the list's own
-    // height, and when the list is built again on coming back to the
-    // tab.
+    // drawn on the picture or by New mask, and no empty space left
+    // under the last row: on a change of target, of the rows (a
+    // delete, an undo, another frame), of the list's own height, and
+    // when the list is built again on coming back to the tab.
     function reveal-target() {
-        if (root.target * root.pitch < -list.content-y) {
-            list.content-y = -root.target * root.pitch;
-        } else if ((root.target + 1) * root.pitch > -list.content-y + list.height) {
-            list.content-y = list.height - (root.target + 1) * root.pitch;
+        let pos = max(0, root.target - 1);
+        if (pos * root.pitch < -list.content-y) {
+            list.content-y = -pos * root.pitch;
+        } else if ((pos + 1) * root.pitch + root.extra > -list.content-y + list.height) {
+            list.content-y = list.height - (pos + 1) * root.pitch - root.extra;
         }
         list.content-y = min(0px, max(list.content-y, list.height - rows.preferred-height));
     }
     property <length> rows-height: rows.preferred-height;
     property <length> view-height: list.height;
-    changed target => { root.reveal-target(); }
+    changed target => {
+        root.shapes-folded = false;
+        root.naming = false;
+        root.reveal-target();
+    }
+    // Delay opening the inline rename field by one tick so menu dismissal
+    // or target selection finishes restoring window focus before the field
+    // takes focus.
+    Timer {
+        interval: 1ms;
+        running: root.name-wanted;
+        triggered => {
+            root.name-wanted = false;
+            if (root.target > 0) {
+                root.collapsed-adjustments = false;
+                root.shapes-folded = false;
+                root.naming = true;
+            }
+        }
+    }
     changed rows-height => { root.reveal-target(); }
     changed view-height => { root.reveal-target(); }
     init => {
@@ -166,33 +564,126 @@ export component AdjustmentsList inherits Section {
         // Built again on coming back to the tab: no row under the
         // pointer yet.
         root.mask-lit = -1;
+        root.shape-lit = -1;
     }
     frame := Rectangle {
         border-radius: Theme.radius-md;
         background: Theme.base;
         border-width: 1px;
         border-color: Theme.border;
-        height: min(rows.preferred-height, root.max-rows * root.pitch) + 2px;
+        height: min(rows.preferred-height, root.most-height) + 2px;
+        // Add's, Subtract's, and Intersect's menu, in the frame, as the
+        // rows' menus are, so it opens under its button.
+        shape-op-menu := ShapePickerMenu {
+            x: 0;
+            y: 0;
+            depth-offered: root.depth-offered;
+            shape-picked(s) => { root.add-shape(s, root.pending-op); }
+            part-picked(p) => { root.add-part(p, root.pending-op); }
+            landscape-picked => { root.find-landscape(root.pending-op); }
+        }
+        // A mask row's menu (its ⋯, or a right-click).
         menu := PopMenu {
             x: 0;
             y: 0;
             width: 0px;
             height: 0px;
-            if root.menu-row > 0: PopItem {
-                text: @tr("Duplicate mask");
-                activated => { root.duplicate-mask(root.menu-row - 1); root.menu-done(); }
+            PopItem {
+                // Masks list: a mask's menu
+                text: @tr("Rename");
+                activated => { root.choose-menu-row(); root.menu-done(); root.name-wanted = true; }
             }
-            if root.menu-row > 0: PopItem {
+            PopLine { }
+            PopItem {
+                // Masks list: a mask's menu, checked while it is inverted
+                text: @tr("Invert mask");
+                checked: root.menu-inverted;
+                hint: MasksState.invert-key;
+                activated => { root.mask-action(MaskAction.invert, root.menu-row - 1); root.menu-done(); }
+            }
+            PopItem {
+                // Masks list: a mask's menu
+                text: @tr("Duplicate and invert");
+                activated => { root.work-in-menu-row(); root.mask-action(MaskAction.duplicate-invert, root.target - 1); root.menu-done(); }
+            }
+            IntersectSub {
+                enabled: root.menu-has-shapes;
+                depth-offered: root.depth-offered;
+                shape-picked(s) => { root.work-in-menu-row(); root.add-shape(s, "Intersect"); root.menu-done(); }
+                part-picked(p) => { root.work-in-menu-row(); root.add-part(p, "Intersect"); root.menu-done(); }
+                landscape-picked => { root.work-in-menu-row(); root.find-landscape("Intersect"); root.menu-done(); }
+            }
+            PopLine { }
+            PopItem {
+                text: @tr("Duplicate mask");
+                activated => { root.work-in-menu-row(); root.duplicate-mask(root.target - 1); root.menu-done(); }
+            }
+            PopItem {
+                // Masks list: a mask's menu, its eye, as words
+                text: root.menu-row > 0 && root.adjustment-on[root.menu-row - 1] ? @tr("Hide mask") : @tr("Show mask");
+                activated => { root.adjustment-toggled(root.menu-row - 1); root.menu-done(); }
+            }
+            PopItem {
+                // Masks list: a mask's menu
+                text: @tr("Remove mask");
+                activated => { root.mask-action(MaskAction.delete, root.menu-row - 1); root.menu-done(); }
+            }
+            PopLine { }
+            PopItem {
                 text: @tr("Copy mask");
                 activated => { root.copy-mask(root.menu-row - 1); root.menu-done(); }
             }
-            if root.menu-row > 0: PopItem {
+            PopItem {
                 text: @tr("Copy masks");
                 activated => { root.copy-masks(); root.menu-done(); }
             }
             if root.mask-held: PopItem {
                 text: @tr("Paste mask");
                 activated => { root.paste-mask(); root.menu-done(); }
+            }
+            PopLine { }
+            PopItem {
+                // Masks list: a mask's menu, for masks with no shape
+                text: @tr("Remove empty masks");
+                enabled: root.empty-masks > 0;
+                activated => { root.mask-action(MaskAction.delete-empty, root.menu-row - 1); root.menu-done(); }
+            }
+            PopItem {
+                // Masks list: a mask's menu
+                text: @tr("Remove all masks");
+                activated => { root.mask-action(MaskAction.delete-all, root.menu-row - 1); root.menu-done(); }
+            }
+        }
+        // A shape row's menu (its ⋯, or a right-click).
+        shape-menu := PopMenu {
+            x: 0;
+            y: 0;
+            width: 0px;
+            height: 0px;
+            PopItem {
+                // Masks list: a shape's menu, checked while it is inverted
+                text: @tr("Invert");
+                checked: root.shape-invert[root.menu-shape];
+                hint: MasksState.invert-key;
+                activated => { MasksState.part-action(ShapeAction.invert, root.menu-shape); root.menu-done(); }
+            }
+            IntersectSub {
+                enabled: root.component-names.length > 0;
+                depth-offered: root.depth-offered;
+                shape-picked(s) => { root.add-shape(s, "Intersect"); root.menu-done(); }
+                part-picked(p) => { root.add-part(p, "Intersect"); root.menu-done(); }
+                landscape-picked => { root.find-landscape("Intersect"); root.menu-done(); }
+            }
+            PopLine { }
+            PopItem {
+                // Masks list: a shape's menu, its eye, as words
+                text: root.component-on[root.menu-shape] ? @tr("Hide") : @tr("Show");
+                activated => { MasksState.part-action(ShapeAction.hide, root.menu-shape); root.menu-done(); }
+            }
+            PopItem {
+                // Masks list: a shape's menu
+                text: @tr("Remove");
+                activated => { MasksState.part-action(ShapeAction.delete, root.menu-shape); root.menu-done(); }
             }
         }
         list := ScrollPane {
@@ -220,132 +711,410 @@ export component AdjustmentsList inherits Section {
             rows := VerticalLayout {
                 width: list.visible-width;
                 padding: 1px;
-                spacing: 2px;
-                for name[i] in root.adjustment-names: mask-item := Rectangle {
-                    accessible-role: button;
-                    accessible-label: name;
-                    // Masks list: a mask's row while a shape of it is found, to a screen reader
-                    accessible-description: finding ? @tr("This mask is being made.") : "";
-                    // Its key, for automation: its place, 0 Global.
-                    accessible-id: i;
-                    // A press while a menu is up is nothing, as a
-                    // click then only closes it: a menu leaves the
-                    // window's other controls in reach.
-                    accessible-action-default => {
-                        if (!root.menu-shown()) { root.target-changed(i); }
-                    }
+                spacing: 0px;
+                for name[i] in root.adjustment-names: VerticalLayout {
+                    // Global is no row: the Masks tab edits a mask.
+                    visible: i > 0;
+                    height: i == 0 ? 0px : self.preferred-height;
+                    padding-bottom: i > 0 ? 2px : 0px;
+                    spacing: 2px;
                     property <bool> on: i == root.target;
                     property <bool> lit: i == 0 || root.adjustment-on[i - 1];
-                    property <bool> finding: i > 0 && root.adjustment-pending[i - 1];
-                    // The pointer is on the row's switch: the row's
-                    // hover lights no mask there, whichever of the
-                    // two hovers moves first.
+                    // Show the spinner on the mask row only while its shape
+                    // rows are hidden (folded or unselected), avoiding
+                    // duplicate spinners.
+                    property <bool> finding: i > 0 && root.adjustment-pending[i - 1] && (!on || root.shapes-folded);
+                    // The pointer is on the row's eye: the row's hover
+                    // lights no mask there, whichever of the two hovers
+                    // moves first.
                     property <bool> on-switch;
-                    height: Theme.control-height;
-                    border-radius: Theme.radius-sm;
-                    background: on ? Theme.raised : (row.has-hover ? Theme.hover : transparent);
-                    animate background { duration: Theme.quick; }
-                    // The row's switch and bin inside it, so the row
-                    // keeps its hover over them; the switch takes the
-                    // mask's overlay down while the pointer is on it,
-                    // so a toggle shows the adjustment's effect alone.
-                    row := TouchArea {
-                        property <bool> skip;
-                        mouse-cursor: MouseCursor.pointer;
-                        changed has-hover => {
-                            if (self.has-hover && !on-switch) {
-                                root.mask-lit = i - 1;
-                            } else if (root.mask-lit == i - 1) {
-                                root.mask-lit = -1;
-                            }
-                            root.lit-changed();
+                    // Under the pointer, or with its menu up: the row
+                    // keeps its buttons and its fill while its ⋯'s
+                    // menu has the pointer.
+                    property <bool> held: row.has-hover || (menu.shown && root.menu-row == i);
+                    mask-item := Rectangle {
+                        accessible-role: button;
+                        accessible-label: name;
+                        accessible-item-selectable: true;
+                        accessible-item-selected: on && root.mask-itself;
+                        // Masks list: a mask's row while a shape of it is found, to a screen reader
+                        accessible-description: finding ? @tr("This mask is being made.") : "";
+                        // Automation key: 1-based mask index (index 0 is
+                        // the hidden Global slot).
+                        accessible-id: i;
+                        // A press while a menu is up is nothing, as a
+                        // click then only closes it: a menu leaves the
+                        // window's other controls in reach.
+                        accessible-action-default => {
+                            if (!root.menu-shown()) { root.target-changed(i); }
                         }
-                        pointer-event(e) => {
-                            if (e.kind != PointerEventKind.down) { return; }
-                            // As a collection's row: the press that
-                            // closes a menu is nothing more, and a
-                            // right-click asks for the row's own.
-                            let closing = root.menu-shown();
-                            let ctrl-menu = root.ctrl-click-menu && e.button == PointerEventButton.left
-                                && e.modifiers.meta;
-                            let asks = e.button == PointerEventButton.right || ctrl-menu;
-                            self.skip = closing || asks || e.button != PointerEventButton.left;
-                            if (asks) {
-                                root.open-menu(i, self.absolute-position.x + self.mouse-x,
-                                    self.absolute-position.y + self.mouse-y);
-                            }
-                        }
-                        clicked => {
-                            if (self.skip) { return; }
-                            root.target-changed(i);
-                        }
-                        HorizontalLayout {
-                            padding-left: Theme.space-2;
-                            // Room for the inner scroll bar, which draws
-                            // over the rows, so the bin stays clickable.
-                            padding-right: Theme.space-1 + Theme.scrollbar-band;
-                            spacing: Theme.space-2;
-                            if i > 0: Rectangle {
-                                // To a screen reader the mask's switch,
-                                // named by the mask, as a section's is
-                                // by its title.
-                                accessible-role: switch;
-                                accessible-label: name;
-                                accessible-checkable: true;
-                                accessible-checked: lit;
-                                accessible-action-default => { root.adjustment-toggled(i - 1); }
-                                width: 14px;
-                                Rectangle {
-                                    width: 8px;
-                                    height: 8px;
-                                    border-radius: 4px;
-                                    background: lit ? Theme.accent : transparent;
-                                    border-width: 1px;
-                                    border-color: lit ? Theme.accent : Theme.text-secondary;
+                        height: i == 0 ? 0px : Theme.control-height;
+                        border-radius: Theme.radius-sm;
+                        // Use selection fill when the mask itself is
+                        // selected, raised fill when one of its shapes is.
+                        background: on && root.mask-itself ? Theme.selection : on ? Theme.raised : (held ? Theme.hover : transparent);
+                        animate background { duration: Theme.quick; }
+                        row := TouchArea {
+                            property <bool> skip;
+                            mouse-cursor: MouseCursor.pointer;
+                            changed has-hover => {
+                                // When the eye button is destroyed on hover-exit, its
+                                // own `hovered(false)` callback may not fire. Reset
+                                // `on-switch` here so it cannot get stuck.
+                                if (!self.has-hover) { on-switch = false; }
+                                if (self.has-hover && !on-switch) {
+                                    root.mask-lit = i - 1;
+                                } else if (root.mask-lit == i - 1) {
+                                    root.mask-lit = -1;
                                 }
-                                TouchArea {
-                                    mouse-cursor: MouseCursor.pointer;
-                                    changed has-hover => {
-                                        on-switch = self.has-hover;
-                                        root.mask-lit = self.has-hover ? -1 : i - 1;
+                                root.lit-changed();
+                            }
+                            pointer-event(e) => {
+                                if (e.kind != PointerEventKind.down) { return; }
+                                // As a collection's row: the press that
+                                // closes a menu is nothing more, and a
+                                // right-click asks for the row's own.
+                                let closing = root.menu-shown();
+                                let ctrl-menu = root.ctrl-click-menu && e.button == PointerEventButton.left
+                                    && e.modifiers.meta;
+                                let asks = e.button == PointerEventButton.right || ctrl-menu;
+                                self.skip = closing || asks || e.button != PointerEventButton.left;
+                                if (asks) {
+                                    root.open-menu(i, self.absolute-position.x + self.mouse-x,
+                                        self.absolute-position.y + self.mouse-y, true);
+                                }
+                            }
+                            clicked => {
+                                if (self.skip) { return; }
+                                // Clicking the fold arrow, or the row while
+                                // the mask itself is selected, toggles
+                                // folding. Otherwise select the mask.
+                                if (on && (root.mask-itself || self.mouse-x < fold-arrow.x + fold-arrow.width + Theme.space-1)) { root.shapes-folded = !root.shapes-folded; }
+                                root.target-changed(i);
+                            }
+                            HorizontalLayout {
+                                padding-left: Theme.space-2;
+                                // Room for the inner scroll bar, which draws
+                                // over the rows, so the eye stays clickable.
+                                padding-right: Theme.space-1 + Theme.scrollbar-band;
+                                spacing: Theme.space-1 + 2px;
+                                fold-arrow := Image {
+                                    source: @image-url("../icons/chevron-down.svg");
+                                    colorize: on ? Theme.text-secondary : Theme.text-muted;
+                                    width: 9px;
+                                    height: 9px;
+                                    y: (parent.height - self.height) / 2;
+                                    transform-rotation: on && !root.shapes-folded ? 0deg : -90deg;
+                                }
+                                if on && root.naming: name-field := TextField {
+                                    compact: true;
+                                    height: parent.height - 4px;
+                                    y: 2px;
+                                    horizontal-stretch: 1;
+                                    text <=> root.adjustment-name;
+                                    placeholder-text: @tr("Name");
+                                    // Spoken by a screen reader: the mask's name field
+                                    name: @tr("Mask name");
+                                    // Select the current name so typing
+                                    // replaces it. Register focus explicitly
+                                    // because mounting focused does not fire
+                                    // `changed has-focus`.
+                                    init => {
+                                        self.focus();
+                                        self.select-all();
+                                        root.name-focus(self.has-focus);
+                                    }
+                                    edited(t) => { root.renamed(); }
+                                    // Enter or Escape returns focus to the
+                                    // window, which commits the name and
+                                    // closes the field via `changed
+                                    // has-focus`.
+                                    accepted(t) => { Typing.done += 1; }
+                                    key-pressed(e) => {
+                                        if (e.text == Key.Escape) {
+                                            Typing.done += 1;
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+                                    // Close the field when focus leaves,
+                                    // except while its own context menu is
+                                    // open.
+                                    changed has-focus => {
+                                        root.name-focus(self.has-focus);
+                                        if (!self.has-focus && !self.menu-shown) { root.naming = false; }
+                                    }
+                                    changed menu-shown => {
+                                        if (!self.menu-shown && !self.has-focus) { root.naming = false; }
+                                    }
+                                }
+                                if !(on && root.naming): mask-name := Text {
+                                    // Hidden from screen readers since the
+                                    // control already has this name.
+                                    accessible-role: none;
+                                    text: name;
+                                    // An off mask reads as off, as an off
+                                    // shape's row does below.
+                                    color: !lit ? Theme.text-muted : on ? Theme.text : Theme.text-secondary;
+                                    opacity: lit ? 1.0 : 0.55;
+                                    font-size: Theme.font-xs;
+                                    font-weight: on ? Theme.weight-medium : Theme.weight-regular;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                if finding: mask-finding := Finding { }
+                                if on || held: mask-more := IconButton {
+                                    width: Theme.control-height - 4px;
+                                    height: parent.height;
+                                    icon: @image-url("../icons/ellipsis.svg");
+                                    icon-size: Theme.icon;
+                                    // Masks list: mask row context menu button
+                                    label: @tr("More for {}", name);
+                                    // Masks list: More button tooltip
+                                    tip: @tr("More");
+                                    clicked => {
+                                        if (root.menu-shown()) { return; }
+                                        root.open-menu(i, self.absolute-position.x, self.absolute-position.y + self.height, false);
+                                    }
+                                }
+                                // Keep the eye visible when the mask is hidden so its
+                                // disabled state remains obvious even without hover.
+                                if on || held || !lit: mask-eye := Eye {
+                                    width: Theme.control-height - 4px;
+                                    checked: lit;
+                                    label: name;
+                                    hovered(h) => {
+                                        on-switch = h;
+                                        root.mask-lit = h || !row.has-hover ? -1 : i - 1;
                                         root.lit-changed();
                                     }
-                                    clicked => { root.adjustment-toggled(i - 1); }
+                                    toggled => {
+                                        if (root.menu-shown()) { return; }
+                                        root.adjustment-toggled(i - 1);
+                                    }
                                 }
                             }
-                            mask-name := Text {
-                                // Said by the control it names.
-                                accessible-role: none;
-                                text: name;
-                                // An off mask reads as off, as an off
-                                // shape's row does below.
-                                color: !lit ? Theme.text-muted : on ? Theme.text : Theme.text-secondary;
-                                opacity: lit ? 1.0 : 0.55;
-                                font-size: Theme.font-xs;
-                                font-weight: on ? Theme.weight-medium : Theme.weight-regular;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                                overflow: elide;
-                            }
-                            if finding: Finding { }
-                            if on && i > 0: mask-bin := Rectangle {
-                                width: Theme.control-height - 4px;
+                        }
+                    }
+                    // The chosen mask's shapes, each with its menu and its
+                    // eye, and Add, Subtract, and Intersect under them.
+                    if on && i > 0 && !root.shapes-folded: VerticalLayout {
+                        padding-left: Theme.space-2;
+                        padding-right: Theme.space-1 + Theme.scrollbar-band;
+                        padding-top: 2px;
+                        padding-bottom: 3px;
+                        spacing: 2px;
+                        for sname[si] in root.component-names: Rectangle {
+                            property <bool> s-on: si == root.component;
+                            property <bool> s-lit: root.component-on[si];
+                            property <bool> s-finding: root.shape-pending[si] && !root.shape-failed[si];
+                            property <bool> s-inverted: root.shape-invert[si];
+                            // The pointer is on the shape's eye: hovering it
+                            // clears `shape-lit` so toggling a shape off hides
+                            // its overlay immediately.
+                            property <bool> on-shape-switch;
+                            height: Theme.control-height - 4px;
+                            border-radius: Theme.radius-sm;
+                            // Chosen as a history step is, so it stands
+                            // out among shapes of one kind. Its settings
+                            // are in the MASK section.
+                            background: s-on ? Theme.selection : (shape-row.has-hover ? Theme.hover : transparent);
+                            animate background { duration: Theme.quick; }
+                            shape-row := TouchArea {
+                                // A press that is no choice: the menu's.
+                                property <bool> skip;
+                                // To a screen reader a button, named by
+                                // the shape, chosen or not.
                                 accessible-role: button;
-                                accessible-label: @tr("Remove {}", name);
-                                accessible-action-default => { root.delete-adjustment(); }
-                                Image {
-                                    source: @image-url("../icons/trash-2.svg");
-                                    colorize: bin.has-hover ? Theme.text : Theme.text-secondary;
-                                    width: Theme.icon;
-                                    height: Theme.icon;
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
+                                accessible-label: sname;
+                                // Masks list: a shape's row while a model finds it, to a screen reader
+                                accessible-description: s-finding ? @tr("This mask is being made.")
+                                    // Masks list: an inverted shape's row, to a screen reader
+                                    : s-inverted ? @tr("Inverted") : "";
+                                accessible-item-selectable: true;
+                                accessible-item-selected: s-on;
+                                accessible-action-default => {
+                                    if (!root.menu-shown()) { root.component-changed(si); }
                                 }
-                                bin := TipArea {
-                                    words: @tr("Remove");
-                                    mouse-cursor: MouseCursor.pointer;
-                                    clicked => { root.delete-adjustment(); }
+                                mouse-cursor: MouseCursor.pointer;
+                                pointer-event(e) => {
+                                    if (e.kind == PointerEventKind.down) {
+                                        let ctrl-menu = root.ctrl-click-menu && e.button == PointerEventButton.left
+                                            && e.modifiers.meta;
+                                        let asks = e.button == PointerEventButton.right || ctrl-menu;
+                                        self.skip = root.menu-shown() || asks || e.button != PointerEventButton.left;
+                                        if (asks) {
+                                            root.open-shape-menu(si, self.absolute-position.x + self.mouse-x,
+                                                self.absolute-position.y + self.mouse-y);
+                                        }
+                                    }
                                 }
+                                clicked => {
+                                    if (self.skip) { return; }
+                                    root.component-changed(si);
+                                }
+                                changed has-hover => {
+                                    if (!self.has-hover) { on-shape-switch = false; }
+                                    if (self.has-hover && !on-shape-switch) {
+                                        root.shape-lit = si;
+                                    } else if (root.shape-lit == si) {
+                                        root.shape-lit = -1;
+                                    }
+                                    root.shape-lit-changed();
+                                }
+                                // The row's buttons inside it, so the row keeps
+                                // its hover over them and the shape stays lit on
+                                // the picture.
+                                HorizontalLayout {
+                                    padding-left: Theme.space-2;
+                                    padding-right: 2px;
+                                    spacing: Theme.space-1;
+                                    Text {
+                                        // Hidden from screen readers since the
+                                        // control already has this name.
+                                        accessible-role: none;
+                                        text: sname;
+                                        color: !s-lit ? Theme.text-muted : s-on ? Theme.text : Theme.text-secondary;
+                                        opacity: s-lit ? 1.0 : 0.55;
+                                        font-size: Theme.font-xs;
+                                        font-weight: s-on ? Theme.weight-medium : Theme.weight-regular;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    if s-inverted: inverted-mark := Image {
+                                        width: 11px;
+                                        source: @image-url("../icons/contrast.svg");
+                                        image-fit: contain;
+                                        colorize: Theme.accent-text;
+                                        opacity: s-lit ? 1.0 : 0.55;
+                                        accessible-role: none;
+                                    }
+                                    // Show a spinner while this learned
+                                    // shape's model is still running.
+                                    if s-finding: shape-finding := Finding { width: 20px; icon-size: 11px; }
+                                    // A learned shape whose model failed on
+                                    // every try draws as nothing, which only
+                                    // this warning says, and a press asks again.
+                                    if root.shape-failed[si]: retry-button := IconButton {
+                                        width: 20px;
+                                        height: parent.height;
+                                        icon: @image-url("../icons/triangle-alert.svg");
+                                        icon-size: 11px;
+                                        alert: true;
+                                        focusable: true;
+                                        label: @tr("This mask could not be made. Click to try again.");
+                                        // Return keyboard focus to the window
+                                        // because retrying hides this button.
+                                        clicked => {
+                                            root.retry-shape(si);
+                                            root.focus-keys();
+                                        }
+                                    }
+                                    shape-more := IconButton {
+                                        width: 20px;
+                                        height: parent.height;
+                                        icon: @image-url("../icons/ellipsis.svg");
+                                        icon-size: 11px;
+                                        // Masks list: shape row context menu button
+                                        label: @tr("More for {}", sname);
+                                        tip: @tr("More");
+                                        clicked => {
+                                            if (root.menu-shown()) { return; }
+                                            root.open-shape-menu(si, self.absolute-position.x, self.absolute-position.y + self.height);
+                                        }
+                                    }
+                                    shape-eye := Eye {
+                                        width: 20px;
+                                        checked: s-lit;
+                                        label: sname;
+                                        icon-size: 11px;
+                                        hovered(h) => {
+                                            on-shape-switch = h;
+                                            root.shape-lit = h || !shape-row.has-hover ? -1 : si;
+                                            root.shape-lit-changed();
+                                        }
+                                        toggled => {
+                                            if (root.menu-shown()) { return; }
+                                            root.shape-toggled(si);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ops := HorizontalLayout {
+                            // The buttons say their words while all three
+                            // fit the row in the language shown, and show
+                            // their icons alone when they do not.
+                            property <length> button-room: 2 * Theme.space-3 + Theme.icon + Theme.space-2;
+                            property <length> words-room: add-words.preferred-width + subtract-words.preferred-width
+                                + intersect-words.preferred-width + 3 * self.button-room + 2 * Theme.space-1;
+                            property <bool> worded: root.component-names.length == 0 || self.width >= self.words-room;
+                            padding-top: 2px;
+                            spacing: Theme.space-1;
+                            add-op-button := PanelButton {
+                                height: Theme.control-height-sm;
+                                text: ops.worded ? add-words.text : "";
+                                words: ops.worded ? "" : add-words.text;
+                                icon: @image-url("../icons/plus.svg");
+                                clicked => {
+                                    root.open-op-menu("Add", self.absolute-position.x,
+                                        self.absolute-position.y + self.height);
+                                }
+                            }
+                            // A mask with no shape yet has nothing to
+                            // take from or to limit: its first shape is
+                            // always Add.
+                            if root.component-names.length > 0: subtract-op-button := PanelButton {
+                                height: Theme.control-height-sm;
+                                text: ops.worded ? subtract-words.text : "";
+                                words: ops.worded ? "" : subtract-words.text;
+                                icon: @image-url("../icons/minus.svg");
+                                clicked => {
+                                    root.open-op-menu("Subtract", self.absolute-position.x,
+                                        self.absolute-position.y + self.height);
+                                }
+                            }
+                            if root.component-names.length > 0: intersect-op-button := PanelButton {
+                                height: Theme.control-height-sm;
+                                text: ops.worded ? intersect-words.text : "";
+                                words: ops.worded ? "" : intersect-words.text;
+                                icon: @image-url("../icons/intersect.svg");
+                                clicked => {
+                                    root.open-op-menu("Intersect", self.absolute-position.x,
+                                        self.absolute-position.y + self.height);
+                                }
+                            }
+                        }
+                        // The buttons' words, measured apart from the
+                        // buttons, whose own width changes with the
+                        // answer.
+                        Rectangle {
+                            height: 0px;
+                            add-words := Text {
+                                visible: false;
+                                accessible-role: none;
+                                // Masks list: a shape added to the mask
+                                text: @tr("Add");
+                                font-size: Theme.font-sm;
+                                font-weight: Theme.weight-medium;
+                            }
+                            subtract-words := Text {
+                                visible: false;
+                                accessible-role: none;
+                                // Masks list: a shape taken from the mask
+                                text: @tr("Subtract");
+                                font-size: Theme.font-sm;
+                                font-weight: Theme.weight-medium;
+                            }
+                            intersect-words := Text {
+                                visible: false;
+                                accessible-role: none;
+                                // Shape mode: the shape cuts the mask down to where both are
+                                text: @tr("Intersect");
+                                font-size: Theme.font-sm;
+                                font-weight: Theme.weight-medium;
                             }
                         }
                     }
@@ -360,7 +1129,7 @@ export component AdjustmentsList inherits Section {
             // Only where a drag can change the count.
             live: root.most-rows > 1;
             started => {
-                root.rows-from = min(root.adjustment-names.length, root.max-rows);
+                root.rows-from = min(root.adjustment-names.length - 1, root.max-rows);
                 root.set-from = root.rows-set;
             }
             // Under a row's travel the count is what it was at the
@@ -373,79 +1142,19 @@ export component AdjustmentsList inherits Section {
             evened => { root.rows-set = 0; }
         }
     }
-    // A little air between the masks and the button that adds one.
-    Rectangle { height: Theme.space-1; }
     HorizontalLayout {
-        spacing: Theme.space-2;
-        new-mask-button := PanelButton {
-            // Masks list: the button that adds a mask, after its plus
-            text: @tr("Mask");
-            icon: @image-url("../icons/plus.svg");
-            clicked => { root.new-mask(); }
-        }
-        quick-brush-button := PanelButton {
-            text: @tr("Quick Brush");
-            icon: @image-url("../icons/plus.svg");
-            enabled: root.has-frame;
-            clicked => { quick-brush-menu.open(0, self.height); }
-            quick-brush-menu := PopMenu {
-                PopItem {
-                    text: @tr("Exposure (-)");
-                    activated => { root.quick-brush("exposure-minus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Exposure (+)");
-                    activated => { root.quick-brush("exposure-plus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Highlights (-)");
-                    activated => { root.quick-brush("highlights-minus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Highlights (+)");
-                    activated => { root.quick-brush("highlights-plus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Midtones (-)");
-                    activated => { root.quick-brush("midtones-minus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Midtones (+)");
-                    activated => { root.quick-brush("midtones-plus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Shadows (-)");
-                    activated => { root.quick-brush("shadows-minus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Shadows (+)");
-                    activated => { root.quick-brush("shadows-plus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Saturation (-)");
-                    activated => { root.quick-brush("saturation-minus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Saturation (+)");
-                    activated => { root.quick-brush("saturation-plus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Clarity (-)");
-                    activated => { root.quick-brush("clarity-minus"); root.menu-done(); }
-                }
-                PopItem {
-                    text: @tr("Clarity (+)");
-                    activated => { root.quick-brush("clarity-plus"); root.menu-done(); }
-                }
-            }
+        padding-top: 2px;
+        show-mask-toggle := Toggle {
+            horizontal-stretch: 1;
+            label: @tr("Show overlay");
+            checked <=> root.show-mask;
+            toggled => { root.show-mask-toggled(); root.view-changed(); }
         }
     }
 }
 
-// The chosen mask: its name and its own switches, one block: then its
-// shapes as a list under it, each a row that says its kind, has its
-// own invert and reaches its settings by being chosen; then, once,
-// the row that adds another shape to it.
+// The chosen mask: its invert in the header, its opacity and edge, then the
+// chosen shape's own settings, and the brush's while one is in hand.
 export component AdjustmentsSection inherits Section {
     in-out property <[string]> adjustment-names;
     in-out property <bool> collapsed-mask;
@@ -473,62 +1182,20 @@ export component AdjustmentsSection inherits Section {
     in-out property <float> depth-far;
     in-out property <float> depth-near-feather;
     in-out property <float> depth-far-feather;
-    // The Depth shape's model is in the store or can be had.
-    in property <bool> depth-offered;
     in property <brush> hue-circle;
     in-out property <string> picking;
     // The color pick's square, its side in the picture's pixels.
     in-out property <int> range-sample;
     callback pick-started(string);
-    in-out property <bool> show-mask;
-    callback show-mask-toggled();
     in-out property <string> placing;
-    in-out property <string> adjustment-name;
-    in-out property <[string]> component-names;
-    in-out property <[bool]> component-on;
-    // One per shape, beside its name: at a glance, not only the
-    // chosen row's, in a card the others do not show.
-    in-out property <[bool]> shape-invert;
-    // One per shape: its learned mask failed on every try, and a
-    // warning in its row asks for it again.
-    in property <[bool]> shape-failed;
-    callback retry-shape(int);
-    // One per shape: its learned mask is asked for and not yet made,
-    // and a throbber in its row turns until it is.
-    in property <[bool]> shape-pending;
-    in-out property <int> component;
-    // The shape whose row is under the pointer, or -1: the view shows
-    // it alone in red, whatever Show mask says.
-    in-out property <int> shape-lit: -1;
-    callback shape-lit-changed();
-    changed component-names => { root.shape-lit = -1; root.shape-lit-changed(); }
-    in-out property <bool> placing-into;
     in-out property <string> component-kind;
     in property <string> component-heading;
+    in property <bool> shape-inverted;
+    callback shape-invert-toggled();
     in-out property <float> brush-size;
     in-out property <float> brush-feather;
     in-out property <float> brush-flow;
     in-out property <string> brush-op;
-    in-out property <string> shape-mode;
-    callback add-shape(string, string);
-    // A part from the People menu, by its label, joined by the mode.
-    callback add-part(string, string);
-    in-out property <bool> parts-menu-shown;
-    // The Landscape button, joined by the mode: the model runs once on
-    // the picture, and a menu of only what it found opens from Rust
-    // once the answer is in, each entry's words and the kind it makes.
-    callback find-landscape(string);
-    callback add-landscape(string);
-    in-out property <[string]> landscape-offers;
-    in-out property <[string]> landscape-kinds;
-    in-out property <bool> landscape-menu-shown;
-    // Whether the menu raised is still the chosen mask's to open.
-    pure callback landscape-menu-wanted() -> bool;
-    // The People or Landscape menu about to open: the window's keys
-    // take the focus first, as Fit's menu does, so the click that
-    // closes it is no click, and a pick leaves the keys with them, not
-    // with the button.
-    callback menu-opening();
     // A person picked for a People shape that a paste or a sync took
     // to other frames as well: the offer's words ("Use this person on
     // all 8 pictures"), empty for none, and the mask its shape is in,
@@ -537,330 +1204,57 @@ export component AdjustmentsSection inherits Section {
     in property <int> people-offer-mask;
     callback people-offer-used();
     callback people-offer-dismissed();
-    callback delete-shape-at(int);
-    callback shape-toggled(int);
-    callback invert-shape-toggled(int);
-    callback component-changed(int);
-    callback renamed();
     callback view-changed();
-    // Set by New mask: the new mask's name takes the keys, so a name
-    // can be typed at once. Let go once taken.
-    in-out property <bool> name-wanted: false;
 
     title: @tr("MASK");
     owner: root.adjustment-names[root.target];
     collapsed <=> root.collapsed-mask;
+    // Mask: inverts it, in its section's header and its shape's settings
+    property <string> invert-word: @tr("Invert");
+    property <string> invert-tip: root.invert-word
+        + (MasksState.invert-key == "" ? "" : " (" + MasksState.invert-key + ")");
+    toggle-text: root.target > 0 ? root.invert-word : "";
+    toggle-label: @tr("Invert mask");
+    toggle-tip: root.invert-tip;
+    toggle-icon: @image-url("../icons/contrast.svg");
+    toggle-checked: root.mask-invert;
+    toggle-clicked => {
+        root.mask-invert = !root.mask-invert;
+        root.view-changed();
+    }
     if root.target > 0: VerticalLayout {
         spacing: Theme.space-2;
-        // A turn later, not in the press: the target's change closes
-        // whatever field was open and hands the keys back, which would
-        // take them from the name again. The placeholder's name is
-        // selected so typing replaces it.
-        Timer {
-            interval: 1ms;
-            running: root.name-wanted;
-            triggered => {
-                root.name-wanted = false;
-                name-field.focus();
-                name-field.select-all();
-            }
+        // Scales adjustment strength without changing the overlay.
+        opacity-slider := EditSlider {
+            // Mask: the strength of its whole look
+            label: @tr("Opacity");
+            label-width: max(84px, LabelColumn.width);
+            minimum: 0;
+            maximum: 1;
+            default: 1;
+            step: 0.01;
+            steps: Steps.percent;
+            value <=> root.mask-opacity;
+            scale: 100;
+            text: round(root.mask-opacity * 100) + "%";
+            changed(v) => { root.view-changed(); }
         }
-        Rectangle {
-            border-radius: Theme.radius-md;
-            background: Theme.base;
-            border-width: 1px;
-            border-color: Theme.border;
-            VerticalLayout {
-                padding: Theme.space-2;
-                spacing: Theme.space-2;
-                name-field := TextField {
-                    text <=> root.adjustment-name;
-                    placeholder-text: @tr("Name");
-                    // Spoken by a screen reader: the mask's name field
-                    name: @tr("Mask name");
-                    edited(t) => { root.renamed(); }
-                    // Enter or Escape gives the keys back to the
-                    // window.
-                    accepted(t) => { Typing.done += 1; }
-                    key-pressed(e) => {
-                        if (e.text == Key.Escape) { Typing.done += 1; return accept; }
-                        return reject;
-                    }
-                    changed has-focus => { Typing.box-focus(self.has-focus); }
-                }
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    show-mask-toggle := Toggle {
-                        label: @tr("Show mask");
-                        checked <=> root.show-mask;
-                        toggled => { root.show-mask-toggled(); root.view-changed(); }
-                    }
-                    invert-toggle := Toggle {
-                        label: @tr("Invert");
-                        checked <=> root.mask-invert;
-                        toggled => { root.view-changed(); }
-                    }
-                }
-                // The whole mask's edge drawn onto the picture's.
-                refine-slider := EditSlider {
-                    label: @tr("Refine edge");
-                    label-width: max(84px, LabelColumn.width);
-                    minimum: 0;
-                    maximum: 1;
-                    default: 0;
-                    step: 0.01;
-                    steps: Steps.percent;
-                    value <=> root.mask-refine;
-                    scale: 100;
-                    text: round(root.mask-refine * 100) + "%";
-                    changed(v) => { root.view-changed(); }
-                }
-                // How much of the mask's look goes on, the overlay
-                // as it is.
-                opacity-slider := EditSlider {
-                    // Mask: the strength of its whole look
-                    label: @tr("Opacity");
-                    label-width: max(84px, LabelColumn.width);
-                    minimum: 0;
-                    maximum: 1;
-                    default: 1;
-                    step: 0.01;
-                    steps: Steps.percent;
-                    value <=> root.mask-opacity;
-                    scale: 100;
-                    text: round(root.mask-opacity * 100) + "%";
-                    changed(v) => { root.view-changed(); }
-                }
-            }
+        // Fits the combined mask edge to image edges.
+        refine-slider := EditSlider {
+            label: @tr("Refine edge");
+            label-width: max(84px, LabelColumn.width);
+            minimum: 0;
+            maximum: 1;
+            default: 0;
+            step: 0.01;
+            steps: Steps.percent;
+            value <=> root.mask-refine;
+            scale: 100;
+            text: round(root.mask-refine * 100) + "%";
+            changed(v) => { root.view-changed(); }
         }
         VerticalLayout {
             spacing: Theme.space-2;
-            // The shapes' list: not there while the mask has no shape,
-            // where it would be a line across the card and a gap.
-            if root.component-names.length > 0: Rectangle {
-                border-radius: Theme.radius-md;
-                background: Theme.base;
-                border-width: 1px;
-                border-color: Theme.border;
-                VerticalLayout {
-                    padding: 2px;
-                    spacing: 2px;
-                    for name[i] in root.component-names: Rectangle {
-                        property <bool> on: i == root.component;
-                        property <bool> lit: root.component-on[i];
-                        property <bool> inverted: root.shape-invert[i];
-                        property <bool> finding: root.shape-pending[i] && !root.shape-failed[i];
-                        height: Theme.control-height;
-                        border-radius: Theme.radius-sm;
-                        // Chosen as a history step is, so it stands out
-                        // among shapes of one kind; its settings are
-                        // the card just under this list.
-                        background: on ? Theme.selection : (shape-row.has-hover ? Theme.hover : transparent);
-                        animate background { duration: Theme.quick; }
-                        shape-row := TouchArea {
-                            // To a screen reader a button, named by the
-                            // shape, chosen or not.
-                            accessible-role: button;
-                            accessible-label: name;
-                            // Masks tab: a shape's row while a model finds it, to a screen reader
-                            accessible-description: finding ? @tr("This mask is being made.") : "";
-                            accessible-item-selectable: true;
-                            accessible-item-selected: on;
-                            accessible-action-default => { root.component-changed(i); }
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.component-changed(i); }
-                            changed has-hover => {
-                                if (self.has-hover) {
-                                    root.shape-lit = i;
-                                } else if (root.shape-lit == i) {
-                                    root.shape-lit = -1;
-                                }
-                                root.shape-lit-changed();
-                            }
-                            // The row's switch and buttons inside it, so the row keeps
-                            // its hover over them and the shape stays lit on the
-                            // picture: an invert pressed there is seen at once.
-                            HorizontalLayout {
-                                padding-left: Theme.space-2;
-                                padding-right: Theme.space-1;
-                                spacing: Theme.space-2;
-                                // The shape's switch, as an adjustment's.
-                                Rectangle {
-                                    accessible-role: switch;
-                                    accessible-label: name;
-                                    accessible-checkable: true;
-                                    accessible-checked: lit;
-                                    accessible-action-default => { root.shape-toggled(i); }
-                                    width: 14px;
-                                    Rectangle {
-                                        width: 8px;
-                                        height: 8px;
-                                        border-radius: 4px;
-                                        background: lit ? Theme.accent : transparent;
-                                        border-width: 1px;
-                                        border-color: lit ? Theme.accent : Theme.text-secondary;
-                                    }
-                                    TouchArea {
-                                        mouse-cursor: MouseCursor.pointer;
-                                        clicked => { root.shape-toggled(i); }
-                                    }
-                                }
-                                Text {
-                                    // Said by the control it names.
-                                    accessible-role: none;
-                                    text: name;
-                                    color: !lit ? Theme.text-secondary : on ? Theme.text : Theme.text-secondary;
-                                    opacity: lit ? 1.0 : 0.5;
-                                    font-size: Theme.font-xs;
-                                    font-weight: on ? Theme.weight-medium : Theme.weight-regular;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                }
-                                // A learned shape asked for and not yet
-                                // made draws as nothing too, for now.
-                                if finding: Finding { }
-                                // A learned shape whose model failed on
-                                // every try draws as nothing, which only
-                                // this warning says; a press asks again.
-                                // Lucide's triangle alert, drawn, as the
-                                // icons are stroked.
-                                if root.shape-failed[i]: retry-button := Rectangle {
-                                    width: Theme.control-height - 4px;
-                                    border-radius: Theme.radius-sm;
-                                    border-width: retry-focus.has-focus ? 2px : 0;
-                                    border-color: Theme.focus-ring;
-                                    background: retry-hit.has-hover ? Theme.hover : transparent;
-                                    accessible-role: button;
-                                    accessible-label: @tr("This mask could not be made. Click to try again.");
-                                    accessible-action-default => { root.retry-shape(i); }
-                                    Path {
-                                        width: Theme.icon;
-                                        height: Theme.icon;
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                        viewbox-width: 24;
-                                        viewbox-height: 24;
-                                        commands: "M 21.73 18 l -8 -14 a 2 2 0 0 0 -3.48 0 l -8 14 A 2 2 0 0 0 4 21 h 16 a 2 2 0 0 0 1.73 -3 Z M 12 9 v 4 M 12 17 h 0.01";
-                                        stroke: Theme.warn-red;
-                                        stroke-width: 1.5px;
-                                        stroke-line-cap: round;
-                                        stroke-line-join: round;
-                                    }
-                                    retry-focus := FocusScope {
-                                        key-pressed(e) => {
-                                            if (e.text == " " || e.text == Key.Return) {
-                                                root.retry-shape(i);
-                                                return accept;
-                                            }
-                                            return ButtonKeys.pass(e) ? accept : reject;
-                                        }
-                                    }
-                                    retry-hit := TipArea {
-                                        words: @tr("This mask could not be made. Click to try again.");
-                                        mouse-cursor: MouseCursor.pointer;
-                                        clicked => { root.retry-shape(i); }
-                                    }
-                                }
-                                // The shape's own invert, beside it here
-                                // rather than only in the card below for
-                                // whichever row happens to be chosen: a
-                                // half-filled circle, which reads as
-                                // invert rather than mirror.
-                                invert-button := Rectangle {
-                                    width: Theme.control-height - 4px;
-                                    border-radius: Theme.radius-sm;
-                                    border-width: invert-focus.has-focus ? 2px : 0;
-                                    border-color: Theme.focus-ring;
-                                    accessible-role: button;
-                                    accessible-label: @tr("Invert this shape");
-                                    accessible-checkable: true;
-                                    accessible-checked: inverted;
-                                    accessible-action-default => {
-                                        invert-focus.focus();
-                                        root.invert-shape-toggled(i);
-                                    }
-                                    Image {
-                                        source: @image-url("../icons/contrast.svg");
-                                        colorize: inverted ? Theme.accent-text : (invert-hit.has-hover || invert-focus.has-focus ? Theme.text : Theme.text-secondary);
-                                        width: Theme.icon;
-                                        height: Theme.icon;
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                    }
-                                    // The focus came by a click, not the keys:
-                                    // its words go when the pointer does.
-                                    property <bool> clicked-in: false;
-                                    invert-focus := FocusScope {
-                                        // The window or a popup taking the keys a
-                                        // moment is no new focus.
-                                        focus-lost(reason) => {
-                                            if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
-                                                invert-button.clicked-in = false;
-                                            }
-                                        }
-                                        key-pressed(e) => {
-                                            if (e.text == " " || e.text == Key.Return) {
-                                                root.invert-shape-toggled(i);
-                                                return accept;
-                                            }
-                                            return ButtonKeys.pass(e) ? accept : reject;
-                                        }
-                                    }
-                                    invert-hit := TouchArea {
-                                        mouse-cursor: MouseCursor.pointer;
-                                        clicked => {
-                                            invert-button.clicked-in = true;
-                                            invert-focus.focus();
-                                            root.invert-shape-toggled(i);
-                                        }
-                                    }
-                                    if invert-hit.has-hover || (invert-focus.has-focus && !invert-button.clicked-in): Rectangle {
-                                        y: -self.height - 4px;
-                                        x: parent.width - self.width;
-                                        width: tip-text.width + Theme.space-2 * 2;
-                                        height: Theme.control-height - 6px;
-                                        border-radius: Theme.radius-sm;
-                                        background: Theme.raised;
-                                        border-width: 1px;
-                                        border-color: Theme.border;
-                                        tip-text := Text {
-                                            text: @tr("Invert this shape");
-                                            color: Theme.text;
-                                            font-size: Theme.font-xs;
-                                            x: Theme.space-2;
-                                            vertical-alignment: center;
-                                            height: 100%;
-                                            wrap: no-wrap;
-                                        }
-                                    }
-                                }
-                                // The last one too: the mask stays, empty,
-                                // as New mask leaves one.
-                                remove-shape-button := Rectangle {
-                                    width: Theme.control-height - 4px;
-                                    accessible-role: button;
-                                    accessible-label: @tr("Remove this shape");
-                                    accessible-action-default => { root.delete-shape-at(i); }
-                                    Text {
-                                        text: "\u{00d7}";
-                                        color: cross.has-hover ? Theme.text : Theme.text-secondary;
-                                        font-size: Theme.font-sm;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                        width: 100%;
-                                        height: 100%;
-                                    }
-                                    cross := TipArea {
-                                        words: @tr("Remove");
-                                        mouse-cursor: MouseCursor.pointer;
-                                        clicked => { root.delete-shape-at(i); }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             // Under the shapes of the mask a person was picked in, and
             // only that mask: the same person on the other frames the
             // paste or sync reached, one press, or put away with the
@@ -898,12 +1292,8 @@ export component AdjustmentsSection inherits Section {
                 }
             }
             // The chosen shape's own settings, reached by choosing its
-            // row above; its invert is there already, not repeated
-            // here. Nothing shown for a shape whose only setting is
-            // its own invert (Brush, Sky) — a card with nothing in it
-            // but the row's own name would say it twice.
-            if root.component-kind != ""
-                && (root.has-feather || root.component-kind == "Linear" || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth" || root.component-kind == "Object" || root.component-kind == "Subject" || root.component-kind == "Background"): Rectangle {
+            // row in the masks list: its invert, then what its kind has.
+            if root.component-kind != "": Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.base;
                 border-width: 1px;
@@ -911,13 +1301,36 @@ export component AdjustmentsSection inherits Section {
                 VerticalLayout {
                     padding: Theme.space-2;
                     spacing: Theme.space-2;
-                    Text {
-                        text: root.component-heading.to-uppercase();
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        font-weight: Theme.weight-semibold;
-                        letter-spacing: 0.8px;
-                        overflow: elide;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.component-heading.to-uppercase();
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-semibold;
+                            letter-spacing: 0.8px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        shape-invert := ToggleButton {
+                            text: root.invert-word;
+                            // Spoken: inverts the chosen shape alone, by its kind ("Invert Linear mask")
+                            label: @tr("Invert {} mask", MasksState.shape-kind);
+                            tip: root.invert-tip;
+                            icon: @image-url("../icons/contrast.svg");
+                            checked: root.shape-inverted;
+                            toggled => { root.shape-invert-toggled(); }
+                        }
+                    }
+                    // Clicks that add to the selected Object or correct the
+                    // selected Sky.
+                    if root.component-kind == "Object" || root.component-kind == "Sky": shape-pick := PanelButton {
+                        text: @tr("picker" => "Pick");
+                        icon: @image-url("../icons/mouse-pointer-click.svg");
+                        fetches: root.component-kind == "Object" ? MaskModels.object-missing : MaskModels.sky-missing;
+                        primary: root.placing == root.component-kind && MasksState.tool-continues;
+                        clicked => { MasksState.pick-toggled(); }
                     }
                     if root.has-feather: feather-slider := EditSlider {
                         label: @tr("Feather");
@@ -1184,8 +1597,7 @@ export component AdjustmentsSection inherits Section {
                     }
                 }
             }
-            // The brush in hand: its next stroke, wherever "Add a
-            // shape" below put it there from — directly under the
+            // The brush in hand: its next stroke, directly under the
             // chosen shape's own settings, since it is the chosen
             // shape's own settings while a brush is chosen.
             if root.placing == "Brush": VerticalLayout {
@@ -1236,203 +1648,6 @@ export component AdjustmentsSection inherits Section {
                     labels: [@tr("Add"), @tr("Subtract"), @tr("Erase")];
                     icon: @image-url("../icons/brush.svg");
                     current <=> root.brush-op;
-                }
-            }
-            // Add a shape: the row it joins as, then its kind. Under
-            // the shapes list and the chosen one's own settings (so
-            // the order reads mask, shapes, the chosen shape's
-            // settings, then how to add another).
-            Text {
-                text: @tr("Add a shape");
-                color: Theme.text-secondary;
-                font-size: Theme.font-xs;
-                font-weight: Theme.weight-medium;
-                vertical-alignment: center;
-                height: Theme.control-height - Theme.space-2;
-            }
-            Rectangle {
-                VerticalLayout {
-                    spacing: Theme.space-2;
-                    // A mask with no shape yet has nothing to join,
-                    // take from or intersect with: its first shape is
-                    // always Add, so the row that picks among them for
-                    // a second one is not shown to ask a question a
-                    // first shape has no answer to.
-                    if root.component-names.length > 0: shape-mode-row := Segmented {
-                        // The panel's Tab is the window's: no stop here.
-                        tab-stop: false;
-                        // Spoken by a screen reader: the shape mode row
-                        name: @tr("Next shape mode");
-                        options: ["Add", "Subtract", "Intersect"];
-                        // Shape mode: the shape cuts the mask down to where both are
-                        labels: [@tr("Add"), @tr("Subtract"), @tr("Intersect")];
-                        current <=> root.shape-mode;
-                    }
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        PanelButton {
-                            // Add a shape: the kinds
-                            text: @tr("Linear");
-                            icon: @image-url("../icons/mask-linear.svg");
-                            primary: root.placing == "Linear" && root.placing-into;
-                            clicked => { root.add-shape("Linear", root.shape-mode); }
-                        }
-                        PanelButton {
-                            // Add a shape: the kinds
-                            text: @tr("Radial");
-                            icon: @image-url("../icons/mask-radial.svg");
-                            primary: root.placing == "Radial" && root.placing-into;
-                            clicked => { root.add-shape("Radial", root.shape-mode); }
-                        }
-                        brush-button := PanelButton {
-                            // Add a shape: a brush; once one exists its button says Paint
-                            text: root.component-kind == "Brush" ? @tr("Paint") : @tr("Brush");
-                            icon: @image-url("../icons/brush.svg");
-                            primary: root.placing == "Brush" && root.placing-into;
-                            clicked => { root.add-shape("Brush", root.shape-mode); }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        shape-subject := PanelButton {
-                            text: @tr("Subject");
-                            icon: @image-url("../icons/user-round.svg");
-                            fetches: MaskModels.subject-missing;
-                            clicked => { root.add-shape("Subject", root.shape-mode); }
-                        }
-                        // The Subject model's complement: everything a look
-                        // should reach but the subject, with no shape drawn.
-                        shape-background := PanelButton {
-                            text: @tr("Background");
-                            icon: @image-url("../icons/image.svg");
-                            fetches: MaskModels.subject-missing;
-                            clicked => { root.add-shape("Background", root.shape-mode); }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        // On a chosen sky, clicks that correct it.
-                        PanelButton {
-                            text: root.component-kind == "Sky" ? @tr("picker" => "Pick") : @tr("Sky");
-                            icon: @image-url("../icons/cloud.svg");
-                            fetches: MaskModels.sky-missing;
-                            primary: root.placing == "Sky" && root.placing-into;
-                            clicked => { root.add-shape("Sky", root.shape-mode); }
-                        }
-                        // The picture's water, foliage, mountains and
-                        // buildings, and its sky: only what the model
-                        // found, the largest first.
-                        landscape-button := PanelButton {
-                            // Raised from Rust when the answer is in, and
-                            // opened a turn later from a timer, not from a
-                            // change handler: those run mid-update, even
-                            // inside a frame's draw. Opened only if Rust
-                            // still wants it then.
-                            Timer {
-                                interval: 1ms;
-                                running: root.landscape-menu-shown;
-                                triggered => {
-                                    root.landscape-menu-shown = false;
-                                    if (root.landscape-menu-wanted()) {
-                                        root.menu-opening();
-                                        landscape-menu.open(0, landscape-button.height);
-                                    }
-                                }
-                            }
-                            text: @tr("Landscape");
-                            icon: @image-url("../icons/mountain.svg");
-                            fetches: MaskModels.sky-missing;
-                            clicked => { root.find-landscape(root.shape-mode); }
-                            landscape-menu := PopMenu {
-                                for offer[i] in root.landscape-offers: PopItem {
-                                    text: offer;
-                                    activated => { root.add-landscape(root.landscape-kinds[i]); }
-                                }
-                            }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        PanelButton {
-                            text: root.component-kind == "Object" ? @tr("picker" => "Pick") : @tr("Object");
-                            icon: @image-url("../icons/mouse-pointer-click.svg");
-                            fetches: MaskModels.object-missing;
-                            primary: root.placing == "Object" && root.placing-into;
-                            clicked => { root.add-shape("Object", root.shape-mode); }
-                        }
-                        // A person whole, or a part of one by name, from
-                        // a menu in three groups under the whole person;
-                        // the labels are the Rust table's
-                        // (`greycard_edit::mask::PARTS`).
-                        parts-button := PanelButton {
-                            // Raised from Rust, for a snapshot of it.
-                            property <bool> want: root.parts-menu-shown;
-                            changed want => {
-                                if (self.want) {
-                                    root.parts-menu-shown = false;
-                                    root.menu-opening();
-                                    parts-menu.open(0, self.height);
-                                }
-                            }
-                            text: @tr("People");
-                            icon: @image-url("../icons/users-round.svg");
-                            fetches: MaskModels.people-missing;
-                            primary: root.placing == "Part";
-                            clicked => {
-                                root.menu-opening();
-                                parts-menu.open(0, self.height);
-                            }
-                            parts-menu := PopMenu {
-                                PopItem { text: @tr("Whole person"); activated => { root.add-part("Whole person", root.shape-mode); } }
-                                PopLine { }
-                                PopItem { text: @tr("Face"); enabled: false; }
-                                PopItem { text: @tr("Face"); activated => { root.add-part("Face", root.shape-mode); } }
-                                PopItem { text: @tr("Facial skin"); activated => { root.add-part("Facial skin", root.shape-mode); } }
-                                PopItem { text: @tr("Eyebrows"); activated => { root.add-part("Eyebrows", root.shape-mode); } }
-                                PopItem { text: @tr("Eyes"); activated => { root.add-part("Eyes", root.shape-mode); } }
-                                PopItem { text: @tr("Iris"); activated => { root.add-part("Iris", root.shape-mode); } }
-                                PopItem { text: @tr("Lips"); activated => { root.add-part("Lips", root.shape-mode); } }
-                                PopItem { text: @tr("Teeth"); activated => { root.add-part("Teeth", root.shape-mode); } }
-                                PopLine { }
-                                PopItem { text: @tr("Body"); enabled: false; }
-                                PopItem { text: @tr("Skin"); activated => { root.add-part("Skin", root.shape-mode); } }
-                                PopItem { text: @tr("Hair"); activated => { root.add-part("Hair", root.shape-mode); } }
-                                PopItem { text: @tr("Hands"); activated => { root.add-part("Hands", root.shape-mode); } }
-                                PopLine { }
-                                PopItem { text: @tr("Clothing"); enabled: false; }
-                                PopItem { text: @tr("clothing" => "Top"); activated => { root.add-part("Top", root.shape-mode); } }
-                                PopItem { text: @tr("Bottoms"); activated => { root.add-part("Bottoms", root.shape-mode); } }
-                                PopItem { text: @tr("Shoes"); activated => { root.add-part("Shoes", root.shape-mode); } }
-                                PopItem { text: @tr("All clothing"); activated => { root.add-part("All clothing", root.shape-mode); } }
-                            }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        PanelButton {
-                            text: @tr("Luminance");
-                            icon: @image-url("../icons/sun.svg");
-                            clicked => { root.add-shape("Luminance", root.shape-mode); }
-                        }
-                        PanelButton {
-                            text: @tr("Color");
-                            icon: @image-url("../icons/palette.svg");
-                            clicked => { root.add-shape("Color", root.shape-mode); }
-                        }
-                        if root.depth-offered: depth-button := PanelButton {
-                            text: @tr("Depth");
-                            icon: @image-url("../icons/layers.svg");
-                            clicked => { root.add-shape("Depth", root.shape-mode); }
-                        }
-                    }
-                    // The picture edge to edge, to take the other shapes
-                    // from or to work on as it is.
-                    shape-fill-frame := PanelButton {
-                        // Add a shape: a mask over all of the picture
-                        text: @tr("Fill frame");
-                        icon: @image-url("../icons/mask-fill-frame.svg");
-                        clicked => { root.add-shape("Fill frame", root.shape-mode); }
-                    }
                 }
             }
         }

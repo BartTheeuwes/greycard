@@ -22,41 +22,38 @@
 //! stack (`Store::left`); a stack down to one member is no stack, and
 //! its file goes.
 //!
+//! The list here changes at once and its files after it, on a thread of
+//! their own (`files`). What Stack, Unstack, Stack bursts, and Stack
+//! brackets did is a step of the session's undo (`crate::regroup`,
+//! `crate::tags`).
+//!
 //! The window's side, the menu, the keys and the badge, is
 //! `panel::stacks`.
+
+mod files;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use greycard_library::Rehash;
-use greycard_library::carry::{Gone, Item};
-use greycard_library::collections::{Reference, Stamp, hint_of, stamp_of};
+use greycard_library::carry::Item;
+use greycard_library::collections::{Reference, hint_of};
 pub(crate) use greycard_library::stacks::Stack;
-use greycard_library::stacks::{VERSION, file_of, read_folder, read_stack};
+use greycard_library::stacks::{VERSION, read_folder};
 
 use crate::State;
+pub(crate) use crate::regroup::Found;
+use crate::regroup::{Frame, Regroup, Turned, follow, frame_of, take_out};
 use crate::versions::Cell;
-
-/// A member as the store tells it from another: its path and its
-/// version. Not the hash, which two copies of one picture share: two
-/// identical files in one folder are two frames.
-type Frame = (String, Option<String>);
-
-fn frame_of(r: &Reference) -> Frame {
-    (r.hint.clone(), r.version.clone())
-}
 
 /// The stacks as the editor holds them.
 #[derive(Default)]
 pub(crate) struct Store {
-    /// None for a session that keeps nothing (a test's, unless it gives
-    /// one), or with no data directory.
-    pub(crate) dir: Option<PathBuf>,
     pub(crate) list: Vec<Stack>,
-    /// Each file's content hash as it was read or last written here.
-    stamps: HashMap<String, Stamp>,
+    /// Their files' writer; none for a session that keeps nothing (a
+    /// test's, unless it gives a folder), or with no data directory.
+    files: Option<files::Files>,
     /// Each member's path to the stacks it is in, by their place in
     /// `list`: what a listed file is looked up by.
     by_hint: HashMap<String, Vec<usize>>,
@@ -65,23 +62,55 @@ pub(crate) struct Store {
     canon: RefCell<HashMap<PathBuf, PathBuf>>,
     /// The writer of the copies carried beside the frames, the
     /// collections' own; none for a session that carries nothing.
-    pub(crate) carrier: Option<std::rc::Rc<crate::carried::Carrier>>,
+    pub(crate) carrier: Option<Arc<crate::carried::Carrier>>,
 }
 
 impl Store {
     /// Every stack in `dir`. A file that will not read, or one a later
-    /// build wrote, is said and left where it is.
+    /// build wrote, is said and left where it is. Each change is on the
+    /// disk before the call that makes it returns: for the tests.
     pub(crate) fn load(dir: PathBuf) -> Store {
         let folder = read_folder(&dir, VERSION);
         let mut store = Store {
-            dir: Some(dir.clone()),
             list: folder.list,
-            stamps: folder.stamps,
+            files: Some(files::Files::in_place(dir.clone(), folder.stamps)),
             ..Store::default()
         };
         store.index();
         tracing::info!("stacks: {} from {}", store.list.len(), dir.display());
         store
+    }
+
+    /// [`Store::load`] with the files written on a thread; `wake` is
+    /// called there when it finds stacks to let go of
+    /// ([`Store::drop_lost`]).
+    pub(crate) fn threaded(mut self, wake: impl Fn() + Send + 'static) -> Store {
+        self.files = self.files.map(|f| f.on_a_thread(wake));
+        self
+    }
+
+    /// Back once every change so far is on the disk; false when the
+    /// disk stopped answering first ([`files::Files::wait`]).
+    pub(crate) fn wait(&self) -> bool {
+        self.files.as_ref().is_none_or(|f| f.wait(files::STALL))
+    }
+
+    /// Whether `item` is a copy of a stack taken apart here, whose
+    /// deletion is not kept yet.
+    pub(crate) fn going(&self, item: &Item) -> bool {
+        self.files.as_ref().is_some_and(|f| f.going(item))
+    }
+
+    /// The stacks whose files were found gone, unstacked elsewhere, gone
+    /// here too rather than written back. True when there was one.
+    pub(crate) fn drop_lost(&mut self) -> bool {
+        let lost = self.files.as_mut().map(|f| f.lost()).unwrap_or_default();
+        if lost.is_empty() {
+            return false;
+        }
+        self.list.retain(|s| !lost.contains(&s.id));
+        self.index();
+        true
     }
 
     /// `by_hint` made again from the list.
@@ -105,71 +134,40 @@ impl Store {
         self.list.iter_mut().find(|s| s.id == id)
     }
 
-    /// Stack `id` written to its file. A file changed on disk since it
-    /// was read or written here (another editor, a hand) is taken as a
-    /// collection's is, less the join, a stack being an order and a
-    /// top, whole: one gone was unstacked there, and the stack
-    /// goes here too rather than come back; one a later build wrote is
-    /// never written over; one that will not read is kept beside itself
-    /// as `.json.bad` first; one that reads is written over. Each is
-    /// said in the log.
+    /// Stack `id` written to its file (`files`).
     fn save(&mut self, id: &str) {
-        let Some(dir) = self.dir.clone() else {
-            return;
+        self.change(&BTreeSet::from([id.to_string()]), &HashSet::new());
+    }
+
+    /// The stacks `write` written as they stand, and those of `gone`
+    /// out of the list with their files, in one change to the disk.
+    fn change(&mut self, write: &BTreeSet<String>, gone: &HashSet<String>) {
+        let (at, host) = (crate::carried::now(), crate::carried::host());
+        let mut change = files::Change {
+            write: Vec::with_capacity(write.len()),
+            gone: Vec::with_capacity(gone.len()),
+            carrier: self.carrier.clone(),
         };
-        let file = file_of(&dir, id);
-        if self.stamps.contains_key(id) && !file.exists() {
-            tracing::warn!(
-                "stack {}: gone from the disk since it was read (unstacked elsewhere); \
-                 dropped here too",
-                file.display()
-            );
-            self.list.retain(|s| s.id != id);
-            self.stamps.remove(id);
-            self.index();
-            return;
-        }
-        if let Some(now) = stamp_of(&file)
-            && self.stamps.get(id) != Some(&now)
-        {
-            match read_stack(&file) {
-                Ok(f) if f.version > VERSION => {
-                    tracing::warn!(
-                        "stack {}: a later build wrote it since; left alone",
-                        file.display()
-                    );
-                    return;
-                }
-                Ok(_) => tracing::warn!(
-                    "stack {}: changed on disk since it was read; ours written over it",
-                    file.display()
-                ),
-                Err(e) => {
-                    let aside = file.with_extension("json.bad");
-                    let kept = match std::fs::copy(&file, &aside) {
-                        Ok(_) => format!("kept as {}", aside.display()),
-                        Err(c) => format!("could not keep a copy ({c})"),
-                    };
-                    tracing::warn!(
-                        "stack {}: changed on disk and unreadable ({e}); {kept}; ours written over it",
-                        file.display()
-                    );
-                }
+        self.list.retain_mut(|s| {
+            if gone.contains(&s.id) {
+                change.gone.push(s.clone());
+                return false;
             }
-        }
-        let Some(s) = self.stack_mut(id) else {
-            return;
-        };
-        s.stamp(crate::carried::now(), crate::carried::host());
-        let s = s.clone();
-        match s.write(&dir) {
-            Ok(stamp) => {
-                if let Some(c) = &self.carrier {
-                    c.put(Item::Stack(s));
-                }
-                self.stamps.insert(id.to_string(), stamp);
+            if write.contains(&s.id) {
+                s.stamp(at, host);
+                change.write.push(s.clone());
             }
-            Err(e) => tracing::warn!("stack not saved to {}: {e}", file.display()),
+            true
+        });
+        if let Some(files) = &mut self.files {
+            files.change(change);
+            // On a thread the writer calls the window, which lets them go
+            // and shows the list again. Let go here, that call would find
+            // nothing, and a caller with no change of its own to show
+            // would leave them on screen.
+            if !files.threaded() {
+                self.drop_lost();
+            }
         }
     }
 
@@ -237,46 +235,67 @@ impl Store {
 
     /// Stack `id` gone, with its file.
     fn delete(&mut self, id: &str) {
-        if let (Some(c), Some(s)) = (&self.carrier, self.stack(id)) {
-            c.bury(Gone::of(&Item::Stack(s.clone())));
-        }
-        self.list.retain(|s| s.id != id);
-        self.stamps.remove(id);
-        if let Some(dir) = &self.dir {
-            let file = file_of(dir, id);
-            match std::fs::remove_file(&file) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => tracing::warn!("stack {}: not deleted: {e}", file.display()),
-            }
-        }
+        self.change(&BTreeSet::new(), &HashSet::from([id.to_string()]));
     }
 
     /// The stacks `changed` written, each one left with fewer than two
     /// members gone instead, and the lookup made again.
     fn settle(&mut self, changed: &BTreeSet<String>) {
-        for id in changed {
-            match self.stack(id) {
-                Some(s) if s.refs.len() < 2 => self.delete(id),
-                Some(_) => self.save(id),
-                None => {}
-            }
-        }
+        let gone: HashSet<String> = self
+            .list
+            .iter()
+            .filter(|s| s.refs.len() < 2 && changed.contains(&s.id))
+            .map(|s| s.id.clone())
+            .collect();
+        self.change(changed, &gone);
         self.index();
+    }
+
+    /// The stacks that hold any of `frames`, as they stand.
+    fn holding(&self, frames: &HashSet<Frame>) -> Vec<Stack> {
+        let at: BTreeSet<usize> = frames
+            .iter()
+            .filter_map(|(hint, _)| self.by_hint.get(hint))
+            .flatten()
+            .copied()
+            .collect();
+        at.into_iter()
+            .map(|i| &self.list[i])
+            .filter(|s| s.refs.iter().any(|r| frames.contains(&frame_of(r))))
+            .cloned()
+            .collect()
     }
 
     /// A new stack of `refs`, the first on top. A frame in another stack
     /// leaves it first: a frame is in one stack. Its id.
     pub(crate) fn make(&mut self, refs: Vec<Reference>) -> String {
-        let frames: HashSet<Frame> = refs.iter().map(frame_of).collect();
-        let mut changed = self.take_out(&frames);
-        let stack = Stack::new(refs);
-        let id = stack.id.clone();
-        self.list.push(stack);
+        self.make_all(vec![refs]).0.pop().unwrap_or_default()
+    }
+
+    /// [`Store::make`] over many at once, no frame in two of them: the
+    /// lookup is made again once, not once a stack. Their ids, and the
+    /// step it was.
+    pub(crate) fn make_all(&mut self, stacks: Vec<Vec<Reference>>) -> (Vec<String>, Regroup) {
+        let frames: HashSet<Frame> = stacks.iter().flatten().map(frame_of).collect();
+        let before = self.holding(&frames);
+        let mut changed = take_out(&mut self.list, |r| frames.contains(&frame_of(r)));
+        let made: Vec<Stack> = stacks.into_iter().map(Stack::new).collect();
+        let ids: Vec<String> = made.iter().map(|s| s.id.clone()).collect();
+        changed.extend(ids.iter().cloned());
+        self.list.extend(made);
         greycard_library::stacks::sort(&mut self.list);
-        changed.insert(id.clone());
         self.settle(&changed);
-        id
+        let after = |s: &&Stack| changed.contains(&s.id);
+        let after = self.list.iter().filter(after).cloned().collect();
+        (ids, Regroup { before, after })
+    }
+
+    /// `step` taken back, as far as it still applies
+    /// ([`Regroup::back_on`]), and written in one change.
+    pub(crate) fn step_back(&mut self, step: &Regroup) -> Turned {
+        let turned = step.back_on(&mut self.list);
+        self.settle(&turned.changed);
+        turned
     }
 
     /// `adding` stacked with the frame `with`: after it in its stack,
@@ -315,34 +334,29 @@ impl Store {
         Some(id)
     }
 
-    /// The frames `frames` out of every stack they are in, nothing
-    /// written: the ids of the stacks they left.
-    fn take_out(&mut self, frames: &HashSet<Frame>) -> BTreeSet<String> {
-        let mut changed = BTreeSet::new();
-        for s in &mut self.list {
-            let before = s.refs.len();
-            s.refs.retain(|r| !frames.contains(&frame_of(r)));
-            if s.refs.len() != before {
-                changed.insert(s.id.clone());
-            }
-        }
-        changed
-    }
-
     /// The frames `frames` (each a path and a version) out of every
     /// stack: a version deleted. True when a stack changed.
     fn drop_frames(&mut self, frames: &HashSet<Frame>) -> bool {
-        let changed = self.take_out(frames);
+        let changed = take_out(&mut self.list, |r| frames.contains(&frame_of(r)));
         self.settle(&changed);
         !changed.is_empty()
     }
 
     /// Stack `id` no more: its frames are plain frames again.
     pub(crate) fn unstack(&mut self, id: &str) -> bool {
-        let had = self.stack(id).is_some();
-        self.delete(id);
+        !self.unstack_all([id]).is_empty()
+    }
+
+    /// [`Store::unstack`] over many, the lookup made again once and the
+    /// disk changed once. The step it was.
+    pub(crate) fn unstack_all<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) -> Regroup {
+        let ids: HashSet<String> = ids.into_iter().map(str::to_string).collect();
+        let going = |s: &&Stack| ids.contains(&s.id);
+        let before = self.list.iter().filter(going).cloned().collect();
+        self.change(&BTreeSet::new(), &ids);
         self.index();
-        had
+        let after = Vec::new();
+        Regroup { before, after }
     }
 
     /// The member at `at` in stack `id`'s references on top, the others
@@ -414,126 +428,23 @@ impl Store {
         if !hints.iter().any(|h| self.by_hint.contains_key(h)) {
             return false;
         }
-        let mut changed = BTreeSet::new();
-        for s in &mut self.list {
-            let before = s.refs.len();
-            s.refs.retain(|r| !hints.contains(&r.hint));
-            if s.refs.len() != before {
-                changed.insert(s.id.clone());
-            }
-        }
+        let changed = take_out(&mut self.list, |r| hints.contains(&r.hint));
         self.settle(&changed);
         !changed.is_empty()
     }
 
-    /// What an index pass found, carried into the members: a folder
-    /// found renamed takes the references in it to the new folder, a
-    /// file found renamed in its folder takes its references to the new
-    /// name, one found moved to another folder leaves its stack (a stack
-    /// is one folder's, and the frame is no longer in it), and one
-    /// rewritten in place gives the references at its path its new
-    /// hash. True when a stack changed.
+    /// What an index pass found, carried into the members ([`follow`]).
+    /// True when a stack changed.
     pub(crate) fn heal(&mut self, found: Found<'_>) -> bool {
-        let Found {
-            moved,
-            folders,
-            rehashed,
-        } = found;
-        if self.list.is_empty() || (moved.is_empty() && folders.is_empty() && rehashed.is_empty()) {
+        let changed = follow(&mut self.list, found);
+        if changed.is_empty() {
             return false;
-        }
-        let mut changed = BTreeSet::new();
-        // A frame is in one stack: a member carried to a frame another
-        // stack holds already, or one carried before it, leaves.
-        let moving = |r: &Reference| -> Option<String> {
-            let hint = PathBuf::from(&r.hint);
-            let (at, name) = (hint.parent()?, hint.file_name()?);
-            let (_, to) = folders.iter().find(|(from, _)| from == at)?;
-            Some(hint_of(&to.join(name)))
-        };
-        let mut held: HashSet<Frame> = self
-            .list
-            .iter()
-            .flat_map(|s| s.refs.iter())
-            .filter(|r| moving(r).is_none())
-            .map(frame_of)
-            .collect();
-        for s in &mut self.list {
-            s.refs.retain_mut(|r| {
-                let Some(to) = moving(r) else {
-                    return true;
-                };
-                changed.insert(s.id.clone());
-                r.hint = to;
-                held.insert(frame_of(r))
-            });
-        }
-        let (renamed, away): (Vec<_>, Vec<_>) = moved
-            .iter()
-            .partition(|(from, to)| from.parent() == to.parent());
-        let to: HashMap<String, String> = renamed
-            .iter()
-            .map(|(from, to)| (hint_of(from), hint_of(to)))
-            .collect();
-        let away: HashSet<String> = away.iter().map(|(from, _)| hint_of(from)).collect();
-        let rewritten: HashMap<(String, &str), &str> = rehashed
-            .iter()
-            .map(|r| ((hint_of(&r.path), r.old.as_str()), r.new.as_str()))
-            .collect();
-        // As with a folder: one renamed to a name another member still
-        // holds (a file deleted, and another given its name) leaves.
-        let mut held: HashSet<Frame> = self
-            .list
-            .iter()
-            .flat_map(|s| s.refs.iter())
-            .filter(|r| !to.contains_key(&r.hint) && !away.contains(&r.hint))
-            .map(frame_of)
-            .collect();
-        for s in &mut self.list {
-            s.refs.retain_mut(|r| {
-                if away.contains(&r.hint) {
-                    changed.insert(s.id.clone());
-                    return false;
-                }
-                let Some(new) = to.get(&r.hint) else {
-                    return true;
-                };
-                changed.insert(s.id.clone());
-                r.hint = new.clone();
-                held.insert(frame_of(r))
-            });
-            for r in &mut s.refs {
-                if let Some(new) = rewritten.get(&(r.hint.clone(), r.hash.as_str())) {
-                    r.hash = (*new).to_string();
-                    changed.insert(s.id.clone());
-                }
-            }
         }
         for id in &changed {
             tracing::info!("stack {id}: its members followed the index's pass");
         }
         self.settle(&changed);
-        !changed.is_empty()
-    }
-}
-
-/// What an index pass found that the stacks follow: files moved, by
-/// their old path and their new; folders renamed, the same; and files
-/// rewritten in place.
-#[derive(Clone, Copy)]
-pub(crate) struct Found<'a> {
-    pub(crate) moved: &'a [(PathBuf, PathBuf)],
-    pub(crate) folders: &'a [(PathBuf, PathBuf)],
-    pub(crate) rehashed: &'a [Rehash],
-}
-
-impl<'a> Found<'a> {
-    pub(crate) fn of(report: &'a greycard_library::Report) -> Self {
-        Found {
-            moved: &report.moved_files,
-            folders: &report.moved_folders,
-            rehashed: &report.rehashed,
-        }
+        true
     }
 }
 
@@ -796,7 +707,7 @@ pub(crate) fn stack_of(st: &State, c: usize) -> Option<(Listed, usize)> {
 /// of their folder by the window: each leaves its stack, before the
 /// list forgets where they were. True when a stack changed.
 pub(crate) fn left_files(st: &mut State, gone: &[usize]) -> bool {
-    if st.views.stacks.list.is_empty() {
+    if st.views.stacks.list.is_empty() && !st.culling.tags.any() {
         return false;
     }
     let paths: Vec<PathBuf> = gone
@@ -804,7 +715,16 @@ pub(crate) fn left_files(st: &mut State, gone: &[usize]) -> bool {
         .filter_map(|&f| hint_of_file(st, f))
         .map(PathBuf::from)
         .collect();
+    let hints: HashSet<String> = paths.iter().map(|p| hint_of(p)).collect();
+    st.culling.tags.left(|r| hints.contains(&r.hint));
     st.views.stacks.left(&paths)
+}
+
+/// What an index pass found, carried into the stacks and into the undo's
+/// steps. True when a stack changed.
+pub(crate) fn found(st: &mut State, found: Found<'_>) -> bool {
+    st.culling.tags.follow(found);
+    st.views.stacks.heal(found)
 }
 
 /// Version `id` of file `file` deleted by the window: it leaves its
@@ -813,9 +733,9 @@ pub(crate) fn version_left(st: &mut State, file: usize, id: &str) -> bool {
     let Some(hint) = hint_of_file(st, file) else {
         return false;
     };
-    st.views
-        .stacks
-        .drop_frames(&HashSet::from([(hint, Some(id.to_string()))]))
+    let frame = (hint, Some(id.to_string()));
+    st.culling.tags.left(|r| frame_of(r) == frame);
+    st.views.stacks.drop_frames(&HashSet::from([frame]))
 }
 
 /// The folder of file `file` as a stack keeps it, for the rule that a
@@ -828,7 +748,15 @@ pub(crate) fn folder_of(st: &State, file: usize) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
+mod timing;
+
+#[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use greycard_library::Rehash;
+    use greycard_library::stacks::{file_of, read_stack};
+
     use super::*;
 
     fn cell(file: usize, version: Option<&str>) -> Cell {
@@ -896,6 +824,29 @@ mod tests {
         let m = marks(std::slice::from_ref(&stack));
         assert_eq!(m.len(), 1);
         assert_eq!(m[&cell(2, None)].place, 1);
+    }
+
+    /// Many made in one ask: a frame leaves the stack it was in, and the
+    /// lookup finds each, by its place in the list as sorted.
+    #[test]
+    fn many_stacks_are_made_and_unmade_at_once() {
+        let mut store = Store::default();
+        let old = store.make(vec![r("/s/0-0", None), r("/s/x", None), r("/s/y", None)]);
+        let many = (0..50).map(|i| {
+            let hint = |j: usize| format!("/s/{i}-{j}");
+            (0..3).map(|j| r(&hint(j), None)).collect()
+        });
+        let ids = store.make_all(many.collect()).0;
+        assert_eq!((ids.len(), store.list.len()), (50, 51));
+        assert_eq!(store.stack(&old).unwrap().refs.len(), 2, "a frame left it");
+        assert_eq!(store.by_hint.len(), 152);
+        for id in &ids {
+            let at = store.by_hint[&store.stack(id).unwrap().refs[0].hint][0];
+            assert_eq!(&store.list[at].id, id);
+        }
+        store.unstack_all(ids.iter().map(String::as_str));
+        assert_eq!(store.list.len(), 1);
+        assert_eq!(store.by_hint.len(), 2);
     }
 
     /// The store: a frame is in one stack, so a new stack takes it from
@@ -1080,6 +1031,705 @@ mod tests {
         let aside = file_of(&dir, &broken).with_extension("json.bad");
         assert_eq!(std::fs::read_to_string(aside).unwrap(), "{");
         assert!(read_stack(&file_of(&dir, &broken)).unwrap().open);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A store and the session's undo over it, as the window has them.
+    struct Undoing {
+        store: Store,
+        tags: crate::tags::History,
+        dir: crate::testing::Scratch,
+    }
+
+    impl Undoing {
+        fn new(what: &str) -> Undoing {
+            let dir = crate::testing::scratch_dir(what);
+            Undoing {
+                store: Store::load(dir.to_path_buf()),
+                tags: Default::default(),
+                dir,
+            }
+        }
+
+        fn stack(&mut self, stacks: &[&[&str]]) -> Vec<String> {
+            let refs = |hints: &&[&str]| hints.iter().map(|h| r(h, None)).collect();
+            let (ids, step) = self.store.make_all(stacks.iter().map(refs).collect());
+            self.tags.record(step);
+            ids
+        }
+
+        fn unstack(&mut self, ids: &[&String]) {
+            let step = self.store.unstack_all(ids.iter().map(|id| id.as_str()));
+            self.tags.record(step);
+        }
+
+        /// An undo, or a redo: whether it did anything.
+        fn step(&mut self, back: bool) -> bool {
+            let step = if back {
+                self.tags.undo()
+            } else {
+                self.tags.redo()
+            };
+            let Some(crate::tags::Step::Stacks(step)) = step else {
+                panic!("no step");
+            };
+            let turned = self.store.step_back(&step);
+            self.tags.renamed(&turned.renamed);
+            !turned.changed.is_empty()
+        }
+
+        fn found(&mut self, found: Found<'_>) {
+            self.tags.follow(found);
+            self.store.heal(found);
+        }
+
+        fn deleted(&mut self, path: &str) {
+            self.tags.left(|r| r.hint == path);
+            self.store.left(&[PathBuf::from(path)]);
+        }
+
+        /// Each stack's members by their paths, in order.
+        fn stacks(&self) -> Vec<Vec<String>> {
+            let hints = |s: &Stack| s.refs.iter().map(|r| r.hint.clone()).collect();
+            let mut out: Vec<Vec<String>> = self.store.list.iter().map(hints).collect();
+            out.sort();
+            out
+        }
+
+        /// The stacks' files, whole, whatever their names; the store in
+        /// memory is what they say.
+        fn files(&self) -> Vec<String> {
+            assert_eq!(Store::load(self.dir.to_path_buf()).list, self.store.list);
+            let mut out: Vec<String> = std::fs::read_dir(&*self.dir)
+                .unwrap()
+                .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+                .collect();
+            out.sort();
+            out
+        }
+
+        fn end(self) {
+            crate::testing::remove_dir_retry(&self.dir);
+        }
+    }
+
+    /// Unstack taken back leaves the files byte for byte as they were
+    /// (each stack's order and top, open or closed, a version among the
+    /// members, when it was made), made again leaves none, and so for as
+    /// many times as it is asked. A stack comes back under a new id.
+    #[test]
+    fn an_unstack_undone_leaves_every_file_as_it_was() {
+        let mut u = Undoing::new("undo-unstack");
+        let mut ids = u.stack(&[&["/s/a", "/s/b", "/s/c"], &["/s/d", "/s/e"]]);
+        let version = vec![r("/s/f", Some("v")), r("/s/f", None)];
+        ids.push(u.store.make(version));
+        u.store.set_top_at(&ids[0], 2);
+        u.store.set_open(&ids[1], true);
+        let kept = u.store.make(vec![r("/s/x", None), r("/s/y", None)]);
+        let was = u.files();
+        u.unstack(&ids.iter().collect::<Vec<_>>());
+        let left = u.files();
+        assert_eq!(left.len(), 1);
+        for _ in 0..3 {
+            assert!(u.step(true));
+            assert_eq!(u.files(), was);
+            assert!(ids.iter().all(|id| u.store.stack(id).is_none()));
+            assert!(u.store.stack(&kept).is_some());
+            assert_eq!(u.store.by_hint.len(), 8);
+            assert!(u.step(false));
+            assert_eq!(u.files(), left);
+        }
+        u.end();
+    }
+
+    /// Many stacks made at once are one step: undone, the files are as
+    /// they were; made again, as the action left them.
+    #[test]
+    fn many_stacks_made_are_undone_as_one_step() {
+        let mut u = Undoing::new("undo-many");
+        let hand = u.store.make(vec![r("/s/x", None), r("/s/y", None)]);
+        u.store.set_open(&hand, true);
+        let was = u.files();
+        let names: Vec<[String; 3]> = (0..200)
+            .map(|i| std::array::from_fn(|j| format!("/s/{i}-{j}")))
+            .collect();
+        let refs = names
+            .iter()
+            .map(|n| n.iter().map(|h| r(h, None)).collect())
+            .collect();
+        let (_, step) = u.store.make_all(refs);
+        u.tags.record(step);
+        let made = u.files();
+        assert_eq!(made.len(), 201);
+        for _ in 0..2 {
+            assert!(u.step(true));
+            assert_eq!(u.files(), was);
+            assert!(u.step(false));
+            assert_eq!(u.files(), made);
+        }
+        assert!(u.step(true));
+        assert!(u.tags.undo().is_none(), "one step");
+        u.end();
+    }
+
+    /// Stack over frames of stacks made by hand: one is left short of
+    /// them and one goes. Undone, both are as they were, order, top,
+    /// and open; made again, as the action left them. The one that
+    /// stayed all along has its revisions go on, which a copy carried
+    /// beside its frames is told by; the rest of its file is as it was.
+    #[test]
+    fn a_stack_undone_gives_the_frames_back_to_the_stacks_they_were_in() {
+        let mut u = Undoing::new("undo-taken");
+        let short = u
+            .store
+            .make(["/s/a", "/s/b", "/s/c", "/s/d"].map(|h| r(h, None)).into());
+        let gone = u.store.make(vec![r("/s/e", None), r("/s/f", None)]);
+        u.store.set_open(&short, true);
+        u.store.set_open(&gone, true);
+        let held = |u: &Undoing| {
+            let mut all: Vec<_> = (u.store.list.iter())
+                .map(|s| (s.made, s.open, s.refs.clone()))
+                .collect();
+            all.sort_by(|a, b| a.2[0].hint.cmp(&b.2[0].hint));
+            all
+        };
+        let gone_was = std::fs::read_to_string(file_of(&u.dir, &gone)).unwrap();
+        let was = held(&u);
+        u.stack(&[&["/s/b", "/s/e", "/s/z", "/s/a"]]);
+        let left = held(&u);
+        assert_eq!(
+            u.stacks(),
+            [vec!["/s/b", "/s/e", "/s/z", "/s/a"], vec!["/s/c", "/s/d"]]
+        );
+        for _ in 0..2 {
+            let revs = u.store.stack(&short).unwrap().lineage.revs.len();
+            assert!(u.step(true));
+            assert_eq!(held(&u), was);
+            assert!(u.files().contains(&gone_was));
+            assert!(u.store.stack(&short).unwrap().lineage.revs.len() > revs);
+            assert!(u.step(false));
+            assert_eq!(held(&u), left);
+        }
+        u.end();
+    }
+
+    /// Two steps, the second over a stack the first made: the ids the
+    /// undo gives are followed down the history and up again.
+    #[test]
+    fn steps_over_a_stack_put_back_find_it() {
+        let mut u = Undoing::new("undo-chain");
+        let ids = u.stack(&[&["/s/a", "/s/b"]]);
+        let was = u.files();
+        u.unstack(&[&ids[0]]);
+        for _ in 0..2 {
+            assert!(u.step(true));
+            assert_eq!(u.files(), was);
+            assert!(u.step(true));
+            assert!(u.files().is_empty());
+            assert!(u.step(false));
+            assert_eq!(u.files(), was);
+            assert!(u.step(false));
+            assert!(u.files().is_empty());
+        }
+        u.end();
+    }
+
+    /// A frame another stack took since is that stack's: the undo leaves
+    /// it there, and puts the rest back.
+    #[test]
+    fn an_undo_steals_no_frame_from_a_stack_made_since() {
+        let mut u = Undoing::new("undo-restacked");
+        let ids = u.stack(&[&["/s/a", "/s/b", "/s/c"], &["/s/d", "/s/e"]]);
+        u.unstack(&[&ids[0], &ids[1]]);
+        u.store.make(vec![r("/s/b", None), r("/s/x", None)]);
+        u.store.make(vec![r("/s/e", None), r("/s/y", None)]);
+        assert!(u.step(true));
+        assert_eq!(
+            u.stacks(),
+            [["/s/a", "/s/c"], ["/s/b", "/s/x"], ["/s/e", "/s/y"]]
+        );
+        // The redo takes apart what the undo put back, and no more.
+        assert!(u.step(false));
+        assert_eq!(u.stacks(), [["/s/b", "/s/x"], ["/s/e", "/s/y"]]);
+        // Nothing left to put back: nothing done.
+        u.store.make(vec![r("/s/a", None), r("/s/z", None)]);
+        assert!(!u.step(true));
+        u.end();
+    }
+
+    /// A frame deleted since comes back in no stack, whichever way it
+    /// went, and a stack with one frame left of it is none.
+    #[test]
+    fn an_undo_brings_back_no_frame_deleted_since() {
+        let mut u = Undoing::new("undo-deleted");
+        let ids = u.stack(&[&["/s/a", "/s/b", "/s/c"], &["/s/d", "/s/e"]]);
+        u.unstack(&[&ids[0], &ids[1]]);
+        u.deleted("/s/b");
+        u.deleted("/s/e");
+        assert!(u.step(true));
+        assert_eq!(u.stacks(), [["/s/a", "/s/c"]]);
+        // Deleted out of the stack that took it: the frame it was taken
+        // with goes back to where it was.
+        let mut u2 = Undoing::new("undo-deleted-taken");
+        u2.store.make(vec![r("/s/a", None), r("/s/b", None)]);
+        u2.stack(&[&["/s/a", "/s/c"]]);
+        u2.deleted("/s/c");
+        assert!(u2.stacks().is_empty());
+        assert!(u2.step(true));
+        assert_eq!(u2.stacks(), [["/s/a", "/s/b"]]);
+        u.end();
+        u2.end();
+    }
+
+    /// Frames renamed, rewritten, or moved with their folder since go
+    /// back as they are now; one moved to another folder does not.
+    #[test]
+    fn an_undo_follows_the_files_moved_since() {
+        let mut u = Undoing::new("undo-moved");
+        let ids = u.stack(&[&["/s/a", "/s/b", "/s/c"], &["/s/d", "/s/e", "/s/f"]]);
+        u.unstack(&[&ids[0], &ids[1]]);
+        assert!(u.store.list.is_empty());
+        let moved = |from: &str, to: &str| (PathBuf::from(from), PathBuf::from(to));
+        u.found(Found {
+            moved: &[moved("/s/a", "/s/a2"), moved("/s/e", "/t/e")],
+            folders: &[],
+            rehashed: &[Rehash {
+                path: PathBuf::from("/s/b"),
+                old: "h-/s/b".into(),
+                new: "new".into(),
+            }],
+        });
+        u.found(Found {
+            moved: &[],
+            folders: &[moved("/s", "/u")],
+            rehashed: &[],
+        });
+        assert!(u.step(true));
+        let at = |name: &str| hint_of(&PathBuf::from("/u").join(name));
+        assert_eq!(
+            u.stacks(),
+            [vec![at("a2"), at("b"), at("c")], vec![at("d"), at("f")]]
+        );
+        assert!((u.store.list.iter()).any(|s| s.refs.iter().any(|r| r.hash == "new")));
+        // Renamed between the undo and the redo.
+        u.found(Found {
+            moved: &[(at("b").into(), at("b2").into())],
+            folders: &[],
+            rehashed: &[],
+        });
+        assert!(u.step(false));
+        assert!(u.stacks().is_empty(), "{:?}", u.stacks());
+        u.end();
+    }
+
+    /// The stack an action made changed by hand since: a new top is
+    /// still its stack, taken apart; a frame taken out by hand stays
+    /// out, and one put in by hand stays in. A stack the action left
+    /// short, taken apart by hand since, stays gone.
+    #[test]
+    fn an_undo_leaves_what_was_done_by_hand_since() {
+        let mut u = Undoing::new("undo-by-hand");
+        let first = u
+            .store
+            .make(["/s/a", "/s/b", "/s/c"].map(|h| r(h, None)).into());
+        let made = u.stack(&[&["/s/c", "/s/d", "/s/e"]]).remove(0);
+        u.store.set_top_at(&made, 2);
+        // d out of the new stack, and f and g in.
+        let d = |s: &Stack| s.refs.iter().position(|r| r.hint == "/s/d").unwrap();
+        let at = d(u.store.stack(&made).unwrap());
+        u.store.remove_at(&made, &[at]);
+        u.store.stack_beside(r("/s/e", None), r("/s/f", None));
+        u.store.stack_beside(r("/s/e", None), r("/s/g", None));
+        assert!(u.step(true));
+        assert_eq!(
+            u.stacks(),
+            [vec!["/s/a", "/s/b", "/s/c"], vec!["/s/g", "/s/f"]]
+        );
+        u.end();
+
+        // Its order changed by hand since: kept, the frame back at the end.
+        let mut u = Undoing::new("undo-by-hand-order");
+        let short = u
+            .store
+            .make(["/s/a", "/s/b", "/s/c"].map(|h| r(h, None)).into());
+        u.stack(&[&["/s/a", "/s/d"]]);
+        u.store.set_top_at(&short, 1);
+        assert!(u.step(true));
+        assert_eq!(u.stacks(), [["/s/c", "/s/b", "/s/a"]]);
+        u.end();
+
+        let mut u = Undoing::new("undo-by-hand-gone");
+        let hints = ["/s/a", "/s/b", "/s/c", "/s/d"].map(|h| r(h, None));
+        let short = u.store.make(hints.into());
+        u.stack(&[&["/s/a", "/s/b", "/s/e"]]);
+        assert!(u.store.unstack(&short));
+        assert!(u.step(true));
+        assert!(u.stacks().is_empty(), "{:?}", u.stacks());
+        u.end();
+        drop(first);
+    }
+
+    /// A few thousand actions, undos, redos, renames, deletions, and
+    /// moves in no order, the files written on the thread: a frame is
+    /// never in two stacks, nor a stack left with one; the list and a
+    /// fresh read of the files agree at every stop; an undo straight
+    /// after its action gives the groups back; and the files as they
+    /// stand at any moment, writes still queued, all read.
+    #[test]
+    fn the_files_end_as_the_list_does_whatever_is_done() {
+        for seed in 1..=4u64 {
+            random_walk(seed, 1500);
+        }
+    }
+
+    fn random_walk(seed: u64, turns: usize) {
+        let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut n = move |most: usize| -> usize {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng >> 16) as usize % most
+        };
+        let mut u = Undoing::new("undo-walk");
+        u.store = std::mem::take(&mut u.store).threaded(|| {});
+        let at = u.dir.to_path_buf();
+        let mut frames: Vec<String> = (0..24).map(|i| format!("/s/{i}")).collect();
+        let mut named = frames.len();
+        for turn in 0..turns {
+            let was = u.stacks();
+            let steps = |u: &Undoing| u.tags.undo_order().is_some();
+            match n(16) {
+                0..=2 => {
+                    // One stack to three, no frame in two of them.
+                    let mut left = frames.clone();
+                    let mut many: Vec<Vec<String>> = Vec::new();
+                    for _ in 0..1 + n(3) {
+                        let size = 2 + n(3);
+                        if left.len() < size {
+                            break;
+                        }
+                        let take = |left: &mut Vec<String>, i| left.remove(i);
+                        many.push(
+                            (0..size)
+                                .map(|_| {
+                                    let i = n(left.len());
+                                    take(&mut left, i)
+                                })
+                                .collect(),
+                        );
+                    }
+                    let many: Vec<Vec<&str>> = many
+                        .iter()
+                        .map(|m| m.iter().map(String::as_str).collect())
+                        .collect();
+                    let many: Vec<&[&str]> = many.iter().map(Vec::as_slice).collect();
+                    u.stack(&many);
+                    if n(3) == 0 {
+                        assert!(u.step(true));
+                        assert_eq!(u.stacks(), was, "seed {seed}, turn {turn}");
+                    }
+                }
+                3 | 4 if !u.store.list.is_empty() => {
+                    let some = 1 + n(3);
+                    let ids: Vec<String> = (0..some)
+                        .map(|_| u.store.list[n(u.store.list.len())].id.clone())
+                        .collect();
+                    u.unstack(&ids.iter().collect::<Vec<_>>());
+                    if n(3) == 0 {
+                        assert!(u.step(true));
+                        assert_eq!(u.stacks(), was, "seed {seed}, turn {turn}");
+                    }
+                }
+                5..=7 if steps(&u) => {
+                    u.step(true);
+                }
+                8 | 9 if u.tags.redo_order().is_some() => {
+                    u.step(false);
+                }
+                10 if frames.len() > 6 => {
+                    let gone = frames.remove(n(frames.len()));
+                    u.deleted(&gone);
+                }
+                11 => {
+                    // Renamed, or moved to another folder.
+                    let i = n(frames.len());
+                    named += 1;
+                    let away = n(3) == 0;
+                    let to = format!("/{}/{named}", if away { "t" } else { "s" });
+                    let from = std::mem::replace(&mut frames[i], to.clone());
+                    u.found(Found {
+                        moved: &[(from.into(), to.into())],
+                        folders: &[],
+                        rehashed: &[],
+                    });
+                    if away {
+                        frames[i] = format!("/s/{named}-new");
+                    }
+                }
+                12 if !u.store.list.is_empty() => {
+                    let s = &u.store.list[n(u.store.list.len())];
+                    let (id, len) = (s.id.clone(), s.refs.len());
+                    match n(3) {
+                        0 => drop(u.store.set_top_at(&id, n(len))),
+                        1 => drop(u.store.set_open(&id, n(2) == 0)),
+                        _ => drop(u.store.remove_at(&id, &[n(len)])),
+                    }
+                }
+                13 => {
+                    let (a, b) = (n(frames.len()), n(frames.len()));
+                    if a != b {
+                        let r = |i: usize| r(&frames[i], None);
+                        u.store.stack_beside(r(a), r(b));
+                    }
+                }
+                14 if turn % 5 == 0 => {
+                    // As a kill now would leave them.
+                    for e in std::fs::read_dir(&at).unwrap().flatten() {
+                        let path = e.path();
+                        if path.extension().is_some_and(|x| x == "json")
+                            && let Ok(text) = std::fs::read(&path)
+                        {
+                            serde_json::from_slice::<greycard_library::stacks::StackFile>(&text)
+                                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let mut seen = HashSet::new();
+            for s in &u.store.list {
+                assert!(s.refs.len() > 1, "seed {seed}, turn {turn}: one frame");
+                for r in &s.refs {
+                    assert!(seen.insert(frame_of(r)), "seed {seed}, turn {turn}: {r:?}");
+                    assert!(r.hint.starts_with("/s/"), "moved out: {r:?}");
+                    assert!(frames.contains(&r.hint), "gone: {r:?}");
+                }
+            }
+            if turn % 50 == 0 {
+                assert!(u.store.wait());
+                assert_eq!(Store::load(at.clone()).list, u.store.list, "turn {turn}");
+            }
+        }
+        assert!(u.store.wait());
+        u.files();
+        assert!(u.store.list.iter().all(|s| s.lineage.revs.len() <= 256));
+        u.end();
+    }
+
+    /// The disk stops answering: a wait gives it up once nothing has
+    /// moved for its limit, the next at once, and the store's drop with
+    /// it, so a quit ends, each file the old one, whole, or not there.
+    /// Answering again, the queued changes are made whole.
+    #[test]
+    fn a_wait_on_a_disk_that_does_not_answer_ends() {
+        let dir = crate::testing::scratch_dir("undo-hung");
+        let mut store = Store::load(dir.to_path_buf()).threaded(|| {});
+        let old = store.make(vec![r("/s/a", None), r("/s/b", None)]);
+        assert!(store.wait());
+        // Queued before the changes, so none can be made, however the
+        // threads are scheduled.
+        let go = store.files.as_mut().unwrap().hang_by_test();
+        store.set_open(&old, true);
+        let new = store.make(vec![r("/s/c", None), r("/s/d", None)]);
+        let limit = std::time::Duration::from_millis(200);
+        let asked = std::time::Instant::now();
+        assert!(!store.files.as_ref().unwrap().wait(limit));
+        assert!(asked.elapsed() >= limit, "given up early");
+        let asked = std::time::Instant::now();
+        assert!(!store.wait());
+        drop(store);
+        assert!(asked.elapsed() < files::STALL, "given up once");
+        let open = || read_stack(&file_of(&dir, &old)).unwrap().open;
+        assert!(!open(), "the old file, whole");
+        assert!(!file_of(&dir, &new).exists());
+        drop(go);
+        let asked = std::time::Instant::now();
+        while read_stack(&file_of(&dir, &new)).is_err() {
+            assert!(asked.elapsed().as_secs() < 60);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(open(), "made in the order asked");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The disk refuses a stack's file: the stacks deleted by the same
+    /// action keep theirs, so no frame is left in none.
+    #[test]
+    fn a_refused_write_keeps_the_stacks_it_would_have_replaced() {
+        let dir = crate::testing::scratch_dir("undo-refused");
+        let mut store = Store::load(dir.to_path_buf());
+        let goes = store.make(vec![r("/s/a", None), r("/s/b", None)]);
+        let stays = store.make(["/s/c", "/s/d", "/s/e"].map(|h| r(h, None)).into());
+        // A folder of the file's name: no file takes its place.
+        std::fs::remove_file(file_of(&dir, &stays)).unwrap();
+        std::fs::create_dir(file_of(&dir, &stays)).unwrap();
+        store.make(["/s/a", "/s/b", "/s/c"].map(|h| r(h, None)).into());
+        assert!(store.stack(&goes).is_none());
+        assert!(file_of(&dir, &goes).exists());
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// No file work on the caller's thread: fifty stacks taken apart,
+    /// put back, and taken apart again, with the copies carried, are
+    /// written by the writer's thread, in the order asked. The same in
+    /// place does it here, which is what the count tells.
+    #[test]
+    fn the_files_are_written_off_the_window_s_thread() {
+        let dir = crate::testing::scratch_dir("undo-thread");
+        let (collections, shoot) = (dir.join("collections"), dir.join("shoot"));
+        std::fs::create_dir_all(&shoot).unwrap();
+        let stacks = greycard_library::stacks::dir_in(&collections);
+        let refs = || -> Vec<Vec<Reference>> {
+            let at = |i: usize, j: usize| hint_of(&shoot.join(format!("{i}-{j}.tif")));
+            (0..50)
+                .map(|i| (0..2).map(|j| r(&at(i, j), None)).collect())
+                .collect()
+        };
+        let work = |store: &mut Store| -> (usize, u64) {
+            let (here, synced) = (files::run_here(), greycard_edit::synced_writes());
+            let (ids, made) = store.make_all(refs());
+            store.step_back(&made);
+            store.step_back(&made.reversed());
+            let ids_now: Vec<String> = store.list.iter().map(|s| s.id.clone()).collect();
+            assert_eq!(ids_now.len(), ids.len());
+            let apart = store.unstack_all(ids_now.iter().map(String::as_str));
+            store.step_back(&apart);
+            (
+                files::run_here() - here,
+                greycard_edit::synced_writes() - synced,
+            )
+        };
+        let carrier = || Some(Arc::new(crate::carried::Carrier::start(&collections, None)));
+        let mut store = Store::load(stacks.clone()).threaded(|| {});
+        store.carrier = carrier();
+        assert_eq!(work(&mut store), (0, 0));
+        store.wait();
+        assert_eq!(Store::load(stacks.clone()).list, store.list);
+        assert_eq!(store.list.len(), 50);
+        // The carrier's own writes over before the folder goes.
+        let carried = |store: &Store| {
+            let long = std::time::Duration::from_secs(120);
+            assert!(store.carrier.as_ref().unwrap().wait(long));
+        };
+        carried(&store);
+        // Dropped with changes still to write, it waits for them.
+        let id = store.list[0].id.clone();
+        store.unstack(&id);
+        drop(store);
+        let mut store = Store::load(stacks);
+        assert_eq!(store.list.len(), 49);
+        store.carrier = carrier();
+        let (here, synced) = work(&mut store);
+        assert!(here == 5 && synced > 0, "in place: {here}, {synced}");
+        carried(&store);
+        drop(store);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A stack whose file another editor took away, found so by the
+    /// writer's thread: the window is called, and lets it go.
+    #[test]
+    fn a_stack_found_gone_by_the_writer_is_let_go() {
+        let dir = crate::testing::scratch_dir("undo-lost");
+        let called = Arc::new(AtomicBool::new(false));
+        let heard = called.clone();
+        let mut store =
+            Store::load(dir.to_path_buf()).threaded(move || heard.store(true, Ordering::SeqCst));
+        let id = store.make(vec![r("/s/a", None), r("/s/b", None)]);
+        store.wait();
+        std::fs::remove_file(file_of(&dir, &id)).unwrap();
+        store.set_open(&id, true);
+        store.wait();
+        assert!(called.load(Ordering::SeqCst));
+        // Another change made before the window answers the call does not
+        // take the news from it: only the call has the list shown again.
+        let kept = store.make(vec![r("/s/c", None), r("/s/d", None)]);
+        assert!(store.drop_lost());
+        assert!(store.list.iter().all(|s| s.id == kept));
+        assert!(!store.by_hint.contains_key("/s/a"));
+        assert!(!file_of(&dir, &id).exists(), "not written back");
+        assert!(!store.drop_lost());
+        drop(store);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// While a loss is not taken the writer calls once a change at most,
+    /// and once it is, no more; a stack found gone twice before that is
+    /// let go once.
+    #[test]
+    fn the_writer_calls_only_until_a_loss_is_taken() {
+        let dir = crate::testing::scratch_dir("lost-calls");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let heard = calls.clone();
+        let mut store = Store::load(dir.to_path_buf()).threaded(move || {
+            heard.fetch_add(1, Ordering::SeqCst);
+        });
+        let gone = store.make(vec![r("/s/a", None), r("/s/b", None)]);
+        let kept = store.make(vec![r("/s/c", None), r("/s/d", None)]);
+        assert!(store.wait());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        std::fs::remove_file(file_of(&dir, &gone)).unwrap();
+        store.set_open(&gone, true);
+        store.set_open(&gone, false);
+        for i in 0..8 {
+            store.set_open(&kept, i % 2 == 0);
+        }
+        assert!(store.wait());
+        // Ten changes, and the wait's own question, which the writer may
+        // still be about to call after.
+        let held = calls.load(Ordering::SeqCst);
+        assert!((10..=11).contains(&held), "{held} calls");
+        assert!(store.drop_lost());
+        assert!(!store.drop_lost());
+        assert!(store.wait());
+        let taken = calls.load(Ordering::SeqCst);
+        assert!(taken <= 11, "{taken} calls");
+        for i in 0..8 {
+            store.set_open(&kept, i % 2 == 0);
+        }
+        assert!(store.wait());
+        assert_eq!(calls.load(Ordering::SeqCst), taken);
+        assert_eq!(store.list.len(), 1);
+        drop(store);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A loss the window never takes, its loop over, holds no quit: the
+    /// writer ends with the store, and on a disk that hangs is given up
+    /// as with none.
+    #[test]
+    fn a_loss_never_taken_does_not_hold_a_quit() {
+        let dir = crate::testing::scratch_dir("lost-quit");
+        for hung in [false, true] {
+            // Let go only when the writer's thread ends.
+            let alive = Arc::new(());
+            let held = alive.clone();
+            let mut store = Store::load(dir.to_path_buf()).threaded(move || {
+                let _ = &held;
+            });
+            let id = store.make(vec![r("/s/a", None), r("/s/b", None)]);
+            assert!(store.wait());
+            std::fs::remove_file(file_of(&dir, &id)).unwrap();
+            store.set_open(&id, true);
+            assert!(store.wait());
+            let go = hung.then(|| store.files.as_mut().unwrap().hang_by_test());
+            store.set_open(&id, false);
+            let limit = match hung {
+                true => std::time::Duration::from_millis(200),
+                false => files::STALL,
+            };
+            assert_eq!(store.files.as_ref().unwrap().wait(limit), !hung);
+            let asked = std::time::Instant::now();
+            drop(store);
+            assert!(asked.elapsed() < files::STALL);
+            drop(go);
+            let asked = std::time::Instant::now();
+            while Arc::strong_count(&alive) > 1 {
+                assert!(asked.elapsed().as_secs() < 60, "the writer goes on");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!file_of(&dir, &id).exists());
+        }
         crate::testing::remove_dir_retry(&dir);
     }
 }

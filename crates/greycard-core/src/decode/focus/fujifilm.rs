@@ -55,7 +55,7 @@ const RAF_CROPPED_SIZE: u16 = 0x111;
 const RAF_MAX_ENTRIES: u32 = 256;
 /// The RAF header: the magic, then at 0x54 the JPEG's offset and
 /// length, at 0x5C the metadata's.
-const RAF_HEAD: usize = 0x64;
+pub(in crate::decode) const RAF_HEAD: usize = 0x64;
 
 /// The point of a RAF and the orientation of its JPEG; no point where
 /// the note gives none, and nothing for a file too short to say.
@@ -170,8 +170,12 @@ fn middle((x, y): (f64, f64), (w, h): (f64, f64)) -> bool {
 
 /// The raw's cropped size, width and height, from the RAF's metadata:
 /// a big-endian count, then entries of a tag, a size, and the data.
-/// `None` where the metadata does not say.
-fn raf_cropped_size(file: &mut (impl Read + Seek), header: &[u8]) -> Result<Option<(f64, f64)>> {
+/// `None` where the metadata does not say. `header` is the file's first
+/// [`RAF_HEAD`] bytes.
+pub(in crate::decode) fn raf_cropped_size(
+    file: &mut (impl Read + Seek),
+    header: &[u8],
+) -> Result<Option<(f64, f64)>> {
     let (at, len) = (be_u32_at(header, 0x5C), be_u32_at(header, 0x60));
     let end = at + len;
     let mut word = [0u8; 4];

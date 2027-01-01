@@ -262,20 +262,26 @@ click an action's key, then press the new one, modifiers and all;
 (S). The frame step (← →), the way back and forward (Alt+← →), and
 the turn ([ ]) are a key each way; the step's Shift form follows its
 keys, and the step moved is the Loupe's: the grid and the lightbox
-keep the arrows. With a brush or a repair in hand the brackets size
-it wherever the turn is bound. Redo has two keys, Ctrl+Shift+Z and
+keep the arrows unless you put something else on them. Pick (P),
+reject (X), and unflag (U) each have a key, and their Shift forms
+follow in every view, so Pick moved to L takes Shift+L too; an action
+you had already put on one of those letters keeps it, and the flag
+then works with Shift until you give it another key. Each rating (0 to
+5) and each of the four labels (6 to 9) has a key too, with no Shift
+form. With a brush or a repair in hand the brackets size it
+wherever the turn is bound. Redo has two keys, Ctrl+Shift+Z and
 Ctrl+Y; moved, it has only its new key, which may be one of the two,
 and both come back when it is set to Ctrl+Shift+Z again or on
 **Reset to defaults**. The
-other lines with more than one key (the up and down arrows, the
-ratings, flags, and labels, + −, F6 to F8, and the filter's),
+other lines with more than one key (the up and down arrows, + −, F6 to
+F8, and the filter's),
 **Enter**, **Tab**, and **F11** cannot be moved, but an action can
 take one; **Delete** or **Backspace** alone, while a key listens,
 means None; a focused slider keeps its own keys. **Esc** cannot be
 taken. A key that does two things says so in red; of two actions,
 the one you moved there gets the press, and of two both moved there
 or both by default, the higher in the list; an action moved onto a
-moved step's Shift form gets it. **Reset to defaults** puts
+moved step's or flag's Shift form gets it. **Reset to defaults** puts
 every key back. The tables below are the defaults; the Keys menu
 shows your own.
 
@@ -354,9 +360,13 @@ with a drag moves the picture; a tap of **Space** still zooms.
 
 | Key | Does |
 |---|---|
-| 1 to 5, 0 | Set a rating, or clear it |
-| P, X, U | Pick, reject, unflag |
-| 6 to 9 | Red, yellow, green or blue label (again to clear) |
+| 1 to 5 | 1 to 5 stars, a key each |
+| 0 | No stars |
+| P | Pick |
+| X | Reject |
+| U | Unflag |
+| Shift+P, Shift+X, Shift+U | Pick, reject, unflag |
+| 6, 7, 8, 9 | Red, yellow, green, or blue label (again to clear) |
 | [ ] | Turn the frame a quarter left or right; not part of the edit |
 | B | Add the selected frames to a collection, or take them out |
 | Ctrl+G | Stack the selected frames |
@@ -383,7 +393,8 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | W | White balance from a neutral patch: the pipette |
 | M | Show or hide the Masks tab |
 | Shift+M | New mask with a Radial, placed by the next drag |
-| Delete | On the Masks tab, remove the selected shape, or a mask with no shapes; nothing with Global chosen |
+| Delete | On the Masks tab, remove the selected shape or mask |
+| Ctrl+I | On the Masks tab, invert the selected shape or mask |
 | [ ] | Brush size, smaller and bigger |
 | Shift+[ Shift+] | Brush feather, less and more |
 | Ctrl+[ Ctrl+] | Brush opacity, less and more |

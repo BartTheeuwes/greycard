@@ -147,8 +147,19 @@ use crate::worker::ThumbCache;
 /// a stroke's light from across its width (process 18 too), 2026-12-27.
 /// Here for 0x8021's reason.
 ///
+/// 0x8025: the resample of the lens correction, and of a straighten or a
+/// perspective, held to the range of the four pixels round each position
+/// (process 18 too), 2026-12-28. Here for 0x800d's reason: the lens is
+/// before the masks' tap, so a learned mask's raster of a corrected
+/// frame keeps its key; and the straighten is past it.
+///
+/// 0x8027: a noisy Bayer raw's noise that comes in clumps is read at the
+/// clumps' strength by both denoisers (process 18 too), 2026-12-31. Here
+/// for 0x8013's reason: the denoise is before the masks' tap, so a
+/// learned mask's raster of such a frame keeps its key.
+///
 /// On a Mac it also carries [`FP16_CHECKED_MAC`].
-pub const EDITED_RECIPE: u16 = 0x8023 | FP16_CHECKED_MAC;
+pub const EDITED_RECIPE: u16 = 0x8027 | FP16_CHECKED_MAC;
 
 /// What a Mac's [`EDITED_RECIPE`] carries beside the low bits: the
 /// learned denoiser's fp16 file, which ran on Core ML only, answered
@@ -167,28 +178,30 @@ pub const FP16_CHECKED_MAC: u16 = if cfg!(target_os = "macos") { 0x4000 } else {
 /// [`EDITED_RECIPE`]'s, but made from the binned mosaic with no capture
 /// sharpen and no denoise. The open frame's develop makes the edit's
 /// pictures under [`EDITED_RECIPE`] when the frame is opened, and they
-/// take these ones' place. 0x8024 with [`EDITED_RECIPE`]'s 0x8023.
-pub const REDUCED_RECIPE: u16 = 0x8024;
+/// take these ones' place. 0x8028 with [`EDITED_RECIPE`]'s 0x8027.
+pub const REDUCED_RECIPE: u16 = 0x8028;
 
 /// The process the edit's recipes were last raised for, and the recipe:
 /// a new process (`greycard_edit::PROCESS`) that changes the finish
 /// alone, or the develop past the masks' tap, raises both recipes and
-/// this with it. One re-keyed by the DNG or the Sony decode alone
+/// this with it. One re-keyed by the DNG, the Sony, or the picture
+/// files' decode alone
 /// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`,
 /// `greycard_edit::key::PROCESS_BY_SONY_DECODE`), or by the Negative's
 /// measure in the develop key
 /// (`greycard_edit::key::PROCESS_BY_NEGATIVE_MEASURE`) or conversion
 /// (`greycard_edit::key::PROCESS_BY_NEGATIVE_CONVERT`), leaves both.
 #[cfg(test)]
-const RECIPE_FOR_PROCESS: (u32, u16) = (18, 0x8023);
+const RECIPE_FOR_PROCESS: (u32, u16) = (18, 0x8027);
 
 /// The values the two recipes held before, never used again: a picture
 /// kept under one is never asked for.
 #[cfg(test)]
-const RETIRED_RECIPES: [u16; 34] = [
+const RETIRED_RECIPES: [u16; 38] = [
     0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8009, 0x800a, 0x800b, 0x800c,
     0x800d, 0x800e, 0x800f, 0x8010, 0x8011, 0x8012, 0x8013, 0x8014, 0x8015, 0x8016, 0x8017, 0x8018,
-    0x8019, 0x801a, 0x801b, 0x801c, 0x801d, 0x801e, 0x801f, 0x8020, 0x8021, 0x8022,
+    0x8019, 0x801a, 0x801b, 0x801c, 0x801d, 0x801e, 0x801f, 0x8020, 0x8021, 0x8022, 0x8023, 0x8024,
+    0x8025, 0x8026,
 ];
 
 /// Both recipes of the edit's pictures, in the order they are looked
@@ -796,6 +809,10 @@ impl Edited {
         drop(lenses);
         greycard_library::set_lens_database(now);
         *self.made_under.lock().expect("made under") = self.under_now();
+        // A look moved since is in that too, and [`Edited::files_moved`]
+        // will find nothing to say of it.
+        let (looks, profiles) = self.key_dirs();
+        greycard_edit_io::key::forget_kept(looks.as_deref(), profiles.as_deref());
         self.read_all_again();
         true
     }
@@ -812,14 +829,14 @@ impl Edited {
     /// look and profile directories as they stand.
     fn under_now(&self) -> String {
         let lenses = self.lenses();
-        match &*self.dirs.lock().expect("key dirs") {
-            Some((looks, profiles)) => greycard_edit_io::key::keys_made_under_in(
-                Some(looks),
-                Some(profiles),
-                lenses.as_deref(),
-            ),
-            None => greycard_edit_io::key::keys_made_under(lenses.as_deref()),
-        }
+        // Let go of before the walk: the window's thread takes it for a
+        // key ([`Edited::key_known`]).
+        let (looks, profiles) = self.key_dirs();
+        greycard_edit_io::key::keys_made_under_in(
+            looks.as_deref(),
+            profiles.as_deref(),
+            lenses.as_deref(),
+        )
     }
 
     /// A look or a profile may have been written, refitted, renamed or
@@ -828,7 +845,8 @@ impl Edited {
     /// are made under moved, every frame held under a key has it read
     /// again, as a new lens database has (`set_lenses`). Whether it
     /// moved, which is when the cells ask again and the index's keys go.
-    /// A listing of the two directories; nothing is read.
+    /// A walk of the two directories, nothing read: for a thread, not the
+    /// window's.
     pub fn files_moved(&self) -> bool {
         let now = self.under_now();
         let mut was = self.made_under.lock().expect("made under");
@@ -837,6 +855,8 @@ impl Edited {
         }
         *was = now;
         drop(was);
+        let (looks, profiles) = self.key_dirs();
+        greycard_edit_io::key::forget_kept(looks.as_deref(), profiles.as_deref());
         self.read_all_again();
         true
     }
@@ -872,15 +892,39 @@ impl Edited {
         if edit.film.acts() {
             crate::film::pack();
         }
-        self.key_under(edit, path, camera_of(path))
+        self.key_under(edit, path, camera_of(path), |edit, looks, profiles, l| {
+            Some(greycard_edit_io::key::develop_key_in(
+                edit, looks, profiles, l,
+            ))
+        })
+        .expect("a key read now is always one")
     }
 
-    /// [`Edited::key_of`] with the camera's frame as known, nothing of
-    /// the file read: the window's thread's. A frame whose row is not
-    /// read yet gets its edit's own key, a hint the thumbnail's read
-    /// corrects.
-    pub fn key_known(&self, path: &Path, edit: &Edit) -> u64 {
-        self.key_under(edit, path, camera_known(path))
+    /// [`Edited::key_of`] with the camera's frame as known, and the look
+    /// and the profile as they were last read for a key: nothing is
+    /// looked at on disk, so the window's thread may ask. A frame whose
+    /// row is not read yet gets its edit's own key, and a table replaced
+    /// a moment ago its old one, a hint the thumbnail's read corrects.
+    /// `None` when the edit names a look or a profile no key has been
+    /// made with yet.
+    pub fn key_known(&self, path: &Path, edit: &Edit) -> Option<u64> {
+        self.key_under(
+            edit,
+            path,
+            camera_known(path),
+            greycard_edit_io::key::develop_key_kept,
+        )
+    }
+
+    /// The look and the profile directories the keys are made under.
+    fn key_dirs(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        match self.dirs.lock().expect("key dirs").clone() {
+            Some((looks, profiles)) => (Some(looks), Some(profiles)),
+            None => (
+                greycard_edit_io::looks::store_dir(),
+                greycard_edit_io::profiles::store_dir(),
+            ),
+        }
     }
 
     fn key_under(
@@ -888,22 +932,21 @@ impl Edited {
         edit: &Edit,
         path: &Path,
         camera: Option<greycard_core::raw::CameraFrame>,
-    ) -> u64 {
+        make: impl Fn(&Edit, Option<&Path>, Option<&Path>, Option<&str>) -> Option<u64>,
+    ) -> Option<u64> {
         let lenses = self.lenses();
         // The film keyed as it acts here: a film carried to a machine
         // with no pack keys as the picture made without it, and one
         // keyed before the pack's read answers keys as neither.
         let (keyed, unread) = crate::film::keyed(edit);
         let edit = &*keyed;
-        let key = match &*self.dirs.lock().expect("key dirs") {
-            Some((looks, profiles)) => greycard_edit_io::key::develop_key_in(
-                edit,
-                Some(looks),
-                Some(profiles),
-                lenses.as_deref(),
-            ),
-            None => greycard_edit_io::key::develop_key(edit, lenses.as_deref()),
-        };
+        let (looks, profiles) = self.key_dirs();
+        let key = make(
+            edit,
+            looks.as_deref(),
+            profiles.as_deref(),
+            lenses.as_deref(),
+        )?;
         let key = match unread {
             Some(salt) => {
                 use std::hash::{Hash, Hasher};
@@ -913,7 +956,7 @@ impl Edited {
             }
             None => key,
         };
-        Self::framed(key, edit, path, camera)
+        Some(Self::framed(key, edit, path, camera))
     }
 
     /// An edit's develop key `key` on the file at `path` as its pictures
@@ -1899,7 +1942,9 @@ pub struct Made {
 
 /// The whole factor a developed picture of `source` is reduced by before
 /// its geometry, so its frame is still at least [`BIG`] on its long edge
-/// and is brought to it by one resize that is less than a halving.
+/// and is brought to it by one resize that is less than a halving. A
+/// desqueeze makes the frame longer than the pixels it is drawn from, so
+/// the source is reduced by that much less.
 pub fn factor_for(
     source: (u32, u32),
     geometry: &Geometry,
@@ -1907,7 +1952,8 @@ pub fn factor_for(
 ) -> usize {
     let frame = geometry.frame(source.0 as f32, source.1 as f32, camera);
     let long = frame.size.0.max(frame.size.1);
-    ((long / BIG as f32).floor() as usize).max(1)
+    let (fx, fy) = geometry.unsqueeze(source.0 as f32, source.1 as f32);
+    ((long / fx.max(fy) / BIG as f32).floor() as usize).max(1)
 }
 
 /// The viewport's texture read back `factor` times smaller each way:
@@ -2342,8 +2388,8 @@ pub mod tests {
         };
         assert!(
             (RECIPE_FOR_PROCESS.0 + 1..=greycard_edit::PROCESS).all(by_decode),
-            "a new process: raise both recipes (or DEVELOP_RECIPE, DNG_DECODE, or \
-             SONY_DECODE) and RECIPE_FOR_PROCESS"
+            "a new process: raise both recipes (or DEVELOP_RECIPE, DNG_DECODE, \
+             SONY_DECODE, or PICTURE_DECODE) and RECIPE_FOR_PROCESS"
         );
         assert!(RECIPE_FOR_PROCESS.0 <= greycard_edit::PROCESS);
         assert_ne!(EDITED_RECIPE, REDUCED_RECIPE);
@@ -2388,10 +2434,10 @@ pub mod tests {
         let edit = Edit::default();
         let nef = Path::new("not-there/a.NEF");
         let cr3 = Path::new("not-there/a.CR3");
-        let own = edited.key_known(nef, &edit);
+        let own = edited.key_known(nef, &edit).unwrap();
         assert_eq!(edited.key_of(nef, &edit), own);
         let headroom = greycard_edit::key::headroom_key(own, true);
-        assert_eq!(edited.key_known(cr3, &edit), headroom);
+        assert_eq!(edited.key_known(cr3, &edit).unwrap(), headroom);
         assert_eq!(edited.key_of(cr3, &edit), headroom);
     }
 
@@ -2409,7 +2455,7 @@ pub mod tests {
         let mut off = on.clone();
         off.film.enabled = false;
         let nef = Path::new("not-there/a.NEF");
-        let key = |e: &Edit| edited.key_known(nef, e);
+        let key = |e: &Edit| edited.key_known(nef, e).unwrap();
         let off_key = crate::film::with_read(Some(None), || key(&off));
         let no_pack = crate::film::with_read(Some(None), || key(&on));
         assert_eq!(no_pack, off_key, "no pack: the picture without the film");
@@ -2443,12 +2489,19 @@ pub mod tests {
         let edited = Edited::new(Arc::new(Mutex::new(None)));
         let edit = Edit::default();
         let raf = Path::new("not-there/a.RAF");
-        let own = edited.key_known(raf, &edit);
+        let own = edited.key_known(raf, &edit).unwrap();
         assert_eq!(edited.key_of(raf, &edit), own);
         let dng = greycard_edit::key::dng_decode_key(own, true);
-        assert_eq!(edited.key_known(Path::new("not-there/a.DNG"), &edit), dng);
+        assert_eq!(
+            edited
+                .key_known(Path::new("not-there/a.DNG"), &edit)
+                .unwrap(),
+            dng
+        );
         assert_eq!(edited.key_of(Path::new("not-there/a.dng"), &edit), dng);
-        let cr3 = edited.key_known(Path::new("not-there/a.CR3"), &edit);
+        let cr3 = edited
+            .key_known(Path::new("not-there/a.CR3"), &edit)
+            .unwrap();
         assert_eq!(cr3, greycard_edit::key::headroom_key(own, true));
     }
 
@@ -2459,12 +2512,37 @@ pub mod tests {
         let edited = Edited::new(Arc::new(Mutex::new(None)));
         let edit = Edit::default();
         let raf = Path::new("not-there/a.RAF");
-        let own = edited.key_known(raf, &edit);
+        let own = edited.key_known(raf, &edit).unwrap();
         let arw = greycard_edit::key::sony_decode_key(own, true);
         assert_ne!(arw, own);
-        assert_eq!(edited.key_known(Path::new("not-there/a.ARW"), &edit), arw);
+        assert_eq!(
+            edited
+                .key_known(Path::new("not-there/a.ARW"), &edit)
+                .unwrap(),
+            arw
+        );
         assert_eq!(edited.key_of(Path::new("not-there/a.arw"), &edit), arw);
         assert_eq!(edited.key_of(Path::new("not-there/a.NEF"), &edit), own);
+    }
+
+    /// A picture file's pictures are keyed with the picture decode's
+    /// version, as its index row is.
+    #[test]
+    fn a_picture_files_pictures_take_the_picture_decode_in() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let edit = Edit::default();
+        let own = edited
+            .key_known(Path::new("not-there/a.RAF"), &edit)
+            .unwrap();
+        let picture = greycard_edit::key::picture_decode_key(own, true);
+        assert_ne!(picture, own);
+        assert_eq!(
+            edited
+                .key_known(Path::new("not-there/a.tif"), &edit)
+                .unwrap(),
+            picture
+        );
+        assert_eq!(edited.key_of(Path::new("not-there/a.PNG"), &edit), picture);
     }
 
     /// What the camera's frames are known by: a read only where asked
@@ -2487,12 +2565,12 @@ pub mod tests {
         assert_eq!(camera_known(&framed), None);
         let edited = Edited::new(Arc::new(Mutex::new(None)));
         let edit = Edit::default();
-        let own = edited.key_known(&framed, &edit);
+        let own = edited.key_known(&framed, &edit).unwrap();
         assert_eq!(camera_known(&framed), None, "the window read nothing");
         let worker = edited.key_of(&framed, &edit);
         assert_ne!(worker, own);
         assert_eq!(camera_known(&framed), Some(frame), "read once, kept");
-        assert_eq!(edited.key_known(&framed, &edit), worker);
+        assert_eq!(edited.key_known(&framed, &edit).unwrap(), worker);
         // A read that fails is not kept: the file that comes after is
         // read, and framed as its decode would frame it.
         let gone = dir.join("gone.ORF");
@@ -2592,6 +2670,12 @@ pub mod tests {
             ..Geometry::default()
         };
         assert_eq!(factor_for((8192, 5464), &cropped, None), 2);
+        // Desqueezed, the frame is longer and its pixels no more.
+        let long = Geometry {
+            desqueeze: 2.0,
+            ..Geometry::default()
+        };
+        assert_eq!(factor_for((8192, 5464), &long, None), 4);
     }
 
     /// The reduced develop's pictures read the color mean over the
@@ -3338,7 +3422,21 @@ pub mod tests {
         assert!(edited.note(path, true, None, None));
         edited.settle_key(path, "ab", 6, None);
         // The lens database moved on: the key is read again.
+        let looked = Edit {
+            look_lut: greycard_edit::look::LookLut {
+                enabled: true,
+                lut: greycard_edit::look::LutChoice::Named("Set Lenses".into()),
+                strength: 1.0,
+            },
+            ..Edit::default()
+        };
+        let raw = Path::new("not-there/a.NEF");
+        edited.key_of(raw, &looked);
+        assert!(edited.key_known(raw, &looked).is_some());
         assert!(edited.set_lenses(Some("another".into())));
+        // A look moved before it is no more to be found moved after, so
+        // what was read of the looks is let go here.
+        assert_eq!(edited.key_known(raw, &looked), None);
         assert!(!edited.set_lenses(Some("another".into())));
         assert_eq!(
             edited.shows(path),

@@ -570,6 +570,7 @@ fn a_copy_is_at_its_revision_until_it_changes() {
         place: true,
         paths: true,
         credit: true,
+        contact: true,
         unturned: None,
         said: None,
         stood: None,

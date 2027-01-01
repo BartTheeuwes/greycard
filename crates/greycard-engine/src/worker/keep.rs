@@ -201,6 +201,16 @@ pub(super) fn keep_open(
         left(edited);
         return None;
     }
+    // Every mask could be made, but the film printed before one was: its
+    // light is not in the print, which the window has made again as the
+    // mask is answered. The pictures wait for that one.
+    if base.film_waits {
+        if leaving {
+            left(edited);
+            return None;
+        }
+        return Some(keep);
+    }
     let camera = base.facts_at(keep.turn).camera();
     // The corners past the picture's edge are filled after the develop:
     // the pictures wait for them, as for its fills.
@@ -276,7 +286,9 @@ pub(super) fn keep_open(
             kind: base.meta.source,
             white: base.white_shift(),
             detail: greycard_render::detail::DetailPlanes::with_sample(
-                base.planes_for(&keep.edit),
+                // A print has the masks' Detail in it already.
+                base.planes_for(&keep.edit)
+                    .filter(|_| !base.meta.source.is_film()),
                 keep.edit
                     .samples_before_detail()
                     .then(|| base.patched_picture()),

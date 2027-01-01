@@ -39,7 +39,7 @@ use rayon::prelude::*;
 mod frames;
 mod patches;
 
-use super::{MAX_PICTURE_PIXELS, MatrixTrc, Trc};
+use super::{GreyTrc, MAX_PICTURE_PIXELS, MatrixTrc, Trc};
 use crate::decode::rating::Pieces;
 
 /// What a bare codestream opens with.
@@ -329,7 +329,8 @@ impl<R: Read + Seek> Decoder<R> {
         let working = held(&walked, rayon::current_num_threads());
         let grey = embedded.channels() == 1;
         // A grey under a curve that is not sRGB's comes in floats, out of
-        // it: past here a grey's integers are taken for sRGB's.
+        // it: past here a grey's integers are taken for sRGB's, unless an
+        // ICC profile goes with them.
         let grey_curve = grey
             && embedded
                 .transfer_function()
@@ -373,7 +374,7 @@ impl<R: Read + Seek> Decoder<R> {
             .then(|| curves(named, icc.as_deref()))
             .flatten();
         if grey && named.is_some() {
-            // sRGB's by now, curve and all, and we read no grey profile.
+            // sRGB's by now, curve and all.
             icc = JxlColorProfile::Simple(JxlColorEncoding::srgb(false))
                 .try_as_icc()
                 .map(|icc| icc.into_owned());
@@ -442,8 +443,12 @@ fn curves(named: Option<&JxlTransferFunction>, icc: Option<&[u8]>) -> Option<[Tr
         Some(_) => Trc::Srgb,
         None => {
             return Some(
-                icc.and_then(MatrixTrc::parse)
-                    .map_or([Trc::Srgb, Trc::Srgb, Trc::Srgb], |p| p.trc),
+                icc.and_then(|icc| {
+                    MatrixTrc::parse(icc)
+                        .map(|p| p.trc)
+                        .or_else(|| GreyTrc::parse(icc).map(GreyTrc::curves))
+                })
+                .unwrap_or([Trc::Srgb, Trc::Srgb, Trc::Srgb]),
             );
         }
     };

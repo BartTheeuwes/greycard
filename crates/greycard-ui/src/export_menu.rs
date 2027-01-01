@@ -16,17 +16,21 @@ pub const LISTED: usize = 3;
 /// Maximum number of recently used preset names kept in settings.
 pub const RECENT: usize = 10;
 
-/// Small JPEG quick export: default sheet with a 2048 px long edge.
+/// Small JPEG quick export: [`full`] with a 2048 px long edge.
 pub fn small() -> Sheet {
     Sheet {
         size: "2048".into(),
-        ..Sheet::default()
+        ..full()
     }
 }
 
-/// Full-size JPEG quick export: default sheet (JPEG quality 92, original size).
+/// Full-size JPEG quick export: default sheet (JPEG quality 92, original size),
+/// into the folder asked for.
 pub fn full() -> Sheet {
-    Sheet::default()
+    Sheet {
+        place: sheet::IN_FOLDER.into(),
+        ..Sheet::default()
+    }
 }
 
 /// Move `name` to the front of `recent` (deduplicating case-insensitively)
@@ -96,15 +100,25 @@ fn format_said(settings: &Settings) -> String {
     }
 }
 
-/// Long-edge label (e.g. "2048 px"), or `None` for original size.
+/// Size label where the sheet asks for one ("2048 px", or "Enlarged
+/// 2x"), or `None` for original size.
 fn edge_said(settings: &Settings) -> Option<String> {
+    if settings.enlarges() {
+        // Export menu: an export made larger than the picture, by 1.25x, 1.5x, or 2x
+        return Some(tr!("Enlarged {}", settings.enlarge.name()));
+    }
     settings.long_edge.map(|n| tr!("{n} px", n = n))
 }
 
-/// Subfolder destination label ("{sub}, next to each original").
-fn beside_said(sub: &Path) -> String {
-    // Export menu: subfolder destination next to each original
-    tr!("{}, next to each original", sub.display())
+/// Destination label beside each original, in a subfolder when there is
+/// one ("{sub}, next to each original").
+pub fn beside_said(sub: Option<&Path>) -> String {
+    match sub {
+        // Export menu: subfolder destination next to each original
+        Some(sub) => tr!("{}, next to each original", sub.display()),
+        // Export menu: destination next to each original
+        None => tr!("Beside each original"),
+    }
 }
 
 /// Format and size summary for a sheet (e.g. "JPEG, quality 92 · 2048 px"
@@ -135,14 +149,15 @@ pub fn line(sheet: &Sheet) -> String {
     parts.join(" · ")
 }
 
-/// Subfolder destination text if `sheet` has a valid subfolder, or `None`
-/// if it exports to a chosen folder.
-pub fn beside(sheet: &Sheet) -> Option<String> {
-    sheet
-        .subfolder()
-        .ok()
-        .flatten()
-        .map(|sub| beside_said(&sub))
+/// Destination text for `sheet`, or `None` if it exports right into the
+/// folder asked for.
+pub fn place(sheet: &Sheet) -> Option<String> {
+    let sub = sheet.subfolder().ok().flatten();
+    if !sheet.takes_folder() {
+        return Some(beside_said(sub.as_deref()));
+    }
+    // Export menu: subfolder destination inside the folder chosen
+    sub.map(|sub| tr!("{}, in the Output folder", sub.display()))
 }
 
 #[cfg(test)]
@@ -164,19 +179,42 @@ mod tests {
     fn quick_exports_match_defaults_at_two_sizes() {
         assert_eq!(line(&small()), "JPEG, quality 92 · 2048 px");
         assert_eq!(line(&full()), "JPEG, quality 92 · Full size");
+        let large = Sheet {
+            enlarge: "2x".into(),
+            ..full()
+        };
+        assert_eq!(line(&large), "JPEG, quality 92 · Enlarged 2x");
         let jxl = Sheet {
             format: "JPEG XL".into(),
             ..full()
         };
         assert_eq!(line(&jxl), "JPEG XL, quality 92 · Full size");
-        assert_eq!(full(), Sheet::default());
         assert_eq!(
             small(),
             Sheet {
                 size: "2048".into(),
-                ..Sheet::default()
+                ..full()
             }
         );
+    }
+
+    /// The size line names an enlarged export in the window's
+    /// language.
+    #[test]
+    fn an_enlarged_export_reads_in_the_window_language() {
+        struct Hold;
+        impl Drop for Hold {
+            fn drop(&mut self) {
+                crate::i18n::select_on_this_thread(None);
+            }
+        }
+        let _hold = Hold;
+        crate::i18n::select_on_this_thread(Some("zh_TW"));
+        let large = Sheet {
+            enlarge: "2x".into(),
+            ..full()
+        };
+        assert_eq!(line(&large), "JPEG，品質 92 · 放大 2x");
     }
 
     #[test]
@@ -206,14 +244,23 @@ mod tests {
             ..Sheet::default()
         };
         assert_eq!(line(&custom), "JPEG, quality 90 · 1080 px");
-        assert_eq!(beside(&web), None);
+        assert_eq!(place(&full()), None);
+        assert_eq!(place(&web).as_deref(), Some("Beside each original"));
         let proofs = Sheet {
             subfolder: " proofs ".into(),
             ..Sheet::default()
         };
         assert_eq!(
-            beside(&proofs).as_deref(),
+            place(&proofs).as_deref(),
             Some("proofs, next to each original")
+        );
+        let inside = Sheet {
+            place: sheet::IN_FOLDER.into(),
+            ..proofs
+        };
+        assert_eq!(
+            place(&inside).as_deref(),
+            Some("proofs, in the Output folder")
         );
     }
 

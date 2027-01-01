@@ -299,6 +299,7 @@ fn census() -> Vec<(&'static str, &'static str)> {
             place,
             paths,
             credit,
+            contact,
             unturned,
         } never {
             said,
@@ -498,6 +499,13 @@ const LATER: &[(&str, &str, Since)] = &[
         "credit",
         Since::Dropped("the packet's credit is taken once more"),
     ),
+    // Whether its creator's phone and address and its data mining were
+    // read, the same.
+    (
+        "Adopted",
+        "contact",
+        Since::Dropped("the packet's contact and data mining are taken once more"),
+    ),
     // 0.15.1: a turn in the XMP that could not be taken yet. Dropped, it
     // is not taken, as in every build before.
     (
@@ -609,7 +617,7 @@ fn full() -> Value {
                  "credit": {"creator": ["A. Photographer"], "copyright": "© A. Photographer"}},
         "meta_at": meta_at,
         "turn": 1,
-        "xmp": {"file": "a.xmp", "len": 3, "hash": "h", "place": true, "paths": true, "credit": true, "unturned": 1},
+        "xmp": {"file": "a.xmp", "len": 3, "hash": "h", "place": true, "paths": true, "credit": true, "contact": true, "unturned": 1},
         "xmp_shared": {"rating": 2, "label": "Red"},
         "turn_owed": 1,
         "lightroom": {"rating": 3, "flag": "pick", "label": "red", "keywords": ["k"],

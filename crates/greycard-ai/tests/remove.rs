@@ -498,3 +498,42 @@ fn parity(n: usize, floor: f64, vae: Vae, steps: Steps) {
         assert_eq!(out.data[i * 3], image.data[i * 3]);
     }
 }
+
+/// Put aside after 1, 12, and all 24 of its UNet calls, its sessions
+/// dropped and opened again as the worker's are, a removal ends in the
+/// bits it has run through. On the CPU at 512, so a busy card is no
+/// matter; needs `GREYCARD_MODELS` alone.
+#[test]
+#[ignore]
+fn a_removal_put_aside_goes_on_to_the_same_bits() {
+    let store = Store::at(std::env::var_os("GREYCARD_MODELS").expect("GREYCARD_MODELS"));
+    let (w, h) = (500, 420);
+    let wave = |i: usize| ((i % w) as f32 * 0.05).sin() * ((i / w) as f32 * 0.07).cos();
+    let data = (0..w * h).flat_map(|i| [0.46 + 0.2 * wave(i); 3]).collect();
+    let image = Rgbf::new(w, h, data);
+    let mut hole = vec![0.0; w * h];
+    for y in 160..260 {
+        hole[y * w + 200..y * w + 300].fill(1.0);
+    }
+    let load = || Remove::load_on_cpu(&store).expect("the remove");
+    let bits = |out: Rgbf| out.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    let mut whole = load();
+    let through = bits(whole.remove(&image, &hole, 7).expect("made"));
+    eprintln!("run through: {:?}", whole.times());
+    drop(whole);
+    for at in [1, 12, 24] {
+        let mut remove = load();
+        remove.pause_when(Some(Box::new(move |made| made >= at)));
+        let out = remove.remove(&image, &hole, 7);
+        assert!(matches!(out, Err(greycard_ai::runtime::Error::Stopped)));
+        let aside = remove.take_partway().expect("put aside");
+        assert_eq!(aside.calls(), (at, 24));
+        drop(remove);
+        let mut remove = load();
+        remove.set_partway(Some(aside));
+        let out = bits(remove.remove(&image, &hole, 7).expect("made"));
+        eprintln!("gone on with after {at}: {:?}", remove.times());
+        assert_eq!(remove.times().unet_calls, 24 - at);
+        assert!(out == through, "after {at}");
+    }
+}

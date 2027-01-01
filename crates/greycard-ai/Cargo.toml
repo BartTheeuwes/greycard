@@ -24,7 +24,7 @@ default = ["webgpu", "coreml"]
 # neither `ort` nor ONNX Runtime exposes the adapter it picked. On an
 # Intel Mac the provider is not offered even with the feature on
 # (build.rs): the library there is our own build, without WebGPU.
-webgpu = ["ort/webgpu", "dep:wgpu", "dep:pollster", "dep:ash"]
+webgpu = ["ort/webgpu", "dep:wgpu", "dep:pollster", "dep:ash", "dep:windows"]
 # Core ML on macOS, tried before WebGPU and timed against it (on an
 # Intel Mac, before the CPU, there being no WebGPU). On by
 # default everywhere since a feature cannot default per target: it
@@ -84,7 +84,7 @@ pollster = { workspace = true, optional = true }
 ash = { version = "0.38", default-features = false, features = ["std"], optional = true }
 
 # `runtime::end`'s `_exit`, `ram`'s `sysconf`, and `runtime::trim_heap`'s
-# `malloc_trim`. Already in the tree.
+# `malloc_trim` and the Mac's `malloc_zone_t`. Already in the tree.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
@@ -100,6 +100,14 @@ windows-sys = { workspace = true, features = [
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
+# DXGI's count of this process's use of the card, D3D12's in it, where
+# wgpu's own backend is Vulkan; the same `windows` wgpu builds its DX12
+# backend on.
+windows = { version = "0.62", default-features = false, features = [
+    "std",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+], optional = true }
 
 [dev-dependencies]
 # The scratch folder's removal the tests share.

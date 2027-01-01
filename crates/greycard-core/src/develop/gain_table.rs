@@ -97,40 +97,82 @@ pub fn placed_of(frame: &RawFrame) -> Option<PlacedGainTable> {
     })
 }
 
+/// The map's gains on a picture of the working space placed in the
+/// map's image, made ready for a pixel at a time.
+pub(crate) struct GainStage<'a> {
+    map: &'a GainTableMap,
+    to_prophoto: [[f32; 3]; 3],
+    exposure: f32,
+    /// Where each column and each row of the picture falls in the map's
+    /// image, 0 to 1 across it.
+    us: Vec<f32>,
+    vs: Vec<f32>,
+}
+
+impl<'a> GainStage<'a> {
+    /// For a picture of `width` by `height` placed as `at` says, read at
+    /// `stops` over the develop (the module's doc). `None` when either
+    /// image is empty.
+    pub(crate) fn new(
+        (width, height): (usize, usize),
+        at: &'a PlacedGainTable,
+        stops: f32,
+    ) -> Option<Self> {
+        let area = &at.area;
+        if width == 0 || height == 0 || area.image_width == 0 || area.image_height == 0 {
+            return None;
+        }
+        let bin = at.bin.max(1) as f64;
+        // A pixel's middle in the map's image, relative: rawler's
+        // `Rect::relative_position`, `(x + 0.5) / width`, for a binned
+        // pixel its block's middle.
+        let places = |n: usize, from: usize, whole: usize| -> Vec<f32> {
+            (0..n)
+                .map(|i| ((from as f64 + (i as f64 + 0.5) * bin) / whole as f64) as f32)
+                .collect()
+        };
+        Some(Self {
+            map: &at.map,
+            to_prophoto: *TO_PROPHOTO,
+            exposure: stops.exp2(),
+            us: places(width, area.x, area.image_width),
+            vs: places(height, area.y, area.image_height),
+        })
+    }
+
+    /// The gains on a run of the picture's pixels, in place.
+    pub(crate) fn run(&self, run: super::Run, px: &mut [[f32; 3]]) {
+        for (i, px) in px.iter_mut().enumerate() {
+            let (x, y) = run.at(i);
+            *px = self.pixel(x, y, *px);
+        }
+    }
+
+    /// The pixel at column `x` and row `y` of the picture.
+    #[inline]
+    fn pixel(&self, x: usize, y: usize, c: [f32; 3]) -> [f32; 3] {
+        let p = self
+            .to_prophoto
+            .map(|r| r[0] * c[0] + r[1] * c[1] + r[2] * c[2]);
+        let input = p.map(|v| v.clamp(0.0, 1.0) * self.exposure);
+        let gain = self.map.gain(input, self.us[x], self.vs[y]);
+        c.map(|v| v * gain)
+    }
+}
+
 /// The map's gains on `image`, a picture of the working space placed in
 /// the map's image as `at` says, read at `stops` over the develop (the
 /// module's doc).
 pub fn apply(image: &mut WorkingImage, at: &PlacedGainTable, stops: f32) {
-    let (width, height) = (image.width, image.height);
-    if width == 0 || height == 0 || at.area.image_width == 0 || at.area.image_height == 0 {
+    let width = image.width;
+    let Some(stage) = GainStage::new((width, image.height), at, stops) else {
         return;
-    }
-    let to = *TO_PROPHOTO;
-    let exposure = stops.exp2();
-    let bin = at.bin.max(1) as f64;
-    let (iw, ih) = (at.area.image_width as f64, at.area.image_height as f64);
-    // A pixel's middle in the map's image, relative: rawler's
-    // `Rect::relative_position`, `(x + 0.5) / width`, for a binned
-    // pixel its block's middle.
-    let u_of = |x: usize| ((at.area.x as f64 + (x as f64 + 0.5) * bin) / iw) as f32;
-    let us: Vec<f32> = (0..width).map(u_of).collect();
-    let map = &*at.map;
+    };
     image
         .data
         .par_chunks_mut(width * 3)
         .enumerate()
-        .for_each(|(y, row)| {
-            let v = ((at.area.y as f64 + (y as f64 + 0.5) * bin) / ih) as f32;
-            for (px, &u) in row.as_chunks_mut::<3>().0.iter_mut().zip(&us) {
-                let c = [px[0], px[1], px[2]];
-                let p = to.map(|r| r[0] * c[0] + r[1] * c[1] + r[2] * c[2]);
-                let input = p.map(|v| v.clamp(0.0, 1.0) * exposure);
-                let gain = map.gain(input, u, v);
-                for k in px.iter_mut() {
-                    *k *= gain;
-                }
-            }
-        });
+        .for_each(|(y, row)| stage.run(super::Run::along_row(y), row.as_chunks_mut::<3>().0));
 }
 
 #[cfg(test)]

@@ -57,11 +57,16 @@ All of these are also in the file header.
   rows. We cannot crop, so those rows and columns, and any frame under
   24 px, are demosaiced bilinearly.
 - **One plain path.** The port has no GPU kernels, lanes or staged
-  sets. The bank is weighed over whole-frame planes, as Mimizan's
-  `bank_by_planes` does. The weights use logs and exponentials and are
-  kept as running sums. Each covariance entry gets the same sums as
-  Mimizan's, in a different order, so the results agree to rounding,
-  not to the bit.
+  sets. The weights use logs and exponentials and are kept as running
+  sums. Each covariance entry gets the same sums as Mimizan's, in a
+  different order, so the covariances agree to rounding, not to the
+  bit.
+- **The bank's evidence is smoothed over the frame.** Mimizan smooths it
+  in each window, margin and all. The weights therefore differ within 18
+  px of a window's seam and of the frame's edge. With this port changed
+  to smooth in each window, the sRGB pictures of eight X-Trans raws moved
+  by at most 0.86 of 255 near a seam and 5.8 at the frame's edge. Which
+  is better at the edge was not measured.
 - **Single precision in the bank.** The spectra, solves and transforms
   of the bank are in single, with the factors made in double and
   rounded. Mimizan's processor path is in double. See Speed below.

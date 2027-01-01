@@ -23,12 +23,15 @@ export component CollectionSheet inherits Rectangle {
     /// Why the name will not do, beside the buttons, the answer's
     /// button greyed while it stands; empty for a name that will.
     in property <string> error;
+    /// The answer is being carried out on a thread: the sheet stays and
+    /// takes nothing until it lands.
+    in property <bool> working: false;
     /// The name as typed, for the owner to say whether it will do.
     callback edited(string);
     callback done();
 
     background: #000000a0;
-    TouchArea { clicked => { root.open = false; } }
+    TouchArea { clicked => { if (!root.working) { root.open = false; } } }
     Rectangle {
         width: 480px;
         height: sheet.preferred-height;
@@ -46,7 +49,7 @@ export component CollectionSheet inherits Rectangle {
             focus-on-tab-navigation: false;
             key-pressed(e) => {
                 if (e.text == Key.Escape) {
-                    root.open = false;
+                    if (!root.working) { root.open = false; }
                     return accept;
                 }
                 if (!root.asks-name && e.text == Key.Return) {
@@ -77,6 +80,7 @@ export component CollectionSheet inherits Rectangle {
                     name: heading.text;
                     text <=> root.name;
                     placeholder-text: root.placeholder;
+                    enabled: !root.working;
                     edited(t) => { root.edited(t); }
                     accepted(t) => { if (root.error == "") { root.done(); } }
                     init => { self.focus(); self.select-all(); }
@@ -93,12 +97,13 @@ export component CollectionSheet inherits Rectangle {
                     spacing: Theme.space-2;
                     PanelButton {
                         text: @tr("Cancel");
+                        enabled: !root.working;
                         clicked => { root.open = false; }
                     }
                     PanelButton {
                         text: root.verb;
                         primary: true;
-                        enabled: (!root.asks-name || root.name != "") && root.error == "";
+                        enabled: (!root.asks-name || root.name != "") && root.error == "" && !root.working;
                         clicked => { root.done(); }
                     }
                 }

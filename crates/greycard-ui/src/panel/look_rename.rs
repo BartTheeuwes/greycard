@@ -32,6 +32,12 @@
 //! name as it lands (`caught_up`); and the thread is watched, so a share
 //! that stops answering lands what was done and keeps the old files.
 //!
+//! The look folder may be on such a share too, so nothing of it is read,
+//! linked, or removed on the window's thread. The sheet goes by the
+//! listing held; the folder as it is, the last word on whether the name
+//! is free, is asked on a thread as Rename is pressed ([`Check`]), and
+//! the link made there never goes over a file.
+//!
 //! Like removal, it is outside the history: the rename is the look's,
 //! not a step in developing any picture, and every state is rewritten
 //! in place so undo never goes back to a name that is not there. The
@@ -41,17 +47,19 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use greycard_edit::look::{self, Entry};
+use greycard_edit::look::{self, Entry, Place};
 use greycard_edit::{Placement, Sidecar};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::panel::assets::{refresh_presets, show_looks_again};
+use crate::panel::assets::{
+    LookSheet, look_sheet, looks_changed, looks_wanted, off_thread, refresh_presets,
+};
 use crate::panel::browser::show_badges_of_file;
 use crate::panel::history::show_history;
-use crate::panel::look_remove::{files_of, folder_of, list_in, store};
+use crate::panel::look_remove::{files_of, folder_of, store, tables_in};
 use crate::{App, Shared, State, tr};
 
 /// The sheet's question while it is up.
@@ -105,7 +113,13 @@ pub(crate) struct Renaming {
     generation: u64,
     old: String,
     new: String,
+    store: PathBuf,
+    /// The files under both names; none until the thread that makes them
+    /// ([`Check`]) is done, `linked` then.
     pairs: Vec<(PathBuf, PathBuf)>,
+    linked: bool,
+    /// The old files are being removed on their thread.
+    unlinking: bool,
     /// How many sidecars the thread was handed.
     frames: usize,
     /// What the rename reached: the window's own part, then the
@@ -136,7 +150,7 @@ pub(crate) struct Renaming {
     /// The reads out were waited on for as long as a write is, and the
     /// rest counted as not reached.
     gave_up: bool,
-    /// The sheet has gone and the status line said what happened.
+    /// The sheet has gone and the list shows the new name.
     reported: bool,
 }
 
@@ -151,8 +165,29 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    /// The folder the look `name` is in.
+    /// The folder the look `name` is in, by the listing on show: the
+    /// tables in it are all that could be in a rename's way, bar what is
+    /// no table or came since, which [`Check`] finds.
+    fn listed(st: &State, name: &str) -> Self {
+        let folder = look::folder_part(name);
+        Self {
+            looks: names_beside(&st.develop.looks, name),
+            files: st
+                .develop
+                .looks_kept
+                .files
+                .iter()
+                .filter(|f| look::folder_part(&f.name) == folder)
+                .filter_map(|f| f.path.file_name())
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .collect(),
+        }
+    }
+
+    /// The folder the look `name` is in, read now: not on the window's
+    /// thread.
     pub(crate) fn read(store: &Path, looks: &[Entry], name: &str) -> Self {
+        greycard_edit_io::disk::touched();
         let folder = folder_of(name, store).unwrap_or_else(|| store.to_path_buf());
         let files = std::fs::read_dir(folder)
             .map(|dir| {
@@ -162,14 +197,19 @@ impl Folder {
             })
             .unwrap_or_default();
         Self {
-            looks: looks
-                .iter()
-                .filter(|e| look::folder_part(&e.name) == look::folder_part(name))
-                .map(|e| e.file_name().to_lowercase())
-                .collect(),
+            looks: names_beside(looks, name),
             files,
         }
     }
+}
+
+/// The looks in the folder of the look `name`, without the folder.
+fn names_beside(looks: &[Entry], name: &str) -> Vec<String> {
+    looks
+        .iter()
+        .filter(|e| look::folder_part(&e.name) == look::folder_part(name))
+        .map(|e| e.file_name().to_lowercase())
+        .collect()
 }
 
 /// Whether the look the panel has chosen can be renamed from the
@@ -178,11 +218,12 @@ impl Folder {
 pub(crate) fn renamable(looks: &[Entry], name: &str) -> bool {
     name != look::NONE
         && store().is_some_and(|dir| {
-            let files = files_of(looks, name, &dir);
-            !files.is_empty() && !files.iter().any(|f| is_link(f))
+            let tables = tables_in(looks, name, &dir);
+            !tables.is_empty() && tables.iter().all(|e| e.place == Place::Own)
         })
 }
 
+/// Asked of the disk: not on the window's thread.
 fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
@@ -400,8 +441,9 @@ fn note(old: &str, new: &str, own: Option<&Entry>) -> String {
     out
 }
 
-/// Open the sheet for the look the panel has chosen, or say in the
-/// status line why there is nothing to ask.
+/// The sheet asked for on the look the panel has chosen
+/// ([`look_sheet`]), or the status line's word on why there is nothing
+/// to ask.
 pub(crate) fn ask(st: &mut State, app: &App) {
     if let Some(why) = busy(st) {
         app.set_status(why.into());
@@ -412,38 +454,74 @@ pub(crate) fn ask(st: &mut State, app: &App) {
         app.set_status(tr!("no look is chosen to rename").into());
         return;
     }
-    let Some(dir) = store() else {
+    if store().is_none() {
         app.set_status(tr!("there is no look folder on this machine").into());
         return;
-    };
-    // The directory as it is now, as removal reads it.
-    st.develop.looks = list_in(Some(dir.clone()));
-    let files = files_of(&st.develop.looks, &name, &dir);
-    if files.is_empty() {
-        app.set_status(
-            tr!(
-                "{name} has no file in the look folder to rename",
-                name = name
-            )
-            .into(),
-        );
-        return;
     }
-    if let Some(link) = files.iter().find(|f| is_link(f)) {
-        app.set_status(
-            tr!(
-                "{} is a link; rename the look in its folder by hand",
-                link.file_name().unwrap_or_default().to_string_lossy()
-            )
-            .into(),
-        );
-        return;
+    look_sheet(st, app, LookSheet::Rename, &name);
+}
+
+/// Why the look has no sheet, by the listing on show: it has no file to
+/// rename, or one is a link.
+fn no_sheet(st: &State, name: &str, store: &Path) -> Option<String> {
+    let tables = tables_in(&st.develop.looks, name, store);
+    if tables.is_empty() {
+        return Some(tr!(
+            "{name} has no file in the look folder to rename",
+            name = name
+        ));
     }
-    let tables = look::tables_of(&st.develop.looks, &name);
-    let own = tables
-        .iter()
+    let link = tables.iter().find(|e| e.place == Place::Link)?;
+    Some(tr!(
+        "{} is a link; rename the look in its folder by hand",
+        link.path.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
+/// The look's own file in the listing on show.
+fn own_of(st: &State, name: &str) -> Option<Entry> {
+    look::tables_of(&st.develop.looks, name)
+        .into_iter()
         .find(|e| e.variant.is_none())
-        .map(|e| (*e).clone());
+        .cloned()
+}
+
+/// Another listing is on show: the sheet, when it is up, is of the files
+/// and against the names it has now, the name typed kept; it goes when
+/// the look can no longer be renamed, and the status line says why.
+pub(crate) fn listed(st: &mut State, app: &App) {
+    let Some(asked) = &st.sheets.look_rename else {
+        return;
+    };
+    let name = asked.name.clone();
+    if let Some(why) = no_sheet(st, &name, &asked.store) {
+        st.sheets.look_rename = None;
+        app.set_look_rename_open(false);
+        app.set_status(why.into());
+        return;
+    }
+    let (folder, own) = (Folder::listed(st, &name), own_of(st, &name));
+    let files = files_of(&st.develop.looks, &name, &asked.store);
+    if let Some(asked) = &mut st.sheets.look_rename {
+        (asked.folder, asked.own, asked.files) = (folder, own, files);
+    }
+    show_sheet(st, app);
+}
+
+/// The sheet up over the look's files as the listing has them, or the
+/// status line's word on why there is nothing to ask.
+pub(crate) fn open(st: &mut State, app: &App, name: &str) {
+    let Some(dir) = store() else {
+        return;
+    };
+    let name = name.to_string();
+    if let Some(why) = no_sheet(st, &name, &dir) {
+        app.set_status(why.into());
+        return;
+    }
+    let files = files_of(&st.develop.looks, &name, &dir);
+    let own = own_of(st, &name);
+    let tables = look::tables_of(&st.develop.looks, &name);
     let shown = tables
         .first()
         .map(|e| e.label().to_string())
@@ -464,7 +542,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     let generation = st.sheets.look_rename_generation;
     let asked = Asked {
         name: name.clone(),
-        folder: Folder::read(&dir, &st.develop.looks, &name),
+        folder: Folder::listed(st, &name),
         files,
         store: dir,
         own,
@@ -477,7 +555,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     };
     app.set_look_rename_title(
         tr!(
-            "Rename the look {shown}",
+            "Rename look {shown}",
             shown = crate::panel::name_mark(&shown)
         )
         .into(),
@@ -595,25 +673,52 @@ pub(crate) fn counted(
 
 /// Make `to` hold what `from` does without touching `from`: a hard
 /// link, or where the folder takes none (FAT, exFAT, some shares) a
-/// copy, made under a name the look list does not read and put in
-/// place once whole. Never over a file that is there.
+/// copy, made under a name the look list does not read, flushed to the
+/// disk (the old file is removed after), and put in place once whole.
+/// Never over a file that is there, one put there a
+/// moment ago included: the name is taken by making it, which fails
+/// when it is there, and the copy goes over our own empty file.
 fn link_one(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(from, to) {
         Ok(()) => return Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
         Err(e) => tracing::debug!("{}: no hard link ({e}), copied", to.display()),
     }
-    let mut part = to.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
-    std::fs::copy(from, &part)?;
-    if std::fs::symlink_metadata(to).is_ok() {
-        let _ = std::fs::remove_file(&part);
-        return Err(std::io::ErrorKind::AlreadyExists.into());
+    copy_one(from, to)
+}
+
+fn copy_one(from: &Path, to: &Path) -> std::io::Result<()> {
+    static COPIES: AtomicU64 = AtomicU64::new(0);
+    let n = COPIES.fetch_add(1, Ordering::Relaxed);
+    let part = to.with_file_name(format!(".greycard-{}-{n}.part", std::process::id()));
+    let mut source = std::fs::File::open(from)?;
+    let mut copy = std::fs::File::create_new(&part)?;
+    let copied = std::io::copy(&mut source, &mut copy)
+        .and_then(|_| greycard_core::fs::sync_file(&copy, &part, true));
+    drop(copy);
+    copied
+        .and_then(|()| std::fs::File::create_new(to).map(drop))
+        .and_then(|()| {
+            std::fs::rename(&part, to).inspect_err(|_| {
+                let _ = std::fs::remove_file(to);
+            })
+        })
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&part);
+        })
+}
+
+/// The new names made taken away again, the old left as they were. Only
+/// a name that still holds what the old one does: the window was let go
+/// meanwhile, and another file under it, or the only one left, stays.
+fn take_back(pairs: &[(PathBuf, PathBuf)]) {
+    for (from, made) in pairs {
+        if greycard_core::fs::same_bytes(from, made).unwrap_or(false) {
+            let _ = std::fs::remove_file(made);
+        } else {
+            tracing::warn!("rename look: {} stays after a stop", made.display());
+        }
     }
-    std::fs::rename(&part, to).inspect_err(|_| {
-        let _ = std::fs::remove_file(&part);
-    })
 }
 
 /// The first stage: every file under its new name too. On a failure
@@ -637,15 +742,13 @@ pub(crate) fn link_all(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
 /// The last stage: the old names go, the curves' tables first, so a
 /// stop midway leaves the old look's own file rather than a curve's
 /// table with no look. A name goes only while its new one is there and
-/// as long. The ones that could not go, and why.
+/// holds the same: the edits were written between the two stages, and a
+/// table put under the old name meanwhile is nowhere else. The ones
+/// that could not go, and why.
 pub(crate) fn unlink_old(pairs: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, String)> {
     let mut failed = Vec::new();
     for (from, to) in pairs.iter().rev() {
-        let whole = match (std::fs::metadata(from), std::fs::metadata(to)) {
-            (Ok(a), Ok(b)) => a.len() == b.len(),
-            _ => false,
-        };
-        if !whole {
+        if !greycard_core::fs::same_bytes(from, to).unwrap_or(false) {
             failed.push((from.clone(), tr!("its new copy is not whole")));
             continue;
         }
@@ -962,51 +1065,176 @@ fn summary(
     out
 }
 
-/// The rename, once the sheet said yes: the folder read again and the
-/// name checked against it, the files made under the new name, the
+/// The rename's first step, on a thread of its own: the folder read as
+/// it is now, the name checked against it, and the files made under the
+/// new name.
+struct Check {
+    /// The look's whole name.
+    old: String,
+    /// The name typed, which has no folder.
+    new_file: String,
+    store: PathBuf,
+    stop: Arc<AtomicBool>,
+}
+
+/// The files made under the new name beside the old, or the status
+/// line's words on why there are none, and nothing was changed.
+type Linked = Result<Vec<(PathBuf, PathBuf)>, String>;
+
+impl Check {
+    fn run(self) -> Linked {
+        greycard_edit_io::disk::touched();
+        let old = self.old.as_str();
+        let old_file = look::file_part(old);
+        let (looks, _) = greycard_edit_io::looks::walk_in(&self.store);
+        let files = files_of(&looks, old, &self.store);
+        if files.is_empty() {
+            return Err(tr!(
+                "{old} has no file in the look folder now; nothing was renamed",
+                old = old
+            ));
+        }
+        let folder = Folder::read(&self.store, &looks, old);
+        if let Some(why) = refusal(&folder, old_file, &files, &self.new_file) {
+            return Err(tr!("{old} was not renamed: {why}", old = old, why = why));
+        }
+        if let Some(link) = files.iter().find(|f| is_link(f)) {
+            return Err(tr!(
+                "{old} was not renamed: {} is a link",
+                link.file_name().unwrap_or_default().to_string_lossy(),
+                old = old
+            ));
+        }
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(stopped(old));
+        }
+        let pairs = pairs(&files, old_file, &self.new_file);
+        if let Err(why) = link_all(&pairs) {
+            return Err(tr!(
+                "{old} was not renamed: {why}; nothing changed",
+                old = old,
+                why = why
+            ));
+        }
+        Ok(pairs)
+    }
+
+    /// [`Check::run`], a panic in it a rename that was not made.
+    fn run_guarded(self) -> Linked {
+        let old = self.old.clone();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run())).unwrap_or_else(
+            |payload| {
+                let why = crate::worker::panic_message(payload.as_ref());
+                Err(tr!("{old} was not renamed: {why}", old = old, why = why))
+            },
+        )
+    }
+}
+
+/// What the status line says of a rename stopped before a file was made.
+fn stopped(old: &str) -> String {
+    tr!(
+        "{old} was not renamed: {why}",
+        old = old,
+        why = tr!("stopped")
+    )
+}
+
+/// The rename, once the sheet said yes: the files made under the new
+/// name on a thread ([`Check`]), and the rest of it as that lands
+/// ([`linked`]).
+pub(crate) fn start(st: &mut State, app: &App, asked: &Asked, new: &str) {
+    let old = asked.name.as_str();
+    // The name typed, and the look's whole name: the same folder.
+    let whole = look::beside(old, new);
+    let stop = Arc::new(AtomicBool::new(false));
+    st.sheets.look_rename_generation += 1;
+    let generation = st.sheets.look_rename_generation;
+    st.sheets.look_renaming = Some(Renaming {
+        generation,
+        old: old.to_string(),
+        new: whole.clone(),
+        store: asked.store.clone(),
+        pairs: Vec::new(),
+        linked: false,
+        unlinking: false,
+        frames: 0,
+        done: Rewritten::default(),
+        started: std::time::Instant::now(),
+        reached: Arc::default(),
+        stop: stop.clone(),
+        taken: 0,
+        landed: false,
+        thread_out: true,
+        catch: HashMap::new(),
+        catch_paths: BTreeSet::new(),
+        written: HashMap::new(),
+        gave_up: false,
+        reported: false,
+    });
+    app.set_look_rename_working(true);
+    app.set_look_rename_ready(false);
+    app.set_status(tr!("renaming {old} to {new}...", old = old, new = whole).into());
+    let check = Check {
+        old: old.to_string(),
+        new_file: new.to_string(),
+        store: asked.store.clone(),
+        stop,
+    };
+    let sent = off_thread(
+        st,
+        app,
+        "greycard link look",
+        move || check.run_guarded(),
+        move |st, app, made| linked(st, app, generation, made),
+    );
+    if let Err(e) = sent {
+        let why = tr!("{old} was not renamed: {why}", old = old, why = e);
+        not_renamed(st, app, why);
+    }
+}
+
+/// A rename that changed nothing is over: the sheet goes, the status
+/// line says why, and the folder, which is not as the listing had it, is
+/// walked again.
+fn not_renamed(st: &mut State, app: &App, why: String) {
+    tracing::info!("rename look: {why}");
+    st.sheets.look_renaming = None;
+    app.set_look_rename_working(false);
+    app.set_look_rename_open(false);
+    app.set_status(why.into());
+    looks_wanted(st, app);
+}
+
+/// The files are there under the new name, or why they are not: the
 /// window's own edits renamed (the open picture's, those that go to an
 /// archive's copy, the presets, the clipboard, the queue), and every
-/// other sidecar handed to a thread. An error is the status line's
-/// words, and nothing was changed.
-pub(crate) fn start(st: &mut State, app: &App, asked: &Asked, new: &str) -> Result<(), String> {
+/// other sidecar handed to a thread. For a rename stopped meanwhile the
+/// new names go again.
+fn linked(st: &mut State, app: &App, generation: u64, made: Linked) {
+    let Some(r) = st
+        .sheets
+        .look_renaming
+        .take_if(|r| r.generation == generation)
+    else {
+        if let Ok(pairs) = made {
+            let name = "greycard unlink look";
+            let back = off_thread(st, app, name, move || take_back(&pairs), |_, _, ()| {});
+            if let Err(e) = back {
+                tracing::warn!("rename look: the new names stay after a stop: {e}");
+            }
+        }
+        return;
+    };
+    let pairs = match made {
+        Ok(pairs) => pairs,
+        Err(why) => return not_renamed(st, app, why),
+    };
+    let (old, new) = (r.old.clone(), r.new.clone());
+    let (old, new) = (old.as_str(), new.as_str());
     // The thread reads and rewrites sidecars on disk: a batch of them
     // still being saved lands first.
     crate::panel::saves::finish(st, None);
-    let old = asked.name.as_str();
-    // The name typed, and the look's whole name: the same folder.
-    let (old_file, new_file) = (look::file_part(old), new);
-    let whole = look::beside(old, new);
-    let new = whole.as_str();
-    let looks = list_in(Some(asked.store.clone()));
-    let files = files_of(&looks, old, &asked.store);
-    if files.is_empty() {
-        return Err(tr!(
-            "{old} has no file in the look folder now; nothing was renamed",
-            old = old
-        ));
-    }
-    if new == old {
-        return Err(tr!("{old} is its name already", old = old));
-    }
-    let folder = Folder::read(&asked.store, &looks, old);
-    if let Some(why) = refusal(&folder, old_file, &files, new_file) {
-        return Err(tr!("{old} was not renamed: {why}", old = old, why = why));
-    }
-    if let Some(link) = files.iter().find(|f| is_link(f)) {
-        return Err(tr!(
-            "{old} was not renamed: {} is a link",
-            link.file_name().unwrap_or_default().to_string_lossy(),
-            old = old
-        ));
-    }
-    let pairs = pairs(&files, old_file, new_file);
-    if let Err(why) = link_all(&pairs) {
-        return Err(tr!(
-            "{old} was not renamed: {why}; nothing changed",
-            old = old,
-            why = why
-        ));
-    }
     // The reads out now carry what the files held before the thread
     // renames them: those, and only those, are caught up as they land.
     let catch = st.views.loads.in_flight.clone();
@@ -1078,40 +1306,29 @@ pub(crate) fn start(st: &mut State, app: &App, asked: &Asked, new: &str) -> Resu
         });
     }
     rename_elsewhere(st, app, old, new, &mut done);
-    st.sheets.look_rename_generation += 1;
-    let generation = st.sheets.look_rename_generation;
-    let reached = Arc::new(Mutex::new(Vec::with_capacity(frames.len())));
-    let stop = Arc::new(AtomicBool::new(false));
-    st.sheets.look_renaming = Some(Renaming {
-        generation,
-        old: old.to_string(),
-        new: new.to_string(),
-        pairs,
-        frames: frames.len(),
-        done,
-        started: std::time::Instant::now(),
-        reached: reached.clone(),
-        stop: stop.clone(),
-        taken: 0,
-        landed: false,
-        thread_out: true,
-        catch,
-        catch_paths,
-        written: HashMap::new(),
-        gave_up: false,
-        reported: false,
-    });
     let job = Job {
         old: old.to_string(),
         new: new.to_string(),
-        frames,
         placement: st.window.placement,
-        reached,
-        stop,
+        reached: r.reached.clone(),
+        stop: r.stop.clone(),
+        frames,
     };
-    app.set_status(tr!("renaming {old} to {new}...", old = old, new = new).into());
+    tracing::info!(
+        "rename look: begun, {} sidecars to their thread",
+        job.frames.len()
+    );
+    st.sheets.look_renaming = Some(Renaming {
+        pairs,
+        linked: true,
+        frames: job.frames.len(),
+        done,
+        catch,
+        catch_paths,
+        ..r
+    });
+    app.set_look_rename_uses(tr!("Renaming: the edits are being read and written...").into());
     send_off(app, generation, job);
-    Ok(())
 }
 
 /// Write the window's copy of frame `i`'s sidecar after a rename: to
@@ -1475,11 +1692,11 @@ pub(crate) fn give_up(st: &mut State, app: &App, generation: u64) {
 }
 
 /// Where the rename stands: once the thread's outcomes are in and every
-/// read out when it began has landed (or been given up on), the old
-/// files go when nothing may name them, the list and the panel are
-/// shown again, the sheet goes and the status line says what happened;
-/// once the thread has also said it is done, the rename is over and
-/// another may begin.
+/// read out when it began has landed (or been given up on), the list and
+/// the panel are shown again with the new name and the sheet goes. Then
+/// the old files go, on a thread, when nothing may name them, and the
+/// status line says what happened ([`unlinked`]). Once the first thread
+/// has also said it is done, the rename is over and another may begin.
 fn settle(st: &mut State, app: &App) {
     let Some(r) = st.sheets.look_renaming.as_mut() else {
         return;
@@ -1489,35 +1706,80 @@ fn settle(st: &mut State, app: &App) {
     }
     if !r.reported {
         r.reported = true;
-        let unlinked = if r.done.keeps_old() {
-            Vec::new()
-        } else {
-            unlink_old(&r.pairs)
-        };
-        let status = summary(&r.old, &r.new, r.pairs.len(), &r.done, &unlinked);
-        tracing::info!(
-            "rename look: {status} ({:.2} s in all)",
-            r.started.elapsed().as_secs_f64()
-        );
-        greycard_edit_io::looks::forget();
-        st.develop.looks = list_in(store());
-        st.develop.look_for = None;
-        show_looks_again(st, app);
-        crate::edited::looks_moved(st);
+        let (generation, keeps_old) = (r.generation, r.done.keeps_old());
+        let (store, pairs) = (r.store.clone(), r.pairs.clone());
+        r.unlinking = !keeps_old;
+        looks_changed(st, app, &store, &pairs, &[]);
         show_history(st, app);
         app.set_look_rename_working(false);
         app.set_look_rename_open(false);
-        app.set_status(status.into());
-        app.window().request_redraw();
+        if keeps_old {
+            said(st, app, &[]);
+        } else {
+            let old: Vec<PathBuf> = pairs.iter().map(|(from, _)| from.clone()).collect();
+            let sent = off_thread(
+                st,
+                app,
+                "greycard unlink look",
+                move || {
+                    greycard_edit_io::disk::touched();
+                    let failed = unlink_old(&pairs);
+                    greycard_edit_io::looks::forget();
+                    failed
+                },
+                move |st, app, failed| unlinked(st, app, generation, &failed),
+            );
+            if let Err(e) = sent {
+                let failed: Vec<_> = old.into_iter().map(|f| (f, e.to_string())).collect();
+                unlinked(st, app, generation, &failed);
+            }
+        }
     }
     if st
         .sheets
         .look_renaming
         .as_ref()
-        .is_some_and(|r| !r.thread_out)
+        .is_some_and(|r| !r.thread_out && !r.unlinking)
     {
         st.sheets.look_renaming = None;
     }
+}
+
+/// The old files are gone, but for those that `failed`: off the list,
+/// and the status line says what the rename did.
+fn unlinked(st: &mut State, app: &App, generation: u64, failed: &[(PathBuf, String)]) {
+    let Some(r) = st
+        .sheets
+        .look_renaming
+        .as_mut()
+        .filter(|r| r.generation == generation)
+    else {
+        return;
+    };
+    r.unlinking = false;
+    let gone: Vec<PathBuf> = r
+        .pairs
+        .iter()
+        .map(|(from, _)| from.clone())
+        .filter(|from| !failed.iter().any(|(f, _)| f == from))
+        .collect();
+    let store = r.store.clone();
+    said(st, app, failed);
+    looks_changed(st, app, &store, &[], &gone);
+    settle(st, app);
+}
+
+/// The status line's word on the rename, once its files are settled.
+fn said(st: &State, app: &App, failed: &[(PathBuf, String)]) {
+    let Some(r) = &st.sheets.look_renaming else {
+        return;
+    };
+    let status = summary(&r.old, &r.new, r.pairs.len(), &r.done, failed);
+    tracing::info!(
+        "rename look: {status} ({:.2} s in all)",
+        r.started.elapsed().as_secs_f64()
+    );
+    app.set_status(status.into());
 }
 
 /// The index and the archives' copies told of the sidecars the thread
@@ -1552,7 +1814,13 @@ fn after_saves(st: &mut State, app: &App, mut paths: Vec<PathBuf>) {
 /// which lands what is done.
 pub(crate) fn answered(st: &mut State, app: &App, yes: bool) {
     if let Some(r) = &st.sheets.look_renaming {
-        if !yes && !r.reported {
+        if !yes && !r.linked {
+            // Nothing of the edits has been touched: the thread makes no
+            // file, or has those it made taken away as it lands.
+            r.stop.store(true, Ordering::Relaxed);
+            let why = stopped(&r.old);
+            not_renamed(st, app, why);
+        } else if !yes && !r.reported {
             let (generation, landed) = (r.generation, r.landed);
             tracing::info!("rename look: stopped");
             if landed {
@@ -1582,8 +1850,10 @@ pub(crate) fn answered(st: &mut State, app: &App, yes: bool) {
         Some(why)
     } else if asked.on_disk.is_none() {
         Some(tr!("not renamed: the folder's edits were still being read"))
+    } else if new == look::file_part(&asked.name) {
+        Some(tr!("{old} is its name already", old = asked.name))
     } else {
-        start(st, app, &asked, &new).err()
+        None
     };
     match refused {
         Some(why) => {
@@ -1591,17 +1861,7 @@ pub(crate) fn answered(st: &mut State, app: &App, yes: bool) {
             close(app);
             app.set_status(why.into());
         }
-        None => {
-            tracing::info!(
-                "rename look: begun, {} sidecars to their thread",
-                st.sheets.look_renaming.as_ref().map_or(0, |r| r.frames)
-            );
-            app.set_look_rename_working(true);
-            app.set_look_rename_ready(false);
-            app.set_look_rename_uses(
-                tr!("Renaming: the edits are being read and written...").into(),
-            );
-        }
+        None => start(st, app, &asked, &new),
     }
 }
 

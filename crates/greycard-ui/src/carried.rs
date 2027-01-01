@@ -11,9 +11,9 @@
 //! folder its frames left and written again where a write failed (a
 //! minute later, and at the next launch), a folder whose write did not
 //! answer kept among them, since that write may finish after; and the
-//! deletions made here, written by the window's own thread before it
-//! goes on, so a copy met later that a deletion saw does not come back,
-//! a quit while the writer is held up included.
+//! deletions made here, on the disk before the file beside the
+//! collections goes, so a copy met later that a deletion saw does not
+//! come back, a quit while the writer is held up included.
 //!
 //! The index's passes bring the copies they find ([`Report::sets`]),
 //! and the window joins them into its own (`take`): a set new here is
@@ -25,7 +25,6 @@
 //!
 //! [`Report::sets`]: greycard_library::Report::sets
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
@@ -54,8 +53,17 @@ const RETRY: Duration = Duration::from_secs(60);
 /// The longest a quit waits for the writes asked for before it.
 pub const QUIT_WAIT: Duration = Duration::from_secs(3);
 
-/// Deletions kept, oldest dropped first.
+/// Deletions kept that have reached every folder they were for, oldest
+/// dropped first.
 const GONE_KEPT: usize = 512;
+
+/// Deletions kept whether they have or not.
+const GONE_MOST: usize = 20_000;
+
+/// The longest what is kept goes unsaved while the writer has more to
+/// do: the file is whole each time, and a save a set would write it
+/// thousands of times over for a few thousand stacks.
+const SAVE_EVERY: Duration = Duration::from_secs(1);
 
 /// This machine's name, read once.
 pub fn host() -> &'static str {
@@ -103,6 +111,11 @@ struct State {
     version: u32,
     written: BTreeMap<String, Written>,
     gone: Vec<Gone>,
+    /// The deletions still to reach a folder, by id, and the folders
+    /// they have not: no copy there may be met without them. One whose
+    /// carry has not run is here with those it was asked for.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    owed: BTreeMap<String, Vec<PathBuf>>,
 }
 
 /// What the carrier keeps, shared by the window and the writer: neither
@@ -111,6 +124,8 @@ struct State {
 struct Kept {
     file: PathBuf,
     state: State,
+    /// Changed by the writer since it was saved.
+    unsaved: bool,
 }
 
 impl Kept {
@@ -140,11 +155,16 @@ impl Kept {
             },
             Err(_) => State::default(),
         };
-        Some(Kept { file, state })
+        Some(Kept {
+            file,
+            state,
+            unsaved: false,
+        })
     }
 
     fn save(&mut self) {
         self.state.version = STATE_VERSION;
+        self.unsaved = false;
         let text = match serde_json::to_string_pretty(&self.state) {
             Ok(t) => t,
             Err(e) => return tracing::warn!("carried sets: {e}"),
@@ -154,34 +174,65 @@ impl Kept {
             if let Some(d) = file.parent() {
                 std::fs::create_dir_all(d)?;
             }
-            static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let part = file.with_extension(format!("json.{}-{n}.part", std::process::id()));
-            greycard_edit::write_synced(&part, text.as_bytes())?;
-            std::fs::rename(&part, file)
+            greycard_edit::replace_synced(file, text.as_bytes())
         };
         if let Err(e) = write() {
             tracing::warn!("carried sets: {} not written: {e}", file.display());
         }
     }
 
-    /// The deletion of a set kept, its record of where it was written
-    /// taken: the folders the deletion is to be carried to.
-    fn bury(&mut self, gone: &Gone) -> Vec<PathBuf> {
-        let folders = self
-            .state
-            .written
-            .remove(&gone.id)
-            .map(Written::all)
-            .unwrap_or_default();
-        self.state.gone.retain(|g| g.id != gone.id);
-        self.state.gone.push(gone.clone());
-        let n = self.state.gone.len();
-        if n > GONE_KEPT {
-            self.state.gone.drain(..n - GONE_KEPT);
-        }
+    /// The deletions of sets kept, their records of where each was
+    /// written taken: the folders each deletion is to be carried to. The
+    /// file is saved once however many there are. The oldest over
+    /// [`GONE_KEPT`] go, but none that is still to reach a folder.
+    fn bury(&mut self, gones: &[Gone]) -> Vec<Vec<PathBuf>> {
+        let folders = gones
+            .iter()
+            .map(|g| {
+                let written = self.state.written.remove(&g.id);
+                let folders = written.map(Written::all).unwrap_or_default();
+                let owed = self.state.owed.entry(g.id.clone()).or_default();
+                for f in &folders {
+                    if !owed.contains(f) {
+                        owed.push(f.clone());
+                    }
+                }
+                folders
+            })
+            .collect();
+        let ids: std::collections::HashSet<&str> = gones.iter().map(|g| g.id.as_str()).collect();
+        self.state.gone.retain(|g| !ids.contains(g.id.as_str()));
+        self.state.gone.extend(gones.iter().cloned());
+        let State { gone, owed, .. } = &mut self.state;
+        let mut over = gone.len().saturating_sub(GONE_KEPT);
+        let mut past = gone.len().saturating_sub(GONE_MOST.max(gones.len()));
+        gone.retain(|g| {
+            let goes = past > 0 || (over > 0 && !owed.contains_key(&g.id));
+            past = past.saturating_sub(1);
+            if goes {
+                over = over.saturating_sub(1);
+                owed.remove(&g.id);
+            }
+            !goes
+        });
         self.save();
         folders
+    }
+
+    /// The deletion of `id` carried to the folders `done`, and not to
+    /// `left`.
+    fn carried(&mut self, id: &str, done: &[PathBuf], left: Vec<PathBuf>) {
+        let mut owed = self.state.owed.remove(id).unwrap_or_default();
+        owed.retain(|f| !done.contains(f));
+        for f in left {
+            if !owed.contains(&f) {
+                owed.push(f);
+            }
+        }
+        if !owed.is_empty() && self.state.gone.iter().any(|g| g.id == id) {
+            self.state.owed.insert(id.to_string(), owed);
+        }
+        self.unsaved = true;
     }
 }
 
@@ -258,6 +309,7 @@ impl Worker {
             Job::Bury { gone, folders } => self.bury(&gone, &folders),
             Job::Clear(paths) => self.clear(paths),
             Job::Done(tx) => {
+                self.save();
                 let _ = tx.send(());
             }
         }
@@ -367,6 +419,7 @@ impl Worker {
                 return;
             }
             kept.state.gone.retain(|g| g.id != id);
+            kept.state.owed.remove(&id);
             kept.state.written.get(&id).cloned().unwrap_or_default()
         };
         self.failed.remove(&id);
@@ -459,7 +512,7 @@ impl Worker {
                         late: late.clone(),
                     },
                 );
-                kept.save();
+                kept.unsaved = true;
             }
             gone
         };
@@ -494,13 +547,16 @@ impl Worker {
                         folders.push(f);
                     }
                 }
-                kept.save();
             }
         }
+        let (mut done, mut left) = (Vec::new(), Vec::new());
         for f in &folders {
             let (folder, g) = (f.clone(), gone.clone());
             match limited(&self.out, f, self.limit, move || carry::bury(&folder, &g)) {
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => {
+                    done.push(f.clone());
+                    continue;
+                }
                 Some(Err(e)) => {
                     tracing::info!(
                         "carried deletion {} not written to {}: {e}",
@@ -514,6 +570,17 @@ impl Worker {
                     f.display()
                 ),
             }
+            left.push(f.clone());
+        }
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        kept.carried(&gone.id, &done, left);
+    }
+
+    /// What the writer changed of what is kept, saved, if it did.
+    fn save(&self) {
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.unsaved {
+            kept.save();
         }
     }
 }
@@ -524,7 +591,7 @@ pub struct Carrier {
     tx: Option<mpsc::Sender<Job>>,
     /// The writer run in place, for the tests: every write done before
     /// the call that asked for it returns.
-    inline: Option<RefCell<Worker>>,
+    inline: Option<Mutex<Worker>>,
     /// What is kept beside the collections, the deletions among it;
     /// none while a later build's is there.
     kept: Option<Arc<Mutex<Kept>>>,
@@ -571,7 +638,7 @@ impl Carrier {
         if inline {
             return Carrier {
                 tx: None,
-                inline: Some(RefCell::new(worker)),
+                inline: Some(Mutex::new(worker)),
                 kept: Some(kept),
                 out,
             };
@@ -580,13 +647,27 @@ impl Carrier {
         let spawned = std::thread::Builder::new()
             .name("greycard carry".into())
             .spawn(move || {
+                let mut saved = std::time::Instant::now();
                 loop {
-                    let wait = if worker.waiting() {
-                        RETRY
-                    } else {
-                        Duration::MAX
+                    // More to do at once: saved now and then. Else
+                    // before the next is waited for.
+                    let next = match rx.try_recv() {
+                        Ok(job) => Ok(job),
+                        Err(_) => {
+                            worker.save();
+                            let wait = if worker.waiting() {
+                                RETRY
+                            } else {
+                                Duration::MAX
+                            };
+                            rx.recv_timeout(wait)
+                        }
                     };
-                    match rx.recv_timeout(wait) {
+                    if saved.elapsed() >= SAVE_EVERY {
+                        worker.save();
+                        saved = std::time::Instant::now();
+                    }
+                    match next {
                         Ok(job) => worker.run(job),
                         Err(mpsc::RecvTimeoutError::Timeout) => worker.retry(),
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -607,7 +688,9 @@ impl Carrier {
 
     fn send(&self, job: Job) {
         if let Some(w) = &self.inline {
-            w.borrow_mut().run(job);
+            let mut w = w.lock().unwrap_or_else(|e| e.into_inner());
+            w.run(job);
+            w.save();
         } else if let Some(tx) = &self.tx {
             let _ = tx.send(job);
         }
@@ -634,11 +717,18 @@ impl Carrier {
     /// before this returns, then carried to the folders it was written
     /// to.
     pub fn bury(&self, gone: Gone) {
+        self.bury_all(vec![gone]);
+    }
+
+    /// [`Carrier::bury`] over many, kept on the disk in one write.
+    pub fn bury_all(&self, gones: Vec<Gone>) {
         let Some(kept) = &self.kept else {
             return;
         };
-        let folders = kept.lock().unwrap_or_else(|e| e.into_inner()).bury(&gone);
-        self.send(Job::Bury { gone, folders });
+        let folders = kept.lock().unwrap_or_else(|e| e.into_inner()).bury(&gones);
+        for (gone, folders) in gones.into_iter().zip(folders) {
+            self.send(Job::Bury { gone, folders });
+        }
     }
 
     fn gone(&self, f: impl Fn(&Gone) -> bool) -> bool {
@@ -740,5 +830,36 @@ impl Carrier {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains(folder)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is kept is written whole: a write a full disk cuts short
+    /// leaves the deletions kept before it.
+    #[test]
+    fn a_failed_write_leaves_what_was_kept() {
+        let dir =
+            std::env::temp_dir().join(format!("greycard-carried-fails-{}", std::process::id()));
+        greycard_render::testing::remove_dir_retry(&dir);
+        let file = dir.join(STATE);
+        let gone = |id: &str| Gone {
+            id: id.into(),
+            kind: greycard_library::carry::Kind::Collection,
+            lineage: Default::default(),
+        };
+        let mut kept = Kept::load(file.clone()).unwrap();
+        kept.state.gone.push(gone("a"));
+        kept.save();
+        kept.state.gone.push(gone("b"));
+        greycard_edit::fail_next_write(true);
+        kept.save();
+        assert!(!greycard_edit::fail_next_write(false), "it was tried");
+        let read = Kept::load(file).unwrap().state.gone;
+        assert_eq!(read, [gone("a")]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        greycard_render::testing::remove_dir_retry(&dir);
     }
 }

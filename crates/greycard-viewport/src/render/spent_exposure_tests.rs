@@ -3,9 +3,10 @@
 
 use super::tests::{field, local_of};
 use super::*;
-use greycard_edit::Edit;
-use greycard_edit::mask::Mode;
-use greycard_render::finish::FilmPrint;
+use greycard_core::image::WorkingImage;
+use greycard_edit::mask::{Component, Mode};
+use greycard_edit::{Edit, Look, Mask};
+use greycard_render::finish::{Baked, FilmPrint};
 
 use crate::testing::device;
 
@@ -242,4 +243,123 @@ fn the_scopes_of_a_print_are_not_taken_for_a_spent_exposure() {
         );
         settle(&mut r, &at(1.0));
     }
+}
+
+/// Over a film's print neither side puts on what the film took: not a
+/// mask's Exposure, its white balance, or its Detail, handed its planes
+/// or not, nor a vignette in the scene.
+/// The regions its Shadows and Highlights read still move by them, the
+/// same on both sides.
+#[test]
+fn the_light_a_film_took_is_not_put_on_its_print() {
+    let Some(mut r) = renderer("the light a film took") else {
+        return;
+    };
+    let image = field();
+    let seen = WorkingImage {
+        width: image.width,
+        height: image.height,
+        data: image
+            .data
+            .iter()
+            .map(|v| half::f16::from_f32(*v).to_f32())
+            .collect(),
+    };
+    let guide = greycard_render::finish::guide_plane(&image);
+    let (w, h) = (image.width as f32, image.height as f32);
+    let to_out = greycard_render::export::Space::Srgb.matrix();
+    let shift = greycard_render::testing::white_shift();
+    let planes = Arc::new(super::tests::parity_planes(image.width, image.height));
+    let bands = planes.to_image();
+    r.set_detail(Some(&planes));
+    // A mask over the top, at `exposure` and `white`, its Shadows and a
+    // mixer that reads the mean raised where asked.
+    let edit = |light: bool, tone: bool| {
+        let mut e = Edit::default();
+        let mut look = Look::default();
+        if light {
+            look.light.exposure = -1.35;
+            look.white_balance = greycard_edit::LocalWhite::Absolute {
+                temperature: 3200.0,
+                tint: 0.004,
+            };
+            look.detail = greycard_edit::Detail {
+                clarity: 0.8,
+                dehaze: 0.6,
+                sharpen: -1.0,
+                ..Default::default()
+            };
+            e.vignette.enabled = true;
+            e.vignette.amount = -1.2;
+        }
+        if tone {
+            look.light.tone.shadows = 1.5;
+            look.light.tone.highlights = -1.0;
+            look.mixer.enabled = true;
+            look.mixer.saturation[5] = 0.5;
+        }
+        e.adjustments.push(greycard_edit::Adjustment {
+            id: 1,
+            mask: Mask {
+                components: vec![Component {
+                    shape: gradient(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            look,
+            ..Default::default()
+        });
+        e
+    };
+    let mut both = |e: &Edit| {
+        let locals = vec![Local::of(
+            &e.adjustments[0],
+            h / w,
+            vec![None],
+            Some(&shift),
+        )];
+        let v = View {
+            center: (w / 2.0, h / 2.0),
+            plane: (w, h),
+            frame_size: (w, h),
+            source: film(),
+            locals: locals.clone(),
+            ..View::with_look(e)
+        };
+        let target = r.render(w as u32, h as u32, &v).0;
+        let shown = r.read_back(&target).expect("read back");
+        let gpu: Vec<u8> = shown.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let cpu = greycard_render::finish::finish_with(
+            &seen,
+            None,
+            &Baked::global(e, film()),
+            &locals,
+            |x, y| ((x as f32 + 0.5) / w, (y as f32 + 0.5) / w),
+            |x, y| {
+                let at = e
+                    .vignette
+                    .at((x as f32 + 0.5) / w, (y as f32 + 0.5) / h, w / h);
+                let on = if e.vignette.is_off() { 0.0 } else { 1.0 };
+                (on * e.vignette.amount * at, None)
+            },
+            Some((&guide, w)),
+            Some((&bands, &planes.meta)),
+            None,
+            &to_out,
+            |v: f32| v,
+        );
+        let worst = cpu
+            .iter()
+            .zip(&gpu)
+            .map(|(c, g)| (c - f32::from(*g) / 255.0).abs())
+            .fold(0.0f32, f32::max);
+        assert!(worst < 2.5 / 255.0, "GPU against CPU: {worst}");
+        (cpu, gpu)
+    };
+    let bare = both(&edit(false, false));
+    assert!(both(&edit(true, false)) == bare, "light put on the print");
+    let toned = both(&edit(false, true));
+    let read = both(&edit(true, true));
+    assert!(toned.1 != bare.1 && read.1 != toned.1, "the regions moved");
 }

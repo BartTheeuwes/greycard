@@ -220,7 +220,7 @@ export component ThumbMarks inherits HorizontalLayout {
 }
 
 // A file's kind on a cell's top line, "NEF", or "NEF + JPG" for a raw
-// with the camera's JPEG beside it. Lit on the current frame's cell.
+// with the camera's JPEG beside it. Lit on a cell in the set.
 export component KindPill inherits Rectangle {
     in property <string> kind;
     /// The camera's JPEG is beside the raw, as `kind` says in letters.
@@ -263,16 +263,30 @@ export component ThumbStack inherits Rectangle {
     /// stands for the stack (S and the frame menu still reach it from
     /// any member).
     in property <bool> top-only: false;
+    /// On a cell in the set (`flat` only): the text's color at rest,
+    /// which the set's ground needs.
+    in property <bool> lit: false;
+    /// The cell's plain ground: the grid's sheet or the strip's
+    /// surface. An open stack's fill is translucent, and over the
+    /// set's grey it came out lighter, with its count faint on it. On
+    /// a `lit` cell that fill has this ground under it.
+    in property <color> ground: transparent;
     property <bool> quiet: root.top-only && root.open && root.place != 1;
+    property <color> fill: root.quiet ? transparent : root.flat
+        ? (root.open && root.top-only ? (touch.has-hover ? Theme.hover : Theme.selection)
+            : touch.has-hover ? Theme.hover : Theme.raised)
+        : (touch.has-hover || root.light-ground ? Theme.over-plate-dense : #00000080);
     callback clicked();
     visible: root.count > 1;
     width: root.count > 1 ? row.preferred-width : 0px;
     height: root.flat ? root.glyph + 5px : root.glyph + 6px;
     border-radius: Theme.radius-sm;
-    background: root.quiet ? transparent : root.flat
-        ? (root.open && root.top-only ? (touch.has-hover ? Theme.hover : Theme.selection)
-            : touch.has-hover ? Theme.hover : Theme.raised)
-        : (touch.has-hover || root.light-ground ? Theme.over-plate-dense : #00000080);
+    background: root.lit && root.flat && root.open && root.top-only && !root.quiet && !touch.has-hover
+        ? root.ground : transparent;
+    Rectangle {
+        border-radius: root.border-radius;
+        background: root.fill;
+    }
     accessible-role: button;
     accessible-enabled: !root.quiet;
     accessible-label: root.open
@@ -292,7 +306,7 @@ export component ThumbStack inherits Rectangle {
             Image {
                 source: @image-url("../icons/layers.svg");
                 colorize: root.flat
-                    ? (touch.has-hover ? Theme.text : Theme.text-secondary)
+                    ? (touch.has-hover || root.lit ? Theme.text : Theme.text-secondary)
                     : (touch.has-hover ? Theme.over-text : Theme.over-text-secondary);
                 width: root.glyph;
                 height: root.glyph;
@@ -302,7 +316,7 @@ export component ThumbStack inherits Rectangle {
         Text {
             text: root.open ? root.place + "/" + root.count : root.count;
             color: root.flat
-                ? (touch.has-hover ? Theme.text : Theme.text-secondary)
+                ? (touch.has-hover || root.lit ? Theme.text : Theme.text-secondary)
                 : (touch.has-hover ? Theme.over-text : Theme.over-text-secondary);
             font-size: root.glyph;
             font-weight: Theme.weight-medium;
@@ -337,6 +351,47 @@ export global CellFit {
     out property <length> max-glyph: 11px;
     /// Image opacity for rejected thumbnails.
     out property <float> rejected-opacity: 0.45;
+    /// Image opacity for a frame whose root is offline.
+    out property <float> offline-opacity: 0.4;
+    /// An unset star's opacity while the pointer is off the stars.
+    out property <float> unset-star-opacity: 0.55;
+    /// The width of the ring round a grid cell's picture. The strip's
+    /// is `StripLook.ring`, which its cell widths are worked out from.
+    out property <length> ring: 2px;
+    /// The width of the line outside that ring, in `Theme.ring-edge`.
+    out property <length> ring-edge: 1px;
+    /// A cell's picture is drawn faint: rejected, or its root offline.
+    public pure function faint(offline: bool, flag: int) -> bool {
+        return offline || flag == 2;
+    }
+    /// The opacity of a cell's picture on the sheet or in the strip.
+    public pure function picture-opacity(offline: bool, flag: int) -> float {
+        return offline ? self.offline-opacity : (flag == 2 ? self.rejected-opacity : 1);
+    }
+    /// A cell's plate, under its veil. `base` is the ground the cell
+    /// sits on: the grid's sheet or the strip's surface. In the set it
+    /// is `base` itself, opaque, so the set's grey is the same over an
+    /// open stack's band and the label's tint is gone. Out of the set
+    /// it is tinted toward the label, or left clear with none.
+    public pure function plate-base(base: color, has-plate: bool, in-set: bool, label: int) -> color {
+        return !has-plate ? transparent
+            : in-set ? base
+            : label == 0 ? transparent
+            : Theme.plate-tint(base, label);
+    }
+    /// The ground of a plate in the set, over `plate-base`. `plated` is
+    /// a cell in the set that has a plate.
+    public pure function plate-veil(plated: bool, current: bool) -> color {
+        return !plated ? transparent : (current ? Theme.current-veil : Theme.set-veil);
+    }
+    /// The ring round a picture in the set. On a plate the ground says
+    /// which frame is current, and the ring is the label's color or
+    /// the accent at full strength. With no plate the ring says it, in
+    /// two strengths of the accent.
+    public pure function ring-color(plated: bool, current: bool, label: int) -> color {
+        return plated ? (label > 0 ? Theme.label-color(label) : Theme.accent-text)
+            : (current ? Theme.accent-text : Theme.selection-ring);
+    }
     /// Total width of both flags at `glyph`.
     public pure function flags-width(glyph: length) -> length {
         return 2 * glyph + self.flag-gap;
@@ -386,6 +441,11 @@ export component CellStars inherits Rectangle {
     /// The frame menu is up: a press here only closes it, as a press
     /// on the cell does.
     in property <bool> menu-up;
+    /// On a cell in the set. An unset star is `set-quiet`, or it is
+    /// lost on the set's ground, and is no fainter off the pointer:
+    /// `set-quiet` is faint already.
+    in property <bool> lit: false;
+    property <color> quiet: root.lit ? Theme.set-quiet : Theme.text-muted;
     callback rated(int);
     property <int> shown: root.live ? root.stars : min(root.rating, root.stars);
     property <length> pitch: root.glyph + CellFit.gap;
@@ -409,9 +469,9 @@ export component CellStars inherits Rectangle {
         source: @image-url("../icons/star.svg");
         accessible-role: none;
         colorize: root.under > 0
-            ? (s < root.under ? Theme.text : Theme.text-muted)
-            : (s < root.rating ? Theme.text : Theme.text-muted);
-        opacity: root.under == 0 && s >= root.rating ? 0.55 : 1;
+            ? (s < root.under ? Theme.text : root.quiet)
+            : (s < root.rating ? Theme.text : root.quiet);
+        opacity: root.under == 0 && s >= root.rating && !root.lit ? CellFit.unset-star-opacity : 1;
     }
     area := CellPress {
         enabled: root.live;
@@ -435,6 +495,12 @@ export component CellFlag inherits Rectangle {
     out property <bool> hovered: pick-area.has-hover || reject-area.has-hover;
     /// The frame menu is up: a press here only closes it.
     in property <bool> menu-up;
+    /// On a cell in the set. An unset flag is `set-quiet`, or it is
+    /// lost on the set's ground. The reject is the text's color: the
+    /// label's red is the set's grey in lightness, and lost on it too.
+    in property <bool> lit: false;
+    property <color> quiet: root.lit ? Theme.set-quiet : Theme.text-muted;
+    property <color> alert: root.lit ? Theme.text : Theme.label-red;
     callback flagged(int);
     /// Set to false when stars need the full width so flag icons stay hidden.
     in property <bool> shown: true;
@@ -460,7 +526,7 @@ export component CellFlag inherits Rectangle {
             height: root.glyph;
             visible: root.show-pick;
             source: @image-url("../icons/flag-filled.svg");
-            colorize: root.flag == 1 || pick-area.has-hover ? Theme.text : Theme.text-muted;
+            colorize: root.flag == 1 || pick-area.has-hover ? Theme.text : root.quiet;
             accessible-role: none;
         }
         pick-area := CellPress {
@@ -484,7 +550,7 @@ export component CellFlag inherits Rectangle {
             height: root.glyph;
             visible: root.show-reject;
             source: @image-url("../icons/x.svg");
-            colorize: root.flag == 2 ? Theme.label-red : reject-area.has-hover ? Theme.text : Theme.text-muted;
+            colorize: root.flag == 2 ? root.alert : reject-area.has-hover ? Theme.text : root.quiet;
             accessible-role: none;
         }
         reject-area := CellPress {

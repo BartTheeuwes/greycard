@@ -1,0 +1,7 @@
+// Thumbnail display choices the filmstrip and the grid have in common. Each
+// keeps its own preference (`StripLook`, `GridLook`) and uses these types.
+
+/// Where a thumbnail shows its rating and flag, matching Rust's
+/// `look::RatingsAndFlagsDisplay`: on the line below the picture, as a badge
+/// on the picture's corner, or not at all.
+export enum RatingsAndFlagsDisplay { below, photo, hidden }

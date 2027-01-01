@@ -6,10 +6,16 @@
 //! disk, a collection's references found one by one) is sorted by
 //! ([`Order::compare`]).
 //!
+//! Names compare by [`compare_names`]: without their case, and
+//! a run of digits as the number it writes, so `5112-2.tif` comes
+//! before `5112-10.tif`. The index orders by it as a collation
+//! ([`NAME_COLLATION`]) every connection registers.
+//!
 //! Ties break by the file's name, then its path, whichever way the
 //! order runs, so a burst taken within one second reads in the
 //! camera's numbering and every pass over the same rows gives the same
-//! list. A frame with no value for the order (no capture time in its
+//! list. Two names that compare equal (`1.tif` and `01.tif`, `a.tif`
+//! and `A.tif`) are told apart by the path. A frame with no value for the order (no capture time in its
 //! EXIF, no develop) goes last both ways up: it is neither the oldest
 //! nor the newest.
 
@@ -139,20 +145,20 @@ impl Order {
     /// The `ORDER BY` body over the `files` table: the order's value
     /// that way up (nulls last either way), then the name and the path
     /// A to Z. The name's text and the path's bytes compare as
-    /// [`Order::compare`] compares them.
+    /// [`Order::compare`] compares them: the name under
+    /// [`NAME_COLLATION`], which a connection of [`crate::Library`]
+    /// has and one opened elsewhere does not.
     pub fn sql(self) -> String {
         let dir = if self.descending { "DESC" } else { "ASC" };
+        let name = format!("files.name COLLATE {NAME_COLLATION}");
         match self.by {
             SortBy::Taken => {
-                format!("{CAPTURE_TIME_SQL} {dir} NULLS LAST, files.name, files.path")
+                format!("{CAPTURE_TIME_SQL} {dir} NULLS LAST, {name}, files.path")
             }
-            SortBy::Name => format!("files.name {dir}, files.path"),
-            SortBy::Rating => format!("files.rating {dir}, files.name, files.path"),
-            SortBy::Edited => format!("{EDITED_AT_SQL} {dir} NULLS LAST, files.name, files.path"),
-            SortBy::Focus => format!(
-                "{} {dir} NULLS LAST, files.name, files.path",
-                crate::FOCUS_SQL
-            ),
+            SortBy::Name => format!("{name} {dir}, files.path"),
+            SortBy::Rating => format!("files.rating {dir}, {name}, files.path"),
+            SortBy::Edited => format!("{EDITED_AT_SQL} {dir} NULLS LAST, {name}, files.path"),
+            SortBy::Focus => format!("{} {dir} NULLS LAST, {name}, files.path", crate::FOCUS_SQL),
         }
     }
 
@@ -164,14 +170,17 @@ impl Order {
                 capture_time(b.taken),
                 self.descending,
             ),
-            SortBy::Name => way(name_of(a.path).cmp(&name_of(b.path)), self.descending),
+            SortBy::Name => way(
+                compare_names(&name_of(a.path), &name_of(b.path)),
+                self.descending,
+            ),
             SortBy::Rating => way(a.rating.cmp(&b.rating), self.descending),
             SortBy::Edited => nulls_last(a.edited_at, b.edited_at, self.descending),
             // As SQLite orders the column's reals; a score is never NaN.
             SortBy::Focus => nulls_last_by(a.focus, b.focus, self.descending, f32::total_cmp),
         };
         first
-            .then_with(|| name_of(a.path).cmp(&name_of(b.path)))
+            .then_with(|| compare_names(&name_of(a.path), &name_of(b.path)))
             .then_with(|| crate::path_bytes(a.path).cmp(&crate::path_bytes(b.path)))
     }
 
@@ -193,6 +202,65 @@ impl Order {
         };
         Some(Order::new(SortBy::from_key(by)?, descending))
     }
+}
+
+/// The collation [`Order::sql`] orders names by: [`compare_names`],
+/// registered on every connection a [`crate::Library`] opens.
+pub(crate) const NAME_COLLATION: &str = "greycard_name";
+
+/// Two names in the order a list reads them. Letters compare without
+/// their case, and where both names come to a run of ASCII digits at
+/// once the two runs compare as numbers of any length, leading zeros
+/// aside. Everything else compares by its characters. `Equal` for
+/// names that differ only in case or in leading zeros; the caller's
+/// path decides those.
+///
+/// The case is taken off a character at a time, by the upper case of
+/// its lower case, and not by the lower case alone: a camera's names are capitals, and under
+/// the upper case they keep the order they had before names were
+/// compared this way (`IMG_0001` before `_DSC0001`, since `_` sorts
+/// after the capitals and before the small letters).
+pub fn compare_names(a: &str, b: &str) -> Ordering {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if ab[i].is_ascii_digit() && bb[j].is_ascii_digit() {
+            let run = |s: &[u8], from: usize| {
+                from + s[from..].iter().take_while(|c| c.is_ascii_digit()).count()
+            };
+            let (to_a, to_b) = (run(ab, i), run(bb, j));
+            let x = a[i..to_a].trim_start_matches('0');
+            let y = b[j..to_b].trim_start_matches('0');
+            // Without their zeros the longer run is the greater number.
+            let o = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+            if o.is_ne() {
+                return o;
+            }
+            (i, j) = (to_a, to_b);
+        } else if ab[i].is_ascii() && bb[j].is_ascii() {
+            // Most of most names; the same answer as below, sooner.
+            let o = ab[i].to_ascii_uppercase().cmp(&bb[j].to_ascii_uppercase());
+            if o.is_ne() {
+                return o;
+            }
+            (i, j) = (i + 1, j + 1);
+        } else {
+            let (Some(x), Some(y)) = (a[i..].chars().next(), b[j..].chars().next()) else {
+                break;
+            };
+            // Lower first, so a capital with no upper case of its own
+            // (the capital sharp s) meets its small letter.
+            let upper = |c: char| c.to_lowercase().flat_map(char::to_uppercase);
+            let o = upper(x).cmp(upper(y));
+            if o.is_ne() {
+                return o;
+            }
+            i += x.len_utf8();
+            j += y.len_utf8();
+        }
+    }
+    // One name ran out: the shorter first.
+    (a.len() - i).cmp(&(b.len() - j))
 }
 
 /// A file's name as the index's `name` column holds it.
@@ -454,9 +522,9 @@ mod tests {
                 [
                     "/p/a/IMG_0001.CR3",
                     "/p/b/IMG_0001.CR3",
+                    "/p/b/scan.tif",
                     "/p/b/_DSC0001.ARW",
                     "/p/b/_DSC0002.ARW",
-                    "/p/b/scan.tif",
                 ]
             );
         }
@@ -572,7 +640,9 @@ mod tests {
         // One name in two folders: the path decides.
         let by_name = names(&lib.rows_under_canonical(&roots, Order::NAME).unwrap());
         assert_eq!(&by_name[..2], ["/p/a/IMG_0001.CR3", "/p/b/IMG_0001.CR3"]);
-        assert_eq!(by_name.last().unwrap(), "/p/b/scan.tif");
+        // Without its case `scan` is among the letters, before `_DSC`.
+        assert_eq!(by_name[5], "/p/b/scan.tif");
+        assert_eq!(by_name.last().unwrap(), "/p/b/_DSC0003.ARW");
         let by_rating = names(
             &lib.rows_under_canonical(&roots, Order::new(SortBy::Rating, true))
                 .unwrap(),
@@ -607,8 +677,8 @@ mod tests {
                 "/p/a/IMG_0001.CR3",
                 "/p/a/IMG_0004.CR3",
                 "/p/a/IMG_0005.CR3",
-                "/p/b/_DSC0001.ARW",
                 "/p/b/scan.tif",
+                "/p/b/_DSC0001.ARW",
             ]
         );
         // One folder alone by name is the camera's numbering.
@@ -623,6 +693,167 @@ mod tests {
                 "/p/a/IMG_0003.CR3",
                 "/p/a/IMG_0004.CR3",
                 "/p/a/IMG_0005.CR3",
+            ]
+        );
+    }
+
+    #[test]
+    fn names_compare_without_case_and_with_their_numbers_as_numbers() {
+        use Ordering::{Equal, Greater, Less};
+        for (a, b, want) in [
+            ("5112-2.tif", "5112-10.tif", Less),
+            ("5112-9.tif", "5112-10.tif", Less),
+            ("5112-10.tif", "5112-10.tif", Equal),
+            ("5112-10.tif", "5113-1.tif", Less),
+            ("DSCF0009.RAF", "DSCF0010.RAF", Less),
+            // Without their case.
+            ("apple.tif", "Zebra.tif", Less),
+            // A camera's names stay as they were: `_` after the letters.
+            ("IMG_0001.CR3", "_DSC0001.ARW", Less),
+            ("img_0001.cr3", "_DSC0001.ARW", Less),
+            ("Apple.tif", "apple.tif", Equal),
+            ("\u{c9}t\u{e9}.tif", "\u{e9}T\u{c9}.tif", Equal),
+            // The sharp s and its capital, the dotless i, the long s.
+            ("\u{df}.tif", "\u{1e9e}.tif", Equal),
+            ("\u{131}.tif", "I.tif", Equal),
+            ("\u{17f}.tif", "s.tif", Equal),
+            // Leading zeros change no number; the path tells them apart.
+            ("1.tif", "01.tif", Equal),
+            ("a007b", "a7b", Equal),
+            ("a007b", "a8b", Less),
+            // Forty-five digits against forty-six: longer than a u128.
+            (
+                "scan-999999999999999999999999999999999999999999999.tif",
+                "scan-1000000000000000000000000000000000000000000000.tif",
+                Less,
+            ),
+            // A run against something that is no run, by its characters.
+            ("a1", "a-", Greater),
+            ("a", "a1", Less),
+            ("a1", "a1b", Less),
+            ("", "0", Less),
+            ("roll 2 frame 10", "roll 10 frame 2", Less),
+        ] {
+            assert_eq!(compare_names(a, b), want, "{a:?} against {b:?}");
+            assert_eq!(compare_names(b, a), want.reverse(), "{b:?} against {a:?}");
+        }
+    }
+
+    /// The comparison is one order, which a collation has to be: over
+    /// every pair and triple of a few hundred made names, no pair that
+    /// reads both ways and no triple that runs in a ring.
+    #[test]
+    fn the_names_order_is_one_order() {
+        let parts = [
+            "", "a", "A", "i", "0", "00", "1", "10", "-", "_", "\u{e9}", "\u{df}", "\u{1e9e}",
+            "\u{131}",
+        ];
+        let mut names: Vec<String> = Vec::new();
+        for x in parts {
+            for y in parts {
+                names.push(format!("{x}{y}"));
+                names.push(format!("{x}{y}{x}"));
+            }
+        }
+        names.sort();
+        names.dedup();
+        for a in &names {
+            assert_eq!(compare_names(a, a), Ordering::Equal, "{a:?}");
+            for b in &names {
+                let ab = compare_names(a, b);
+                assert_eq!(compare_names(b, a), ab.reverse(), "{a:?} {b:?}");
+                for c in &names {
+                    let bc = compare_names(b, c);
+                    if ab.is_le() && bc.is_le() {
+                        let ac = compare_names(a, c);
+                        assert!(ac.is_le(), "{a:?} {b:?} {c:?}");
+                        if ab.is_lt() || bc.is_lt() {
+                            assert!(ac.is_lt(), "{a:?} {b:?} {c:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A roll named by frame with no padding, as a lab names scans, in
+    /// two folders with one capture time on every frame: the index and
+    /// the comparison list it alike, every order and both ways up, the
+    /// frames in their numbers under each order that ties.
+    #[test]
+    fn a_roll_named_without_padding_reads_in_its_frames_order() {
+        let lib = crate::Library::open_in_memory().unwrap();
+        let row = |path| Row {
+            path,
+            taken: Some("2026:07:01 10:00:00"),
+            rating: 0,
+            edited: false,
+            sidecar_mtime: None,
+        };
+        put(
+            &lib,
+            &[
+                row("/p/a/5112-10.tif"),
+                row("/p/a/5112-2.tif"),
+                row("/p/a/5112-1.tif"),
+                row("/p/a/5112-20.tif"),
+                row("/p/a/5112-9.tif"),
+                row("/p/a/5112-11.tif"),
+                row("/p/a/Zebra.tif"),
+                row("/p/a/apple.tif"),
+                row("/p/a/01.tif"),
+                row("/p/a/1.tif"),
+                row("/p/b/1.tif"),
+            ],
+        );
+        let roots = [std::path::PathBuf::from(sep("/p"))];
+        let in_order = [
+            "/p/a/01.tif",
+            "/p/a/1.tif",
+            "/p/b/1.tif",
+            "/p/a/5112-1.tif",
+            "/p/a/5112-2.tif",
+            "/p/a/5112-9.tif",
+            "/p/a/5112-10.tif",
+            "/p/a/5112-11.tif",
+            "/p/a/5112-20.tif",
+            "/p/a/apple.tif",
+            "/p/a/Zebra.tif",
+        ];
+        for by in SortBy::ALL {
+            for descending in [false, true] {
+                let order = Order::new(by, descending);
+                let listed = lib.rows_under_canonical(&roots, order).unwrap();
+                let mut sorted = listed.clone();
+                sorted.reverse();
+                sorted.sort_by(|a, b| order.compare(&a.1.sort_key(&a.0), &b.1.sort_key(&b.0)));
+                assert_eq!(names(&listed), names(&sorted), "{order:?}");
+                // Every frame ties on all but its name here, and only
+                // the name's own order runs Z to A.
+                if order != Order::new(SortBy::Name, true) {
+                    assert_eq!(names(&listed), in_order, "{order:?}");
+                }
+            }
+        }
+        // Z to A turns the names over and leaves the path's tie as it is.
+        let z_to_a = names(
+            &lib.rows_under_canonical(&roots, Order::new(SortBy::Name, true))
+                .unwrap(),
+        );
+        assert_eq!(
+            z_to_a,
+            [
+                "/p/a/Zebra.tif",
+                "/p/a/apple.tif",
+                "/p/a/5112-20.tif",
+                "/p/a/5112-11.tif",
+                "/p/a/5112-10.tif",
+                "/p/a/5112-9.tif",
+                "/p/a/5112-2.tif",
+                "/p/a/5112-1.tif",
+                "/p/a/01.tif",
+                "/p/a/1.tif",
+                "/p/b/1.tif",
             ]
         );
     }

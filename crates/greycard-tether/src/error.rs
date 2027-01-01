@@ -39,6 +39,9 @@ pub enum Error {
     /// The endpoint stalled.
     #[error("the camera stalled the transfer")]
     Stalled,
+    /// The camera stopped answering, and the call could not be ended.
+    #[error("the camera hangs; switch it off and on")]
+    Hung,
     /// The camera does not have this operation, property, or value.
     #[error("the camera does not offer {0}")]
     Unsupported(String),
@@ -51,6 +54,10 @@ pub enum Error {
     /// Where the frame is being written failed, not the camera.
     #[error("writing the received data: {0}")]
     Write(#[source] std::io::Error),
+    /// Anything else the system's own camera driver says. The number
+    /// alone: its text could name a path, and that a serial number.
+    #[error("the system's camera driver failed ({0:#010x})")]
+    System(u32),
     /// Anything else the USB layer says.
     #[error("USB: {0}")]
     Usb(String),

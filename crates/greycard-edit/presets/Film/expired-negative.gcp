@@ -1,0 +1,139 @@
+{
+  "version": 10,
+  "name": "Expired Negative",
+  "sections": [
+    "color",
+    "black-and-white",
+    "curves",
+    "mixer",
+    "grading",
+    "grain",
+    "vignette"
+  ],
+  "parts": [
+    "light.contrast",
+    "light.highlights",
+    "light.shadows",
+    "light.blacks",
+    "detail.clarity",
+    "detail.dehaze"
+  ],
+  "edit": {
+    "version": 10,
+    "process": 17,
+    "light": {
+      "tone": {
+        "contrast": 0.95,
+        "highlights": -0.3,
+        "shadows": 0.1,
+        "blacks": 0
+      }
+    },
+    "color": {
+      "enabled": true,
+      "saturation": -0.15,
+      "vibrance": 0
+    },
+    "bw": {
+      "enabled": false,
+      "weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "strength": 1.0
+    },
+    "curves": {
+      "enabled": true,
+      "rgb": [
+        [
+          0,
+          0.08
+        ],
+        [
+          0.25,
+          0.274
+        ],
+        [
+          0.75,
+          0.755
+        ],
+        [
+          1,
+          0.93
+        ]
+      ]
+    },
+    "mixer": {
+      "enabled": true,
+      "hue": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "saturation": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "luminance": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "grading": {
+      "enabled": true,
+      "shadows": {
+        "hue": 340,
+        "saturation": 0.18
+      },
+      "midtones": {
+        "hue": 0,
+        "saturation": 0
+      },
+      "highlights": {
+        "hue": 110,
+        "saturation": 0.14
+      },
+      "balance": 0.0
+    },
+    "detail": {
+      "clarity": 0,
+      "dehaze": 0
+    },
+    "grain": {
+      "enabled": true,
+      "amount": 0.5,
+      "size": 0.8,
+      "roughness": 0.7,
+      "kind": "cubic"
+    },
+    "vignette": {
+      "enabled": true,
+      "amount": 0,
+      "midpoint": 0.5,
+      "feather": 0.5
+    }
+  }
+}

@@ -278,12 +278,6 @@ fn find_text(app: &App, label: &str) -> Option<ElementHandle> {
         .find(|e| e.size().height > 0.0 && e.accessible_label().is_some_and(|l| l == label))
 }
 
-/// The middle of the element `id`, in the window.
-fn id_middle(app: &App, id: &str) -> (f32, f32) {
-    let (at, size) = crate::testing::by_id(app, id);
-    (at.x + size.width / 2.0, at.y + size.height / 2.0)
-}
-
 /// The middle of the words `label`, in the window.
 fn words_middle(app: &App, label: &str) -> (f32, f32) {
     let e = find_text(app, label).unwrap_or_else(|| panic!("no {label:?}"));
@@ -1045,9 +1039,7 @@ fn new_mask_brings_its_section_into_view() {
         set(&app, false);
     }
     settle(&app);
-    let new_mask = id_middle(&app, "AdjustmentsList::new-mask-button");
-    click(&app, new_mask.0, new_mask.1);
-    settle(&app);
+    crate::testing::new_mask(&app);
     assert_eq!(app.get_target(), 1);
     // The view as it is now, under the list grown by the new row.
     let view = ElementHandle::find_by_element_id(&app, "App::panel-view")
@@ -1069,9 +1061,7 @@ fn new_mask_brings_its_section_into_view() {
     reset(&app);
     app.set_panel_scroll(-200.0);
     settle(&app);
-    let new_mask = id_middle(&app, "AdjustmentsList::new-mask-button");
-    click(&app, new_mask.0, new_mask.1);
-    settle(&app);
+    crate::testing::new_mask(&app);
     assert_eq!(app.get_panel_scroll(), 0.0);
 }
 
@@ -1319,20 +1309,20 @@ fn new_mask_at_the_most_masks_leaves_no_reveal_waiting() {
     for _ in 0..greycard_edit::MAX_MASKS {
         app.invoke_new_mask();
     }
-    app.invoke_target_changed(0);
     // Every section open: MASK, last, is far past the view's foot.
     for (_, _, set) in crate::panel::edit::FOLDS {
         set(&app, false);
     }
     settle(&app);
     let made = app.get_adjustment_names().row_count();
+    let chosen = app.get_target();
     // Shift+M, as the button: the list of sixteen may hide the button. It
     // wants a frame on show.
     app.set_selected(0);
     crate::testing::press_shift(&app, "M");
     settle(&app);
     assert_eq!(app.get_adjustment_names().row_count(), made, "none made");
-    assert_eq!(app.get_target(), 0);
+    assert_eq!(app.get_target(), chosen, "the mask chosen stays chosen");
     app.set_panel_scroll(0.0);
     app.invoke_target_changed(3);
     settle(&app);
@@ -1669,7 +1659,7 @@ fn a_mask_deleted_under_its_drag_leaves_esc_the_windows() {
     pointer(&app, "move", (mask.0, mask.1 + 12.0));
     pointer(&app, "move", (mask.0, light.1 + 10.0));
     settle(&app);
-    app.invoke_delete_adjustment();
+    crate::testing::delete_mask(&app);
     settle(&app);
     assert_eq!(app.get_target(), 0, "the mask gone, MASK with it");
     release_and_esc(&app, (mask.0, light.1 + 10.0));

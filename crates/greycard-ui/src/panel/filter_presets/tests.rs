@@ -67,6 +67,22 @@ fn the_filters_are_written_through_a_file_of_this_process_alone() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A write a full disk cuts short leaves the filters kept before it.
+#[test]
+fn a_failed_write_leaves_the_last_filters() {
+    let dir = crate::testing::scratch_dir("filter-presets-fails");
+    let file = dir.join(FILE);
+    let mut store = Store::load(Some(file.clone()));
+    store.add("Harbor", kept("harbor", 0));
+    let was = store.list.clone();
+    greycard_edit::fail_next_write(true);
+    store.add("Meadow", kept("meadow", 0));
+    assert!(!greycard_edit::fail_next_write(false), "it was tried");
+    assert_eq!(Store::load(Some(file)).list, was);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A file that will not parse is left as it is on loading, and copied
 /// aside, over an older copy, before the first save writes over it;
 /// the saves after that copy nothing again.

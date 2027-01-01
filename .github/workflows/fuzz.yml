@@ -24,7 +24,7 @@ on:
     - cron: '41 4 * * 0'
   workflow_dispatch:
     inputs:
-      # A choice, so the longest run (thirteen targets at 600 s, 130
+      # A choice, so the longest run (30 targets at 600 s, 300
       # minutes) fits the job's timeout below with room for the
       # install, the build, and the upload; a free number could be
       # cancelled before it uploaded what it found. A target added
@@ -47,7 +47,7 @@ jobs:
   fuzz:
     name: cargo fuzz
     runs-on: ubuntu-latest
-    timeout-minutes: 170
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

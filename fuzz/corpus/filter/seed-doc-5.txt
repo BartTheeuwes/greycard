@@ -1,0 +1,1 @@
+has:gps has!=gps rating>=3 camera:"Z 6"

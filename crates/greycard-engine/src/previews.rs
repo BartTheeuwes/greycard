@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use greycard_core::raw::Orientation;
 use greycard_library::thumbs::{Tag, Thumb};
 
-use crate::worker::{ThumbCache, earlier_recipe, file_stat, thumb_recipe, thumb_tag, thumbnail};
+use crate::worker::{ThumbCache, earlier_recipes, file_stat, thumb_recipe, thumb_tag, thumbnail};
 
 /// A preview's long edge. Past a 1440p loupe's fitted view and half a
 /// 4K one, so a fitted frame is not magnified on a desktop screen; at
@@ -832,14 +832,12 @@ impl Previews {
 
     /// The preview kept under the hash and stamp of the file at `path`,
     /// under its recipe ([`thumb_recipe`]), or, the file out of reach,
-    /// under the one it had before ([`earlier_recipe`]): from the cache
+    /// under one it had before ([`earlier_recipes`]): from the cache
     /// alone, nothing of the file read but a stat after a miss. The
     /// entry is read under the cache's lock and decoded outside it.
     pub fn get(&self, path: &Path, hash: &str, stamp: u64) -> Option<Thumb> {
-        self.get_at(hash, thumb_recipe(path), stamp).or_else(|| {
-            let earlier = earlier_recipe(path)?;
-            self.get_at(hash, earlier, stamp)
-        })
+        self.get_at(hash, thumb_recipe(path), stamp)
+            .or_else(|| earlier_recipes(path).find_map(|earlier| self.get_at(hash, earlier, stamp)))
     }
 
     fn get_at(&self, hash: &str, recipe: u16, stamp: u64) -> Option<Thumb> {
@@ -1299,9 +1297,9 @@ mod tests {
     }
 
     /// A picture's preview kept before its profile was read, under the
-    /// raws' recipe: read for a file out of reach, which cannot be made
-    /// again until it is back; never for one in reach, which is made
-    /// again the new way.
+    /// raws' recipe or an earlier step's: read for a file out of reach,
+    /// which cannot be made again until it is back; never for one in
+    /// reach, which is made again the new way.
     #[test]
     fn a_pictures_preview_kept_before_profiles_stands_in_offline_only() {
         let dir = scratch("earlier");
@@ -1314,26 +1312,36 @@ mod tests {
             height: 2,
             rgb: vec![60; 18],
         };
-        let before = Tag {
-            recipe: crate::worker::THUMB_RECIPE,
-            stamp,
+        let keep = |recipe, thumb: &Thumb| {
+            previews
+                .cache
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .put_at(&hash, SIZE, Tag { recipe, stamp }, thumb, QUALITY)
+                .unwrap();
         };
-        previews
-            .cache
-            .lock()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .put_at(&hash, SIZE, before, &kept, QUALITY)
-            .unwrap();
-        assert!(earlier_recipe(&file).is_none());
+        let raws = crate::worker::THUMB_RECIPE;
+        keep(raws, &kept);
+        assert_eq!(earlier_recipes(&file).count(), 0);
         assert!(previews.get(&file, &hash, stamp).is_none(), "in reach");
         std::fs::remove_file(&file).unwrap();
-        assert_eq!(earlier_recipe(&file), Some(crate::worker::THUMB_RECIPE));
+        let earlier: Vec<u16> = earlier_recipes(&file).collect();
+        assert_eq!(earlier, [raws | 1 << 8, raws], "the latest first");
         let got = previews.get(&file, &hash, stamp).expect("out of reach");
         assert_eq!((got.width, got.height), (3, 2));
+        // One kept since, before a grey profile was read, is the nearer.
+        let nearer = Thumb {
+            width: 2,
+            height: 2,
+            rgb: vec![60; 12],
+        };
+        keep(raws | 1 << 8, &nearer);
+        let got = previews.get(&file, &hash, stamp).expect("out of reach");
+        assert_eq!((got.width, got.height), (2, 2));
         // A raw has no earlier recipe: its own is the same.
-        assert!(earlier_recipe(&dir.join("gone.CR3")).is_none());
+        assert_eq!(earlier_recipes(&dir.join("gone.CR3")).count(), 0);
         crate::testing::remove_dir_retry(&dir);
     }
 

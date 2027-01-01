@@ -123,9 +123,9 @@ export component PanelHead inherits VerticalLayout {
     // the scope, and its levels in words; empty for none.
     in property <[ScopeMark]> scope-marks;
     in property <string> scope-readout;
-    // With Selection on, the pointer is outside the mask: its pixel is
+    // With Mask on, the pointer is outside the mask: its pixel is
     // counted on no trace, so its marks show faded, where it would sit
-    // against the selection's, and its numbers dimmed.
+    // against the mask's, and its numbers dimmed.
     in property <bool> scope-marks-outside;
     // A channel's color for its mark, bright enough to read over the
     // trace it sits on; the luma's is white.
@@ -368,7 +368,7 @@ export component PanelHead inherits VerticalLayout {
     // JPEG the loupe shows, so a switch of Cull's picture between the two
     // moves nothing under them. What reads the develop alone stays off
     // on the JPEG: the color under the pointer, the clipping squares, and
-    // Selection, whose room is kept.
+    // Mask, whose room is kept.
     if root.scopes-shown: VerticalLayout {
         spacing: Theme.space-1;
         scope-box := Rectangle {
@@ -618,7 +618,7 @@ export component PanelHead inherits VerticalLayout {
                 current <=> root.scope;
                 selected(name) => { root.scope-changed(name); }
             }
-            // Selection: every bin weighed by the mask, so a skin mask
+            // Mask: every bin weighed by the mask, so a skin mask
             // shows the skin cloud on the vectorscope and a face its
             // level on the waveform. On the camera's JPEG there is no
             // mask: its room alone.
@@ -661,8 +661,8 @@ export component PanelHead inherits VerticalLayout {
                     visible: !root.culling;
                     // Said once, by its button.
                     accessible-role: none;
-                    // Scopes: the button that reads the selected area only
-                    text: @tr("Selection");
+                    // Scopes: the button that reads the chosen mask only
+                    text: @tr("Mask");
                     color: parent.on ? Theme.text : Theme.text-secondary;
                     font-size: Theme.font-xs;
                     font-weight: parent.on ? Theme.weight-medium : Theme.weight-regular;

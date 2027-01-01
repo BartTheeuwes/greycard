@@ -870,7 +870,7 @@ pub(crate) mod tests {
                 settles: false,
             },
         );
-        let canonical = std::fs::canonicalize(&frame).unwrap();
+        let canonical = dunce::canonicalize(&frame).unwrap();
         assert_eq!(
             noted(&config),
             Some(canonical),

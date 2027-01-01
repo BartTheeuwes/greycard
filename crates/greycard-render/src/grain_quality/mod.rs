@@ -63,7 +63,8 @@
 //!   control does one thing: the Amount scales the deviation ([`AMOUNT_TOLERANCE`]), the
 //!   Size the length ([`SIZE_TOLERANCE`]), and the Roughness widens the
 //!   spectrum, as a wider spread of crystal sizes does
-//!   ([`ROUGHNESS_SPREAD_MIN`]).
+//!   ([`ROUGHNESS_SPREAD_MIN`]). The Film section's grain
+//!   ([`models::FilmGrain`]) has the Amount alone, so only the first.
 
 mod fft;
 mod measure;
@@ -74,7 +75,7 @@ mod tests;
 pub use measure::{
     Case, GREYS, GrainColor, Measures, Model, Plan, SCALE_CASE, at_scale, measure, measure_on,
 };
-pub use models::{Analytic, Flaw, Reference, Today};
+pub use models::{Analytic, FilmGrain, Flaw, Reference, Today};
 
 /// Uniform: the local energy's mean correlation, 4 to 16 grain lengths
 /// out (3 to 12 for coarse grain).
@@ -315,14 +316,8 @@ pub fn judge_controls<M: Model>(
     let amounts = [0.5 * a, 2.0 * a].map(|x| (x, at(x, s, r)));
     let sizes = [2.0 * s, 4.0 * s].map(|x| (x, at(a, x, r)));
     let roughs = [0.0, 1.0].map(|x| (x, at(a, s, x)));
-    let mut detail = Vec::new();
-    let mut pass = true;
-    for (x, m) in &amounts {
-        let want = (x / a) as f64;
-        let got = m.rms / one.rms;
-        pass &= (got / want - 1.0).abs() <= AMOUNT_TOLERANCE;
-        detail.push(format!("Amount ×{want}: deviation ×{got:.2}"));
-    }
+    let (mut pass, mut detail) =
+        amount_law(&one, &amounts.each_ref().map(|(x, m)| ((x / a) as f64, m)));
     let lengthy = |m: &Measures| m.length >= 1.5;
     let mut prev = (s, &one);
     for (x, m) in &sizes {
@@ -355,6 +350,20 @@ pub fn judge_controls<M: Model>(
         },
         all,
     )
+}
+
+/// Controls' first law: the deviation of `one`'s grain at each share
+/// of its Amount, of `amounts`, is that share of its own, within
+/// [`AMOUNT_TOLERANCE`]. Whether it holds, and each share's figures.
+pub fn amount_law(one: &Measures, amounts: &[(f64, &Measures)]) -> (bool, Vec<String>) {
+    let mut pass = true;
+    let mut detail = Vec::new();
+    for &(want, m) in amounts {
+        let got = m.rms / one.rms;
+        pass &= (got / want - 1.0).abs() <= AMOUNT_TOLERANCE;
+        detail.push(format!("Amount ×{want}: deviation ×{got:.2}"));
+    }
+    (pass, detail)
 }
 
 /// A measurement's verdicts and numbers, for a report.

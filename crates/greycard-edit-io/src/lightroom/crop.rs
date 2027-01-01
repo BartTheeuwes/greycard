@@ -551,7 +551,9 @@ fn fit_through(
         turns,
         ..Geometry::default()
     };
-    let quarter = quarters.matrix().map(|row| row.map(f64::from));
+    let quarter = quarters
+        .matrix(sw as f32, sh as f32)
+        .map(|row| row.map(f64::from));
     // The file's two axes as the plane has them, the fine turn apart:
     // through the way the picture is shown, then back through the
     // quarter turns. Each is one of the plane's own, one way or the

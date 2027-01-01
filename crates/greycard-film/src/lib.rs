@@ -80,6 +80,7 @@ pub mod frame;
 pub mod gamut;
 pub mod grain;
 pub mod lens_filter;
+mod light_sources;
 pub mod lut3;
 mod npy;
 pub mod pack;

@@ -403,6 +403,9 @@ jobs:
       - name: The comment guard's rules
         run: python3 scripts/comment-guard.py --self-test
 
+      - name: Which dropped jobs start again
+        run: python3 scripts/rerun-dropped.py --self-test
+
       # The window's strings that a pull request adds or changes, against
       # docs/ui-words.md: an error fails, a warning is an annotation.
       # Pull requests only, so a push never fails on strings already in.

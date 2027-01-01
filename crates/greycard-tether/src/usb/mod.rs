@@ -3,8 +3,8 @@
 //! [`framing`] is the class itself, over a [`framing::Pipe`] of plain
 //! reads and writes; the pipe here is `nusb`'s. Linux is where it is
 //! meant to run. It compiles elsewhere, but Windows wants the camera's
-//! driver swapped before `nusb` can open it, and macOS's own camera
-//! service takes the camera first.
+//! driver swapped before `nusb` can open it, so there `transport::wpd`
+//! is used, and macOS's own camera service takes the camera first.
 
 pub mod framing;
 
@@ -48,6 +48,21 @@ pub fn devices() -> Result<Vec<Device>> {
                 .interface_number();
             Some(Device { info, interface })
         })
+        .collect())
+}
+
+/// The cameras of the makers we know on the bus, by vendor and product,
+/// and the driver that holds each. A maker's program can put its own
+/// there, and then Windows' camera driver does not see the camera.
+#[cfg(windows)]
+pub fn drivers() -> Result<Vec<(u16, u16, String)>> {
+    let found = nusb::list_devices().wait().map_err(from_nusb)?;
+    Ok(found
+        .map(|d| {
+            let driver = d.driver().unwrap_or("none").to_owned();
+            (d.vendor_id(), d.product_id(), driver)
+        })
+        .filter(|d| crate::maker::Maker::of_usb(d.0).is_some())
         .collect())
 }
 

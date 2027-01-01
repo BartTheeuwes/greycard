@@ -2866,13 +2866,12 @@ impl Known {
         if library.is_file()
             && let Ok(lib) = crate::Library::open_read_only(library)
         {
-            let all = Filter::default();
             for (facet, into) in [
                 (crate::Facet::Camera, &mut cameras),
                 (crate::Facet::Lens, &mut lenses),
             ] {
-                if let Ok(counts) = lib.facet_counts(facet, None, &all) {
-                    into.extend(counts.into_iter().map(|c| c.value));
+                if let Ok(named) = lib.named(facet) {
+                    *into = named;
                 }
             }
         }
@@ -2901,7 +2900,7 @@ impl Known {
                 .unwrap_or_else(|| model.trim().to_string());
             known.add_camera(&name, Some(model));
         }
-        for name in &cameras {
+        for (name, _) in &cameras {
             known.add_camera(name, None);
         }
         for lens in &catalog.lenses {
@@ -2911,8 +2910,10 @@ impl Known {
                 .unwrap_or_else(|| lens.trim().to_string());
             known.add_lens(&name, Some(lens));
         }
-        for name in &lenses {
-            known.add_lens(name, None);
+        for (name, spellings) in &lenses {
+            for spelling in spellings {
+                known.add_lens(name, Some(spelling));
+            }
         }
         known
     }
@@ -2927,7 +2928,7 @@ impl Known {
         let at = match self
             .lenses
             .iter()
-            .position(|(n, _)| n.eq_ignore_ascii_case(name))
+            .position(|(n, _)| crate::Facet::Lens.same(n, name))
         {
             Some(at) => at,
             None => {
@@ -2952,7 +2953,7 @@ impl Known {
         let at = match self
             .cameras
             .iter()
-            .position(|(n, _)| n.eq_ignore_ascii_case(name))
+            .position(|(n, _)| crate::Facet::Camera.same(n, name))
         {
             Some(at) => at,
             None => {
@@ -4370,7 +4371,7 @@ fn read_until(path: &Path, stop: &AtomicBool) -> Result<Catalog, ImportError> {
     })
 }
 
-/// A file's camera and lens as the index names them: read as an index
+/// A file's camera and lens as the filter's chips name them: read as an index
 /// pass reads it, through the decoder for a raw: from its ends, never
 /// mapped.
 fn named_as_indexed(path: &Path) -> Option<(String, Option<String>)> {
@@ -4380,7 +4381,10 @@ fn named_as_indexed(path: &Path) -> Option<(String, Option<String>)> {
         greycard_core::decode::probe_ends_path(path).ok()?
     };
     let exif = crate::Exif::from_probe(&probe);
-    Some((exif.camera, exif.lens))
+    Some((
+        greycard_core::names::camera(&exif.camera),
+        exif.lens.as_deref().map(greycard_core::names::lens),
+    ))
 }
 
 /// `m` places spread evenly through `n`, all of them when `m` is as
@@ -7362,7 +7366,7 @@ pub(crate) mod tests {
             report.smart,
             vec![(
                 "Crops/The 35".to_string(),
-                "lens=\"RF35mm F1.4 L VCM\"".to_string()
+                "lens=\"RF 35mm F1.4L VCM\"".to_string()
             )],
             "{report}"
         );

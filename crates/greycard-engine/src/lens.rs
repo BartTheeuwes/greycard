@@ -1584,6 +1584,62 @@ mod tests {
         );
     }
 
+    /// A camera's JPEG whose lens is named only in its maker note, in
+    /// Panasonic's words: the lens is found in the database, nothing is
+    /// corrected by default, and Distortion switched on corrects by it.
+    #[test]
+    fn a_jpegs_maker_note_lens_is_found_and_corrects_when_asked() {
+        use image::ImageEncoder;
+        let mft = |model: &str, focal: &str| {
+            db_lens("Panasonic", model, "Micro 4/3 System")
+                .replace("<cropfactor>1</cropfactor>", "<cropfactor>2</cropfactor>")
+                .replace("focal=\"50\"", &format!("focal=\"{focal}\""))
+        };
+        let mut db = Database::default();
+        db.read_xml(&format!(
+            "<lensdatabase version=\"2\"><mount><name>Micro 4/3 System</name></mount>\
+             <camera><maker>Panasonic</maker>\
+             <model>DMC-GX85</model><mount>Micro 4/3 System</mount>\
+             <cropfactor>2</cropfactor></camera>{}{}{}</lensdatabase>",
+            mft("Lumix G 14mm f/2.5 Asph.", "14"),
+            mft("Leica DG Summilux 15mm f/1.7 Asph.", "15"),
+            mft("Leica DG Summilux 25mm f/1.4 Asph.", "25"),
+        ))
+        .unwrap();
+        let noted = "LEICA DG SUMMILUX 15/F1.7";
+        let mut jpeg = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+        enc.set_exif_metadata(greycard_core::testing::panasonic_lens_head(noted))
+            .unwrap();
+        enc.write_image(&[128; 4 * 3 * 3], 4, 3, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let shot = Shot {
+            focal_length: Some(15.0),
+            ..greycard_core::picture::decode_picture(&jpeg).unwrap().shot
+        };
+        assert_eq!(shot.lens_model.as_deref(), Some(noted));
+        let identity = ("Panasonic", "DMC-GX85", &shot, false);
+        let found = db.camera("Panasonic", "DMC-GX85").and_then(|camera| {
+            db.lens(Some(camera), None, noted, Some(15.0))
+                .map(|l| l.name().to_string())
+        });
+        assert_eq!(found.as_deref(), Some("Leica DG Summilux 15mm f/1.7 Asph."));
+        let correction = |lens: &greycard_edit::Lens| {
+            profile_correction_in(
+                (4592, 3448),
+                Orientation::Normal,
+                identity,
+                lens,
+                Some(&db),
+                None,
+            )
+        };
+        let mut edit = greycard_edit::Edit::for_picture();
+        assert!(correction(&edit.lens).is_none(), "off by default");
+        edit.lens.distortion = true;
+        assert!(correction(&edit.lens).is_some());
+    }
+
     /// The picker's list over a tree of Adobe profiles, timed: the
     /// first open and later ones. Run by hand against a tree made by a
     /// script, `GREYCARD_LCP_TREE` naming it.

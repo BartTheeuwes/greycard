@@ -14,7 +14,10 @@
 //! may differ in its last bits between platforms, so a whole render is
 //! not promised bit-identical across them. A GPU twin shares the hash;
 //! its transcendentals would have to be these algorithms to match bit
-//! for bit.
+//! for bit. A grain whose color has a strength of its own
+//! ([`GrainParams::split`]) is held to the same over tiles and threads;
+//! over platforms only as the model is, since it is weighed by numbers
+//! read from the model. It draws the streams it draws without.
 //!
 //! Upstream's particle model per layer (`layer_particle_model`, method
 //! `poisson_binomial`): with `p` the density's share of the layer's
@@ -223,6 +226,30 @@ pub struct GrainParams {
     /// How far a draw lies from its mean, times the film's own: one or
     /// more, and ours likewise.
     pub swing: f64,
+    /// The strength of the grain's color where it is not that of its
+    /// brightness, `share` and `swing` then the brightness's alone:
+    /// ours too ([`GrainParams::split`]). None, the default, is one
+    /// strength for both, upstream's grain. One emulsion has no color
+    /// in its grain, and reads nothing of it.
+    pub color: Option<Strength>,
+}
+
+/// How strong a grain is: [`GrainParams::share`] and
+/// [`GrainParams::swing`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Strength {
+    pub share: f64,
+    pub swing: f64,
+}
+
+impl Strength {
+    /// This strength times `amount` ([`GrainParams::at`]).
+    fn at(self, amount: f64) -> Self {
+        Self {
+            share: self.share * amount.min(1.0),
+            swing: self.swing * amount.max(1.0),
+        }
+    }
 }
 
 impl Default for GrainParams {
@@ -238,6 +265,7 @@ impl Default for GrainParams {
             micro_structure: (0.2, 30.0),
             share: 1.0,
             swing: 1.0,
+            color: None,
         }
     }
 }
@@ -256,10 +284,35 @@ impl GrainParams {
     /// larger would give the same strength, but other counts at every
     /// amount, a pattern that crawls as the amount moves.
     pub fn at(self, amount: f64) -> Self {
+        let Strength { share, swing } = self.strength().at(amount);
         Self {
-            share: self.share * amount.min(1.0),
-            swing: self.swing * amount.max(1.0),
+            share,
+            swing,
+            color: self.color.map(|c| c.at(amount)),
             ..self
+        }
+    }
+
+    fn strength(&self) -> Strength {
+        Strength {
+            share: self.share,
+            swing: self.swing,
+        }
+    }
+
+    /// The grain with its brightness at `brightness` of its strength and
+    /// its color at `color`, each as [`GrainParams::at`] takes it: the
+    /// brightness of the picture grained at the one and the color of the
+    /// picture grained at the other, both off the same draws. Alike,
+    /// they are [`GrainParams::at`], to the bit.
+    pub fn split(self, brightness: f64, color: f64) -> Self {
+        if brightness == color {
+            return self.at(brightness);
+        }
+        let own = self.color.unwrap_or(self.strength());
+        Self {
+            color: Some(own.at(color)),
+            ..self.at(brightness)
         }
     }
 

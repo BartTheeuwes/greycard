@@ -41,6 +41,9 @@ pub(crate) struct Work {
     /// a set's count does not say; and whether it says something left
     /// out, which holds the card until Close.
     pub(crate) export_one_line: Option<(Arc<queue::Set>, String, bool)>,
+    /// What the export on the card wrote, for its button that shows it
+    /// in the file manager.
+    pub(crate) export_reveal: crate::panel::export_reveal::Reveal,
     /// The status line the export wrote on its way to a set (the folder
     /// looked at or chosen, an overwrite asked, the queue's files looked
     /// for): taken off as the set begins, when nothing has replaced it.
@@ -88,6 +91,8 @@ pub(crate) struct Work {
     /// to the file's sidecar once the file is listed and read. A raw
     /// tool's file's as well (Edit in).
     pub(crate) merge_edits: HashMap<PathBuf, crate::panel::merge::HeldEdit>,
+    /// The brackets the menus' merges to HDR know of in the selection.
+    pub(crate) brackets: crate::panel::merge::Offer,
     /// The writes behind the saves to the archives' copies (§233):
     /// see [`sync`].
     pub(crate) sync: sync::Sync,

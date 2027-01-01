@@ -1,0 +1,184 @@
+{
+  "version": 10,
+  "name": "Blue and Yellow Polarizer Gold",
+  "sections": [
+    "color",
+    "black-and-white",
+    "grading",
+    "adjustments"
+  ],
+  "masks": "replace",
+  "edit": {
+    "version": 10,
+    "process": 17,
+    "color": {
+      "enabled": true,
+      "saturation": 0.0,
+      "vibrance": 0.0
+    },
+    "bw": {
+      "enabled": false
+    },
+    "grading": {
+      "enabled": true,
+      "shadows": {
+        "hue": 0,
+        "saturation": 0
+      },
+      "midtones": {
+        "hue": 0,
+        "saturation": 0
+      },
+      "highlights": {
+        "hue": 0,
+        "saturation": 0
+      },
+      "balance": 0.0
+    },
+    "adjustments": [
+      {
+        "id": 1,
+        "name": "Polarizer water",
+        "enabled": true,
+        "mask": {
+          "components": [
+            {
+              "shape": {
+                "kind": "landscape",
+                "group": "water"
+              },
+              "mode": "add",
+              "invert": false,
+              "enabled": true
+            }
+          ],
+          "invert": false
+        },
+        "look": {
+          "grading": {
+            "enabled": true,
+            "shadows": {
+              "hue": 75.0,
+              "saturation": 0.12
+            },
+            "midtones": {
+              "hue": 75.0,
+              "saturation": 0.192
+            },
+            "highlights": {
+              "hue": 75.0,
+              "saturation": 0.24
+            },
+            "balance": 0.0
+          },
+          "color": {
+            "enabled": true,
+            "saturation": 0.0,
+            "vibrance": 0.0
+          }
+        }
+      },
+      {
+        "id": 2,
+        "name": "Polarizer glints",
+        "enabled": true,
+        "mask": {
+          "components": [
+            {
+              "shape": {
+                "kind": "luminance",
+                "low": 0.62,
+                "high": 1.0,
+                "low_feather": 0.12,
+                "high_feather": 0.0
+              },
+              "mode": "add",
+              "invert": false,
+              "enabled": true
+            },
+            {
+              "shape": {
+                "kind": "sky"
+              },
+              "mode": "subtract",
+              "invert": false,
+              "enabled": true
+            },
+            {
+              "shape": {
+                "kind": "landscape",
+                "group": "water"
+              },
+              "mode": "subtract",
+              "invert": false,
+              "enabled": true
+            }
+          ],
+          "invert": false
+        },
+        "look": {
+          "grading": {
+            "enabled": true,
+            "shadows": {
+              "hue": 0,
+              "saturation": 0
+            },
+            "midtones": {
+              "hue": 75.0,
+              "saturation": 0.15
+            },
+            "highlights": {
+              "hue": 75.0,
+              "saturation": 0.15
+            },
+            "balance": 0.0
+          }
+        }
+      },
+      {
+        "id": 3,
+        "name": "Polarizer sky",
+        "enabled": true,
+        "mask": {
+          "components": [
+            {
+              "shape": {
+                "kind": "sky"
+              },
+              "mode": "add",
+              "invert": false,
+              "enabled": true
+            }
+          ],
+          "invert": false
+        },
+        "look": {
+          "light": {
+            "exposure": -0.1
+          },
+          "grading": {
+            "enabled": true,
+            "shadows": {
+              "hue": 255,
+              "saturation": 0.04
+            },
+            "midtones": {
+              "hue": 255,
+              "saturation": 0.08
+            },
+            "highlights": {
+              "hue": 255,
+              "saturation": 0.05
+            },
+            "balance": 0.0
+          },
+          "color": {
+            "enabled": true,
+            "saturation": 0.05,
+            "vibrance": 0.0
+          }
+        }
+      }
+    ]
+  }
+}

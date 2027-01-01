@@ -104,6 +104,28 @@ pub fn set_test_off_card(off: Option<bool>) {
     TEST_OFF_CARD.with(|t| t.set(off));
 }
 
+/// Whether a model on `provider` works in memory that is not the
+/// machine's: only on a GPU known for a card of its own. Not where the
+/// adapter's kind is not known, so that a caller about to ask the
+/// machine for memory asks too much and never too little.
+pub fn has_its_own_memory(provider: Provider) -> bool {
+    let gpu = matches!(provider, Provider::WebGpu | Provider::Cuda);
+    let unified = || {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(on) = TEST_UNIFIED.with(|t| t.get()) {
+            return Some(on);
+        }
+        greycard_ai::runtime::webgpu_unified()
+    };
+    gpu && apart(unified(), cfg!(target_os = "macos"))
+}
+
+/// [`has_its_own_memory`] for a GPU, from whether its adapter is known
+/// to share the machine's memory. A Mac's always counts as shared.
+fn apart(unified: Option<bool>, mac: bool) -> bool {
+    !mac && unified == Some(false)
+}
+
 /// Whether the GPU the models run on shares the machine's memory
 /// (`runtime::webgpu_unified`), false when it is not known.
 pub fn unified() -> bool {

@@ -15,6 +15,7 @@ pub mod cache;
 pub mod denoise;
 pub mod depth;
 pub mod fill;
+mod graph;
 pub mod hair;
 pub mod highlight;
 pub mod image;

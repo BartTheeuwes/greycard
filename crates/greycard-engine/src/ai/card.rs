@@ -1263,12 +1263,22 @@ impl Ai {
     /// ([`Ai::set_on_cpu`]) and after it ([`Ai::take_mask_short`]).
     /// One that may not, or one whose export was canceled, is refused,
     /// left out as for a model that failed and asked for again; the
-    /// worker is told ([`Ai::take_mask_short`]).
+    /// worker is told ([`Ai::take_mask_short`]). On unified memory it is
+    /// neither: room is made for it ([`Ai::fit_shared`]) and it runs.
     pub(crate) fn mask_room(&mut self, model: MaskModel) -> Result<(), String> {
         if self.providers.is_empty() {
             self.providers = Provider::available();
         }
         if !self.providers.contains(&Provider::WebGpu) || self.mask_cpu {
+            return Ok(());
+        }
+        // Where the GPU shares the machine's memory the CPU is no way out:
+        // a model there takes as much of the same memory, or more (the
+        // People model 8.3 GiB to WebGPU's 4.4). It runs once what may go
+        // has gone.
+        let (me, what) = model.names();
+        if let Some(left) = self.fit_shared(what, me, model.peak()) {
+            said_short_still(what, left);
             return Ok(());
         }
         let (short, hit_short) = (self.short.clone(), self.hit_short);
@@ -1338,6 +1348,13 @@ impl Ai {
         if !self.providers.contains(&Provider::WebGpu)
             || (!self.cpu_chosen.lama && self.fill.as_ref().is_some_and(elsewhere))
         {
+            return self.providers.clone();
+        }
+        // On unified memory it stays where it is, as a mask does: on the
+        // CPU it took 1.9 GiB of the same memory to WebGPU's 2.2, eight
+        // times slower.
+        if let Some(left) = self.fit_shared("LaMa", "fill", lama_peak()) {
+            said_short_still("LaMa", left);
             return self.providers.clone();
         }
         let need = |ai: &Ai| {
@@ -1476,6 +1493,22 @@ impl Ai {
         self.fill_wanted = wanted;
     }
 
+    /// What says, between the UNet calls of a removal, whether a develop
+    /// waits on it: the worker sets it for a round of the window's fills,
+    /// never for an export's. A yes puts the removal aside
+    /// ([`NoFill::GivenUp`], [`Ai::take_fill_put_aside`]) with what it
+    /// had made, and the same removal asked again goes on from there to
+    /// the same bits ([`greycard_ai::remove::Partway`]). Nothing of it is
+    /// a fill till then, in memory or on the disk.
+    pub fn set_fill_pauses(&mut self, pauses: Option<super::fill::FillPauses>) {
+        self.fill_pauses = pauses;
+    }
+
+    /// Whether a fill was put aside since last asked.
+    pub fn take_fill_put_aside(&mut self) -> bool {
+        std::mem::take(&mut self.fill_put_aside)
+    }
+
     /// Whether a release is set ([`Ai::set_card_release`]), for a test
     /// that it is cleared after its job.
     #[cfg(test)]
@@ -1514,10 +1547,19 @@ impl Ai {
         let Some((_, d)) = self.denoiser.as_ref().filter(|(id, _)| *id == model.id) else {
             return Ok(DenoiseOn::Card);
         };
-        if d.provider() != Provider::WebGpu {
+        let (provider, tile) = (d.provider(), d.tiling().tile);
+        if provider == Provider::CoreMl {
+            // One tile only, in the machine's memory: room is made for it
+            // by WebGPU's figure, its own not measured, and it runs.
+            let what = format!("the learned denoiser on Core ML at a tile of {tile}");
+            if let Some(left) = self.fit_shared(&what, model.id, denoise_peak_of(model, tile)) {
+                said_short_still(&what, left);
+            }
             return Ok(DenoiseOn::Card);
         }
-        let tile = d.tiling().tile;
+        if provider != Provider::WebGpu {
+            return Ok(DenoiseOn::Card);
+        }
         self.denoise_room_at(model, tile)
     }
 
@@ -1536,7 +1578,9 @@ impl Ai {
     /// is left for a job after it to find.
     ///
     /// Where the card's free memory is not known, it does not run: not
-    /// known is not room, for a run nobody asked for.
+    /// known is not room, for a run nobody asked for. Nor on unified
+    /// memory, though a run asked for counts a share there
+    /// ([`Ai::fit_shared`]).
     pub fn denoise_ahead_room(&mut self, model: &'static Model) -> Result<DenoiseOn, String> {
         if merge_running() {
             return Err("a merge runs".into());
@@ -1692,8 +1736,17 @@ impl Ai {
                 return Ok(CardLoad::AsGiven);
             }
         };
-        let needs = denoise_load_needs(model, Some(tile));
-        let Some((free, card)) = self.free_memory().filter(|(free, _)| *free < needs) else {
+        // On unified memory by its peak alone, with no margin, as a run
+        // is there.
+        let shared = self.shared_free(model.id);
+        let needs = match shared {
+            Some(_) => denoise_peak_of(model, tile),
+            None => denoise_load_needs(model, Some(tile)),
+        };
+        let free = shared
+            .map(|free| (free, "unified memory".to_string()))
+            .or_else(|| self.free_memory());
+        let Some((free, card)) = free.filter(|(free, _)| *free < needs) else {
             return Ok(CardLoad::AsGiven);
         };
         tracing::info!(
@@ -1760,13 +1813,31 @@ impl Ai {
     /// Short at every tile, it is refused in the words it always had,
     /// and the engine's own denoise stands in, or an export fails. The
     /// log says what was chosen and why. Where the card's memory is not
-    /// known it runs as it is.
+    /// known it runs as it is; on unified memory once room is made for it
+    /// ([`Ai::fit_shared`]), at the largest tile that fits or the least,
+    /// never refused ([`shared_tile`]).
     pub fn denoise_room_at(
         &mut self,
         model: &'static Model,
         tile: usize,
     ) -> Result<DenoiseOn, CardShort> {
         let what = format!("the learned denoiser at a tile of {tile}");
+        if let Some(short) = self.fit_shared(&what, model.id, denoise_peak_of(model, tile)) {
+            let (t, left) = shared_tile(model, tile, short);
+            if t < tile {
+                tracing::info!(
+                    "{what}: {} GiB short still on unified memory: it runs at a tile of {t}, {} GiB at its peak",
+                    gib_said(short),
+                    gib_said(denoise_peak_of(model, t))
+                );
+            }
+            said_short_still(&what_at(t), left);
+            return Ok(if t == tile {
+                DenoiseOn::Card
+            } else {
+                DenoiseOn::Tile(t)
+            });
+        }
         let short = self.short.clone();
         // A canceled export lets nothing go.
         let release =
@@ -2534,6 +2605,7 @@ impl Ai {
             fills_queued: _,
             fill_room: _,
             fill_available: _,
+            pair_lent: _,
             lent: _,
             elsewhere: _,
             shelf_let_go: _,
@@ -2568,6 +2640,7 @@ impl Ai {
             print: _,
             retouched: _,
             given: _,
+            given_rasters: _,
             fell_back: _,
             salt: _,
             other_side: _,
@@ -2584,6 +2657,10 @@ impl Ai {
                 fill_by_test: _,
             #[cfg(any(test, feature = "testing"))]
                 ram_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                machine_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                rooms_lent_by_test: _,
             #[cfg(any(test, feature = "testing"))]
                 f16_by_test: _,
             #[cfg(any(test, feature = "testing"))]
@@ -2618,6 +2695,9 @@ impl Ai {
             mask_short: _,
             card_release: _,
             fill_wanted: _,
+            fill_pauses: _,
+            partway: _,
+            fill_put_aside: _,
             on_cpu: _,
             on_the_way: _,
             mask_cpu: _,
@@ -2705,6 +2785,7 @@ impl Ai {
             fills_queued: _,
             fill_room: _,
             fill_available: _,
+            pair_lent: _,
             lent: _,
             elsewhere: _,
             shelf_let_go: _,
@@ -2739,6 +2820,7 @@ impl Ai {
             print: _,
             retouched: _,
             given: _,
+            given_rasters: _,
             fell_back: _,
             salt: _,
             other_side: _,
@@ -2755,6 +2837,10 @@ impl Ai {
                 fill_by_test: _,
             #[cfg(any(test, feature = "testing"))]
                 ram_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                machine_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                rooms_lent_by_test: _,
             #[cfg(any(test, feature = "testing"))]
                 f16_by_test: _,
             #[cfg(any(test, feature = "testing"))]
@@ -2789,6 +2875,9 @@ impl Ai {
             mask_short: _,
             card_release: _,
             fill_wanted: _,
+            fill_pauses: _,
+            partway: _,
+            fill_put_aside: _,
             on_cpu: _,
             on_the_way: _,
             mask_cpu: _,

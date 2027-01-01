@@ -68,7 +68,7 @@ const LEAST: [(&str, [usize; 3]); 41] = [
     ("the Film tab", [44, 3, 1]),
     ("the Info tab", [35, 0, 0]),
     ("the Lightroom sheet", [79, 20, 16]),
-    ("the Masks tab", [82, 16, 5]),
+    ("the Masks tab", [83, 15, 4]),
     ("the RawTherapee sheet", [79, 20, 16]),
     ("the Retouch tab", [45, 1, 1]),
     ("the archive rejects sheet", [78, 20, 16]),
@@ -98,7 +98,7 @@ const LEAST: [(&str, [usize; 3]); 41] = [
     ("the settings sheet, Filmstrip", [96, 25, 17]),
     ("the settings sheet, Interface", [79, 23, 23]),
     ("the settings sheet, Keys", [126, 20, 16]),
-    ("the settings sheet, Library", [78, 24, 19]),
+    ("the settings sheet, Library", [79, 26, 19]),
     ("the settings sheet, Models", [80, 20, 16]),
     ("the sync sheet", [81, 20, 16]),
     ("the time shift sheet", [80, 20, 17]),
@@ -331,6 +331,9 @@ fn fill_the_lists(app: &App) {
     app.set_component_on(flags(&[true, false]));
     app.set_shape_invert(flags(&[false, true]));
     app.set_component(0);
+    app.set_component_kind("Radial".into());
+    app.global::<crate::MasksState>()
+        .set_shape_kind("Radial".into());
     app.set_snapshot_names(strings(&["Before"]));
     app.set_history_rows(ModelRc::new(VecModel::from(vec![
         HistoryRow {
@@ -369,8 +372,8 @@ const FIXTURE_ROWS: [(&str, &str, usize); 6] = [
     ("Develop", "PresetsSection::preset-row", 2),
     ("Develop", "HistorySection::history-row", 2),
     ("Develop", "SnapshotsSection::snapshot-row", 1),
-    ("Masks", "AdjustmentsList::row", 3),
-    ("Masks", "AdjustmentsSection::shape-row", 2),
+    ("Masks", "AdjustmentsList::row", 2),
+    ("Masks", "AdjustmentsList::shape-row", 2),
     ("Retouch", "RetouchSection::prow", 1),
 ];
 
@@ -446,7 +449,7 @@ fn walk() -> Vec<(String, Survey)> {
     // What the sheets' callers set before they open them, which names
     // their fields; and the export's watermark and border shown.
     app.set_time_shift_title("Shift the time".into());
-    app.set_look_rename_title("Rename the look".into());
+    app.set_look_rename_title("Rename look".into());
     app.set_collection_sheet_title("New collection".into());
     app.set_archive_confirm("Archive".into());
     app.set_export_mark("Text".into());
@@ -640,12 +643,13 @@ fn a_screen_reader_presses_a_frame_in_the_strip_and_the_grid() {
     press("GridSheet", 2);
 }
 
-/// A mask's row, a shape's invert, and the soft proof's badge are
-/// buttons a screen reader presses, each as a click does: the row
-/// chooses its mask, the invert flips its shape, the badge ends the
-/// proof. A row's press while a menu is up is nothing.
+/// A mask's row, a shape's row and its eye, and the soft proof's
+/// badge are controls a screen reader presses, each as a click does:
+/// the row chooses its mask or its shape, the eye turns its shape off
+/// or on and says which, the badge ends the proof. A row's press while
+/// a menu is up is nothing.
 #[test]
-fn a_screen_reader_presses_a_mask_an_invert_and_the_proof_badge() {
+fn a_screen_reader_presses_a_mask_a_shape_and_the_proof_badge() {
     use std::cell::RefCell;
     use std::rc::Rc;
     let app = window(1);
@@ -659,43 +663,45 @@ fn a_screen_reader_presses_a_mask_an_invert_and_the_proof_badge() {
         let heard = heard.clone();
         move |i| heard.borrow_mut().push(("target", i))
     });
-    app.on_invert_shape_toggled({
+    app.on_component_changed({
         let heard = heard.clone();
-        move |i| heard.borrow_mut().push(("invert", i))
+        move |i| heard.borrow_mut().push(("shape", i))
     });
-    let button = |id: &str, nth: usize| {
+    app.on_shape_toggled({
+        let heard = heard.clone();
+        move |i| heard.borrow_mut().push(("eye", i))
+    });
+    let control = |id: &str, nth: usize, role: AccessibleRole| {
         settle(&app);
         let e = ElementHandle::find_by_element_id(&app, id)
             .nth(nth)
             .unwrap_or_else(|| panic!("no {id} {nth}"));
-        assert_eq!(e.accessible_role(), Some(AccessibleRole::Button), "{id}");
+        assert_eq!(e.accessible_role(), Some(role), "{id}");
         e
     };
+    let button = |id: &str, nth: usize| control(id, nth, AccessibleRole::Button);
 
     // While a menu is up a row's press is nothing, as a click then
     // only closes the menu.
     app.set_menu_up(true);
-    button("AdjustmentsList::mask-item", 1).invoke_accessible_default_action();
+    button("AdjustmentsList::mask-item", 0).invoke_accessible_default_action();
     app.set_menu_up(false);
-    // Global's row is the first; Mask 2's the third.
-    button("AdjustmentsList::mask-item", 2).invoke_accessible_default_action();
-    // The second shape is inverted, the first not; each invert says so.
-    let inverts = || -> Vec<Option<bool>> {
+    // Global has no row: Mask 2's is the second.
+    button("AdjustmentsList::mask-item", 1).invoke_accessible_default_action();
+    button("AdjustmentsList::shape-row", 1).invoke_accessible_default_action();
+    // The first shape is on, the second off, and each eye says so.
+    let eyes = || -> Vec<Option<bool>> {
         settle(&app);
-        ElementHandle::find_by_element_id(&app, "AdjustmentsSection::invert-button")
+        ElementHandle::find_by_element_id(&app, "AdjustmentsList::shape-eye")
             .map(|e| e.accessible_checked())
             .collect()
     };
-    assert_eq!(inverts(), [Some(false), Some(true)]);
-    button("AdjustmentsSection::invert-button", 1).invoke_accessible_default_action();
-    // The press took the keys, as a click does: Space asks again.
-    crate::testing::press(&app, " ");
-    assert_eq!(
-        *heard.borrow(),
-        [("target", 2), ("invert", 1), ("invert", 1)]
-    );
-    app.set_shape_invert(flags(&[true, false]));
-    assert_eq!(inverts(), [Some(true), Some(false)], "and follows it");
+    assert_eq!(eyes(), [Some(true), Some(false)]);
+    control("AdjustmentsList::shape-eye", 1, AccessibleRole::Switch)
+        .invoke_accessible_default_action();
+    assert_eq!(*heard.borrow(), [("target", 2), ("shape", 1), ("eye", 1)]);
+    app.set_component_on(flags(&[false, true]));
+    assert_eq!(eyes(), [Some(false), Some(true)], "and follows it");
 
     app.set_proofing(true);
     button("Viewport::proof-pill", 0).invoke_accessible_default_action();
@@ -779,8 +785,11 @@ fn every_menu_item_has_a_name() {
             Box::new(move |app: &App| {
                 app.set_panel_tab("Masks".into());
                 app.set_collapsed_adjustments(false);
-                // Global has no menu; a mask's is the second row's.
-                right_click(app, by_id(app, "AdjustmentsList::row", 1));
+                // Start with the mask itself selected so right-clicking
+                // does not change selection.
+                app.set_component(-1);
+                // Global has no row: Mask 1's is the first.
+                right_click(app, by_id(app, "AdjustmentsList::row", 0));
             }),
         ),
         (

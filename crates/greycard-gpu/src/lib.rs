@@ -82,7 +82,7 @@ mod xtrans_blend;
 
 pub use denoise::DenoiseTerms;
 pub use film::FilmTables;
-pub use film_frame::{FilmPasses, FilmRate, FilmStage};
+pub use film_frame::{FilmPasses, FilmRate, FilmStage, GuideGrid};
 pub use lens_blur::{Depth as LensBlurDepth, Planes as LensBlurPlanes};
 pub use local_contrast::KernelBuild;
 pub use memory::{Shortage, declined_for_room, no_room_lately};

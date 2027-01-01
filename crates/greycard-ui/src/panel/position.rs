@@ -1,8 +1,8 @@
 //! A frame's position (jessolmstead/greycard#318): the frame menu's
 //! Copy position, Paste position and Clear position, over the selection
 //! as a rating is and taken back by culling's undo, and the METADATA
-//! section's read-only lines, the files' own artist and copyright
-//! (issue 892) among them.
+//! section's read-only lines, the author and the copyright (issue 892)
+//! among them.
 //!
 //! A frame's position as the window shows it is the one set here (the
 //! sidecar's meta), else the one another tool's XMP beside it gives,
@@ -24,7 +24,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use greycard_edit::meta::{Change, Place, Position};
+use greycard_edit::meta::{Change, Place, Position, Text};
+use greycard_library::Exif;
 use slint::ComponentHandle;
 
 use crate::panel::browser::{chosen_frames, chosen_keys, file_name, meta_on_selection};
@@ -50,16 +51,7 @@ pub(crate) struct Positions {
 #[derive(Debug, Default)]
 struct Kept {
     beside: HashMap<PathBuf, Option<Position>>,
-    camera: HashMap<PathBuf, Rc<Camera>>,
-}
-
-/// What the index read from a file's head that METADATA shows: its
-/// camera's position, and its EXIF `Artist` and `Copyright`.
-#[derive(Debug, Default)]
-struct Camera {
-    gps: Option<Position>,
-    artist: Option<String>,
-    copyright: Option<String>,
+    camera: HashMap<PathBuf, Rc<Exif>>,
 }
 
 /// How far a position for file `file` is looked for.
@@ -121,7 +113,7 @@ pub(crate) fn keep_beside(st: &State, path: PathBuf, p: Option<Position>) {
 /// index reads files again ([`reindexed`]); the file itself is never
 /// opened. None for a file the index has no row for: the index
 /// is asked again later, as the time shift's camera time is.
-fn camera(st: &State, file: usize) -> Option<Rc<Camera>> {
+pub(crate) fn camera(st: &State, file: usize) -> Option<Rc<Exif>> {
     let path = st.files.get(file)?;
     if let Some(c) = st.sheets.position.kept.borrow().camera.get(path) {
         return Some(c.clone());
@@ -135,11 +127,7 @@ fn camera(st: &State, file: usize) -> Option<Rc<Camera>> {
         .ok()
         .flatten()?
         .exif;
-    let said = Rc::new(Camera {
-        gps: exif.gps,
-        artist: exif.artist,
-        copyright: exif.copyright,
-    });
+    let said = Rc::new(exif);
     st.sheets
         .position
         .kept
@@ -191,23 +179,42 @@ pub(crate) fn words(st: &State) -> String {
     }
 }
 
-/// The selection's artist and copyright, as the files' own EXIF has
-/// them: each the one every frame chosen has, nothing when none has
-/// one, and Mixed when two differ. From the index's rows, no file read,
-/// and no further than the frame that makes both Mixed.
+/// The selection's author and copyright: each the one every frame
+/// chosen has, nothing when none has one, and Mixed when two differ. A
+/// frame's own ([`Credit`]) stands before what its file's EXIF has, each
+/// of the two by itself, as in its exports. The file's is from the
+/// index's rows, no file read, and no further than the frame that makes
+/// both Mixed. A frame standing in from its row has no credit yet, so
+/// the file's stands until its sidecar is read.
+///
+/// [`Credit`]: greycard_edit::meta::Credit
 fn rights(st: &State) -> (String, String) {
     let cells = chosen_frames(st);
-    let mut each = st.files_of(&cells).into_iter().map(|f| camera(st, f));
-    let Some(first) = each.next() else {
+    let mut each = st.files_of(&cells).into_iter().map(|f| {
+        let own = |field| {
+            st.sidecars
+                .get(f)
+                .map(|s| s.meta.text(field).into_owned())
+                .filter(|t| !t.is_empty())
+        };
+        let (by, notice) = (own(Text::Author), own(Text::Copyright));
+        if by.is_some() && notice.is_some() {
+            return (by, notice);
+        }
+        let file = camera(st, f);
+        let file = file.as_deref();
+        (
+            by.or_else(|| file?.artist.clone()),
+            notice.or_else(|| file?.copyright.clone()),
+        )
+    });
+    let Some((by, notice)) = each.next() else {
         return Default::default();
     };
-    let artist = |c: &Option<Rc<Camera>>| c.as_ref().and_then(|c| c.artist.clone());
-    let copyright = |c: &Option<Rc<Camera>>| c.as_ref().and_then(|c| c.copyright.clone());
-    let (by, notice) = (artist(&first), copyright(&first));
     let (mut one_by, mut one_notice) = (true, true);
-    for c in each {
-        one_by = one_by && artist(&c) == by;
-        one_notice = one_notice && copyright(&c) == notice;
+    for (b, n) in each {
+        one_by = one_by && b == by;
+        one_notice = one_notice && n == notice;
         if !one_by && !one_notice {
             break;
         }
@@ -223,8 +230,8 @@ fn rights(st: &State) -> (String, String) {
     (said(one_by, by), said(one_notice, notice))
 }
 
-/// Put the selection's position, and its files' artist and copyright,
-/// on the METADATA section.
+/// Put the selection's position, its author and copyright, and its
+/// files' EXIF on the METADATA section.
 pub(crate) fn show(st: &State, app: &App) {
     let words = words(st);
     if app.get_frame_position() != words.as_str() {
@@ -237,6 +244,7 @@ pub(crate) fn show(st: &State, app: &App) {
     if app.get_frame_copyright() != copyright.as_str() {
         app.set_frame_copyright(copyright.into());
     }
+    crate::panel::fields::show(st, app);
 }
 
 /// The frame menu's items for a right-click on cell `cell`, over the
@@ -450,7 +458,7 @@ mod tests {
             .camera
             .insert(
                 path,
-                Rc::new(Camera {
+                Rc::new(Exif {
                     gps: camera,
                     ..Default::default()
                 }),

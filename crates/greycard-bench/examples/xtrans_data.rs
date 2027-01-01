@@ -96,7 +96,7 @@ fn export(file: &Path, stem: &str, out: &Path) -> Result<()> {
         "gains": gains,
         "mean": mean,
         "white": frame.levels.headroom(),
-        "noise": { "a": noise.model.a, "b": noise.model.b, "blocks": noise.blocks, "bins": noise.bins },
+        "noise": { "a": noise.measured().a, "b": noise.measured().b, "blocks": noise.blocks, "bins": noise.bins },
         "color_matrix": d65,
     });
     std::fs::write(
@@ -107,7 +107,7 @@ fn export(file: &Path, stem: &str, out: &Path) -> Result<()> {
         "{stem}: {} ISO {:?} {w}x{h} sigma@0.18 {:.4}",
         frame.model,
         frame.shot.iso,
-        noise.model.sigma(1, 0.18)
+        noise.measured().sigma(1, 0.18)
     );
     Ok(())
 }

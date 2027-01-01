@@ -4,7 +4,7 @@ import { SectionAdd } from "../structs.slint";
 import { Folds, SectionDrag, SliderKeys, Typing } from "globals.slint";
 import { TipArea } from "tip.slint";
 import { Switch } from "toggle.slint";
-import { PanelButton } from "button.slint";
+import { PanelButton, ToggleButton } from "button.slint";
 
 // Sidebar header bar: 36 px tall with an uppercase title on the left,
 // action buttons on the right, and a bottom border.
@@ -71,7 +71,18 @@ export component Section inherits VerticalLayout {
     // what it says and leaves the fold as it is, so it is there with
     // the section folded too. Empty for none.
     in property <string> action;
+    // The action opens a menu: a chevron after its words says so.
+    in property <bool> action-menu: false;
     callback action-clicked();
+    // Optional toggle button on the right of the header (hidden
+    // when `toggle-text` is empty). Works while collapsed.
+    // `toggle-label` overrides `toggle-text` for screen readers.
+    in property <string> toggle-text;
+    in property <string> toggle-label;
+    in property <string> toggle-tip;
+    in property <image> toggle-icon;
+    in property <bool> toggle-checked;
+    callback toggle-clicked();
     // Entries for the header's + menu (add, import, or save actions).
     // Remains accessible while the section is collapsed. Hidden when empty.
     in property <[SectionAdd]> adds;
@@ -476,25 +487,47 @@ export component Section inherits VerticalLayout {
                 }
             }
             if root.action != "" && !root.action-button: Rectangle {
-                width: action-text.preferred-width + 2 * Theme.space-1;
+                width: action-row.preferred-width;
                 border-radius: Theme.radius-sm;
                 background: action-area.pressed ? Theme.head-control-pressed : action-area.has-hover ? Theme.head-control : transparent;
                 animate background { duration: Theme.quick; }
                 accessible-role: button;
                 accessible-label: root.action;
                 accessible-action-default => { root.action-clicked(); }
-                action-text := Text {
-                    // Said by its button, which it names.
-                    accessible-role: none;
-                    text: root.action;
-                    color: action-area.has-hover ? Theme.text : Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
+                action-row := HorizontalLayout {
+                    padding-left: Theme.space-1;
+                    padding-right: Theme.space-1;
+                    spacing: 3px;
+                    action-text := Text {
+                        // Hidden from screen readers since the button
+                        // already has this name.
+                        accessible-role: none;
+                        text: root.action;
+                        color: action-area.has-hover ? Theme.text : Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                    if root.action-menu: Image {
+                        source: @image-url("../icons/chevron-down.svg");
+                        colorize: action-area.has-hover ? Theme.text : Theme.text-muted;
+                        width: 9px;
+                        height: 9px;
+                        y: (parent.height - self.height) / 2;
+                    }
                 }
                 action-area := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => { root.action-clicked(); }
                 }
+            }
+            if root.toggle-text != "": header-toggle := ToggleButton {
+                text: root.toggle-text;
+                label: root.toggle-label;
+                tip: root.toggle-tip;
+                icon: root.toggle-icon;
+                checked: root.toggle-checked;
+                y: (parent.height - self.height) / 2;
+                toggled => { root.toggle-clicked(); }
             }
             // Its room is kept while there is nothing to reset, so
             // nothing moves as it comes and goes; a click on the empty

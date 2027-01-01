@@ -1,11 +1,12 @@
 //! The JPEG XL export: 16-bit samples through jixel, which writes the
-//! codestream and the boxes around it (§1053).
+//! codestream and the boxes around it (§1053), but for a lossless file
+//! without metadata from its fast entry, boxed here ([`in_boxes`]).
 
 use super::{Output, Space};
 use anyhow::{Result, anyhow};
 use jixel::{
-    CodingTransform, ColorEncoding, EncodeConfig, Primaries, Speed, encode_image_16bit,
-    encode_image_gray_16bit,
+    CodingTransform, ColorEncoding, ColorSpace, EncodeConfig, EncodeError, FlMeta, Primaries,
+    Speed, encode_fast_lossless_u16, encode_image_16bit, encode_image_gray_16bit,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -36,6 +37,12 @@ pub fn distance(quality: u8) -> Option<f32> {
     }
 }
 
+/// Whether the encoder can name `space`, and so codes a lossy file in it
+/// in XYB. In any other it holds more memory for the same pixels.
+pub fn is_named(space: &Output) -> bool {
+    named(space).is_some()
+}
+
 /// The name the format has for a space, for those it can say without a
 /// profile and the encoder can name; none for the rest, which go in
 /// under their profile. Every named one here has the sRGB curve, as the
@@ -53,6 +60,12 @@ fn named(space: &Output) -> Option<ColorEncoding> {
     } else {
         None
     }
+}
+
+/// Whether a lossless file in `space` goes through the encoder's fast
+/// entry, which holds less than half the memory of the other.
+pub fn is_fast_lossless(space: &Output) -> bool {
+    named(space).is_some()
 }
 
 /// What goes into the file beside the pixels.
@@ -76,6 +89,10 @@ pub(super) fn encode(
     quality: u8,
     said: Said,
 ) -> Result<Vec<u8>> {
+    let size = (width as usize, height as usize);
+    if let Some(color) = named(space).filter(|_| !grey && quality >= LOSSLESS_QUALITY) {
+        return fast_lossless(pixels, size, color, said);
+    }
     // Fast: Medium is four times the wait for a few percent.
     let mut config = EncodeConfig::default()
         .with_speed(Speed::Fast)
@@ -96,16 +113,72 @@ pub(super) fn encode(
     if let Some(xmp) = said.xmp {
         config = config.with_xmp(xmp);
     }
-    let (w, h) = (width as usize, height as usize);
-    // A young encoder: a panic in it is an export that failed, said so,
-    // and not a worker gone.
-    catch_unwind(AssertUnwindSafe(|| {
+    let (w, h) = size;
+    caught(|| {
         if grey {
             encode_image_gray_16bit(pixels, w, h, &config)
         } else {
             encode_image_16bit(pixels, w, h, &config)
         }
-    }))
-    .map_err(|_| anyhow!("the JPEG XL encoder panicked"))?
-    .map_err(|e| anyhow!("the JPEG XL encoder: {e:?}"))
+    })
+}
+
+/// A lossless JPEG XL of three channels in the space `color` names, by the
+/// encoder's fast entry: a few percent larger than `with_lossless` writes
+/// at `Speed::Fast`, in about a sixth of the time and less than half the
+/// memory. Not for a space without a name: in jixel 0.5.17 this entry
+/// panics on a small picture with a profile, which its header buffer has
+/// no room for.
+fn fast_lossless(
+    pixels: &[u16],
+    (width, height): (usize, usize),
+    color: ColorEncoding,
+    said: Said,
+) -> Result<Vec<u8>> {
+    let boxed = said.exif.is_some() || said.xmp.is_some();
+    let meta = FlMeta {
+        white_point: color.white_point,
+        primaries: color.primaries,
+        transfer: color.transfer,
+        rendering_intent: color.rendering_intent,
+        exif: said.exif,
+        xmp: said.xmp,
+        num_threads: rayon::current_num_threads(),
+        ..FlMeta::default()
+    };
+    let rgb = ColorSpace::Rgb;
+    let bytes = caught(|| encode_fast_lossless_u16(pixels, width, height, rgb, false, 16, &meta))?;
+    Ok(if boxed { bytes } else { in_boxes(&bytes) })
+}
+
+/// `codestream` in the format's boxes, one of them saying level 10. The
+/// fast entry writes boxes only around metadata, and a file without them
+/// is level 5 to a reader, which 16-bit lossless is past.
+fn in_boxes(codestream: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(codestream.len() + 57);
+    out.extend_from_slice(b"\0\0\0\x0CJXL \r\n\x87\n");
+    out.extend_from_slice(b"\0\0\0\x14ftypjxl \0\0\0\0jxl ");
+    out.extend_from_slice(b"\0\0\0\x09jxll\x0A");
+    let size = codestream.len() as u64 + 8;
+    match u32::try_from(size) {
+        Ok(size) => {
+            out.extend_from_slice(&size.to_be_bytes());
+            out.extend_from_slice(b"jxlc");
+        }
+        // Past 4 GB the size follows the name, itself counted.
+        Err(_) => {
+            out.extend_from_slice(b"\0\0\0\x01jxlc");
+            out.extend_from_slice(&(size + 8).to_be_bytes());
+        }
+    }
+    out.extend_from_slice(codestream);
+    out
+}
+
+/// What `encode` makes. A young encoder: a panic in it is an export that
+/// failed, said so, and not a worker gone.
+fn caught(encode: impl FnOnce() -> Result<Vec<u8>, EncodeError>) -> Result<Vec<u8>> {
+    catch_unwind(AssertUnwindSafe(encode))
+        .map_err(|_| anyhow!("the JPEG XL encoder panicked"))?
+        .map_err(|e| anyhow!("the JPEG XL encoder: {e:?}"))
 }

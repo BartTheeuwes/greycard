@@ -9,6 +9,8 @@ use greycard_edit::mixer::BANDS;
 use greycard_edit::{Edit, LocalWhite, Tint, WhiteBalance, WhiteShift};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
+use crate::panel::by_name;
+use crate::panel::viewport::NeutralMiss;
 use crate::worker::{WhiteBase, Worker};
 use crate::{App, Shared, State, finish, wheel};
 
@@ -726,68 +728,125 @@ fn render_hue_circle(n: usize) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
 /// The panel's white balance: as shot, temperature, tint.
 pub(crate) type WhiteKey = (bool, f32, f32);
 
+/// The camera profile the panel's edit is converted through
+/// ([`through`]): what its temperature and tint are read by, also
+/// while the frame's Original shows.
+pub(crate) fn white_profile(st: &mut State) -> Option<CameraProfile> {
+    kept_profile(st, false)
+}
+
+/// The camera profile the picture on the GPU is drawn through: the
+/// frame's Original's while that shows, else the edit's.
+fn drawn_profile(st: &mut State) -> Option<CameraProfile> {
+    kept_profile(st, true)
+}
+
+/// The edit's profile, or with `drawn` the Original's while it shows.
+/// While the one named is being read off this thread, `None`, or with
+/// `drawn` the last one in hand, which the draw may stand on and no
+/// value may be made from.
+///
+/// Resolved once per choice and kept. The preview matrices were built
+/// through whichever profile was in hand, so a change throws them
+/// away; the picture on the GPU is left alone, since the develop that
+/// follows the change replaces it and brings its own base.
+fn kept_profile(st: &mut State, drawn: bool) -> Option<CameraProfile> {
+    let camera = match crate::panel::original::shown(st).filter(|_| drawn) {
+        Some(original) => &original.camera,
+        None => &st.develop.edit.camera,
+    };
+    let had = st.develop.white_profile.as_ref();
+    if had.is_none_or(|(had, _)| had != camera.profile.name()) {
+        let choice = camera.profile.clone();
+        let original = drawn && crate::panel::original::shown(st).is_some();
+        let read = if original {
+            original_profile(st, &choice)
+        } else {
+            edit_profile(st, &choice)
+        };
+        let Some(read) = read else {
+            let stands = st.develop.white_profile.as_ref().filter(|_| drawn);
+            return stands.map(|(_, p)| p.clone());
+        };
+        let profile = through(st, read);
+        st.develop.white_profile = profile.map(|p| (choice.name().to_string(), p));
+        st.develop.white_cache = None;
+    }
+    st.develop.white_profile.as_ref().map(|(_, p)| p.clone())
+}
+
+type Read = Option<std::sync::Arc<greycard_core::color::Profile>>;
+
+/// The profile the edit's camera section names, or `None` while it is
+/// being read (`by_name::profile`).
+fn edit_profile(st: &mut State, choice: &greycard_edit::camera::ProfileChoice) -> Option<Read> {
+    by_name::profile(st, |st| &mut st.develop.by_name.profile, choice)
+}
+
+/// [`edit_profile`] for the frame's Original.
+pub(crate) fn original_profile(
+    st: &mut State,
+    choice: &greycard_edit::camera::ProfileChoice,
+) -> Option<Read> {
+    by_name::profile(st, |st| &mut st.develop.by_name.original_profile, choice)
+}
+
+/// Whether the profile the panel's values are read by is in hand: not
+/// while it is being read. Of a picture, which has none, always.
+pub(crate) fn profile_in_hand(st: &mut State) -> bool {
+    if open_is_picture(st) {
+        return true;
+    }
+    let choice = st.develop.edit.camera.profile.clone();
+    let had = st.develop.white_profile.as_ref();
+    had.is_some_and(|(had, _)| had == choice.name()) || edit_profile(st, &choice).is_some()
+}
+
+/// The profile the open frame is converted through: the DCP read, else
+/// the file's own.
+pub(crate) fn through(st: &State, read: Read) -> Option<CameraProfile> {
+    read.map(|p| p.camera.clone())
+        .or_else(|| st.develop.frame.as_ref().map(|(_, p)| (**p).clone()))
+}
+
 /// The working-space matrix that takes the image on the GPU from the
 /// white balance it was developed at to the panel's: the panel's camera
 /// to working matrix, the ratio of the gains, and the inverse of the
 /// base's. Exact for the matrix and the gains; the demosaic and the
 /// highlights saw the old gains, which is what the develop that follows
 /// corrects.
-/// The camera profile the develop is converting through: the edit's
-/// DCP when it names one that reads, else the file's own.
-///
-/// Resolved once per choice and kept. The preview matrices were built
-/// through whichever profile was in hand, so a change throws them
-/// away; the picture on the GPU is left alone, since the develop that
-/// follows the change replaces it and brings its own base.
-pub(crate) fn white_profile(st: &mut State) -> Option<CameraProfile> {
-    let want = st.develop.edit.camera.profile.name();
-    if st
-        .develop
-        .white_profile
-        .as_ref()
-        .is_none_or(|(had, _)| had != want)
-    {
-        let want = want.to_string();
-        let chosen = st
-            .develop
-            .edit
-            .camera
-            .profile(&greycard_edit_io::Stores::user())
-            .map(|p| p.camera.clone());
-        let embedded = st.develop.frame.as_ref().map(|(_, p)| (**p).clone());
-        st.develop.white_profile = chosen.or(embedded).map(|p| (want, p));
-        st.develop.white_cache = None;
-    }
-    st.develop.white_profile.as_ref().map(|(_, p)| p.clone())
-}
-
 pub(crate) fn preview_white(st: &mut State, panel: WhiteKey) -> Matrix3 {
     if open_is_picture(st) {
-        return white_from(st, panel, st.develop.base_white);
+        return white_from(st, None, panel, st.develop.base_white);
     }
     // Before the cache: resolving the profile is what notices a change
     // of profile, and that empties the cache.
-    if white_profile(st).is_none() {
+    let Some(profile) = drawn_profile(st) else {
         return IDENTITY;
-    }
+    };
     if let Some((key, m)) = st.develop.white_cache
         && key == panel
     {
         return m;
     }
-    let m = white_from(st, panel, st.develop.base_white);
+    let m = white_from(st, Some(profile), panel, st.develop.base_white);
     st.develop.white_cache = Some((panel, m));
     m
 }
 
 const IDENTITY: Matrix3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-/// The matrix the viewport draws a develop made at the white `base`
-/// through, to show the white the sliders' `panel` names: the edit's
-/// develop's ([`preview_white`]), and the Original's beside it
-/// (`beside`), one arithmetic for both, so where the two are of one
-/// white the two matrices are one to the bit.
-pub(crate) fn white_from(st: &mut State, panel: WhiteKey, base: Option<WhiteBase>) -> Matrix3 {
+/// The matrix the viewport draws a develop through, made at the white
+/// `base` and, a raw's, converted through `profile`, to show the white
+/// `panel` names: the edit's develop's ([`preview_white`]), and the
+/// Original's beside it (`beside`), one arithmetic for both, so where
+/// the two are of one white the two matrices are one to the bit.
+pub(crate) fn white_from(
+    st: &State,
+    profile: Option<CameraProfile>,
+    panel: WhiteKey,
+    base: Option<WhiteBase>,
+) -> Matrix3 {
     // A converting Negative: the scan developed at As shot and the
     // panel's white balance is a stage on the positive, so the
     // preview is that stage's adaptation from the light the
@@ -821,7 +880,7 @@ pub(crate) fn white_from(st: &mut State, panel: WhiteKey, base: Option<WhiteBase
             })
             .unwrap_or(IDENTITY);
     }
-    let Some(profile) = white_profile(st) else {
+    let Some(profile) = profile else {
         return IDENTITY;
     };
     let (Some(base), Some((frame, _))) = (base, st.develop.frame.as_ref()) else {
@@ -874,7 +933,7 @@ pub(crate) fn local_white_shift(st: &mut State, panel: WhiteKey) -> Option<White
     if st.develop.held.is_some() {
         return st.develop.shown_white.clone();
     }
-    let global = global_white(st, panel);
+    let global = global_white(st, panel, drawn_profile);
     // A converting raw Negative's positive stands at a white
     // stage's light, as a picture's does: its masks' white
     // balances are adaptations from the global light, not camera
@@ -894,7 +953,7 @@ pub(crate) fn local_white_shift(st: &mut State, panel: WhiteKey) -> Option<White
         .frame
         .as_ref()
         .is_some_and(|(f, _)| f.layout == greycard_core::raw::SensorLayout::Monochrome);
-    let shift = match (white_profile(st), st.develop.base_white) {
+    let shift = match (drawn_profile(st), st.develop.base_white) {
         (_, Some(base)) if monochrome => base
             .temp_tint
             .map(|own| WhiteShift::neutral(global.unwrap_or(own))),
@@ -911,13 +970,18 @@ pub(crate) fn local_white_shift(st: &mut State, panel: WhiteKey) -> Option<White
 /// resolved to the kelvin and Duv the camera's gains mean: where a
 /// mask's own starts when it is turned on, so nothing jumps.
 pub(crate) fn global_temp_tint(st: &mut State, panel: WhiteKey) -> Option<(f32, f32)> {
-    global_white(st, panel).map(|tt| (tt.cct as f32, tt.duv as f32))
+    global_white(st, panel, white_profile).map(|tt| (tt.cct as f32, tt.duv as f32))
 }
 
 /// [`global_temp_tint`] at full precision: As shot as the develop
 /// resolves it, so a mask's offset at the develop's own white is from
-/// that white to the last bit.
-fn global_white(st: &mut State, panel: WhiteKey) -> Option<greycard_core::TempTint> {
+/// that white to the last bit. A raw's As shot is read by the profile
+/// `through` gives: the panel's, or the drawn picture's.
+fn global_white(
+    st: &mut State,
+    panel: WhiteKey,
+    through: fn(&mut State) -> Option<CameraProfile>,
+) -> Option<greycard_core::TempTint> {
     if open_is_picture(st) {
         let own = picture_own(st)?;
         return greycard_edit::white::picture_light(&panel_white(panel, true), own);
@@ -929,7 +993,7 @@ fn global_white(st: &mut State, panel: WhiteKey) -> Option<greycard_core::TempTi
             duv: tint as f64,
         });
     }
-    let profile = white_profile(st)?;
+    let profile = through(st)?;
     let (frame, _) = st.develop.frame.as_ref()?;
     greycard_core::color::as_shot_temp_tint(frame, &profile).ok()
 }
@@ -966,7 +1030,7 @@ pub(crate) fn panel_local_white(app: &App) -> LocalWhite {
 /// offset is from.
 fn panel_global(st: &mut State, app: &App) -> Option<greycard_core::TempTint> {
     let key = (app.get_as_shot(), app.get_temperature(), app.get_tint());
-    global_white(st, key)
+    global_white(st, key, white_profile)
 }
 
 /// A mask's sliders at the global's white: its temperature and tint
@@ -1147,7 +1211,8 @@ pub(crate) fn forget_before_as_shot(st: &mut State) {
     st.develop.before_as_shot = None;
 }
 
-/// The white balance presets on Auto's menu, in its order: the key the
+/// The white balance presets on Auto's menu, in its order, for a camera
+/// whose file carries none of its own ([`camera_preset`]): the key the
 /// menu passes back (its English words; the menu shows them
 /// translated) and the light it names in the global sliders' own
 /// terms, kelvin and Duv, the scale As shot reads a camera's gains
@@ -1166,12 +1231,64 @@ pub(crate) const WHITE_PRESETS: [(&str, f32, f32); 6] = [
     ("Flash", 5500.0, 0.0),
 ];
 
-/// A preset's temperature and tint, by its key.
-pub(crate) fn white_preset(key: &str) -> Option<(f32, f32)> {
-    WHITE_PRESETS
-        .iter()
-        .find(|(k, ..)| *k == key)
-        .map(|&(_, temperature, tint)| (temperature, tint))
+/// A preset's temperature and tint, by its key: the open camera's own
+/// where its file carries them ([`camera_preset`]), else the light of
+/// [`WHITE_PRESETS`]. `None` for a key that is no preset; `Waiting`
+/// while the camera's may be on the way, so a pick never lands on the
+/// one light or the other by how soon it was made.
+pub(crate) fn white_preset(st: &mut State, key: &str) -> Option<Result<(f32, f32), NeutralMiss>> {
+    let &(_, temperature, tint) = WHITE_PRESETS.iter().find(|(k, ..)| *k == key)?;
+    Some(camera_preset(st, key).map(|own| own.unwrap_or((temperature, tint))))
+}
+
+/// The open frame's camera's own light for a preset, from the gains its
+/// maker note keeps for it, read through the profile the edit is
+/// converted through, as the Neutral dropper reads its own: the develop
+/// then multiplies by the camera's gains. `None` where the file carries
+/// none.
+fn camera_preset(st: &mut State, key: &str) -> Result<Option<(f32, f32)>, NeutralMiss> {
+    // Until its decode lands the frame in hand is the last one's.
+    if st.develop.as_shot_white.is_none() {
+        let may = st
+            .current
+            .and_then(|c| st.path_at(c))
+            .is_some_and(|p| greycard_core::decode::may_have_camera_whites(p));
+        return if may {
+            Err(NeutralMiss::Waiting)
+        } else {
+            Ok(None)
+        };
+    }
+    let own = st.develop.frame.as_ref().and_then(|(frame, _)| {
+        let whites = &frame.shot.camera_whites;
+        match key {
+            "Daylight" => whites.daylight,
+            "Cloudy" => whites.cloudy,
+            "Shade" => whites.shade,
+            "Tungsten" => whites.tungsten,
+            "Fluorescent" => whites.fluorescent,
+            "Flash" => whites.flash,
+            _ => None,
+        }
+    });
+    let Some(gains) = own else {
+        return Ok(None);
+    };
+    if !profile_in_hand(st) {
+        return Err(NeutralMiss::Waiting);
+    }
+    let profile = white_profile(st).ok_or(NeutralMiss::NoProfile)?;
+    match greycard_core::color::temp_tint_of_gains(&profile, gains) {
+        Ok(light) => {
+            let (cct, duv) = (light.cct as f32, light.duv as f32);
+            tracing::debug!("white balance: the camera's own {key}, {cct:.0} K, Duv {duv:+.4}");
+            Ok(Some((cct.clamp(2000.0, 12000.0), duv.clamp(-0.05, 0.05))))
+        }
+        Err(e) => {
+            tracing::warn!("white balance: the camera's own {key}: {e}; the fixed light instead");
+            Ok(None)
+        }
+    }
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
@@ -1208,9 +1325,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             if app.get_picture_open() || white_refused(&state.borrow(), &app) {
                 return;
             }
-            let Some((temperature, tint)) = white_preset(key.as_str()) else {
-                tracing::warn!("white balance: no preset {key:?}");
-                return;
+            let light = white_preset(&mut state.borrow_mut(), key.as_str());
+            let (temperature, tint) = match light {
+                Some(Ok(light)) => light,
+                Some(Err(miss)) => {
+                    app.set_status(miss.said(false).into());
+                    return;
+                }
+                None => {
+                    tracing::warn!("white balance: no preset {key:?}");
+                    return;
+                }
             };
             app.set_as_shot(false);
             app.set_temperature(temperature);
@@ -1261,6 +1386,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 return;
             }
             if app.get_local_wb_on() {
+                // Where it starts is read by the profile: not before that
+                // is in.
+                if !app.get_local_wb_kept() && !profile_in_hand(&mut state.borrow_mut()) {
+                    app.set_local_wb_on(false);
+                    let miss = NeutralMiss::Waiting;
+                    app.set_status(miss.said(false).into());
+                    return;
+                }
                 if !app.get_local_wb_kept() {
                     start_at_global(&mut state.borrow_mut(), &app);
                 }

@@ -1,4 +1,5 @@
-// State for on-canvas mask pins and viewport pointer hover visibility.
+// The chosen mask's shapes, for the masks list and the picture: the pins
+// over the picture, and what the list's menus ask.
 
 /// Which icon a shape's pin shows. Rust picks it from the shape, so the
 /// shape kinds are matched in one place.
@@ -29,6 +30,23 @@ export struct MaskPin {
     chosen: bool,
 }
 
+/// Actions invoked from a mask row's context menu or keyboard shortcut.
+export enum MaskAction {
+    menu,
+    invert,
+    duplicate-invert,
+    delete,
+    delete-empty,
+    delete-all,
+}
+
+/// Actions invoked from a shape row's context menu or keyboard shortcut.
+export enum ShapeAction {
+    invert,
+    hide,
+    delete,
+}
+
 export global MasksState {
     /// Pins for the currently selected mask's shapes. Empty while a
     /// non-brush tool is active.
@@ -36,6 +54,17 @@ export global MasksState {
     /// Whether the pointer is over the viewport (driven by winit window
     /// events, defaulting to true on headless backends).
     in property <bool> pointer-in: true;
+    /// Localized name of the selected shape's kind.
+    in property <string> shape-kind;
+    /// Whether the shape tool in hand adds to the selected shape rather
+    /// than starting a new one.
+    in property <bool> tool-continues: false;
+    /// Toggle the selected Object or Sky shape's Pick tool.
+    callback pick-toggled();
+    /// Formatted shortcut bound to Invert (empty if unbound).
+    in property <string> invert-key;
+    /// Shape row context menu or shortcut action on component index `int`.
+    callback part-action(ShapeAction, int);
 }
 
 /// The order of a mask shape's handles, as `greycard_edit::mask::handle`

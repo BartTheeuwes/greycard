@@ -165,7 +165,7 @@ releases.
 - [Changelog](docs/changelog.md)
 - [Design notes](docs/notes.md)
 - [Contributing](CONTRIBUTING.md)
-- [Translating](docs/translating.md): French and Dutch, and drafts in nine more
+- [Translating](docs/translating.md): French and Dutch, and drafts in ten more
   languages that want a native speaker's eye
 
 GPL-3.0-or-later. This product includes DNG technology under

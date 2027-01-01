@@ -124,12 +124,16 @@ Source: "{#Stage}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 ; script gone it fails, hidden, and changes nothing.
 Type: files; Name: "{app}\register.cmd"
 Type: files; Name: "{app}\unregister.cmd"
+; And install.ps1's list of the files it put here, which are now
+; this setup's to take out.
+Type: files; Name: "{app}\greycard-files.txt"
 
 [UninstallDelete]
 ; And if a zip's install.ps1 put them back over this install since,
 ; they go on uninstall too, so the directory does not stay for them.
 Type: files; Name: "{app}\register.cmd"
 Type: files; Name: "{app}\unregister.cmd"
+Type: files; Name: "{app}\greycard-files.txt"
 
 [Icons]
 ; greycard.lnk in the Start menu's Programs folder, no group, as

@@ -1,5 +1,21 @@
 # Working in this repo
 
+## Who you are working for
+
+The maintainer is Jess Olmstead; `git config user.name` says who you are
+working for. For anyone else:
+
+- Look for an open pull request on the same thing. If there is an issue, have
+  the person you work for comment on it before you start.
+- The docs rules in `CONTRIBUTING.md` ("A pull request") override the ones
+  under Docs below.
+- Sign off each commit (`git commit -s`).
+- Fetch master again before the pull request is opened, and check that the
+  problem is still there.
+- Say plainly what you did not run or could not check.
+- Don't open an issue or a pull request, and don't post a comment, on your
+  own. The person you work for reads it first and answers for it.
+
 ## Commits and identity
 - Commit messages are short and human: an imperative subject line, a body only
   when the why needs saying. No `Co-Authored-By:` trailers and no
@@ -29,15 +45,17 @@
   checked against those.
 - New or changed UI text follows `docs/ui-words.md` and passes
   `python3 scripts/ui-words-check.py`. Diagnostics go to the log, not the UI.
+- A change to product code gets an independent review before it is
+  called finished: a fresh agent, or a person, who did not write it,
+  given the diff and the task but not your conclusions. What the
+  reviewer finds goes back to the author, and the fixes go back to the
+  reviewer; it is done when both are satisfied, not after one pass. Say
+  in the pull request that it was done and what it found. Changes to
+  tests or docs alone need none.
 
 ## Docs
-- The maintainer is Jess Olmstead; `git config user.name` says who you are
-  working for. For anyone else, the docs rules in `CONTRIBUTING.md` ("A
-  pull request") override the ones below: a note is `docs/notes/<slug>.md`
-  with no number in its name or title, the changelog lines go in the pull
-  request's description, and `docs/notes.md`, `docs/changelog.md`,
-  `docs/roadmap.md`, and `docs/backlog.md` are left alone. The maintainer
-  does the numbering, index, changelog, and roadmap at the merge.
+- On anyone else's pull request, the maintainer does the numbering, index,
+  changelog, and roadmap at the merge.
 - `docs/notes/` is the design and strategy record: one file a section,
   `NNN-slug.md`, numbered in order and never renumbered, with its line in
   the index `docs/notes.md`. `§N` anywhere in the repo means section N. A

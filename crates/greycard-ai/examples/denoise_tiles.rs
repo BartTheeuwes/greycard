@@ -6,6 +6,7 @@
 //! `TILE_A` and `TILE_B` (1024 and 512 by default) and prints each
 //! run's time, the two answers' largest difference and PSNR in the
 //! samples' units (white at 1), and what the editor would choose here.
+//! A run may make its tile smaller to fit the frame (the log says).
 //! Each run's peak on the card is the free figure before it less the
 //! least seen while it ran, read every 5 ms as the editor's guard reads
 //! the card; the first run's is the tile's own, ONNX Runtime's buffer

@@ -336,28 +336,28 @@ fn a_removal_is_fitted_and_the_shelf_let_go_for_it() {
         ai.fill(patch, &region, &image).expect("made");
         ai.ran_at_by_test.last().expect("begun").1
     };
-    let [_, whole, tiled, _] = Way::LADDER;
+    let [_, whole, _, frugal] = Way::LADDER;
     let short = Beside {
         room: 5 * GIB,
         during: 2 * GIB,
         need: 4 * GIB,
         shelf: 0,
     };
-    // Short: fitted to the UNet kept in tiles, and the shelf asked for
+    // Short: fitted to one session at a time, and the shelf asked for
     // what it still lacks at the side it runs at: this window's is 512,
     // and asks less than a run at 1024 would.
     let mut ai = with(true, true, short);
     let side = fill(&mut ai, &remove_patch(1));
     assert_eq!(side, 512);
-    assert_eq!(ai.ways_by_test, [tiled]);
-    let lacks = tiled.peak(side) + 2 * GIB - 5 * GIB;
+    assert_eq!(ai.ways_by_test, [frugal]);
+    let lacks = frugal.peak(side) + 2 * GIB - 5 * GIB;
     assert_eq!(*asked.lock().unwrap(), [lacks]);
-    assert!(lacks < tiled.peak(MAX) + 2 * GIB - 5 * GIB);
+    assert!(lacks < frugal.peak(MAX) + 2 * GIB - 5 * GIB);
     // What it holds after is that run's.
-    assert_eq!(ai.held_beside(true), tiled.peak(side));
+    assert_eq!(ai.held_beside(true), frugal.peak(side));
     // Kept: nothing fitted, nothing let go.
     fill(&mut ai, &remove_patch(1));
-    assert_eq!(ai.ways_by_test, [tiled]);
+    assert_eq!(ai.ways_by_test, [frugal]);
     assert_eq!(asked.lock().unwrap().len(), 1);
     // LaMa's: neither.
     let lama = Patch {
@@ -365,7 +365,7 @@ fn a_removal_is_fitted_and_the_shelf_let_go_for_it() {
         ..remove_patch(2)
     };
     fill(&mut ai, &lama);
-    assert_eq!(ai.ways_by_test, [tiled]);
+    assert_eq!(ai.ways_by_test, [frugal]);
     assert_eq!(asked.lock().unwrap().len(), 1);
     // With room: the machine's way, and the shelf kept.
     asked.lock().unwrap().clear();
@@ -396,12 +396,12 @@ fn a_removal_is_fitted_and_the_shelf_let_go_for_it() {
     // Windows): fitted and let go for as a Mac's, here within its share.
     let mut shared = with(true, false, short);
     let side = fill(&mut shared, &remove_patch(6));
-    assert_eq!(shared.ways_by_test, [tiled]);
+    assert_eq!(shared.ways_by_test, [frugal]);
     assert_eq!(
         *asked.lock().unwrap(),
-        [tiled.peak(side) + 2 * GIB - 5 * GIB]
+        [frugal.peak(side) + 2 * GIB - 5 * GIB]
     );
-    assert_eq!(shared.held_beside(true), tiled.peak(side));
+    assert_eq!(shared.held_beside(true), frugal.peak(side));
     asked.lock().unwrap().clear();
     // A discrete card's: its own way, nothing let go, and nothing
     // counted held.
@@ -739,14 +739,14 @@ fn pressure_at_one_round_does_not_cap_the_next() {
         shelf: 0,
     }));
     // Pressed: 8 GiB to give, 6 of it for the removal at 512, under
-    // every way that keeps the UNet: the lowest of them.
+    // every way that keeps the UNet: one session at a time.
     ai.set_fill_available(Some(8 * GIB));
     fill(&mut ai, &remove_patch(1));
-    assert_eq!(ai.ways_by_test, [Way::LADDER[2]]);
+    assert_eq!(ai.ways_by_test, [Way::FRUGAL]);
     // Free again: the machine's way.
     ai.set_fill_available(Some(50 * GIB));
     fill(&mut ai, &remove_patch(2));
-    assert_eq!(ai.ways_by_test, [Way::LADDER[2], Way::LADDER[0]]);
+    assert_eq!(ai.ways_by_test, [Way::FRUGAL, Way::LADDER[0]]);
     // Not read: the share alone.
     ai.set_fill_available(None);
     fill(&mut ai, &remove_patch(3));
@@ -857,4 +857,539 @@ fn a_sets_film_print_counts_the_open_frame() {
         assert_eq!(gone, goes, "{beside}");
         assert_eq!(ai.unet_by_test.is_none(), goes, "{beside}");
     }
+}
+
+/// Which graphs a removal loaded and let go, in order, and the shelf's.
+type Seen = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// The models of a 24 GiB Mac with `beside` free for a round of fills,
+/// another model's WebGPU session open, whose remove loads graphs with
+/// no model; the shelf gives what it has.
+fn mac_24(beside: crate::memory::Beside) -> (Ai, Seen) {
+    use greycard_ai::remove::{Machine, Remove};
+    struct Loaded(String, Seen);
+    impl Drop for Loaded {
+        fn drop(&mut self) {
+            self.1.lock().unwrap().push(format!("{} let go", self.0));
+        }
+    }
+    let seen = Seen::default();
+    let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu, Provider::Cpu]);
+    ai.fill_by_test = Some(0.25);
+    ai.freed_by_test = GIB;
+    let log = seen.clone();
+    let machine = Machine::sized(Some(24 * GIB), Some(true), true);
+    ai.set_remove_by_test(
+        Remove::for_test(Some(machine), true).loading_by_test(Arc::new(move |load| {
+            let name = format!("{:?}", load.part);
+            log.lock().unwrap().push(name.clone());
+            Box::new(Loaded(name, log.clone()))
+        })),
+    );
+    ai.set_fill_room(Some(beside));
+    let (log, mut shelf) = (seen.clone(), beside.shelf);
+    ai.set_shelf_let_go(Some(Box::new(move |bytes| {
+        let went = bytes.min(shelf);
+        shelf -= went;
+        log.lock().unwrap().push("the shelf".into());
+        (1, went)
+    })));
+    (ai, seen)
+}
+
+/// A flat middle grey, and a removal in it whose window runs at 1024.
+fn at_1024(id: u64) -> (WorkingImage, Patch) {
+    let mut image = WorkingImage::new(3000, 2000);
+    image.data.fill(0.18);
+    let patch = Patch {
+        radius: 0.15,
+        ..remove_patch(id)
+    };
+    (image, patch)
+}
+
+/// The owner's Best fill on a 24 GB Mac: a 102 MP frame, 3.29 GiB on the
+/// shelf. The account gives the figures its log had, 4.62 GiB short with
+/// the UNet kept, and 1.33 still with the shelf gone. One session at a
+/// time fits with part of the shelf let go: the other model's session
+/// goes first, and no graph is open beside another, with more fills
+/// queued behind it or not.
+#[test]
+fn a_102_mp_fill_on_a_24_gb_mac_fits() {
+    use crate::memory::{Beside, Gpu, Uses};
+    use greycard_ai::remove::{MAX, Way};
+    let px = 8736 * 11648;
+    let hundredth = |b: u64| (b as f64 / GIB as f64 * 100.0).round() as u64;
+    let shelf = 329 * GIB / 100;
+    let beside = Beside::of(24 * GIB, px, Gpu::Unified, Uses::NONE, shelf, shelf);
+    let short = |way: Way| (way.peak(MAX) + beside.during).saturating_sub(beside.room);
+    let kept = Way::LADDER[2];
+    assert_eq!(hundredth(short(kept)), 462);
+    assert_eq!(hundredth(short(kept) - shelf), 133);
+    assert!(short(Way::FRUGAL) < shelf);
+
+    let (image, patch) = at_1024(1);
+    let region = patch.region(image.width, image.height).unwrap();
+    for queued in [false, true] {
+        let (mut ai, seen) = mac_24(beside);
+        ai.fills_queued(queued);
+        ai.fill(&patch, &region, &image).expect("made");
+        assert_eq!(ai.ran_at_by_test.last().unwrap().1, MAX);
+        assert_eq!(ai.ways_by_test, [Way::FRUGAL]);
+        assert_eq!(ai.freed_by_test, 0, "the other session let go");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                "the shelf",
+                "Encoder",
+                "Encoder let go",
+                "Unet",
+                "Unet let go",
+                "Decoder",
+                "Decoder let go",
+            ],
+            "{queued}"
+        );
+    }
+}
+
+/// With room the same fill lets nothing go: not the shelf, not another
+/// model's session, and the UNet is kept for the next.
+#[test]
+fn a_fill_with_room_lets_nothing_go() {
+    use crate::memory::{Beside, Gpu, Uses};
+    use greycard_ai::remove::Way;
+    let (image, patch) = at_1024(2);
+    let region = patch.region(image.width, image.height).unwrap();
+    // 24 MP on the same machine, and nothing left on the shelf.
+    let beside = Beside::of(24 * GIB, 6000 * 4000, Gpu::Unified, Uses::NONE, 0, 0);
+    let (mut ai, seen) = mac_24(beside);
+    ai.fill(&patch, &region, &image).expect("made");
+    assert_eq!(ai.ways_by_test, [Way::LADDER[1]]);
+    assert_eq!(ai.freed_by_test, GIB);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "Encoder",
+            "Encoder let go",
+            "Unet",
+            "Decoder",
+            "Decoder let go"
+        ]
+    );
+}
+
+/// A UNet kept by a fill that had the room is let go before the encoder
+/// of one that has not.
+#[test]
+fn a_unet_kept_goes_before_the_encoder_of_a_fill_short_of_room() {
+    use crate::memory::Beside;
+    let (image, patch) = at_1024(3);
+    let region = patch.region(image.width, image.height).unwrap();
+    let roomy = Beside {
+        room: 12 * GIB,
+        during: GIB,
+        need: GIB,
+        shelf: 0,
+    };
+    let (mut ai, seen) = mac_24(roomy);
+    // Alone in the context, so nothing but the UNet is there to go.
+    ai.freed_by_test = 0;
+    ai.fill(&patch, &region, &image).expect("made");
+    seen.lock().unwrap().clear();
+    ai.set_fill_room(Some(Beside {
+        room: 8 * GIB,
+        ..roomy
+    }));
+    let (_, again) = at_1024(4);
+    ai.fill(&again, &region, &image).expect("made");
+    assert_eq!(
+        seen.lock().unwrap()[..3],
+        ["Unet let go", "Encoder", "Encoder let go"]
+    );
+}
+
+/// A removal wants the context to itself where it runs one session at a
+/// time for want of room, and only there.
+#[test]
+fn a_removal_goes_alone_only_for_want_of_room() {
+    use greycard_ai::remove::{MAX, Way};
+    let one = Way::FRUGAL;
+    let next = one.peak(MAX);
+    assert!(goes_alone(one, true, next, Some(next)));
+    assert!(goes_alone(one, false, next, Some(next - 1)));
+    assert!(!goes_alone(one, false, next, Some(next)));
+    assert!(!goes_alone(one, false, next, None));
+    for way in &Way::LADDER[..3] {
+        assert!(!goes_alone(*way, false, way.peak(MAX), Some(0)), "{way:?}");
+    }
+}
+
+/// A machine of `gib` whose GPU shares its memory, Apple's or not: off
+/// Apple's hardware the system says it could give all but 4 GiB.
+fn shared(gib: u64, apple: bool) -> SharedMachine {
+    SharedMachine {
+        ram: gib * GIB,
+        available: Some((gib - 4) * GIB),
+        apple,
+    }
+}
+
+/// The models on `machine` beside an open frame of `px` pixels, a base of
+/// it on the shelf, and `held` bytes in another model's session; the bytes
+/// asked of the shelf, which gives what it has.
+fn on_shared(
+    machine: SharedMachine,
+    px: u64,
+    held: u64,
+) -> (Ai, Arc<std::sync::atomic::AtomicU64>) {
+    use crate::memory::{Beside, Gpu, Uses};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu, Provider::Cpu]);
+    // The runner's own card is never read.
+    ai.fill_by_test = Some(0.25);
+    ai.machine_by_test = Some(machine);
+    ai.freed_by_test = held;
+    let mut shelf = 12 * px;
+    let beside = Beside::of(machine.ram, px, Gpu::Unified, Uses::NONE, shelf, shelf);
+    ai.set_fill_room(Some(beside));
+    let asked = Arc::new(AtomicU64::new(0));
+    let seen = asked.clone();
+    ai.set_shelf_let_go(Some(Box::new(move |bytes| {
+        seen.store(bytes, Ordering::Relaxed);
+        let went = bytes.min(shelf);
+        shelf -= went;
+        (1, went)
+    })));
+    (ai, asked)
+}
+
+const MASKS: [MaskModel; 5] = [
+    MaskModel::Sky,
+    MaskModel::Subject,
+    MaskModel::Sam,
+    MaskModel::People,
+    MaskModel::Depth,
+];
+
+/// What each model does at each size of machine, Apple's and not, beside
+/// a 45 and a 102 MP frame: the shelf asked, a fill's models (8.6 GiB)
+/// let go where they are held and it does not fit beside them, and what
+/// it is short of then, tenths of a GiB rounded up. A mask or a fill of
+/// LaMa's always runs; the denoiser at the tile given.
+#[test]
+fn each_model_at_each_machine() {
+    use std::sync::atomic::Ordering;
+    // Megapixels, the machine, a fill's models held; then for Sky,
+    // Subject, SAM, People, Depth, and LaMa, what each is short of; those
+    // that let the fill's models go; those that ask the shelf; and the
+    // denoiser's tile. Letters as in the names, D for Depth, N for the
+    // denoiser.
+    type Row = (u64, u64, bool, [u64; 6], &'static str, &'static str, usize);
+    let rows: [Row; 20] = [
+        (45, 8, false, [7, 58, 23, 43, 18, 20], "", "KSMPDLN", 256),
+        (
+            45,
+            8,
+            true,
+            [7, 58, 23, 43, 18, 20],
+            "KSMPDLN",
+            "KSMPDLN",
+            256,
+        ),
+        (45, 16, false, [0, 5, 0, 0, 0, 0], "", "S", 1024),
+        (45, 16, true, [0, 5, 0, 0, 0, 0], "KSMPDLN", "S", 1024),
+        (45, 24, false, [0, 0, 0, 0, 0, 0], "", "", 1024),
+        (45, 24, true, [0, 0, 0, 0, 0, 0], "SMPN", "DL", 1024),
+        (45, 36, false, [0, 0, 0, 0, 0, 0], "", "", 1024),
+        (45, 36, true, [0, 0, 0, 0, 0, 0], "", "", 1024),
+        (45, 64, false, [0, 0, 0, 0, 0, 0], "", "", 1024),
+        (45, 64, true, [0, 0, 0, 0, 0, 0], "", "", 1024),
+        (102, 8, false, [15, 66, 31, 51, 26, 28], "", "KSMPDLN", 256),
+        (
+            102,
+            8,
+            true,
+            [15, 66, 31, 51, 26, 28],
+            "KSMPDLN",
+            "KSMPDLN",
+            256,
+        ),
+        (102, 16, false, [0, 41, 6, 26, 1, 3], "", "KSMPDLN", 512),
+        (
+            102,
+            16,
+            true,
+            [0, 41, 6, 26, 1, 3],
+            "KSMPDLN",
+            "KSMPDLN",
+            512,
+        ),
+        (102, 24, false, [0, 0, 0, 0, 0, 0], "", "", 1024),
+        (102, 24, true, [0, 0, 0, 0, 0, 0], "KSMPDLN", "", 1024),
+        (102, 36, false, [0, 0, 0, 0, 0, 0], "", "", 1024),
+        (102, 36, true, [0, 0, 0, 0, 0, 0], "", "S", 1024),
+        (102, 64, false, [0, 0, 0, 0, 0, 0], "", "", 1024),
+        (102, 64, true, [0, 0, 0, 0, 0, 0], "", "", 1024),
+    ];
+    for apple in [true, false] {
+        for (mp, gib, holds, short, gone, shelf, tile) in rows {
+            let held = if holds { 86 * TENTH_GIB } else { 0 };
+            let at = format!("{mp} MP on {gib} GiB, held {holds}, Apple's {apple}");
+            let new = || on_shared(shared(gib, apple), mp * 1_000_000, held);
+            let (mut went, mut asked_of) = (String::new(), String::new());
+            let mut left = Vec::new();
+            for (letter, (me, what), peak) in MASKS
+                .iter()
+                .zip("KSMPD".chars())
+                .map(|(m, l)| (l, m.names(), m.peak()))
+                .chain([('L', ("fill", "LaMa"), lama_peak())])
+            {
+                let (mut ai, asked) = new();
+                let l = ai.fit_shared(what, me, peak).expect("unified");
+                left.push(l.div_ceil(TENTH_GIB));
+                if holds && ai.freed_by_test == 0 {
+                    went.push(letter);
+                }
+                if asked.load(Ordering::Relaxed) > 0 {
+                    asked_of.push(letter);
+                }
+            }
+            let (mut ai, asked) = new();
+            let on = ai
+                .denoise_room_at(&greycard_ai::DENOISE_BEST, 1024)
+                .expect("never refused");
+            if holds && ai.freed_by_test == 0 {
+                went.push('N');
+            }
+            if asked.load(Ordering::Relaxed) > 0 {
+                asked_of.push('N');
+            }
+            assert_eq!(left, short, "short, {at}");
+            assert_eq!(went, gone, "let go, {at}");
+            assert_eq!(asked_of, shelf, "the shelf, {at}");
+            let wants = if tile == 1024 {
+                DenoiseOn::Card
+            } else {
+                DenoiseOn::Tile(tile)
+            };
+            assert_eq!(on, wants, "the denoiser, {at}");
+        }
+    }
+}
+
+/// Off Apple's hardware a model is held to what the system could give
+/// less 2 GiB, what the models hold already its own to give, and to half
+/// the machine; Apple's to the editor's room alone.
+#[test]
+fn the_share_holds_a_model_off_apples_hardware() {
+    let machine = |apple, available| SharedMachine {
+        ram: 64 * GIB,
+        available: Some(available * GIB),
+        apple,
+    };
+    // 6 GiB to give, 4 of it for a model.
+    let short = |apple, available, held| {
+        let (mut ai, _) = on_shared(machine(apple, available), 24_000_000, held);
+        // A round's reading, taken before what has gone since, is not read.
+        ai.set_fill_available(Some(0));
+        let left = ai.fit_shared("the Subject model", "subject", 6 * GIB);
+        (
+            left.expect("unified") / GIB,
+            held > 0 && ai.freed_by_test == 0,
+        )
+    };
+    assert_eq!(short(true, 6, 0), (0, false));
+    assert_eq!(short(false, 6, 0), (2, false));
+    assert_eq!(short(false, 8, 0), (0, false));
+    // 3 GiB held: 7 with it, 9 wanted; let go, the 6 fit.
+    assert_eq!(short(false, 6, 3 * GIB), (0, true));
+    // Half of 64 GiB, however much is free.
+    assert_eq!(
+        room_beside(None, Some(32 * GIB), Some(60 * GIB), 0),
+        Some(32 * GIB)
+    );
+    assert_eq!(room_beside(None, None, Some(60 * GIB), 0), None);
+}
+
+/// With no open frame known, an export's, a merge's, or the command
+/// line's, a model is held to what the editor may take of the machine.
+#[test]
+fn with_no_frame_known_the_editors_share_is_the_room() {
+    let short = |gib| {
+        let (mut ai, _) = on_shared(shared(gib, true), 24_000_000, 0);
+        ai.set_fill_room(None);
+        ai.set_shelf_let_go(None);
+        ai.fit_shared("the Subject model", "subject", 6 * GIB)
+            .expect("unified")
+    };
+    // Two thirds of 8 GiB less 2 is 3.33.
+    assert_eq!(gib_said(short(8)), "2.67");
+    assert_eq!(short(16), 0);
+}
+
+/// On a card nothing is counted, asked of the shelf, or let go here,
+/// whatever room was lent, and each guard decides as the card's own free
+/// figure has it: run, step down a tile, fall to the CPU, or refuse.
+#[test]
+fn a_card_is_judged_by_its_own_figure_alone() {
+    use std::sync::atomic::Ordering;
+    let on_card = |free: Option<u64>| {
+        let (mut ai, asked) = on_shared(shared(8, true), 102_000_000, 0);
+        ai.machine_by_test = None;
+        ai.free_memory_by_test = free;
+        (ai, asked)
+    };
+    let best = &greycard_ai::DENOISE_BEST;
+    for free in [None, Some(GIB), Some(5 * GIB), Some(64 * GIB)] {
+        for m in MASKS {
+            let (mut ai, asked) = on_card(free);
+            let (me, what) = m.names();
+            assert_eq!(ai.fit_shared(what, me, m.peak()), None);
+            assert_eq!(ai.shared_free(me), None);
+            let fits = free.is_none_or(|f| f >= mask_needs(m));
+            assert_eq!(ai.mask_room(m).is_ok(), fits, "{what} with {free:?}");
+            assert_eq!(asked.load(Ordering::Relaxed), 0);
+        }
+        let (mut ai, asked) = on_card(free);
+        let fits = free.is_none_or(|f| f >= denoise_needs_of(best, 1024));
+        let on = ai.denoise_room_at(best, 1024);
+        assert_eq!(matches!(on, Ok(DenoiseOn::Card)), fits, "{free:?}: {on:?}");
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
+    }
+    // Half a GiB is short at every tile, and still refused there.
+    let (mut ai, _) = on_card(Some(GIB / 2));
+    assert!(ai.denoise_room_at(best, 1024).is_err());
+    // On unified memory the same guards refuse nothing.
+    let (mut ai, asked) = on_shared(shared(8, true), 102_000_000, 0);
+    ai.free_memory_by_test = Some(GIB);
+    assert_eq!(ai.mask_room(MaskModel::Subject), Ok(()));
+    assert!(asked.load(Ordering::Relaxed) > 0);
+    assert!(ai.denoise_room_at(best, 1024).is_ok());
+    // LaMa short on a card goes to the CPU, and stays put here.
+    let (mut card, _) = on_card(Some(GIB));
+    assert_eq!(card.lama_room(1 << 20), vec![Provider::Cpu]);
+    let (mut ai, _) = on_shared(shared(8, true), 102_000_000, 0);
+    ai.free_memory_by_test = Some(GIB);
+    let both = vec![Provider::WebGpu, Provider::Cpu];
+    assert_eq!(ai.lama_room(1 << 20), both);
+}
+
+/// A model's own open session is not counted against it, nor let go for
+/// it where it fits; and none goes while a merge runs.
+#[test]
+fn a_models_own_session_is_its_own() {
+    let (mut ai, _) = on_shared(shared(16, true), 45_000_000, 4 * GIB);
+    // 5.6 GiB free: a model of 4 holding 4 already.
+    assert_eq!(ai.fit_shared("its own", "a test's", 4 * GIB), Some(0));
+    assert_eq!(ai.freed_by_test, 4 * GIB);
+    assert_eq!(ai.fit_shared("another", "sky", 4 * GIB), Some(0));
+    assert_eq!(ai.freed_by_test, 0);
+}
+
+/// The figures a guard counted, as a tester reads them in the log.
+#[test]
+fn the_log_says_what_was_counted() {
+    let mac = SharedMachine {
+        ram: 24 * GIB,
+        available: Some(9 * GIB),
+        apple: true,
+    };
+    assert_eq!(
+        shared_said("SAM", (7 * GIB, 5 * GIB / 2), Some(2 * GIB), mac),
+        "SAM: 7.0 GiB free for it beside the editor on unified memory, 2.5 GiB at its peak, 2.0 GiB held by other models' sessions; a machine of 24.0 GiB, the system able to give 9.0 GiB"
+    );
+    let bare = SharedMachine {
+        available: None,
+        ..mac
+    };
+    assert_eq!(
+        shared_said("SAM", (7 * GIB, 5 * GIB / 2), None, bare),
+        "SAM: 7.0 GiB free for it beside the editor on unified memory, 2.5 GiB at its peak; a machine of 24.0 GiB"
+    );
+}
+
+/// Every denoiser on unified memory takes the largest tile that fits and
+/// never one larger than its own; short at the least, it runs there and
+/// says by how much.
+#[test]
+fn a_denoiser_short_of_shared_memory_steps_down() {
+    for (_, m) in greycard_ai::DENOISERS
+        .iter()
+        .chain(greycard_ai::registry::XTRANS_DENOISERS)
+    {
+        for tile in [256, 384, 512, 1024] {
+            assert_eq!(shared_tile(m, tile, 0), (tile, 0), "{}", m.id);
+            let over = |t| denoise_peak_of(m, tile) - denoise_peak_of(m, t);
+            for t in DENOISE_SMALLER_TILES.into_iter().filter(|&t| t < tile) {
+                assert_eq!(shared_tile(m, tile, over(t)), (t, 0), "{} {tile}", m.id);
+            }
+            let least = denoise_least(tile);
+            assert_eq!(
+                shared_tile(m, tile, over(least) + GIB),
+                (least, GIB),
+                "{} {tile}",
+                m.id
+            );
+        }
+    }
+}
+
+/// What goes for a model short beside a fill's models held, in order: the
+/// pair lent, then the shelf, and the sessions only where both are not
+/// enough. Each case is the least that does.
+#[test]
+fn the_pair_goes_before_the_shelf_and_the_sessions() {
+    use std::sync::atomic::Ordering;
+    let held = 86 * TENTH_GIB;
+    // A frame of so many megapixels on so many GiB; whether the pair goes,
+    // the shelf is asked, and the fill's models go.
+    for (model, mp, gib, held, goes) in [
+        (MaskModel::Sky, 24, 24, held, (false, false, false)),
+        (MaskModel::Depth, 45, 24, held, (true, true, false)),
+        (MaskModel::People, 102, 36, held, (true, false, false)),
+        (MaskModel::Subject, 102, 36, held, (true, true, false)),
+        // With the sessions gone there is room beside the pair.
+        (MaskModel::Subject, 45, 24, held, (false, false, true)),
+        (MaskModel::Subject, 102, 24, 0, (true, false, false)),
+        (MaskModel::Subject, 45, 24, 0, (false, false, false)),
+    ] {
+        let at = format!("{model:?}, {mp} MP on {gib} GiB, held {held}");
+        let px = mp * 1_000_000;
+        let (mut ai, asked) = on_shared(shared(gib, true), px, held);
+        let pair = 24 * px;
+        let beside = ai.fill_room.expect("set");
+        ai.set_fill_room(Some(crate::memory::Beside {
+            room: beside.room - pair,
+            ..beside
+        }));
+        ai.lend_pair((crate::walk::DroppedPair::empty_by_test(), pair));
+        assert_eq!(ai.mask_room(model), Ok(()), "{at}");
+        let went = (
+            ai.take_pair().is_none(),
+            asked.load(Ordering::Relaxed) > 0,
+            held > 0 && ai.freed_by_test == 0,
+        );
+        assert_eq!(went, goes, "{at}");
+        // Gone, it is out of the room for the model after.
+        let room = ai.fill_room.expect("set");
+        let whole = beside.room + beside.shelf;
+        let left = if goes.0 { 0 } else { pair };
+        assert_eq!(room.room + room.shelf, whole - left, "{at}");
+    }
+}
+
+/// Two models in one job, as a Sky's and SAM's are: what went for the
+/// first is not asked of the shelf again for the second.
+#[test]
+fn what_went_for_one_model_is_there_for_the_next() {
+    use std::sync::atomic::Ordering;
+    // 3.63 GiB beside the frame less 1.14 of shelf, and 1.71 for the
+    // sharpen: 0.78 for the first model, 1.92 with the shelf gone.
+    let (mut ai, asked) = on_shared(shared(16, true), 102_000_000, 0);
+    let one = 19 * TENTH_GIB;
+    assert_eq!(ai.fit_shared("one", "sky", one), Some(0));
+    assert!(asked.swap(0, Ordering::Relaxed) > 0);
+    assert_eq!(ai.fit_shared("the next", "sam", one), Some(0));
+    assert_eq!(asked.load(Ordering::Relaxed), 0);
 }

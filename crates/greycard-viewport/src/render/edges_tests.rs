@@ -72,7 +72,7 @@ fn view(edit: &Edit, (w, h): (usize, usize)) -> View {
     let frame = g.frame(sw, sh, None);
     let mut v = View::with_look(edit);
     v.center = (frame.size.0 / 2.0, frame.size.1 / 2.0);
-    v.matrix = g.matrix();
+    v.matrix = g.matrix(sw, sh);
     v.persp = g.perspective(sw, sh);
     v.plane = g.plane_size(sw, sh);
     v.cubic = g.resamples();

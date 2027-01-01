@@ -3,13 +3,16 @@
 //! frames seconds apart with near-identical previews, and the shots of
 //! a focus bracket the camera numbered, made a stack each through the
 //! stacks' store, the top first (the sharpest frame of a burst, the
-//! first shot of a bracket), closed.
+//! first shot of a bracket), closed. Stack brackets, beside it, does the
+//! same for exposure brackets (`greycard_library::brackets`), each with
+//! its middle exposure on top, over the selection when there is one.
 //! A frame already in a stack is left where it is, and splits a run it
 //! stands in: the user's own grouping wins over a guess.
 //!
 //! The looks a folder lacks are made from its files' previews, seconds
-//! for a card of raws, so the finding runs on a thread of its own with
-//! a connection of its own that keeps the looks; what it found lands
+//! for a card of raws, and a bracket's frames have their heads read, so
+//! the finding runs on a thread of its own with a connection of its own,
+//! which keeps the looks; what it found lands
 //! on the window's thread, where the stacks are made from the list as
 //! it is then.
 
@@ -23,6 +26,7 @@ use std::time::{Duration, Instant};
 use greycard_library::collections::{Reference, hint_of};
 use slint::ComponentHandle;
 
+use crate::panel::browser::chosen_frames;
 use crate::stacks::{folder_of, hint_of_file, listed};
 use crate::worker::Worker;
 use crate::{App, Shared, State, i18n, tr};
@@ -38,7 +42,25 @@ const THREADS: usize = 4;
 /// a slow share a few, and none takes this long.
 const STALL: Duration = Duration::from_secs(30);
 
-/// The run under way: its number, and when it last read a preview.
+/// What a run finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Finds {
+    Bursts,
+    Brackets,
+}
+
+impl Finds {
+    /// As the log names the run.
+    fn name(self) -> &'static str {
+        match self {
+            Finds::Bursts => "stack bursts",
+            Finds::Brackets => "stack brackets",
+        }
+    }
+}
+
+/// The run under way, of either kind: its number, and when it last read
+/// a preview or a head.
 #[derive(Clone, Copy)]
 struct Run {
     id: u64,
@@ -80,14 +102,15 @@ struct Running {
 
 impl Running {
     /// The run, unless another is under way and not stuck.
-    fn take() -> Option<Running> {
+    fn take(finds: Finds) -> Option<Running> {
         with_run(|run, last| {
             if let Some(r) = run {
                 if r.beat.elapsed() < STALL {
                     return None;
                 }
                 tracing::warn!(
-                    "stack bursts: the last run read nothing for {} s; starting afresh",
+                    "{}: the last run read nothing for {} s; starting afresh",
+                    finds.name(),
                     r.beat.elapsed().as_secs()
                 );
             }
@@ -127,20 +150,26 @@ fn running() -> bool {
 }
 
 /// What the thread is asked: the index, the folders (as the index keys
-/// them), and the frames already in a stack, by their paths.
+/// them), the frames already in a stack, by their paths, and the only
+/// frames to look among, none for all.
 struct Job {
+    finds: Finds,
     db: PathBuf,
     folders: Vec<PathBuf>,
     stacked: HashSet<String>,
+    only: Option<HashSet<String>>,
     running: Running,
 }
 
-/// What it found: each burst's frames, the top first (the sharpest
-/// frame of a burst, the first shot of a bracket), as a
+/// What it found: each burst's or exposure bracket's frames, the top
+/// first (the sharpest frame of a burst, the first shot of a focus
+/// bracket, the middle exposure of an exposure bracket), as a
 /// stack's references want them (the path as the index keys it and the
 /// content hash).
 struct Done {
+    finds: Finds,
     bursts: Vec<Vec<(String, String)>>,
+    /// The previews or the heads read.
     looked: usize,
     folders: usize,
     took: Duration,
@@ -154,12 +183,15 @@ impl Job {
     fn run(self) -> Done {
         let started = Instant::now();
         let Job {
+            finds,
             db,
             folders,
             stacked,
+            only,
             running,
         } = self;
         let mut done = Done {
+            finds,
             bursts: Vec::new(),
             looked: 0,
             folders: folders.len(),
@@ -167,25 +199,45 @@ impl Job {
             error: None,
             _running: running,
         };
-        let leave = |p: &Path| stacked.contains(&hint_of(p));
+        let leave = |p: &Path| {
+            let hint = hint_of(p);
+            stacked.contains(&hint) || only.as_ref().is_some_and(|o| !o.contains(&hint))
+        };
         let running = &done._running;
         let beat = || running.beat();
-        let mut bursts = Vec::new();
+        let mut bursts: Vec<Vec<(String, String)>> = Vec::new();
         let mut looked = 0;
-        let found = greycard_library::Library::open(&db).and_then(|mut lib| {
-            for folder in &folders {
-                let found =
-                    greycard_library::bursts::bursts_in(&mut lib, folder, &leave, &beat, THREADS)?;
-                looked += found.looked;
-                bursts.extend(
-                    found
-                        .bursts
-                        .into_iter()
-                        .map(|b| b.into_iter().map(|r| (hint_of(&r.path), r.hash)).collect()),
-                );
-            }
-            Ok(())
-        });
+        let found =
+            greycard_library::Library::open(&db).and_then(|mut lib| {
+                for folder in &folders {
+                    match finds {
+                        Finds::Bursts => {
+                            let found = greycard_library::bursts::bursts_in(
+                                &mut lib, folder, &leave, &beat, THREADS,
+                            )?;
+                            looked += found.looked;
+                            bursts.extend(found.bursts.into_iter().map(|b| {
+                                b.into_iter().map(|r| (hint_of(&r.path), r.hash)).collect()
+                            }));
+                        }
+                        Finds::Brackets => {
+                            let found = greycard_library::brackets::brackets_in(
+                                &lib, folder, &leave, &beat, THREADS,
+                            )?;
+                            looked += found.read;
+                            bursts.extend(found.brackets.into_iter().map(|mut b| {
+                                // The middle exposure first, the rest as shot.
+                                b.rows[..=b.middle].rotate_right(1);
+                                b.rows
+                                    .into_iter()
+                                    .map(|r| (hint_of(&r.path), r.hash))
+                                    .collect()
+                            }));
+                        }
+                    }
+                }
+                Ok(())
+            });
         (done.bursts, done.looked) = (bursts, looked);
         if let Err(e) = found {
             done.error = Some(e.to_string());
@@ -206,33 +258,50 @@ fn stacked(st: &State) -> HashSet<String> {
         .collect()
 }
 
-/// Stack bursts: asked of the folders the list shows.
-pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker) {
-    if st.views.collection_frames.is_some() {
-        app.set_status(tr!("a stack is made in a folder's list, not in a collection's").into());
-        return;
-    }
-    let db = st.views.index_path.clone().or_else(|| {
+/// The index's file, for a thread with a connection of its own; none for
+/// a session with no index.
+pub(crate) fn index_file(st: &State) -> Option<PathBuf> {
+    st.views.index_path.clone().or_else(|| {
         st.views
             .index_reader
             .as_ref()
             .map(|l| l.path().to_path_buf())
-    });
-    let Some(db) = db else {
+    })
+}
+
+/// Stack bursts, asked of the folders the list shows, or Stack brackets,
+/// asked of the frames selected, or with one or none of the folders the
+/// list shows.
+fn ask(st: &mut State, app: &App, worker: &Worker, finds: Finds) {
+    if st.views.collection_frames.is_some() {
+        app.set_status(tr!("a stack is made in a folder's list, not in a collection's").into());
+        return;
+    }
+    let Some(db) = index_file(st) else {
         app.set_status(i18n::text(crate::library::READER_UNAVAILABLE).into());
         return;
     };
-    let Some(running) = Running::take() else {
-        tracing::info!("stack bursts: already finding them");
+    let Some(running) = Running::take(finds) else {
+        tracing::info!("{}: a run is under way already", finds.name());
         return;
     };
-    let folders: BTreeSet<PathBuf> = (0..st.files.len())
-        .filter_map(|f| folder_of(st, f))
-        .collect();
+    let chosen: Option<Vec<usize>> = (finds == Finds::Brackets)
+        .then(|| chosen_frames(st))
+        .filter(|cells| cells.len() > 1)
+        .map(|cells| cells.into_iter().map(|c| st.file_of(c)).collect());
+    let folders: BTreeSet<PathBuf> = match &chosen {
+        Some(files) => files.iter().filter_map(|&f| folder_of(st, f)).collect(),
+        None => (0..st.files.len())
+            .filter_map(|f| folder_of(st, f))
+            .collect(),
+    };
+    let only = chosen.map(|files| files.iter().filter_map(|&f| hint_of_file(st, f)).collect());
     let job = Job {
+        finds,
         db,
         folders: folders.into_iter().collect(),
         stacked: stacked(st),
+        only,
         running,
     };
     send_off(st, app, worker, job);
@@ -241,6 +310,7 @@ pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker) {
 /// The finding on a thread of its own, landed on the window's.
 #[cfg(not(test))]
 fn send_off(_st: &mut State, app: &App, _worker: &Worker, job: Job) {
+    let finds = job.finds;
     let app_weak = app.as_weak();
     let spawned = std::thread::Builder::new()
         .name("greycard bursts".into())
@@ -259,7 +329,7 @@ fn send_off(_st: &mut State, app: &App, _worker: &Worker, job: Job) {
         });
     // The job, its guard with it, is dropped with the spawn's error.
     if let Err(e) = spawned {
-        tracing::warn!("stack bursts: {e}");
+        tracing::warn!("{}: {e}", finds.name());
     }
 }
 
@@ -275,7 +345,7 @@ fn send_off(st: &mut State, app: &App, worker: &Worker, job: Job) {
 /// and no stack has taken since.
 fn land(st: &mut State, app: &App, worker: &Worker, done: Done) {
     if let Some(e) = &done.error {
-        tracing::warn!("stack bursts: {e}");
+        tracing::warn!("{}: {e}", done.finds.name());
         app.set_status(i18n::text(crate::library::READER_UNAVAILABLE).into());
         return;
     }
@@ -283,8 +353,9 @@ fn land(st: &mut State, app: &App, worker: &Worker, done: Done) {
         .filter_map(|f| Some((hint_of_file(st, f)?, f)))
         .collect();
     let stacked = stacked(st);
-    let (mut made, mut frames) = (0, 0);
+    let mut stacks: Vec<Vec<Reference>> = Vec::new();
     for burst in done.bursts {
+        let found = burst.len();
         let refs: Vec<Reference> = burst
             .into_iter()
             .filter(|(hint, _)| shown.contains_key(hint) && !stacked.contains(hint))
@@ -294,20 +365,23 @@ fn land(st: &mut State, app: &App, worker: &Worker, done: Done) {
                 version: None,
             })
             .collect();
-        if refs.len() > 1 {
-            frames += refs.len();
-            made += 1;
-            st.views.stacks.make(refs);
+        // A bracket short of a frame, deleted since, is none: its middle
+        // exposure may be the one gone.
+        if refs.len() > 1 && (done.finds == Finds::Bursts || refs.len() == found) {
+            stacks.push(refs);
         }
     }
+    let (made, frames) = (stacks.len(), stacks.iter().map(Vec::len).sum::<usize>());
     tracing::info!(
-        "stack bursts: {made} made of {frames} frames over {} folders; {} previews read \
-         in {} ms",
+        "{}: {made} made of {frames} frames over {} folders; {} files read in {} ms",
+        done.finds.name(),
         done.folders,
         done.looked,
         done.took.as_millis()
     );
     if made > 0 {
+        let (_, step) = st.views.stacks.make_all(stacks);
+        st.culling.tags.record(step);
         crate::panel::stacks::settle(st, app, worker);
     }
     let said = tr!("{n} frame stacked" | "{n} frames stacked" % frames);
@@ -315,12 +389,16 @@ fn land(st: &mut State, app: &App, worker: &Worker, done: Done) {
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
-    let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-    app.on_stack_bursts(move || {
-        if let Some(app) = app_weak.upgrade() {
-            ask(&mut state.borrow_mut(), &app, &worker);
+    let asks = |finds: Finds| {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        move || {
+            if let Some(app) = app_weak.upgrade() {
+                ask(&mut state.borrow_mut(), &app, &worker, finds);
+            }
         }
-    });
+    };
+    app.on_stack_bursts(asks(Finds::Bursts));
+    app.on_stack_brackets(asks(Finds::Brackets));
 }
 
 #[cfg(test)]
@@ -351,7 +429,7 @@ mod tests {
             assert!(!running());
         }
 
-        let held = Running::take().unwrap();
+        let held = Running::take(Finds::Bursts).unwrap();
         assert!(running());
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _held = held;
@@ -360,10 +438,10 @@ mod tests {
         assert!(panicked.is_err());
         assert!(!running());
 
-        let stuck = Running::take().unwrap();
-        assert!(Running::take().is_none(), "one run at a time");
+        let stuck = Running::take(Finds::Bursts).unwrap();
+        assert!(Running::take(Finds::Bursts).is_none(), "one run at a time");
         with_run(|run, _| run.as_mut().unwrap().beat = Instant::now() - STALL);
-        let fresh = Running::take().expect("a stuck run passed over");
+        let fresh = Running::take(Finds::Bursts).expect("a stuck run passed over");
         drop(stuck);
         assert!(running(), "the stuck run's end leaves the new run's mark");
         fresh.beat();
@@ -394,6 +472,34 @@ mod tests {
                 .collect();
         out.sort();
         out
+    }
+
+    /// The stacks' files, whole, whatever their names.
+    fn whole(dir: &Path) -> Vec<String> {
+        let dir = greycard_library::stacks::dir_in(&dir.join(crate::collections::DIR));
+        let mut out: Vec<String> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// The action just done undone and made again, twice over, by the
+    /// keys' undo and redo: the files as they `were`, then as it left
+    /// them.
+    fn undone_and_redone(app: &App, dir: &Path, were: &[String]) {
+        let made = whole(dir);
+        assert_ne!(made, were);
+        for _ in 0..2 {
+            app.invoke_undo();
+            assert_eq!(crate::testing::toast(app), "Undone");
+            assert_eq!(whole(dir), were);
+            app.invoke_redo();
+            assert_eq!(crate::testing::toast(app), "Redone");
+            assert_eq!(whole(dir), made);
+        }
     }
 
     /// A shoot of six frames: x0 to x4 a second apart and alike, x5 a
@@ -479,8 +585,10 @@ mod tests {
             st.views.stacks.make(refs);
         }
 
+        let were = whole(&dir);
         app.invoke_stack_bursts();
         assert_eq!(crate::testing::toast(&app), "3 frames stacked");
+        undone_and_redone(&app, &dir, &were);
         let stacks = on_disk(&dir);
         assert_eq!(stacks.len(), 2, "{stacks:?}");
         assert_eq!(stacks[1], ["x3.tif", "x4.tif"], "the hand's stack kept");
@@ -606,6 +714,142 @@ mod tests {
         assert_eq!(on_disk(&dir), want, "each in shot order, shot 1 on top");
         // Closed: the grid shows the four tops.
         assert_eq!(app.get_thumbs().row_count(), 4);
+
+        drop(writer);
+        state.borrow_mut().views.index_reader = None;
+        drop(app);
+        drop(worker);
+        drop(state);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A folder of two brackets back to back and a frame after them:
+    /// Stack brackets makes each a closed stack, its middle exposure on
+    /// top and the rest as shot; asked of a selection, only of the frames
+    /// selected; Unstack takes one apart, and asked again makes it again.
+    #[test]
+    fn stack_brackets_makes_a_stack_a_bracket() {
+        use greycard_library::fixture::write_frame_of_a_bracket;
+        let dir = crate::testing::scratch_dir("stack-brackets");
+        let root = dir.join("photos");
+        let shoot = root.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let files: Vec<PathBuf> = [1600, 400, 100, 1600, 400, 100, 100]
+            .iter()
+            .enumerate()
+            .map(|(i, &d)| {
+                let p = shoot.join(format!("x{i}.tif"));
+                let taken = format!("2026:12:29 10:00:0{i}");
+                let frame = Frame {
+                    taken: &taken,
+                    shutter: (1, d),
+                    ..R5
+                };
+                write_frame_of_a_bracket(&p, &frame, i as u16, "00");
+                p
+            })
+            .collect();
+        let db = dir.join("index").join("library.sqlite");
+        let mut writer = greycard_library::Library::open(&db).unwrap();
+        writer.index_tree(&root, &mut |_| {}).unwrap();
+        let app = window(0);
+        app.set_grid_open(true);
+        let (state, worker) = state_for(&app, Vec::new());
+        {
+            let mut st = state.borrow_mut();
+            st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+            st.views.sort = crate::sort::Kept::by_name();
+            st.views.library.roots.add(&root).unwrap();
+            let collections = dir.join(crate::collections::DIR);
+            st.views.collections.dir = Some(collections.clone());
+            st.views.stacks =
+                crate::stacks::Store::load(greycard_library::stacks::dir_in(&collections));
+        }
+        open_view(&state, &app, &worker, View::Roots(None));
+        land_sent(&state, &app, &worker);
+        assert_eq!(app.get_thumbs().row_count(), 7);
+
+        let first = vec!["x1.tif", "x0.tif", "x2.tif"];
+        let second = vec!["x4.tif", "x3.tif", "x5.tif"];
+        // The last four frames selected: the second bracket alone.
+        let select = |of: &[usize]| {
+            let mut st = state.borrow_mut();
+            let cells: Vec<usize> = of
+                .iter()
+                .map(|&i| {
+                    let f = st.file_by_path(&files[i]).unwrap();
+                    st.cell_of(f, None).unwrap()
+                })
+                .collect();
+            st.current = Some(cells[0]);
+            st.views.picked = cells;
+        };
+        select(&[3, 4, 5, 6]);
+        app.invoke_stack_brackets();
+        assert_eq!(crate::testing::toast(&app), "3 frames stacked");
+        assert_eq!(on_disk(&dir), std::slice::from_ref(&second));
+        assert_eq!(app.get_thumbs().row_count(), 5, "closed");
+
+        // One frame is no selection: the whole folder, the stack left.
+        select(&[6]);
+        app.invoke_stack_brackets();
+        assert_eq!(crate::testing::toast(&app), "3 frames stacked");
+        assert_eq!(on_disk(&dir), [first.clone(), second.clone()]);
+        app.invoke_stack_brackets();
+        assert_eq!(crate::testing::toast(&app), "0 frames stacked");
+
+        select(&[1]);
+        app.invoke_stack_unmake();
+        assert_eq!(on_disk(&dir), std::slice::from_ref(&second));
+        app.invoke_stack_brackets();
+        assert_eq!(on_disk(&dir), [first.clone(), second.clone()]);
+
+        // The way back from all of them: all selected, and Unstack.
+        let tops: Vec<usize> = (0..app.get_thumbs().row_count())
+            .map(|r| state.borrow().views.shown[r])
+            .collect();
+        {
+            let mut st = state.borrow_mut();
+            st.current = Some(tops[0]);
+            st.views.picked = tops;
+        }
+        app.invoke_stack_unmake();
+        assert_eq!(crate::testing::toast(&app), "2 stacks unstacked");
+        assert!(on_disk(&dir).is_empty());
+        assert_eq!(app.get_thumbs().row_count(), 7);
+
+        // Both made in one ask, each written and read back as it is. The
+        // tops are still selected, so one frame first, by a click: the
+        // undo weighs the open frame's edit, whose panel must be its own.
+        app.invoke_select(6);
+        app.invoke_stack_brackets();
+        assert_eq!(crate::testing::toast(&app), "6 frames stacked");
+        undone_and_redone(&app, &dir, &[]);
+        assert_eq!(on_disk(&dir), [first.clone(), second]);
+        app.invoke_select_all();
+        app.invoke_stack_unmake();
+        assert!(on_disk(&dir).is_empty());
+
+        // A frame of a bracket gone while the run was out: it is none.
+        let refs = |names: &[usize]| {
+            names
+                .iter()
+                .map(|&i| (hint_of(&files[i]), String::new()))
+                .collect::<Vec<_>>()
+        };
+        let mut gone = refs(&[3, 5]);
+        gone.insert(0, (hint_of(&shoot.join("gone.tif")), String::new()));
+        let done = Done {
+            finds: Finds::Brackets,
+            bursts: vec![refs(&[1, 0, 2]), gone],
+            looked: 0,
+            folders: 1,
+            took: Duration::ZERO,
+            error: None,
+            _running: Running::take(Finds::Brackets).unwrap(),
+        };
+        land(&mut state.borrow_mut(), &app, &worker, done);
+        assert_eq!(on_disk(&dir), [first]);
 
         drop(writer);
         state.borrow_mut().views.index_reader = None;

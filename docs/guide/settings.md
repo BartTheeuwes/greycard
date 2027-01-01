@@ -165,6 +165,9 @@ does from the folder tree when it is a root or under one: its folders
 as tiles, or everything under it with **With subfolders** on. Under no
 root, the last folder opens.
 
+With **With subfolders** left on, **Last folder** opens the folder you
+had open, with everything under it, when it is a root or under one.
+
 greycard opens where you left off: Library's grid, Library's Loupe,
 or Develop. A file you open greycard with opens in Develop.
 
@@ -190,6 +193,20 @@ On by default. Turn it off and **Ctrl+wheel** scrolls the grid and the
 lightbox as the wheel alone does, never resizing them. **+** and **−**
 still resize.
 
+### File names, Ratings and flags, Edit badges, Divider lines
+
+What each thumbnail in the grid displays. The same options appear on
+right-click of a frame in the grid (under **Grid options**) and under
+**View › Grid options** in the menu bar. See
+[The grid's display options](library.md#the-grids-display-options).
+
+| Row | Default | What it does |
+|---|---|---|
+| **File names** | On | Shows the filename and file kind above each picture. Off makes every row shorter. |
+| **Ratings and flags** | Below the frame | Sets where stars and flags appear: **Below the frame** (the line under the picture), **On the frame** (compact bottom-left badge, shortening every row), or **Hidden**. Without the line below, stack buttons move onto the thumbnail. |
+| **Edit badges** | On | Shows top-right status icons for edits, crops, denoising, and collections. |
+| **Divider lines** | Off | Shows a 1 px divider between neighboring thumbnails, boxing each one. The pointer's highlight, a selected photo's grey ground, and a color label's tint then fill the box with square corners. |
+
 ### Double-click opens
 
 Where a double-click on a frame in the grid opens it:
@@ -212,6 +229,13 @@ frame in Library's grid, Loupe, and Compare, while one frame is
 selected; not in Develop. The same switch is at the
 foot of **VIEW** in the Loupe and Compare. See
 [Move on](culling.md#move-on).
+
+#### Clear a rating by pressing its key again
+
+Off by default: a rating key sets its rating, and pressing it again
+changes nothing. On, pressing **3** on a frame that has 3 stars clears
+them, as a label key clears its label. With several frames selected,
+the key clears the rating only when they all have it.
 
 ### Sidecars
 

@@ -172,6 +172,7 @@ impl Worker {
             background,
             previews,
             edited,
+            film_light: Mutex::new(None),
         }
     }
 
@@ -329,6 +330,12 @@ impl Worker {
     /// already torn down. So the editor asks the worker to stop as
     /// its window closes and waits [`LEAVING`] for it to say it has.
     ///
+    /// A develop in hand, its learned denoise and its fills among it,
+    /// gives way at its next ask (`Superseded`, [`crate::walk::Leaving`]):
+    /// a stage, a tile, or a step of the remove. An export's frame is
+    /// asked for by hand and goes on; so does a stage or a model's run
+    /// that cannot stop part way. For those is the wait.
+    ///
     /// True when it has, its thread joined. False when it is still in
     /// a job after that: its thread is kept, so [`Worker::running`]
     /// and [`Worker::finished`] still say so, and the caller must not
@@ -437,7 +444,18 @@ impl Worker {
             .is_some_and(|t| !t.is_finished())
     }
 
+    /// Whether the open frame's last develop sent, its open's or its
+    /// own, prints a film with this `light`.
+    pub fn film_light_sent(&self, light: Option<&greycard_edit::FilmLight>) -> bool {
+        self.film_light.lock().expect("the film's light").as_ref() == light
+    }
+
     pub fn send(&self, job: Job) {
+        if let Job::Open { edit, .. } | Job::Develop { edit, .. } | Job::DevelopHeld { edit, .. } =
+            &job
+        {
+            *self.film_light.lock().expect("the film's light") = edit.film_light();
+        }
         if let Job::Fetch { model, warm } = job {
             let (deliver, reducer) = (self.deliver.clone(), self.background.clone());
             std::thread::Builder::new()
@@ -579,8 +597,8 @@ impl Worker {
                                 let at = |recipe| Tag { recipe, stamp };
                                 c.get(&hash, size, at(super::thumbs::thumb_recipe(&frame.path)))
                                     .or_else(|| {
-                                        let earlier = super::thumbs::earlier_recipe(&frame.path)?;
-                                        c.get(&hash, size, at(earlier))
+                                        super::thumbs::earlier_recipes(&frame.path)
+                                            .find_map(|earlier| c.get(&hash, size, at(earlier)))
                                     })
                             })
                             .map(|t| {
@@ -1086,6 +1104,17 @@ impl Worker {
         cv.notify_one();
     }
 
+    /// Each room lent for a develop or a mask of the open frame, as of
+    /// the last job begun.
+    #[cfg(test)]
+    pub(super) fn rooms_lent_by_test(&self) -> Vec<crate::memory::Beside> {
+        let (lock, _) = &*self.queue;
+        lock.lock()
+            .expect("worker queue")
+            .rooms_lent_by_test
+            .clone()
+    }
+
     /// The room each of the open frame's removals was fitted to.
     #[cfg(test)]
     pub(super) fn rooms_by_test(&self) -> Vec<Option<u64>> {
@@ -1179,8 +1208,8 @@ impl Worker {
 
     /// The open frame's masks read from and made with the models in
     /// `store`, and the mask cache beside it, before the first open.
-    #[cfg(test)]
-    pub(crate) fn models_by_test(&self, store: greycard_ai::Store) {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn models_by_test(&self, store: greycard_ai::Store) {
         let (lock, cv) = &*self.queue;
         lock.lock().expect("worker queue").models_by_test = Some(store);
         cv.notify_one();
@@ -1233,9 +1262,18 @@ impl Worker {
         cv.notify_one();
     }
 
-    /// The open frame's fills made with no model, every value `v`.
+    /// The removals made by the remove `make` gives, the open frame's and
+    /// an export's.
     #[cfg(test)]
-    pub(super) fn fill_by_test(&self, v: f32) {
+    pub(super) fn remove_by_test(&self, make: super::engine::RemoveByTest) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").remove_by_test = Some(make);
+        cv.notify_one();
+    }
+
+    /// The open frame's fills made with no model, every value `v`.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn fill_by_test(&self, v: f32) {
         let (lock, cv) = &*self.queue;
         lock.lock().expect("worker queue").fill_by_test = Some(v);
         cv.notify_one();
@@ -1691,9 +1729,21 @@ fn fetch_film(stop: &Arc<std::sync::atomic::AtomicBool>, deliver: &dyn Fn(Outcom
 /// of tests that each make one meets the thread cap macOS sets per
 /// process. No join here: the window's thread would wait out a develop
 /// or a model run, and [`Worker::stop`] is the way out that waits.
+///
+/// A test's worker is waited for. A test has no quit of its own to stop
+/// it, and the process ends as the test returns: the worker would let
+/// its device, and the Vulkan driver with it, go while the C library's
+/// exit handlers take the same driver down on the main thread. Lavapipe
+/// died there with SIGSEGV after the test had passed, and most likely
+/// hung there on CI, where a test that had passed never ended.
 impl Drop for Worker {
     fn drop(&mut self) {
         self.close();
+        // A failed test may hold what its worker waits on.
+        #[cfg(any(test, feature = "testing"))]
+        if !std::thread::panicking() {
+            self.stop_within(std::time::Duration::from_secs(60));
+        }
     }
 }
 

@@ -1,5 +1,6 @@
-//! The METADATA section's text fields (Title, Caption, and the
-//! location's Sublocation, City, State/Province, and Country) and its
+//! The METADATA section's text fields (Title, Caption, the location's
+//! Sublocation, City, State/Province, and Country, and the credit's,
+//! which the Fields menu brings out: `panel/fields.rs`) and its
 //! Keywords field: what the selection's frames say, shown, and what is
 //! typed written over every frame chosen, by the culling keys' own path
 //! (`meta_on_selection`):
@@ -49,7 +50,7 @@ pub(crate) struct Words {
     /// Which text fields showed Mixed over them: an empty text sent
     /// then is a field typed in and erased, not a text to put on every
     /// frame.
-    shown_mixed: [bool; 6],
+    shown_mixed: [bool; 12],
     /// The keywords every one of them has, folded ([`meta::fold`]),
     /// which the completions leave out.
     on_all: HashSet<String>,
@@ -80,6 +81,12 @@ pub(crate) fn text_of(texts: &FrameTexts, field: Text) -> &slint::SharedString {
         Text::City => &texts.city,
         Text::State => &texts.state,
         Text::Country => &texts.country,
+        Text::Author => &texts.author,
+        Text::Copyright => &texts.copyright,
+        Text::UsageTerms => &texts.usage_terms,
+        Text::RightsUrl => &texts.rights_url,
+        Text::Email => &texts.email,
+        Text::Website => &texts.website,
     }
 }
 
@@ -91,6 +98,12 @@ pub(crate) fn text_mut(texts: &mut FrameTexts, field: Text) -> &mut slint::Share
         Text::City => &mut texts.city,
         Text::State => &mut texts.state,
         Text::Country => &mut texts.country,
+        Text::Author => &mut texts.author,
+        Text::Copyright => &mut texts.copyright,
+        Text::UsageTerms => &mut texts.usage_terms,
+        Text::RightsUrl => &mut texts.rights_url,
+        Text::Email => &mut texts.email,
+        Text::Website => &mut texts.website,
     }
 }
 
@@ -103,6 +116,12 @@ pub(crate) fn mark_of(marks: &FrameMarks, field: Text) -> bool {
         Text::City => marks.city,
         Text::State => marks.state,
         Text::Country => marks.country,
+        Text::Author => marks.author,
+        Text::Copyright => marks.copyright,
+        Text::UsageTerms => marks.usage_terms,
+        Text::RightsUrl => marks.rights_url,
+        Text::Email => marks.email,
+        Text::Website => marks.website,
     }
 }
 
@@ -114,6 +133,12 @@ pub(crate) fn set_mark(marks: &mut FrameMarks, field: Text, on: bool) {
         Text::City => marks.city = on,
         Text::State => marks.state = on,
         Text::Country => marks.country = on,
+        Text::Author => marks.author = on,
+        Text::Copyright => marks.copyright = on,
+        Text::UsageTerms => marks.usage_terms = on,
+        Text::RightsUrl => marks.rights_url = on,
+        Text::Email => marks.email = on,
+        Text::Website => marks.website = on,
     }
 }
 
@@ -208,6 +233,7 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
     if app.get_frame_texts_mixed() != mixed {
         app.set_frame_texts_mixed(mixed);
     }
+    crate::panel::fields::show_status(app, read.status);
     crate::panel::position::show(st, app);
     let chips: Vec<KeywordChip> = keywords
         .into_iter()

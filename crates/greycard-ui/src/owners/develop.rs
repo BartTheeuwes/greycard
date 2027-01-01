@@ -128,6 +128,12 @@ pub(crate) struct Develop {
     /// What a held slider has been drawn reduced by,
     /// and the develop in full it owes (`edit::full_owed`).
     pub(crate) held_reduced: HeldReduced,
+    /// The masks the film on show was printed without, or with the
+    /// raster before the one asked for (`FillReport::film_waits`).
+    pub(crate) film_waits: Vec<crate::ai::Key>,
+    /// One of them was answered: the film is to be printed again
+    /// (`edit::film_light_when_due`).
+    pub(crate) film_mask_landed: bool,
     /// The engine's device is not trusted with a held slider's
     /// reduced picture, so none is asked for (`startup::held_in_full_said`).
     pub(crate) held_in_full: bool,
@@ -282,7 +288,7 @@ pub(crate) struct Develop {
     /// The anchor of a crop being drawn fresh from a press outside
     /// today's, fractions of the leveled plane, [`Crop`]'s own units.
     pub(crate) crop_draw: Option<(f32, f32)>,
-    /// A turn of the picture by a drag outside the crop, in flight.
+    /// A turn of the picture by a drag from off the photo, in flight.
     pub(crate) crop_turn: Option<crate::panel::crop::Turn>,
     /// The aspect the crop opens under on a frame with no crop of its
     /// own (the Settings sheet's choice, `settings.crop_start`), and
@@ -503,6 +509,12 @@ pub(crate) struct Develop {
     /// The masks asked for again from their rows in this open: said on
     /// the status line once made, as a shape just added is.
     pub(crate) sought: std::collections::HashSet<Key>,
+    /// The learned shapes a preset put in the open edit: one that finds
+    /// nothing says so on the status line, not in a toast, since the
+    /// user pressed a look and not that shape.
+    pub(crate) preset_shapes: HashMap<Key, Shape>,
+    /// What those did not find, each said once, since the last press.
+    pub(crate) none_found: Vec<String>,
     /// The model store, to know what is there.
     pub(crate) store: Option<greycard_ai::Store>,
     /// What the lens database made of the open file.
@@ -529,23 +541,27 @@ pub(crate) struct Develop {
     pub(crate) camera: (String, String),
     /// The other names the open file's camera is sold under.
     pub(crate) other_names: Vec<String>,
-    /// The look tables the look directory holds, for the panel's list.
+    /// The look tables the look directory holds, for the panel's list,
+    /// as its listing had them (`panel::assets::take_looks`).
     pub(crate) looks: Vec<greycard_edit::look::Entry>,
+    pub(crate) looks_kept: panel::assets::LooksKept,
+    /// The files the edit names, read off the window's thread for the
+    /// draw.
+    pub(crate) by_name: panel::by_name::Named,
     /// The look the viewport draws through, and the section it was
-    /// resolved for. Kept here rather than read on every frame: the
-    /// table is on the GPU already, and reading the section is a stat
-    /// of the file. `None` for the section asks for it again, which
-    /// is what a re-listing sets it to.
+    /// asked for: while that one's table is being read, the last one of
+    /// the same frame, or none. `None` for the section has the file
+    /// looked at again, which is what a re-listing sets it to.
     /// It is resolved through the gate for the picture's display
     /// curve, so the curve is part of what it was resolved for: a
     /// fitted table is no look under another curve.
     pub(crate) look: Option<greycard_core::lut::Look>,
     pub(crate) look_for: Option<(greycard_edit::LookLut, greycard_edit::DisplayCurve)>,
     /// The camera profile's tone curve the viewport and the dropper
-    /// render with, and the choice and switch it was resolved for: read
-    /// once, as the look is, rather than through the store on every
-    /// frame. `None` for the key asks for it again, which a re-listing
-    /// of the profiles sets it to.
+    /// render with, and the choice and switch it was made for: made
+    /// once the profile is read, the last one standing in until then.
+    /// `None` for the key makes it again, which a re-listing of the
+    /// profiles sets it to.
     pub(crate) profile_tone: Option<greycard_render::profile_tone::ProfileTone>,
     pub(crate) profile_tone_for: Option<(greycard_edit::camera::ProfileChoice, bool)>,
     /// The look list's groups the user has opened (true) or folded,
@@ -559,11 +575,12 @@ pub(crate) struct Develop {
     /// from it, drawn in place of `look` while it stands.
     pub(crate) look_hover: RefCell<panel::look_preview::Hover>,
     /// The profile the white balance is solved through, and the name
-    /// it was resolved for: the edit's DCP when it names one that
-    /// reads, else the file's own. The develop converts temperature
-    /// and tint through the chosen profile's matrices, so the panel's
-    /// preview and the neutral dropper have to use the same ones or
-    /// they answer for a camera the picture was not developed as.
+    /// it was resolved for: the edit's DCP (the Original's, for drawing
+    /// it) when it names one that reads, else the file's own. The
+    /// develop converts temperature and tint through the chosen
+    /// profile's matrices, so the panel's preview and the neutral
+    /// dropper have to use the same ones or they answer for a camera
+    /// the picture was not developed as.
     pub(crate) white_profile: Option<(String, CameraProfile)>,
     /// The handles' positions on the view, one model for the life of
     /// the window: replaced, the handle under the pointer would be

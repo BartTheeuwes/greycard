@@ -46,7 +46,8 @@ export component Ring inherits Rectangle {
     width: 20px;
     height: 20px;
     property <bool> spins: root.share < 0;
-    property <float> s: root.spins ? 0.25 : clamp(root.share, 0.001, 0.999);
+    // Short of the whole: an arc back to where it starts is none.
+    property <float> s: root.spins ? 0.25 : clamp(root.share, 0.001, 0.9998);
     // Where the arc starts: the top, or while it spins, where the turn
     // has got. The clock is read only while it spins, so a ring that
     // can say asks for no frames.
@@ -76,8 +77,10 @@ export component Ring inherits Rectangle {
         fill: transparent;
         stroke: root.ink;
         stroke-width: 2px;
-        commands: root.share >= 0.999 ? "M 10 1 A 9 9 0 1 1 9.99 1"
-            : "M " + root.start-x + " " + root.start-y + " A 9 9 0 " + (root.s > 0.5 ? "1" : "0") + " 1 " + root.end-x + " " + root.end-y;
+        // Elements, not a command string: a number in a string takes the
+        // language's decimal mark, and a comma there is no path.
+        MoveTo { x: root.start-x; y: root.start-y; }
+        ArcTo { x: root.end-x; y: root.end-y; radius-x: 9; radius-y: 9; large-arc: root.s > 0.5; sweep: true; }
     }
 }
 
@@ -109,6 +112,17 @@ export component JobLine inherits Rectangle {
                 max-lines: root.job.phase == "failed" ? 6 : 0;
                 overflow: elide;
             }
+            // Every frame that did not go and why: as many lines as it
+            // takes, since the list scrolls. Elide lets a name longer than the
+            // line break inside the row; without it the row is as wide as
+            // the name, and its × out of sight.
+            if root.job.failures != "": failures-text := Text {
+                text: root.job.failures;
+                font-size: Theme.font-xs;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+                overflow: elide;
+            }
             Meter {
                 height: 3px;
                 dot: false;
@@ -131,7 +145,9 @@ export component JobLine inherits Rectangle {
                 clicked => { root.stopped(root.job.id); }
             }
             if root.job.can-dismiss: dismiss-button := JobActionButton {
-                y: (parent.height - self.height) / 2;
+                // By the name on a row that lists its failures, which
+                // may be taller than the list.
+                y: root.job.failures != "" ? 0 : (parent.height - self.height) / 2;
                 icon: @image-url("../icons/x.svg");
                 // Jobs list: take the named failed job off the list
                 label: @tr("Dismiss {}", root.job.name);

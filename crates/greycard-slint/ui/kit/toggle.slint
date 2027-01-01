@@ -79,6 +79,37 @@ export component Switch inherits Rectangle {
     }
 }
 
+// Visibility toggle icon (eye / eye-off). Emits `toggled` without
+// mutating `checked`.
+export component Eye inherits Rectangle {
+    in property <bool> checked: true;
+    in property <string> label;
+    in property <length> icon-size: Theme.icon;
+    callback toggled();
+    callback hovered(bool);
+    border-radius: Theme.radius-sm;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(); }
+    Image {
+        source: root.checked ? @image-url("../icons/eye.svg") : @image-url("../icons/eye-off.svg");
+        colorize: ta.has-hover ? Theme.text : root.checked ? Theme.text-secondary : Theme.text-muted;
+        width: root.icon-size;
+        height: root.icon-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        changed has-hover => { root.hovered(self.has-hover); }
+        clicked => { root.toggled(); }
+    }
+}
+
 // A switch with a label: the switch a gap after the label, or at the
 // row's right edge with the label against it (`switch-at-end`), or
 // where a label column ends, as a slider's track starts (`column`).

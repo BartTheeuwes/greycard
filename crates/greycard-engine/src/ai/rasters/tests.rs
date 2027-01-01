@@ -1215,3 +1215,32 @@ fn the_models_see_a_frames_own_render_as_the_window_does() {
     ai.preview_of(1, &image, &own, kind);
     assert_eq!(ai.preview.as_ref().unwrap().1.data, display);
 }
+
+/// An answer is kept for a film's light whatever came of it: a Part
+/// whose person is not on the picture is given to the panel empty, and
+/// the film reads that raster, not a shape no model has made, which
+/// would hold its mask back.
+#[test]
+fn a_film_reads_the_empty_raster_of_a_person_not_settled() {
+    let shape = Shape::Part {
+        phrase: "person".into(),
+        route: greycard_edit::mask::Route::Whole,
+        person: None,
+    };
+    let base = Base::stamped(1);
+    let made = Made {
+        raster: Arc::new(Raster::new(0.75)),
+        provider: None,
+        seconds: 0.0,
+        note: None,
+        part: Some(Unresolved::Nobody),
+    };
+    let mut ai = Ai::for_test(
+        Store::at(std::env::temp_dir().join("no-models")),
+        Vec::new(),
+    );
+    let read = |ai: &mut Ai| ai.film_raster((40, 30), base, None, 0, (1, 0), &shape).0;
+    assert!(read(&mut ai).is_none());
+    ai.answered((1, 0), 0, &shape, None, None, base.print, &made);
+    assert!(read(&mut ai).is_some_and(|r| Arc::ptr_eq(&r, &made.raster)));
+}

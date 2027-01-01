@@ -10,6 +10,7 @@ use greycard_edit::Edit;
 use greycard_render::profile_tone::ProfileTone;
 
 use crate::finish::{Local, Source};
+use crate::panel::by_name;
 use crate::panel::color::{WhiteKey, preview_white, white_key};
 use crate::panel::startup::{look_shown, profile_tone};
 use crate::worker::{Job, WhiteBase};
@@ -59,7 +60,9 @@ pub(crate) fn masks_shown(
         guide.picture.as_ref().filter(|_| own),
         aspect,
         light.exposure,
-        st.develop.drawn_kind.lifted(edit).baseline(&light) + light.exposure,
+        st.develop.drawn_kind.lifted(edit).baseline(&light)
+            + light.exposure
+            + st.develop.drawn_kind.region_stops(),
     );
     if crate::panel::mask::picture_wanted(st, edit) {
         let generation = st.develop.drawn_generation;
@@ -85,16 +88,32 @@ pub(crate) fn finish_shown(
     edit: &Edit,
     kind: Source,
 ) -> (Option<ProfileTone>, Option<Look>) {
-    // The look table, read once per choice; the export resolves the same
-    // name through the same cache and the same gate, so the two agree: a
-    // table fitted under another display curve than the picture's is no
-    // look in either. A look previewed from the list is drawn in its
-    // place while it stands.
+    // The look table, asked for once per choice and read off this thread;
+    // the export resolves the same name through the same cache and the
+    // same gate, so the two agree: a table fitted under another display
+    // curve than the picture's is no look in either. Until it is read the
+    // last look of this frame is drawn, never another frame's. A look
+    // previewed from the list is drawn in its place while it stands.
     let look_key = (edit.look_lut.clone(), edit.display_curve);
-    if st.develop.look_for.as_ref() != Some(&look_key) {
-        st.develop.look = edit
-            .look_lut
-            .look_under(&greycard_edit_io::Stores::user(), edit.display_curve);
+    let left = match st.develop.held {
+        Some(_) => false,
+        None => std::mem::take(&mut st.develop.by_name.left),
+    };
+    let landed = st.develop.by_name.look.take_landed();
+    if landed || left || st.develop.look_for.as_ref() != Some(&look_key) {
+        if st.develop.look_for.is_none() {
+            st.develop.by_name.look.again();
+        }
+        match by_name::look(
+            st,
+            |st| &mut st.develop.by_name.look,
+            &edit.look_lut,
+            edit.display_curve,
+        ) {
+            Some(look) => st.develop.look = look,
+            None if left => st.develop.look = None,
+            None => {}
+        }
         st.develop.look_for = Some(look_key);
     }
     let tone = profile_tone(st, edit);

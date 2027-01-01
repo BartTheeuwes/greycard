@@ -344,6 +344,20 @@ impl DetailPlanes {
         self
     }
 
+    /// The five bands at a pixel, in the planes' order: texture,
+    /// clarity, haze, structure, and the sharpen's delta; zero for one
+    /// not held.
+    #[inline]
+    pub fn at(&self, x: usize, y: usize) -> [f32; 5] {
+        let i = y * self.width + x;
+        let [t, c, h, s] = match self.data.get(i * 4..i * 4 + 4) {
+            Some(px) => [px[0], px[1], px[2], px[3]].map(f16::to_f32),
+            None => [0.0; 4],
+        };
+        let delta = self.sharpen.as_ref().map_or(0.0, |d| d[i].to_f32());
+        [t, c, h, s, delta]
+    }
+
     /// Whether the four bands' lanes are held: some band was asked for.
     pub fn has_bands(&self) -> bool {
         !self.data.is_empty()
@@ -676,18 +690,19 @@ impl BandImages {
         Some(fitted)
     }
 
-    /// Each no larger than `long_edge` on its long side, as the export
-    /// fits the picture, the range masks' picture only `with_sample`;
-    /// none when they already fit. [`Self::fit_exact_beside`].
+    /// Each at the `size` the export resizes the picture to
+    /// ([`crate::export::Settings::resized`]), the range masks' picture
+    /// only `with_sample`; none when it is not resized.
+    /// [`Self::fit_exact_beside`].
     pub(crate) fn fit(
         &self,
-        long_edge: Option<u32>,
+        size: Option<(u32, u32)>,
         with_sample: bool,
         picture: &WorkingImage,
         sharpened: bool,
         pedestal: f32,
     ) -> Option<Self> {
-        let (w, h) = crate::export::fit_size(self.width(), self.height(), long_edge)?;
+        let (w, h) = size?;
         self.fit_exact_beside(w, h, with_sample, picture, sharpened, pedestal)
     }
 }
@@ -1791,7 +1806,7 @@ mod tests {
         {
             let bands = planes.to_image();
             let fitted = bands
-                .fit(Some(40), false, from, sharpened_here, BLACK_PEDESTAL)
+                .fit(Some((40, 30)), false, from, sharpened_here, BLACK_PEDESTAL)
                 .unwrap();
             let (w, h) = (fitted.width() as u32, fitted.height() as u32);
             let delta = &fitted.sharpen.as_ref().unwrap().data;
@@ -1813,14 +1828,15 @@ mod tests {
         }
     }
 
-    /// A mask's Sharpen in an export made smaller does there what it
-    /// does at full size: over the whole frame at -1 it takes the
+    /// A mask's Sharpen in an export made smaller or larger does there
+    /// what it does at full size: over the whole frame at -1 it takes the
     /// develop's sharpen off, and at +1 on a picture never sharpened
     /// it puts it on, each against the export at that size of the
     /// other picture; the sharpen itself moves that export many times
     /// as far.
     #[test]
-    fn a_masks_sharpen_holds_in_an_export_made_smaller() {
+    fn a_masks_sharpen_holds_in_an_export_of_another_size() {
+        use crate::export::{Enlarge, Format, Settings, Sharpen};
         let (image, sharpened, planes) = neutral_sharpened(160, 120);
         let masked = |amount: f32| {
             let mut e = greycard_edit::Edit::default();
@@ -1837,9 +1853,22 @@ mod tests {
                 .sum::<f64>()
                 / a.len() as f64
         };
-        for edge in [80, 40] {
+        for (long_edge, enlarge) in [
+            (Some(80), Enlarge::Off),
+            (Some(40), Enlarge::Off),
+            (None, Enlarge::X125),
+            (None, Enlarge::X200),
+        ] {
+            let settings = Settings {
+                format: Format::Tiff,
+                sharpen: Sharpen::Off,
+                long_edge,
+                enlarge,
+                ..Settings::default()
+            };
+            let edge = settings.resized(160, 120).unwrap().0;
             let at = |image: &WorkingImage, edit: &greycard_edit::Edit, planes| {
-                export_at(image, edit, planes, None, Some(edge))
+                export_with(image, edit, planes, None, &settings)
             };
             let plain = at(&image, &greycard_edit::Edit::default(), None);
             let sharp = at(&sharpened, &greycard_edit::Edit::default(), None);

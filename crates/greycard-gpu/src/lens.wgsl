@@ -173,95 +173,87 @@ fn weights(t: f32) -> vec4<f32> {
 }
 
 // Metal compiles with fast math, which may regroup a chain of
-// additions written out in full. Each tap's sum goes through `pinned`,
-// which XORs its bits with a zero the compiler cannot prove is zero
-// (a picture is never 2^31 pixels wide), so the sixteen additions
-// stay in the order of the loop they replace and the result is
-// bit-identical to it.
-fn pinned(v: f32) -> f32 {
-    return bitcast<f32>(bitcast<u32>(v) ^ (p.size.x >> 31u));
-}
-
-fn pinned3(v: vec3<f32>) -> vec3<f32> {
+// additions written out in full. Each sum goes through `pinned`, which
+// XORs its bits with a zero the compiler cannot prove is zero (a picture
+// is never 2^31 pixels wide), so the additions stay in the order the
+// reference makes them.
+fn pinned(v: vec3<f32>) -> vec3<f32> {
     return bitcast<vec3<f32>>(bitcast<vec3<u32>>(v) ^ vec3<u32>(p.size.x >> 31u));
 }
 
-// One tap of the 4x4 resample for all three channels, added to `out`.
-fn tap3(out: vec3<f32>, wx: f32, wy: f32, at: vec2<i32>) -> vec3<f32> {
-    return pinned3(out + wx * wy * pixel(at));
+// Four taps by their weights, held to the range of the middle two, as
+// the reference's `held`.
+fn held(w: vec4<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+    var sum = pinned(w.x * a);
+    sum = pinned(sum + w.y * b);
+    sum = pinned(sum + w.z * c);
+    sum = pinned(sum + w.w * d);
+    return min(max(sum, min(b, c)), max(b, c));
 }
 
-// One tap of the 4x4 resample for channel `c` alone, added to `out`.
-fn tap(c: u32, out: f32, wx: f32, wy: f32, at: vec2<i32>) -> f32 {
-    return pinned(out + wx * wy * textureLoad(src, at, c, 0).x);
+// The taps' columns or rows about pixel `i`, held inside `side`.
+fn taps_about(i: i32, side: u32) -> vec4<i32> {
+    return clamp(vec4<i32>(i - 1, i, i + 1, i + 2), vec4<i32>(0), vec4<i32>(i32(side) - 1));
+}
+
+// One row of the resample, all three channels.
+fn row_at(wx: vec4<f32>, sx: vec4<i32>, y: i32) -> vec3<f32> {
+    return held(
+        wx,
+        pixel(vec2<i32>(sx.x, y)),
+        pixel(vec2<i32>(sx.y, y)),
+        pixel(vec2<i32>(sx.z, y)),
+        pixel(vec2<i32>(sx.w, y)),
+    );
+}
+
+// One row of the resample, channel `c` alone.
+fn channel_row_at(c: u32, wx: vec4<f32>, sx: vec4<i32>, y: i32) -> vec3<f32> {
+    return held(
+        wx,
+        vec3<f32>(textureLoad(src, vec2<i32>(sx.x, y), c, 0).x),
+        vec3<f32>(textureLoad(src, vec2<i32>(sx.y, y), c, 0).x),
+        vec3<f32>(textureLoad(src, vec2<i32>(sx.z, y), c, 0).x),
+        vec3<f32>(textureLoad(src, vec2<i32>(sx.w, y), c, 0).x),
+    );
 }
 
 // Catmull-Rom resample of all three channels at one position (pixel
-// centers at half-integers, edge taps clamped to the image), its
-// sixteen taps written out row by row.
+// centers at half-integers, edge taps clamped to the image), along the
+// rows and then between them, each sum held as the reference's is.
 fn sample_cubic(x: f32, y: f32) -> vec3<f32> {
-    let w = i32(p.size.x);
-    let h = i32(p.size.y);
     let fx = floor(x - 0.5);
     let fy = floor(y - 0.5);
     let wx = weights(x - 0.5 - fx);
     let wy = weights(y - 0.5 - fy);
-    let ix = i32(fx);
-    let iy = i32(fy);
-    let sx = clamp(vec4<i32>(ix - 1, ix, ix + 1, ix + 2), vec4<i32>(0), vec4<i32>(w - 1));
-    let sy = clamp(vec4<i32>(iy - 1, iy, iy + 1, iy + 2), vec4<i32>(0), vec4<i32>(h - 1));
-    var out = pinned3(vec3<f32>(0.0));
-    out = tap3(out, wx.x, wy.x, vec2<i32>(sx.x, sy.x));
-    out = tap3(out, wx.y, wy.x, vec2<i32>(sx.y, sy.x));
-    out = tap3(out, wx.z, wy.x, vec2<i32>(sx.z, sy.x));
-    out = tap3(out, wx.w, wy.x, vec2<i32>(sx.w, sy.x));
-    out = tap3(out, wx.x, wy.y, vec2<i32>(sx.x, sy.y));
-    out = tap3(out, wx.y, wy.y, vec2<i32>(sx.y, sy.y));
-    out = tap3(out, wx.z, wy.y, vec2<i32>(sx.z, sy.y));
-    out = tap3(out, wx.w, wy.y, vec2<i32>(sx.w, sy.y));
-    out = tap3(out, wx.x, wy.z, vec2<i32>(sx.x, sy.z));
-    out = tap3(out, wx.y, wy.z, vec2<i32>(sx.y, sy.z));
-    out = tap3(out, wx.z, wy.z, vec2<i32>(sx.z, sy.z));
-    out = tap3(out, wx.w, wy.z, vec2<i32>(sx.w, sy.z));
-    out = tap3(out, wx.x, wy.w, vec2<i32>(sx.x, sy.w));
-    out = tap3(out, wx.y, wy.w, vec2<i32>(sx.y, sy.w));
-    out = tap3(out, wx.z, wy.w, vec2<i32>(sx.z, sy.w));
-    out = tap3(out, wx.w, wy.w, vec2<i32>(sx.w, sy.w));
-    return out;
+    let sx = taps_about(i32(fx), p.size.x);
+    let sy = taps_about(i32(fy), p.size.y);
+    return held(
+        wy,
+        row_at(wx, sx, sy.x),
+        row_at(wx, sx, sy.y),
+        row_at(wx, sx, sy.z),
+        row_at(wx, sx, sy.w),
+    );
 }
 
 // The same resample for channel `c` alone, reading only that channel's
 // layer (when CA moves each channel to its own place, the full-color
 // resample would read all three layers to keep one).
 fn sample_cubic_channel(c: u32, x: f32, y: f32) -> f32 {
-    let w = i32(p.size.x);
-    let h = i32(p.size.y);
     let fx = floor(x - 0.5);
     let fy = floor(y - 0.5);
     let wx = weights(x - 0.5 - fx);
     let wy = weights(y - 0.5 - fy);
-    let ix = i32(fx);
-    let iy = i32(fy);
-    let sx = clamp(vec4<i32>(ix - 1, ix, ix + 1, ix + 2), vec4<i32>(0), vec4<i32>(w - 1));
-    let sy = clamp(vec4<i32>(iy - 1, iy, iy + 1, iy + 2), vec4<i32>(0), vec4<i32>(h - 1));
-    var out = pinned(0.0);
-    out = tap(c, out, wx.x, wy.x, vec2<i32>(sx.x, sy.x));
-    out = tap(c, out, wx.y, wy.x, vec2<i32>(sx.y, sy.x));
-    out = tap(c, out, wx.z, wy.x, vec2<i32>(sx.z, sy.x));
-    out = tap(c, out, wx.w, wy.x, vec2<i32>(sx.w, sy.x));
-    out = tap(c, out, wx.x, wy.y, vec2<i32>(sx.x, sy.y));
-    out = tap(c, out, wx.y, wy.y, vec2<i32>(sx.y, sy.y));
-    out = tap(c, out, wx.z, wy.y, vec2<i32>(sx.z, sy.y));
-    out = tap(c, out, wx.w, wy.y, vec2<i32>(sx.w, sy.y));
-    out = tap(c, out, wx.x, wy.z, vec2<i32>(sx.x, sy.z));
-    out = tap(c, out, wx.y, wy.z, vec2<i32>(sx.y, sy.z));
-    out = tap(c, out, wx.z, wy.z, vec2<i32>(sx.z, sy.z));
-    out = tap(c, out, wx.w, wy.z, vec2<i32>(sx.w, sy.z));
-    out = tap(c, out, wx.x, wy.w, vec2<i32>(sx.x, sy.w));
-    out = tap(c, out, wx.y, wy.w, vec2<i32>(sx.y, sy.w));
-    out = tap(c, out, wx.z, wy.w, vec2<i32>(sx.z, sy.w));
-    out = tap(c, out, wx.w, wy.w, vec2<i32>(sx.w, sy.w));
-    return out;
+    let sx = taps_about(i32(fx), p.size.x);
+    let sy = taps_about(i32(fy), p.size.y);
+    return held(
+        wy,
+        channel_row_at(c, wx, sx, sy.x),
+        channel_row_at(c, wx, sx, sy.y),
+        channel_row_at(c, wx, sx, sy.z),
+        channel_row_at(c, wx, sx, sy.w),
+    ).x;
 }
 
 fn inside(s: vec2<f32>) -> bool {

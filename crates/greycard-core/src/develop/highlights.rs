@@ -66,16 +66,22 @@ pub fn inpaint_opposed<'a>(
     clips: [f32; 3],
 ) -> Result<(Cow<'a, [f32]>, HighlightStats)> {
     let mosaic = Mosaic::<false>::new(samples, width, height, pattern, clips, [f32::INFINITY; 3])?;
-    let Some((stats, white)) = mosaic.measure() else {
-        return Ok((Cow::Borrowed(samples), mosaic.stats_unclipped()));
+    let Some(measured) = mosaic.measure() else {
+        return Ok((Cow::Borrowed(samples), HighlightStats::default()));
     };
     let mut out = vec![0.0f32; width * height];
-    out.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
-        for (x, o) in row.iter_mut().enumerate() {
-            *o = mosaic.filled(x, y, &stats, white);
-        }
-    });
-    Ok((Cow::Owned(out), stats))
+    out.par_chunks_mut(width)
+        .zip(samples.par_chunks(width))
+        .enumerate()
+        .for_each(|(y, (row, line))| {
+            row.copy_from_slice(line);
+            for (x, _) in mosaic.flagged(&measured.mask, y) {
+                if let Some(v) = mosaic.filled(x, y, &measured) {
+                    row[x] = v;
+                }
+            }
+        });
+    Ok((Cow::Owned(out), measured.stats))
 }
 
 /// [`inpaint_opposed`] of the mosaic each of whose photosites is cut
@@ -94,22 +100,22 @@ pub fn opposed_sites(
     cut: [f32; 3],
 ) -> Result<(Vec<(u32, f32)>, HighlightStats)> {
     let mosaic = Mosaic::<true>::new(samples, width, height, pattern, clips, cut)?;
-    let Some((stats, white)) = mosaic.measure() else {
-        return Ok((Vec::new(), mosaic.stats_unclipped()));
+    let Some(measured) = mosaic.measure() else {
+        return Ok((Vec::new(), HighlightStats::default()));
     };
     let rows: Vec<Vec<(u32, f32)>> = (0..height)
         .into_par_iter()
         .map(|y| {
-            (0..width)
-                .filter(|&x| {
-                    let c = mosaic.color(x, y);
-                    mosaic.read(y * width + x, c) >= clips[c]
+            mosaic
+                .flagged(&measured.mask, y)
+                .filter_map(|(x, _)| {
+                    let v = mosaic.filled(x, y, &measured)?;
+                    Some(((y * width + x) as u32, v))
                 })
-                .map(|x| ((y * width + x) as u32, mosaic.filled(x, y, &stats, white)))
                 .collect()
         })
         .collect();
-    Ok((rows.concat(), stats))
+    Ok((rows.concat(), measured.stats))
 }
 
 /// The reference's dilation footprint: the full 3x3, then a ring out to
@@ -162,6 +168,67 @@ const DILATION: [(isize, isize); 45] = [
     (2, 3),
 ];
 
+/// Dilate each channel's bit of a `mw` by `mh` block mask over
+/// [`DILATION`]; the outer three blocks stay as they are.
+fn dilate(mask: &[u8], mw: usize, mh: usize) -> Vec<u8> {
+    let mut out = mask.to_vec();
+    if mw <= 6 || mh <= 6 {
+        return out;
+    }
+    out.par_chunks_mut(mw)
+        .enumerate()
+        .skip(3)
+        .take(mh - 6)
+        .for_each(|(by, row)| {
+            let near = &mask[(by - 3) * mw..(by + 4) * mw];
+            if near.iter().all(|&m| m == 0) {
+                return;
+            }
+            let row = &mut row[3..mw - 3];
+            // An offset at a time over the whole row, which vectorizes.
+            for (dx, dy) in DILATION {
+                let at = (by as isize + dy) as usize * mw + (3 + dx) as usize;
+                for (o, m) in row.iter_mut().zip(&mask[at..]) {
+                    *o |= m;
+                }
+            }
+        });
+    out
+}
+
+/// The color index of every photosite of a row, for each row of an RGB
+/// pattern: a read a photosite, where [`CfaPattern::color_at`] divides
+/// twice. Shared with [`super::segments`].
+pub(crate) struct ColorRows {
+    width: usize,
+    period: usize,
+    colors: Vec<u8>,
+}
+
+impl ColorRows {
+    /// `pattern` must be RGB.
+    pub(crate) fn new(pattern: &CfaPattern, width: usize) -> Self {
+        let colors = (0..pattern.height)
+            .flat_map(|y| (0..width).map(move |x| (y, x)))
+            .map(|(y, x)| {
+                let c = pattern.color_at(y, x).rgb_index();
+                c.expect("RGB pattern checked by the caller") as u8
+            })
+            .collect();
+        Self {
+            width,
+            period: pattern.height,
+            colors,
+        }
+    }
+
+    /// The colors along sensor row `y`.
+    #[inline]
+    pub(crate) fn row(&self, y: usize) -> &[u8] {
+        &self.colors[(y % self.period) * self.width..][..self.width]
+    }
+}
+
 /// The opposed average at photosite `(x, y)` of color `c` in cube-root
 /// space: per-channel means of the 3x3 neighborhood, cube-rooted, the
 /// mean of the two other channels. Shared with [`super::segments`].
@@ -169,7 +236,7 @@ pub(crate) fn opposed_root(
     samples: &[f32],
     width: usize,
     height: usize,
-    pattern: &CfaPattern,
+    colors: &ColorRows,
     x: usize,
     y: usize,
     c: usize,
@@ -177,11 +244,9 @@ pub(crate) fn opposed_root(
     let mut sum = [0.0f32; 3];
     let mut cnt = [0u32; 3];
     for ny in y.saturating_sub(1)..(y + 2).min(height) {
+        let colors = colors.row(ny);
         for nx in x.saturating_sub(1)..(x + 2).min(width) {
-            let k = pattern
-                .color_at(ny, nx)
-                .rgb_index()
-                .expect("RGB pattern checked by the caller");
+            let k = usize::from(colors[nx]);
             sum[k] += samples[ny * width + nx].max(0.0);
             cnt[k] += 1;
         }
@@ -196,6 +261,16 @@ pub(crate) fn opposed_root(
     0.5 * (mean((c + 1) % 3) + mean((c + 2) % 3))
 }
 
+/// What [`Mosaic::measure`] found.
+struct Measured {
+    stats: HighlightStats,
+    /// The level an all-clipped neighborhood takes.
+    white: f32,
+    /// A bit per channel for each 3x3 block of photosites: set where
+    /// one of that channel is clipped.
+    mask: Vec<u8>,
+}
+
 /// The mosaic with what the reconstruction needs to know about it.
 /// `CUT` false reads the samples as they are, and the reads cost what
 /// they did before there was a cut.
@@ -203,7 +278,7 @@ struct Mosaic<'a, const CUT: bool> {
     samples: &'a [f32],
     width: usize,
     height: usize,
-    pattern: &'a CfaPattern,
+    colors: ColorRows,
     clips: [f32; 3],
     /// Each color's sample is read cut here: infinite for the mosaic
     /// as it is.
@@ -215,7 +290,7 @@ impl<'a, const CUT: bool> Mosaic<'a, CUT> {
         samples: &'a [f32],
         width: usize,
         height: usize,
-        pattern: &'a CfaPattern,
+        pattern: &CfaPattern,
         clips: [f32; 3],
         cut: [f32; 3],
     ) -> Result<Self> {
@@ -234,24 +309,15 @@ impl<'a, const CUT: bool> Mosaic<'a, CUT> {
             samples,
             width,
             height,
-            pattern,
+            colors: ColorRows::new(pattern, width),
             clips,
             cut,
         })
     }
 
+    /// The sample `v`, of color `c`, cut. A NaN passes as it is.
     #[inline]
-    fn color(&self, x: usize, y: usize) -> usize {
-        self.pattern
-            .color_at(y, x)
-            .rgb_index()
-            .expect("RGB pattern checked by the caller")
-    }
-
-    /// The sample at `i`, of color `c`, cut. A NaN passes as it is.
-    #[inline]
-    fn read(&self, i: usize, c: usize) -> f32 {
-        let v = self.samples[i];
+    fn read(&self, v: f32, c: usize) -> f32 {
         if CUT && v > self.cut[c] {
             self.cut[c]
         } else {
@@ -259,40 +325,50 @@ impl<'a, const CUT: bool> Mosaic<'a, CUT> {
         }
     }
 
-    /// What nothing clipped measures: no votes, no offset.
-    fn stats_unclipped(&self) -> HighlightStats {
-        HighlightStats::default()
+    /// The photosites of row `y` whose own channel is set in their
+    /// block of `grid`, left to right, each with its color.
+    #[inline]
+    fn flagged<'g>(
+        &'g self,
+        grid: &'g [u8],
+        y: usize,
+    ) -> impl Iterator<Item = (usize, usize)> + 'g {
+        let mw = self.width.div_ceil(3);
+        let colors = self.colors.row(y);
+        grid[(y / 3) * mw..][..mw]
+            .iter()
+            .enumerate()
+            .filter(|&(_, &bits)| bits != 0)
+            .flat_map(move |(bx, &bits)| {
+                (3 * bx..(3 * bx + 3).min(self.width))
+                    .map(|x| (x, usize::from(colors[x])))
+                    .filter(move |&(_, c)| bits >> c & 1 != 0)
+            })
     }
 
-    /// The clipped count, the votes, and the chrominance offset, and
-    /// the level an all-clipped neighborhood takes; `None` when nothing
-    /// is clipped.
-    fn measure(&self) -> Option<(HighlightStats, f32)> {
+    /// The clipped count, the votes, and the chrominance offset, the
+    /// level an all-clipped neighborhood takes, and where the clipped
+    /// photosites are; `None` when nothing is clipped.
+    fn measure(&self) -> Option<Measured> {
         let (width, height, clips) = (self.width, self.height, self.clips);
-        let color = |x: usize, y: usize| self.color(x, y);
 
         // Clipped mask per channel on a grid of 3x3 blocks.
         let mw = width.div_ceil(3);
         let mh = height.div_ceil(3);
-        let block = |x: usize, y: usize| (y / 3) * mw + x / 3;
         // A row of blocks at a time, in parallel; the count is a sum
         // of whole numbers, the same however the rows are shared.
-        let mut mask = vec![[false; 3]; mw * mh];
+        let mut mask = vec![0u8; mw * mh];
         let clipped: usize = mask
             .par_chunks_mut(mw)
             .enumerate()
             .map(|(by, row)| {
                 let mut n = 0;
                 for y in 3 * by..(3 * by + 3).min(height) {
-                    // The pattern's colors along this row, once.
-                    let colors: Vec<usize> = (0..self.pattern.width.min(width))
-                        .map(|x| color(x, y))
-                        .collect();
                     let line = &self.samples[y * width..(y + 1) * width];
-                    for (x, _) in line.iter().enumerate() {
-                        let c = colors[x % colors.len()];
-                        if self.read(y * width + x, c) >= clips[c] {
-                            row[x / 3][c] = true;
+                    for (x, (&v, &c)) in line.iter().zip(self.colors.row(y)).enumerate() {
+                        let c = usize::from(c);
+                        if self.read(v, c) >= clips[c] {
+                            row[x / 3] |= 1 << c;
                             n += 1;
                         }
                     }
@@ -310,23 +386,7 @@ impl<'a, const CUT: bool> Mosaic<'a, CUT> {
 
         // Dilate each channel's mask by about three blocks so the
         // photosites just outside the clipped area are found.
-        let dilated: Vec<[bool; 3]> = (0..mw * mh)
-            .into_par_iter()
-            .map(|i| {
-                let (bx, by) = (i % mw, i / mw);
-                let safe = bx >= 3 && by >= 3 && bx < mw - 3 && by < mh - 3;
-                if !safe {
-                    return mask[i];
-                }
-                let mut out = [false; 3];
-                for (c, o) in out.iter_mut().enumerate() {
-                    *o = DILATION.iter().any(|&(dx, dy)| {
-                        mask[(by as isize + dy) as usize * mw + (bx as isize + dx) as usize][c]
-                    });
-                }
-                out
-            })
-            .collect();
+        let dilated = dilate(&mask, mw, mh);
 
         // Chrominance offset: unclipped photosites near clipped ones,
         // the difference between what they read and what the opposed
@@ -337,10 +397,9 @@ impl<'a, const CUT: bool> Mosaic<'a, CUT> {
         let rows = (0..height).into_par_iter().map(|y| {
             let mut sums = [0.0f64; 3];
             let mut votes = [0usize; 3];
-            for x in 0..width {
-                let c = color(x, y);
-                let v = self.read(y * width + x, c);
-                if v > lo[c] && v < clips[c] && dilated[block(x, y)][c] {
+            for (x, c) in self.flagged(&dilated, y) {
+                let v = self.read(self.samples[y * width + x], c);
+                if v > lo[c] && v < clips[c] {
                     let (ref_avg, _) = self.refavg(x, y, c);
                     sums[c] += f64::from(v - ref_avg);
                     votes[c] += 1;
@@ -368,25 +427,25 @@ impl<'a, const CUT: bool> Mosaic<'a, CUT> {
             };
         }
         let white = clips.iter().copied().fold(0.0f32, f32::max) / CLIP_MAGIC;
-        Some((stats, white))
+        Some(Measured { stats, white, mask })
     }
 
-    /// The photosite at `(x, y)` filled: never below what it reads, a
-    /// neighborhood with nothing unclipped in it at neutral `white`;
-    /// one under its clip as it reads.
+    /// The value the photosite at `(x, y)` is rebuilt at: never below
+    /// what it reads, a neighborhood with nothing unclipped in it at
+    /// neutral white; `None` for one under its clip, which stands.
     #[inline]
-    fn filled(&self, x: usize, y: usize, stats: &HighlightStats, white: f32) -> f32 {
-        let c = self.color(x, y);
-        let v = self.read(y * self.width + x, c);
+    fn filled(&self, x: usize, y: usize, measured: &Measured) -> Option<f32> {
+        let c = usize::from(self.colors.row(y)[x]);
+        let v = self.read(self.samples[y * self.width + x], c);
         if v >= self.clips[c] {
             let (ref_avg, all_clipped) = self.refavg(x, y, c);
-            if all_clipped {
-                white
+            Some(if all_clipped {
+                measured.white
             } else {
-                v.max(ref_avg + stats.chrominance[c])
-            }
+                v.max(ref_avg + measured.stats.chrominance[c])
+            })
         } else {
-            v
+            None
         }
     }
 
@@ -400,9 +459,11 @@ impl<'a, const CUT: bool> Mosaic<'a, CUT> {
         let mut cnt = [0u32; 3];
         let mut all_clipped = true;
         for ny in y.saturating_sub(1)..(y + 2).min(self.height) {
-            for nx in x.saturating_sub(1)..(x + 2).min(self.width) {
-                let k = self.color(nx, ny);
-                let v = self.read(ny * self.width + nx, k);
+            let near = x.saturating_sub(1)..(x + 2).min(self.width);
+            let line = &self.samples[ny * self.width..][..self.width];
+            for (&v, &k) in line[near.clone()].iter().zip(&self.colors.row(ny)[near]) {
+                let k = usize::from(k);
+                let v = self.read(v, k);
                 all_clipped &= v >= self.clips[k];
                 sum[k] += v.max(0.0);
                 cnt[k] += 1;
@@ -492,6 +553,35 @@ mod tests {
             assert!(seen.insert(d), "{d:?} twice");
             assert!(d.0.abs() <= 3 && d.1.abs() <= 3);
             assert!(d.0.abs() + d.1.abs() < 6, "corner {d:?} should be cut");
+        }
+    }
+
+    /// The row at a time dilation is the footprint read block by block,
+    /// the three channels apart, down to grids too small to dilate.
+    #[test]
+    fn dilation_is_the_footprint_block_by_block() {
+        for (mw, mh) in [(31, 23), (7, 7), (6, 9), (9, 6), (2, 2)] {
+            let mask: Vec<u8> = (0..mw * mh)
+                .map(|i| match i * 37 % 101 {
+                    0 => 1,
+                    1 => 2,
+                    2 => 6,
+                    _ => 0,
+                })
+                .collect();
+            let want: Vec<u8> = (0..mw * mh)
+                .map(|i| {
+                    let (x, y) = ((i % mw) as isize, (i / mw) as isize);
+                    let inside = |v: isize, n: usize| v >= 3 && v < n as isize - 3;
+                    if !inside(x, mw) || !inside(y, mh) {
+                        return mask[i];
+                    }
+                    DILATION.iter().fold(0, |bits, (dx, dy)| {
+                        bits | mask[(y + dy) as usize * mw + (x + dx) as usize]
+                    })
+                })
+                .collect();
+            assert_eq!(dilate(&mask, mw, mh), want, "{mw}x{mh}");
         }
     }
 

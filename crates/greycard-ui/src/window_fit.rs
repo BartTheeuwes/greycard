@@ -299,11 +299,14 @@ impl slint::winit_030::CustomApplicationHandler for Handler {
 
     fn exiting(
         &mut self,
-        _event_loop: &slint::winit_030::winit::event_loop::ActiveEventLoop,
+        event_loop: &slint::winit_030::winit::event_loop::ActiveEventLoop,
     ) -> slint::winit_030::EventResult {
         // Before the close's write, which reads what was kept.
         kept::exiting();
-        crate::panel::startup::exiting();
+        // A loop asked to exit (the window closed) returns, and the rest
+        // of the close runs after it. One that was not is ended by
+        // AppKit's terminate, the menu's Quit and Cmd+Q.
+        crate::panel::startup::exiting(cfg!(target_os = "macos") && !event_loop.exiting());
         slint::winit_030::EventResult::Propagate
     }
 }

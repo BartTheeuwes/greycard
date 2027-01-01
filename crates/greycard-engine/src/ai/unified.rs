@@ -5,7 +5,8 @@
 //! oldest bases let go before the way steps down), what the last
 //! removal left let go before one that runs other graphs where the two
 //! would not fit ([`lets_go_before`]), and the remove's sessions given
-//! back once that memory is needed.
+//! back once that memory is needed. Every other model's guard counts the
+//! same room there ([`Ai::fit_shared`]) and lets the same go.
 //!
 //! The machine's way ([`greycard_ai::remove::policy`]) is chosen by its
 //! size alone, off Apple's hardware by the models' share of it
@@ -196,6 +197,122 @@ pub fn lets_go_before(left: Option<u64>, next: u64, room: Option<u64>, kept: boo
     kept && matches!((left, room), (Some(l), Some(r)) if l.saturating_add(next) > r)
 }
 
+/// Whether a removal run in `way`, of `next` bytes at its peak, wants
+/// ONNX Runtime's WebGPU context to itself: one session at a time, and
+/// that for want of `room`, whether fitted down to it (`lets_unet_go`) or
+/// past the room even so. Its figure holds only where each of its
+/// sessions gives back what it took, and none does while another model's
+/// lives; those load again in about a second. Never where the UNet is
+/// kept open, which would go with them, nor with room or none known.
+pub fn goes_alone(
+    way: greycard_ai::remove::Way,
+    lets_unet_go: bool,
+    next: u64,
+    room: Option<u64>,
+) -> bool {
+    !way.memory.keeps_unet() && room.is_some_and(|r| lets_unet_go || next > r)
+}
+
+/// The room for a model about to run on unified memory: what is free
+/// beside the editor (`beside`), the shelf's bases counted as gone and
+/// what the open frame's work takes meanwhile left out, and off Apple's
+/// hardware no more than the models' `share` and what the system could
+/// give (`available`), with what the models hold already (`own`) its own
+/// to give ([`greycard_ai::ram::unified_room`]). None where neither is
+/// known. The one reckoning of it: the remove's way
+/// ([`Ai::fit_removal`]) and every other model's guard
+/// ([`Ai::fit_shared`]) are fitted to it.
+pub fn room_beside(
+    beside: Option<crate::memory::Beside>,
+    share: Option<u64>,
+    available: Option<u64>,
+    own: u64,
+) -> Option<u64> {
+    let room = beside.map(|b| b.room.saturating_add(b.shelf).saturating_sub(b.during));
+    let pressed = share.map(|s| greycard_ai::ram::unified_room(s, available, own));
+    match (room, pressed) {
+        (Some(r), Some(p)) => Some(r.min(p)),
+        (r, p) => r.or(p),
+    }
+}
+
+/// A machine whose GPU shares its memory, as a model's guard reads it
+/// ([`Ai::fit_shared`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedMachine {
+    /// Its physical memory.
+    pub ram: u64,
+    /// What the system could give without swapping, where it says.
+    pub available: Option<u64>,
+    /// Apple's hardware, which the models' share does not hold
+    /// ([`greycard_ai::remove::Machine::sized`]).
+    pub apple: bool,
+}
+
+impl SharedMachine {
+    /// This machine, where its GPU shares its memory and it says how
+    /// much it has. Asks for the adapter where nothing has yet, as the
+    /// card's free figure does.
+    #[cfg(not(any(test, feature = "testing")))]
+    fn here() -> Option<Self> {
+        if !greycard_ai::remove::fits_room(greycard_ai::runtime::webgpu_unified()) {
+            return None;
+        }
+        Some(Self {
+            ram: greycard_ai::ram::physical()?,
+            available: greycard_ai::ram::available(),
+            apple: greycard_ai::remove::APPLE,
+        })
+    }
+
+    /// The room for a model on it ([`room_beside`]). With no open frame
+    /// known (an export, a merge, the command line) `beside` is what the
+    /// editor may take of the machine in all
+    /// ([`crate::memory::Machine`]), nothing counted as held.
+    pub fn room(self, beside: Option<crate::memory::Beside>, own: u64) -> u64 {
+        use greycard_ai::remove::Machine;
+        let share = Machine::sized(Some(self.ram), Some(true), self.apple).share();
+        let beside = beside.unwrap_or(self.alone());
+        room_beside(Some(beside), share, self.available, own).unwrap_or(0)
+    }
+
+    fn alone(self) -> crate::memory::Beside {
+        crate::memory::Beside {
+            room: crate::memory::Machine::of(self.ram).allowance,
+            during: 0,
+            need: 0,
+            shelf: 0,
+        }
+    }
+}
+
+/// Whether the other models' WebGPU sessions, `held` bytes between them
+/// (none with none open), go before a model of `peak` bytes at its peak
+/// on unified memory: only where it is short of the `room` for it, which
+/// counts the whole shelf as gone ([`room_beside`]), as before a removal
+/// ([`goes_alone`]). A base is made again at rest; a session's load is
+/// waited for.
+pub fn sessions_go(peak: u64, held: Option<u64>, room: u64) -> bool {
+    held.is_some_and(|h| peak.saturating_add(h) > room)
+}
+
+/// The tile the learned denoiser `model` runs at on unified memory where
+/// its own, `tile`, is `short` bytes short: the largest that fits, its
+/// own or one of [`DENOISE_SMALLER_TILES`], else the least; and what it
+/// is short of even so. It is never refused there, as no removal is.
+pub fn shared_tile(model: &Model, tile: usize, short: u64) -> (usize, u64) {
+    let left = |t: usize| {
+        (denoise_peak_of(model, t).saturating_add(short))
+            .saturating_sub(denoise_peak_of(model, tile))
+    };
+    let t = std::iter::once(tile)
+        .chain(DENOISE_SMALLER_TILES)
+        .filter(|&t| t <= tile)
+        .find(|&t| left(t) == 0)
+        .unwrap_or(denoise_least(tile));
+    (t, left(t))
+}
+
 /// On unified memory, where the card's free figure is never known and
 /// [`give_back_card`] lets nothing go: the remove's sessions let go at
 /// `moment` where [`unified_release`] says they are needed, with
@@ -303,13 +420,49 @@ pub fn give_back_unified(
     true
 }
 
+/// The figures a model's guard counted on unified memory, for the log:
+/// the `room` for it and its `peak`, what other sessions hold where any
+/// are open, and what was read of the `machine`.
+fn shared_said(
+    what: &str,
+    (room, peak): (u64, u64),
+    held: Option<u64>,
+    machine: SharedMachine,
+) -> String {
+    let held = held.map_or(String::new(), |h| {
+        format!(", {} GiB held by other models' sessions", gib_said(h))
+    });
+    let available = machine.available.map_or(String::new(), |a| {
+        format!(", the system able to give {} GiB", gib_said(a))
+    });
+    format!(
+        "{what}: {} GiB free for it beside the editor on unified memory, {} GiB at its peak{held}; a machine of {} GiB{available}",
+        gib_said(room),
+        gib_said(peak),
+        gib_said(machine.ram),
+    )
+}
+
+/// The log's word of a model `left` bytes short on unified memory once
+/// all that may go has, none where it fits.
+pub(super) fn said_short_still(what: &str, left: u64) {
+    if left > 0 {
+        tracing::info!(
+            "{what}: {} GiB short still, with nothing more to let go: it runs all the same",
+            gib_said(left)
+        );
+    }
+}
+
 impl Ai {
     /// What is free of the machine's memory beside the editor for the
     /// fills about to be made ([`crate::memory::Beside`]): on unified
     /// memory the remove's way is fitted to it
     /// ([`greycard_ai::remove::Remove::fit_to`]) and the shelf's bases
     /// let go for it ([`Ai::set_shelf_let_go`]); none to leave the
-    /// machine's way, after the round.
+    /// machine's way, after the round. The other models' guards read it
+    /// too ([`Ai::fit_shared`]), in a round of fills and wherever else the
+    /// worker sets it: the open frame's develops and its masks.
     pub fn set_fill_room(&mut self, room: Option<crate::memory::Beside>) {
         self.fill_room = room;
     }
@@ -399,8 +552,10 @@ impl Ai {
     /// still past the room: as many as cover the shortfall, no more.
     /// Where the last removal ran other graphs and what it left would
     /// not fit beside this one's ([`lets_go_before`]), every WebGPU
-    /// session goes first. Elsewhere, or with no room known, the remove
-    /// is as it was and nothing goes.
+    /// session goes first; and so where the way fitted is one session at a
+    /// time for want of room ([`goes_alone`]), since what a session lets go
+    /// is given back only once no other lives. Elsewhere, or with no room
+    /// known, the remove is as it was and nothing goes.
     pub(super) fn fit_removal(&mut self, patch: &Patch, size: usize) {
         let name = patch.name();
         let Some(remove) = self.remove.as_ref() else {
@@ -417,14 +572,7 @@ impl Ai {
         // The room beside the editor, held to the models' share and to
         // what the system could give as the round began, off Apple's
         // hardware.
-        let room = beside.map(|b| b.room.saturating_add(b.shelf).saturating_sub(b.during));
-        let pressed = remove
-            .share()
-            .map(|s| greycard_ai::ram::unified_room(s, self.fill_available, own));
-        let room = match (room, pressed) {
-            (Some(r), Some(p)) => Some(r.min(p)),
-            (r, p) => r.or(p),
-        };
+        let room = room_beside(beside, remove.share(), self.fill_available, own);
         // What the last removal left, read before the fit takes this
         // one's side.
         let left = remove.left_for_other(steps_for(patch), size);
@@ -435,6 +583,7 @@ impl Ai {
         remove.fit_to(room, size);
         let way = remove.way();
         let unified = remove.fits();
+        let lets_unet_go = remove.lets_unet_go();
         #[cfg(any(test, feature = "testing"))]
         self.ways_by_test.push(way);
         if !unified {
@@ -455,6 +604,18 @@ impl Ai {
                     "fill {name}: another thread's model is running, its sessions kept; what the last removal left goes once it lets them go"
                 );
             }
+        } else if goes_alone(way, lets_unet_go, next, room)
+            && let Some(alive) = self.context_kept()
+        {
+            tracing::info!(
+                "fill {name}: {} GiB free for it on unified memory, and {alive} open, beside which ONNX Runtime's WebGPU context would keep each of its three sessions' memory: every WebGPU session let go first",
+                gib_said(room.unwrap_or(0))
+            );
+            if self.let_go_context() {
+                tracing::info!(
+                    "fill {name}: another thread's model is running, its sessions kept: the removal holds what each of its own leaves"
+                );
+            }
         }
         let Some(b) = beside else {
             return;
@@ -466,15 +627,210 @@ impl Ai {
         if short == 0 {
             return;
         }
-        let Some(let_go) = self.shelf_let_go.as_mut() else {
+        let Some(bytes) = self.let_shelf_go(&format!("fill {name}"), short) else {
             return;
         };
-        let (went, bytes) = let_go(short);
+        said_short_still(&format!("fill {name}"), short.saturating_sub(bytes));
+    }
+
+    /// The oldest of the shelf's bases let go for `what`, `short` bytes
+    /// short beside the editor on unified memory: the bytes that went,
+    /// said in the log. None with no shelf lent.
+    fn let_shelf_go(&mut self, what: &str, short: u64) -> Option<u64> {
+        let (went, bytes) = self.shelf_let_go.as_mut()?(short);
         tracing::info!(
-            "fill {name}: {} GiB short beside the editor on unified memory: {went} of the shelf's bases let go, {} GiB",
+            "{what}: {} GiB short beside the editor on unified memory: {went} of the shelf's bases let go, {} GiB",
             gib_said(short),
             gib_said(bytes)
         );
+        Some(bytes)
+    }
+
+    /// The machine a model's guard counts its room on, where its GPU
+    /// shares its memory; none on a card, whose own free figure is read
+    /// instead ([`Ai::free_memory`]). A test's is what it set, never the
+    /// machine running it. What the system could give is read now, not as
+    /// a round began ([`Ai::set_fill_available`]): what has gone since is
+    /// in it, as it is out of what is held.
+    fn shared_machine(&self) -> Option<SharedMachine> {
+        #[cfg(any(test, feature = "testing"))]
+        let machine = self.machine_by_test;
+        #[cfg(not(any(test, feature = "testing")))]
+        let machine = SharedMachine::here();
+        machine
+    }
+
+    /// About what the session `name` ([`Ai::other_webgpu_sessions`])
+    /// holds between runs.
+    fn session_holds(&self, name: &str) -> u64 {
+        #[cfg(any(test, feature = "testing"))]
+        if name == "a test's" {
+            return self.freed_by_test;
+        }
+        if let Some((id, d)) = self.denoiser.as_ref().filter(|(id, _)| *id == name) {
+            return greycard_ai::registry::MODELS
+                .iter()
+                .find(|m| m.id == *id)
+                .map_or(0, |m| denoise_peak_of(m, d.tiling().tile));
+        }
+        session_held(name)
+    }
+
+    /// What WebGPU sessions other than `me`, the asking model's own,
+    /// hold of unified memory: this one's, those lent for the round
+    /// ([`Ai::lend_others`]), and what the removals left in the context
+    /// while any session keeps it. None with none open; a holder on
+    /// another thread ([`Elsewhere`]) counts as open, its bytes not known.
+    /// And what `me` holds itself, nothing where it is not open.
+    fn shared_held(&self, me: &str) -> (Option<u64>, u64) {
+        let mut open = self.elsewhere.iter().any(|e| e.holds_webgpu());
+        let (mut others, mut own) = (0u64, 0u64);
+        for name in self.other_webgpu_sessions() {
+            if name == me {
+                own = self.session_holds(name);
+            } else {
+                open = true;
+                others = others.saturating_add(self.session_holds(name));
+            }
+        }
+        for ai in self.lent.iter().flatten() {
+            for name in ai.other_webgpu_sessions() {
+                open = true;
+                others = others.saturating_add(ai.session_holds(name));
+            }
+        }
+        let unet = greycard_ai::remove::unet_open();
+        #[cfg(any(test, feature = "testing"))]
+        let unet = unet || self.unet_by_test.is_some();
+        let ais = || std::iter::once(self).chain(self.lent.iter().flatten());
+        let vae = ais().any(|a| a.remove.as_ref().is_some_and(Remove::holds_vae));
+        // The removals' buffers stay while any session does, `me`'s too.
+        let left = unet || vae || ((open || own > 0) && ais().any(|a| a.removes_ran));
+        if left {
+            open = true;
+            let held = ais()
+                .filter_map(|a| a.remove.as_ref())
+                .map(Remove::held)
+                .max()
+                .unwrap_or(greycard_ai::remove::UNET_ON_CARD);
+            others = others.saturating_add(held);
+        }
+        (open.then_some(others), own)
+    }
+
+    /// The open frame's learned pair `pair`, so many bytes, lent for a
+    /// learned mask: gone where the mask's model runs and is short of the
+    /// room ([`Ai::fit_shared`]), else back by [`Ai::take_pair`]. The room
+    /// set with it ([`Ai::set_fill_room`]) counts it as held.
+    pub fn lend_pair(&mut self, pair: (crate::walk::DroppedPair, u64)) {
+        self.pair_lent = Some(pair);
+    }
+
+    /// The pair lent, back, or none where it went or none was lent.
+    pub fn take_pair(&mut self) -> Option<crate::walk::DroppedPair> {
+        self.pair_lent.take().map(|(pair, _)| pair)
+    }
+
+    /// The room set for the window's work ([`Ai::set_fill_room`]) as it
+    /// is with the pair lent let go ([`Ai::lend_pair`]).
+    fn room_less_pair(&self) -> Option<crate::memory::Beside> {
+        let pair = self.pair_lent.as_ref().map_or(0, |(_, bytes)| *bytes);
+        self.fill_room.map(|b| crate::memory::Beside {
+            room: b.room.saturating_add(pair),
+            ..b
+        })
+    }
+
+    /// What is free for the model `me` on unified memory as it stands,
+    /// the pair lent and the shelf's bases counted as gone and the other
+    /// models' sessions as staying: nothing is let go. None on a card.
+    pub(crate) fn shared_free(&self, me: &str) -> Option<u64> {
+        let machine = self.shared_machine()?;
+        let (others, own) = self.shared_held(me);
+        let others = others.unwrap_or(0);
+        let room = machine.room(self.room_less_pair(), own.saturating_add(others));
+        Some(room.saturating_sub(others))
+    }
+
+    /// Room for a model about to run on unified memory, `peak` bytes at
+    /// its peak: counted as a removal's is ([`room_beside`]), and where
+    /// it is short, what goes before a removal goes before it: the open
+    /// frame's learned pair where it is lent ([`Ai::lend_pair`]), the
+    /// shelf's oldest bases by as much as it is short still, and the
+    /// other models' WebGPU sessions where those are not enough
+    /// ([`sessions_go`]). `what` is its name
+    /// in the log and `me` its session's ([`Ai::other_webgpu_sessions`]),
+    /// which may go with the others: the caller loads it after. None on a
+    /// card, where nothing is read or let go; else the bytes it is short
+    /// of still. It is refused nothing, as a removal is not. Its figures
+    /// are in the log whether it fits or not.
+    pub(super) fn fit_shared(&mut self, what: &str, me: &str, peak: u64) -> Option<u64> {
+        let machine = self.shared_machine()?;
+        let (mut others, own) = self.shared_held(me);
+        let gone = self.room_less_pair();
+        let room = machine.room(gone, own.saturating_add(others.unwrap_or(0)));
+        tracing::info!("{}", shared_said(what, (room, peak), others, machine));
+        if sessions_go(peak, others, room) && self.let_go_for_shared(what) {
+            others = None;
+        }
+        let held = others.unwrap_or(0);
+        let taken = peak.saturating_add(held);
+        let short = |b: Option<crate::memory::Beside>| {
+            let b = b.unwrap_or(machine.alone());
+            taken.saturating_add(b.during).saturating_sub(b.room)
+        };
+        let mut asked = short(self.fill_room);
+        if asked > 0
+            && let Some((pair, bytes)) = self.pair_lent.take()
+        {
+            // Freed here, before the model takes its room.
+            drop(pair);
+            tracing::info!(
+                "{what}: {} GiB short beside the editor on unified memory: the open frame's learned pair let go, {} GiB",
+                gib_said(asked),
+                gib_said(bytes)
+            );
+            asked = short(gone);
+            // Out of the room for the models after it too.
+            self.fill_room = gone;
+        }
+        let given = if asked > 0 {
+            self.let_shelf_go(what, asked).unwrap_or(0)
+        } else {
+            0
+        };
+        // Nor are the bases gone counted again for a model after it.
+        if let Some(b) = self.fill_room.as_mut() {
+            let went = given.min(b.shelf);
+            b.room = b.room.saturating_add(went);
+            b.shelf -= went;
+        }
+        Some(asked.saturating_sub(given).max(taken.saturating_sub(room)))
+    }
+
+    /// Every WebGPU session let go for `what`, short on unified memory
+    /// ([`Ai::let_go_context`]). Not while a merge runs, whose denoiser
+    /// shares the context ([`give_back_lock`]). True when they went, none
+    /// kept by another thread's run.
+    fn let_go_for_shared(&mut self, what: &str) -> bool {
+        let Some(_hold) = give_back_lock() else {
+            tracing::info!("{what}: a merge runs, and the models' sessions are kept");
+            return false;
+        };
+        if self.let_go_context() || greycard_ai::remove::unet_open() {
+            tracing::info!(
+                "{what}: the WebGPU sessions let go but one in use or being opened, which keeps the memory until it is done"
+            );
+            return false;
+        }
+        self.removes_ran = false;
+        for a in self.lent.iter_mut().flatten() {
+            a.removes_ran = false;
+        }
+        tracing::info!(
+            "{what}: every WebGPU session let go first; each loads again at its next use"
+        );
+        true
     }
 
     /// What keeps ONNX Runtime's one WebGPU context alive beside the

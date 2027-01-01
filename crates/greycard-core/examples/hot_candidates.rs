@@ -54,7 +54,7 @@ fn main() {
             w,
             h,
             &pattern,
-            &noise.model,
+            &noise.measured(),
             sigmas,
             ratio,
             Cluster {

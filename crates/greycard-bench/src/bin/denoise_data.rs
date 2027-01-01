@@ -239,7 +239,10 @@ fn export_one(file: &Path, out: &Path, stem: &str, min_mean: f32) -> Result<Opti
         return Ok(None);
     }
 
-    let noise = estimate_noise(&mosaic, w, h, &pattern)?;
+    // The level before any raise for clumps: what the product hands the
+    // dual demosaic, and one meaning for every frame's label.
+    let estimate = estimate_noise(&mosaic, w, h, &pattern)?;
+    let noise = estimate.measured();
 
     let mut balanced = mosaic.clone();
     apply_gains_cfa(&mut balanced, w, &pattern, gains);
@@ -249,7 +252,7 @@ fn export_one(file: &Path, out: &Path, stem: &str, min_mean: f32) -> Result<Opti
         h,
         &pattern,
         DemosaicMethod::AmazeVng4,
-        DualContrast::Noise(noise.model.after_gains(gains)),
+        DualContrast::Noise(noise.after_gains(gains)),
     )?;
     drop(balanced);
     target.par_chunks_mut(3).for_each(|px| {
@@ -281,7 +284,7 @@ fn export_one(file: &Path, out: &Path, stem: &str, min_mean: f32) -> Result<Opti
         "pattern": colors,
         "gains": gains,
         "mean": mean,
-        "noise": { "a": noise.model.a, "b": noise.model.b, "blocks": noise.blocks },
+        "noise": { "a": noise.a, "b": noise.b, "blocks": estimate.blocks },
     });
     std::fs::write(
         out.join(format!("{stem}.json")),
@@ -297,7 +300,7 @@ fn export_one(file: &Path, out: &Path, stem: &str, min_mean: f32) -> Result<Opti
             .iso
             .map(|i| i.to_string())
             .unwrap_or_else(|| "?".into()),
-        noise.model.sigma(1, MID_GREY),
+        noise.sigma(1, MID_GREY),
     )))
 }
 

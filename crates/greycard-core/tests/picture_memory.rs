@@ -9,7 +9,9 @@ use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use greycard_core::decode::set_physical_memory;
-use greycard_core::picture::{decode_picture, decode_picture_path, heif_samples_path};
+use greycard_core::picture::{
+    ToSrgb, decode_picture, decode_picture_path, heif_samples_path, picture_decoder,
+};
 use image::{DynamicImage, ImageFormat};
 
 struct Counting;
@@ -123,6 +125,35 @@ fn progressive(n: u8) -> Vec<u8> {
     f
 }
 
+/// A profile that is not sRGB's: every colorant one value and every
+/// curve gamma 2, each held once and named by three tags.
+fn profile() -> Vec<u8> {
+    let mut icc = vec![0; 128];
+    icc[16..24].copy_from_slice(b"RGB XYZ ");
+    icc.extend(6u32.to_be_bytes());
+    for (sigs, at, len) in [
+        ([b"rXYZ", b"gXYZ", b"bXYZ"], 204u32, 20u32),
+        ([b"rTRC", b"gTRC", b"bTRC"], 224, 14),
+    ] {
+        for sig in sigs {
+            icc.extend(sig);
+            icc.extend(at.to_be_bytes());
+            icc.extend(len.to_be_bytes());
+        }
+    }
+    icc.extend(b"XYZ \0\0\0\0\0\0\x40\0\0\0\x40\0\0\0\x40\0");
+    icc.extend(b"curv\0\0\0\0\0\0\0\x01\x02\0");
+    icc
+}
+
+/// The picture at `path` as 8-bit sRGB, by `to`.
+fn srgb8(path: &std::path::Path, to: &ToSrgb) -> greycard_core::Result<()> {
+    let decoder = picture_decoder(image::ImageReader::open(path)?.with_guessed_format()?)?;
+    decoder.beside_srgb8(to)?;
+    drop(to.rgb8(&DynamicImage::from_decoder(decoder).unwrap()));
+    Ok(())
+}
+
 /// One way to read a picture.
 type Read<'a> = &'a dyn Fn() -> greycard_core::Result<()>;
 
@@ -186,16 +217,23 @@ fn a_picture_is_counted_at_what_reading_it_holds() {
         ("jxl", jxl),
     ];
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("picture-memory");
+    let own = ToSrgb::of_profile(None).unwrap();
+    let other = ToSrgb::of_profile(Some(&profile())).unwrap();
+    assert!(own.is_srgb() && !other.is_srgb());
     for (name, file) in files {
         std::fs::write(&path, &file).unwrap();
         let of_path = || decode_picture_path(&path).map(drop);
         let of_bytes = || decode_picture(&file).map(drop);
         let samples = || heif_samples_path(&path, None).map(drop);
-        let reads: [(&str, Read, u64); 3] = [
+        let as_srgb = || srgb8(&path, &own);
+        let profiled = || srgb8(&path, &other);
+        let reads: [(&str, Read, u64); 5] = [
             ("path", &of_path, 0),
             // The caller's bytes are held through it too.
             ("bytes", &of_bytes, file.len() as u64),
             ("samples", &samples, 0),
+            ("8-bit sRGB", &as_srgb, 0),
+            ("8-bit sRGB by a profile", &profiled, 0),
         ];
         for (read, run, beside) in reads {
             set_physical_memory(AMPLE);

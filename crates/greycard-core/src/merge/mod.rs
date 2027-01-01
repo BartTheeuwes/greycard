@@ -830,7 +830,9 @@ pub mod testing {
     use ::rawler::formats::tiff::{Rational, SRational};
     use ::rawler::imgop::xyz::Illuminant;
     use ::rawler::pixarray::PixU16;
-    use ::rawler::rawimage::{BlackLevel, CFAConfig, RawPhotometricInterpretation, WhiteLevel};
+    use ::rawler::rawimage::{
+        BlackLevel, CFAConfig, RawImageData, RawPhotometricInterpretation, WhiteLevel,
+    };
     use ::rawler::tags::{DngTag, ExifTag};
 
     /// The scene's light at a pixel and channel (R, G, B as the RGGB
@@ -978,7 +980,7 @@ pub mod testing {
         crate::dng::write_merged_dng(
             file,
             &raw,
-            &image,
+            image,
             [2.0, 1.0, 1.5],
             &crate::dng::LinearDngOptions {
                 headroom: Some(2.0),
@@ -1091,7 +1093,7 @@ pub mod testing {
         write_dng_of(
             path,
             "RGGB",
-            samples,
+            RawImageData::Integer(samples),
             (width, height),
             shutter,
             iso,
@@ -1117,7 +1119,7 @@ pub mod testing {
         write_dng_of(
             path,
             "RGGB",
-            samples,
+            RawImageData::Integer(samples),
             (width, height),
             (1, 100),
             100,
@@ -1167,7 +1169,29 @@ pub mod testing {
         write_dng_of(
             path,
             XTRANS,
-            samples,
+            RawImageData::Integer(samples),
+            (width, height),
+            shutter,
+            100,
+            model,
+            None,
+            (TAKEN, None),
+        );
+    }
+
+    /// [`write_dng`] with the samples stored as 32-bit floats, in the
+    /// same units.
+    pub fn write_float_dng(
+        path: &Path,
+        samples: Vec<f32>,
+        (width, height): (usize, usize),
+        shutter: (u32, u32),
+        model: &str,
+    ) {
+        write_dng_of(
+            path,
+            "RGGB",
+            RawImageData::Float(samples),
             (width, height),
             shutter,
             100,
@@ -1183,7 +1207,7 @@ pub mod testing {
     fn write_dng_of(
         path: &Path,
         pattern: &str,
-        samples: Vec<u16>,
+        samples: RawImageData,
         (width, height): (usize, usize),
         shutter: (u32, u32),
         iso: u16,
@@ -1198,9 +1222,9 @@ pub mod testing {
         camera.clean_make = camera.make.clone();
         camera.clean_model = camera.model.clone();
         camera.cfa = cfa.clone();
-        let raw = RawImage::new(
+        let mut raw = RawImage::new(
             camera,
-            PixU16::new_with(samples, width, height),
+            PixU16::new_with(vec![0; width * height], width, height),
             1,
             [2.0, 1.0, 1.5, f32::NAN],
             RawPhotometricInterpretation::Cfa(CFAConfig::new(&cfa, &PlaneColor::default())),
@@ -1208,6 +1232,7 @@ pub mod testing {
             Some(WhiteLevel::new(vec![u32::from(WHITE)])),
             false,
         );
+        raw.data = samples;
         let metadata = RawMetadata {
             exif: Exif {
                 exposure_time: Some(Rational::new(shutter.0, shutter.1)),

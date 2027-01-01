@@ -3,6 +3,9 @@ rem Take greycard back out. Double-click it, or:
 rem
 rem     uninstall.cmd
 rem
+rem It takes the files the install put in its folder, and the folder
+rem too when nothing else is in it.
+rem
 rem Settings, presets, the cached models and the thumbnail cache are
 rem left alone; they are under %APPDATA%\greycard and
 rem %LOCALAPPDATA%\greycard (the thumbnails in its thumbs folder, which

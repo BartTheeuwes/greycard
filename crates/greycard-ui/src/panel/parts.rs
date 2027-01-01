@@ -494,9 +494,10 @@ pub(crate) fn rearm(st: &mut State, app: &App) {
     else {
         return;
     };
-    let chosen = app.get_component().max(0) as usize;
+    let chosen = crate::panel::mask::chosen_row(app, &a.mask);
     // The chosen shape first, then any of the mask's that asks.
-    let key = std::iter::once(chosen)
+    let key = chosen
+        .into_iter()
         .chain(0..a.mask.components.len())
         .map(|c| (a.id, c))
         .find(|k| st.develop.part_asks.contains_key(k));
@@ -1338,14 +1339,13 @@ pub(crate) mod tests {
         assert_eq!(finding(""), "finding the part...");
     }
 
-    /// The menu in `mask.slint` and the table are the same labels, so
-    /// no entry asks for a part the table does not have; the whole
-    /// person first, on its own above the groups.
+    /// The shared People menu rows match `PARTS` in order, with Whole person
+    /// first above the grouped parts.
     #[test]
     fn the_menu_is_the_tables_labels() {
-        let slint = greycard_slint::MASK_SLINT;
+        let slint = greycard_slint::MASK_MENUS_SLINT;
         let mut menu: Vec<&str> = slint
-            .split("root.add-part(\"")
+            .split("root.part-picked(\"")
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
@@ -1359,16 +1359,19 @@ pub(crate) mod tests {
         assert_eq!(menu[0], "Whole person");
         // The button says People, under a two-person icon Subject's
         // one-person icon is told from.
-        let button = slint.split("parts-button := PanelButton {").nth(1).unwrap();
+        let button = greycard_slint::MASK_SLINT
+            .split("parts-button := PanelButton {")
+            .nth(1)
+            .unwrap();
         assert!(button.contains("text: @tr(\"People\");"));
         assert!(button.contains("users-round.svg"));
-        let first = button.split("PopMenu {").nth(1).unwrap();
+        let first = slint.split("component PeopleRows").nth(1).unwrap();
         let (top, rest) = first.split_once("PopLine").unwrap();
         assert_eq!(top.matches("PopItem").count(), 1, "{top}");
-        assert!(top.contains("add-part(\"Whole person\""));
+        assert!(top.contains("part-picked(\"Whole person\""));
         let group = rest.split("PopItem").nth(1).unwrap();
         assert!(
-            group.contains("text: @tr(\"Face\"); enabled: false"),
+            group.contains("text: @tr(\"Face\");") && group.contains("enabled: false"),
             "{group}"
         );
     }

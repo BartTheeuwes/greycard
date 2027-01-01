@@ -9,9 +9,9 @@ use greycard_core::decode::RawlerDecoder;
 use greycard_core::develop::defringe;
 use greycard_core::develop::dehaze::{self, DehazeOptions};
 use greycard_core::develop::denoise::{
-    DEFAULT_CHROMA, DEFAULT_HYBRID_FROM, DenoiseMethod, DenoiseOptions, Strength,
+    DEFAULT_CHROMA, DEFAULT_HYBRID_FROM, DenoiseMethod, DenoiseOptions, Strength, denoise_rendered,
 };
-use greycard_core::develop::dual::{DualContrast, ThresholdSource};
+use greycard_core::develop::dual::{DualContrast, DualStats, ThresholdSource};
 use greycard_core::develop::hotpixels::{
     DEFAULT_OTHERS, DEFAULT_RATIO, DEFAULT_SIGMAS, HotPixelOptions,
 };
@@ -1519,6 +1519,25 @@ impl Targets {
     }
 }
 
+/// What a dual demosaic decided, as the log says it: the threshold,
+/// where it came from, and the share the method's soft half gave.
+fn dual_line(stats: &DualStats, method: Option<DemosaicMethod>) -> String {
+    let soft = match method {
+        Some(DemosaicMethod::Markesteijn3Bilinear | DemosaicMethod::MimizanBilinear) => "bilinear",
+        _ => "VNG4",
+    };
+    format!(
+        "dual demosaic contrast threshold {:.0}{}; {:.1}% of the frame from {soft}",
+        stats.threshold * 100.0,
+        match stats.source {
+            ThresholdSource::Noise => " at mid grey, from the noise model",
+            ThresholdSource::Tiles => " from the flattest tile",
+            ThresholdSource::Fixed => "",
+        },
+        stats.flat_fraction * 100.0
+    )
+}
+
 /// The demosaic for a raw of `layout`: the one asked when its mosaic
 /// takes it, refused in words when it does not; the mosaic's default
 /// when none was asked.
@@ -1575,8 +1594,8 @@ fn run_develop(
             outputs,
             lens,
             detail,
-            after.dehaze,
-            after.sharpen,
+            settings.denoise,
+            after,
             exposure,
         );
     }
@@ -1673,16 +1692,7 @@ fn run_develop(
         }
     }
     if let Some(d) = &developed.dual {
-        tracing::info!(
-            "dual demosaic contrast threshold {:.0}{}; {:.1}% of the frame from VNG4",
-            d.threshold * 100.0,
-            match d.source {
-                ThresholdSource::Noise => " at mid grey, from the noise model",
-                ThresholdSource::Tiles => " from the flattest tile",
-                ThresholdSource::Fixed => "",
-            },
-            d.flat_fraction * 100.0
-        );
+        tracing::info!("{}", dual_line(d, developed.demosaic));
     }
     if let Some(n) = &developed.noise {
         let m = &n.model;
@@ -1699,6 +1709,14 @@ fn run_develop(
             m.b[2],
             n.blocks
         );
+        if n.raised != [1.0; 3] {
+            tracing::info!(
+                "its noise comes in clumps: that level is raised, R {:.2} G {:.2} B {:.2} times the variance measured",
+                n.raised[0],
+                n.raised[1],
+                n.raised[2]
+            );
+        }
     }
     if let Some(h) = &developed.hot_pixels {
         tracing::info!(
@@ -1845,8 +1863,10 @@ fn run_develop(
     Ok(())
 }
 
-/// A picture that is not a raw: nothing to develop, so only the lens
-/// correction, the dehaze, the capture sharpening and the outputs apply; a DNG is
+/// A picture that is not a raw: nothing to develop, so only the
+/// profiled denoise (`denoising`, by the noise measured on the
+/// picture, first of all), the lens correction, the dehaze, the
+/// capture sharpening and the outputs apply; a DNG is
 /// refused, since there is no camera space to write. `exposure`
 /// reaches `--preview` the way it does on the raw path; `--ai-denoise`
 /// is the caller's to reject before this is called, since the learned
@@ -1864,8 +1884,8 @@ fn run_develop_picture(
     outputs: &Outputs<'_>,
     lens: &greycard_edit::Lens,
     detail: Option<LocalContrastOptions>,
-    dehazing: Option<DehazeOptions>,
-    sharpening: Option<sharpen::SharpenOptions>,
+    denoising: Option<DenoiseOptions>,
+    after: After,
     exposure: f64,
 ) -> Result<()> {
     anyhow::ensure!(
@@ -1896,6 +1916,14 @@ fn run_develop_picture(
     }
     greycard_core::exif::name_lens_from_spec(&mut p.metadata);
     let clip_level = p.clip_level();
+    if let Some(options) = &denoising {
+        let (w, h) = (p.image.width, p.image.height);
+        let stats = denoise_rendered(&mut p.image.data, w, h, options)?;
+        tracing::info!(
+            "denoised by the picture's own noise at strength {:.2}",
+            stats.nlm.map_or(stats.strength, |n| n.strength)
+        );
+    }
     let stats = correct_and_sharpen(
         &mut p.image,
         (&p.make, &p.model, &p.shot, false),
@@ -1904,9 +1932,9 @@ fn run_develop_picture(
         lens,
         db.as_ref(),
         detail,
-        dehazing,
+        after.dehaze,
         targets.dehaze_map.as_deref(),
-        sharpening,
+        after.sharpen,
         None,
         clip_level,
     )?;
@@ -2193,6 +2221,32 @@ mod tests {
              mimizan, bilinear"
         );
         assert!(demosaic_for(&bayer, Some(DemosaicMethod::Markesteijn3)).is_err());
+    }
+
+    /// The log names the soft half that ran: VNG4 on Bayer, bilinear on
+    /// X-Trans.
+    #[test]
+    fn a_dual_demosaics_log_names_its_soft_half() {
+        let stats = DualStats {
+            threshold: 0.12,
+            source: ThresholdSource::Noise,
+            flat_fraction: 0.725,
+        };
+        for (method, soft) in [
+            (DemosaicMethod::AmazeVng4, "VNG4"),
+            (DemosaicMethod::RcdVng4, "VNG4"),
+            (DemosaicMethod::Markesteijn3Bilinear, "bilinear"),
+            (DemosaicMethod::MimizanBilinear, "bilinear"),
+        ] {
+            assert_eq!(
+                dual_line(&stats, Some(method)),
+                format!(
+                    "dual demosaic contrast threshold 12 at mid grey, from the noise model; \
+                     72.5% of the frame from {soft}"
+                ),
+                "{method:?}"
+            );
+        }
     }
 
     use super::*;
@@ -2498,6 +2552,61 @@ mod tests {
         assert!(max_diff(&got, &source) > 1e-3, "the sharpen did nothing");
     }
 
+    /// `--denoise` runs on a picture too, by the noise measured on it:
+    /// the output is the reference's on the decoded picture.
+    #[test]
+    fn the_picture_path_denoises() {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-cli-picture-denoise-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("in.png");
+        let mut seed = 1u32;
+        image::RgbImage::from_fn(160, 160, |x, _| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgb([(60 + x / 2 + (seed >> 24) % 24) as u8; 3])
+        })
+        .save(&input)
+        .unwrap();
+        let path = dir.join("out.tiff");
+        let outputs = Outputs {
+            dng: None,
+            compression: Compression::Lossless,
+            tiff: Some(path.as_path()),
+            preview: None,
+            dehaze_map: None,
+            on_exists: OnExists::Overwrite,
+        };
+        let lens = greycard_edit::Lens {
+            enabled: false,
+            ..Default::default()
+        };
+        let options = DenoiseOptions::default();
+        let after = sharpen_alone(None);
+        run_develop_picture(&input, &outputs, &lens, None, Some(options), after, 0.0)
+            .expect("develop the picture");
+        let p = greycard_core::picture::decode_picture_path(&input).expect("decode the picture");
+        let mut want = p.image.clone();
+        denoise_rendered(&mut want.data, 160, 160, &options).unwrap();
+        assert!(max_diff(&want, &p.image) > 1e-3, "the denoise did nothing");
+        let want: Vec<u16> = want
+            .data
+            .iter()
+            .map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16)
+            .collect();
+        let got = image::open(&path).unwrap().into_rgb16();
+        assert_eq!(got.as_raw(), &want);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    fn sharpen_alone(sharpen: Option<sharpen::SharpenOptions>) -> After {
+        After {
+            dehaze: None,
+            sharpen,
+        }
+    }
+
     /// `run_develop_picture` used to take no develop settings at all,
     /// so `--sharpen` on a JPEG, PNG or TIFF did nothing (notes §88).
     /// This pins the fix on the picture path itself, the way the two
@@ -2563,8 +2672,16 @@ mod tests {
             dehaze_map: None,
             on_exists: OnExists::Overwrite,
         };
-        run_develop_picture(&input, &outputs, &lens, None, None, Some(options), 0.0)
-            .expect("develop the picture");
+        run_develop_picture(
+            &input,
+            &outputs,
+            &lens,
+            None,
+            None,
+            sharpen_alone(Some(options)),
+            0.0,
+        )
+        .expect("develop the picture");
 
         // What the picture path should have made: decode, correct the
         // lens, then sharpen at the picture's own clip level with no
@@ -2611,8 +2728,16 @@ mod tests {
             dehaze_map: None,
             on_exists: OnExists::Overwrite,
         };
-        run_develop_picture(&input, &outputs, &lens, None, None, None, 0.0)
-            .expect("develop the picture");
+        run_develop_picture(
+            &input,
+            &outputs,
+            &lens,
+            None,
+            None,
+            sharpen_alone(None),
+            0.0,
+        )
+        .expect("develop the picture");
         let got_unsharpened = image::open(&unsharpened)
             .expect("reading the unsharpened tiff")
             .into_rgb16();

@@ -427,6 +427,53 @@ pub fn mask_needs(model: MaskModel) -> u64 {
     mask_peak(model) + CARD_MARGIN
 }
 
+/// What the learned denoiser `model`'s run at `tile` takes in all, its
+/// weights with it and no margin: what unified memory is asked for
+/// ([`Ai::fit_shared`]), as a removal asks its way's peak.
+pub(super) fn denoise_peak_of(model: &Model, tile: usize) -> u64 {
+    denoise_needs_of(model, tile) - CARD_MARGIN + DENOISE_WEIGHTS
+}
+
+impl MaskModel {
+    /// What it takes at its peak, no margin over it, for unified memory.
+    pub fn peak(self) -> u64 {
+        mask_peak(self)
+    }
+
+    /// Its session's name ([`Ai::other_webgpu_sessions`]), and its own
+    /// for the log.
+    pub(super) fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Sky => ("sky", "the Sky model"),
+            Self::Subject => ("subject", "the Subject model"),
+            Self::Sam => ("sam", "SAM"),
+            Self::People => ("sam3", "the People model"),
+            Self::Depth => ("depth", "the Depth model"),
+        }
+    }
+}
+
+/// What LaMa takes at its peak, for unified memory.
+pub const fn lama_peak() -> u64 {
+    LAMA_PEAK
+}
+
+/// About what an idle session holds after its runs, by its name
+/// ([`Ai::other_webgpu_sessions`]): the masks' as `mask_peak` measured
+/// them on a card (§610), rounded up a tenth; the Depth model's and
+/// LaMa's their peaks, most of which each keeps.
+pub(super) fn session_held(name: &str) -> u64 {
+    match name {
+        "sky" => 8 * TENTH_GIB,
+        "subject" => 33 * TENTH_GIB,
+        "sam" => 19 * TENTH_GIB,
+        "sam3" => 27 * TENTH_GIB,
+        "depth" => peaks::DEPTH,
+        "fill" => LAMA_PEAK,
+        _ => 0,
+    }
+}
+
 /// What a run of the Depth model adds to a session held whose largest
 /// input was smaller: at most 0.57 GiB (504 square after 504 by 14).
 /// Measured as [`mask_peak`]'s figures are, on one card, so asked with

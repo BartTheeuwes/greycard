@@ -2,8 +2,14 @@
 //!
 //!     cargo run -p greycard-tether --example tether_probe -- --help
 //!
-//! With no flags it lists the cameras on the bus and opens none. It has
-//! no way to delete from a card or format one, and writes only new
+//! With no flags, or with `--list`, it lists the cameras on the bus and
+//! opens none. `--info` opens one and only reads: its device info
+//! (0x1001) and its cards' numbers (0x1004), and beside them no more
+//! than the session, which on Windows is the system's own. On Windows
+//! the camera is reached through Windows' own camera driver, and nobody
+//! has to put another in its place.
+//!
+//! It has no way to delete from a card or format one, and writes only new
 //! files, only in the empty folder it is given. It changes a camera
 //! setting only under the flags that say so, but for what remote
 //! control is made of: a Canon's remote mode, a Nikon's camera mode as
@@ -17,7 +23,7 @@
 //! left out of both, unless `--keep-private` asks for them.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -27,8 +33,9 @@ use std::time::{Duration, Instant};
 use clap::{Args as Flags, Parser, ValueEnum};
 use greycard_tether::canon::format::Raw;
 use greycard_tether::canon::{self, Eos};
-use greycard_tether::codes::format;
+use greycard_tether::codes::{format, op};
 use greycard_tether::fuji::{self, Fujifilm};
+use greycard_tether::layout::Layout;
 use greycard_tether::maker::Maker;
 use greycard_tether::nikon::Nikon;
 use greycard_tether::session::Session;
@@ -38,6 +45,9 @@ use greycard_tether::tether::{
 };
 use greycard_tether::trace::{Redact, Traced, is_known, masked};
 use greycard_tether::transport::Transport;
+#[cfg(windows)]
+use greycard_tether::transport::{relay::Relay, wpd};
+use greycard_tether::usb::framing::Framed;
 use greycard_tether::{Error, usb};
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
@@ -56,7 +66,10 @@ struct Args {
     /// Which camera, by its number in the list
     #[arg(long, default_value_t = 1)]
     device: usize,
-    /// Open the camera and print what it can do
+    /// List the cameras and open none, as with no flags at all
+    #[arg(long, conflicts_with_all = ["info", "follow", "fuji"])]
+    list: bool,
+    /// Open the camera and print what it can do. Changes nothing
     #[arg(long)]
     info: bool,
     /// Take a Canon, a Nikon, or a Sony under control and print what it
@@ -85,6 +98,11 @@ struct Args {
     /// is printed and traced
     #[arg(long)]
     keep_private: bool,
+    /// Go past Windows' camera driver, to a camera whose driver was
+    /// swapped for WinUSB
+    #[cfg(windows)]
+    #[arg(long)]
+    winusb: bool,
 }
 
 #[derive(Flags)]
@@ -162,13 +180,109 @@ fn run() -> Outcome<()> {
         return Err("the download folder is not empty".into());
     }
 
-    let devices = usb::devices()?;
+    #[cfg(windows)]
+    if args.follow || args.fuji {
+        println!("{UNTRIED}");
+    }
+    #[cfg(windows)]
+    if !args.winusb {
+        let devices = wpd::devices().map_err(|e| match e {
+            // REGDB_E_CLASSNOTREG.
+            Error::System(0x8004_0154) => "this Windows has no portable devices, as an N \
+                                           edition without the Media Feature Pack"
+                .into(),
+            e => Box::<dyn std::error::Error>::from(e),
+        })?;
+        let done = with_devices(&devices, &args);
+        if !(args.info || args.follow || args.fuji) {
+            tell_drivers();
+        }
+        return done;
+    }
+    with_devices(&usb::devices()?, &args)
+}
+
+#[cfg(windows)]
+const UNTRIED: &str = "WARNING: on Windows, --follow and --fuji have not been tried with any \
+    camera yet. If the camera stops answering, switch it off and on. --list and --info \
+    change nothing on it.";
+
+/// Which driver holds each camera. One that is not Windows' own hides
+/// it from the list above.
+#[cfg(windows)]
+fn tell_drivers() {
+    match usb::drivers() {
+        Ok(found) => {
+            for (vendor, product, driver) in found {
+                let driver = driver.escape_debug();
+                println!("On the bus: {vendor:04x}:{product:04x}, driver {driver}");
+            }
+        }
+        Err(e) => println!("The drivers could not be read: {e}"),
+    }
+}
+
+/// A camera in the list, by whatever way we reach it.
+trait Listed {
+    type Wire: Transport;
+
+    fn ids(&self) -> (u16, u16);
+    /// Where it is, for telling two of a kind apart.
+    fn place(&self) -> String;
+    fn maker(&self) -> &str;
+    fn name(&self) -> &str;
+    fn open(&self) -> Result<Self::Wire, Error>;
+}
+
+impl Listed for usb::Device {
+    type Wire = Framed<usb::NusbPipe>;
+
+    fn ids(&self) -> (u16, u16) {
+        (self.vendor_id(), self.product_id())
+    }
+    fn place(&self) -> String {
+        self.place()
+    }
+    fn maker(&self) -> &str {
+        self.maker()
+    }
+    fn name(&self) -> &str {
+        self.name()
+    }
+    fn open(&self) -> Result<Self::Wire, Error> {
+        self.open()
+    }
+}
+
+#[cfg(windows)]
+impl Listed for wpd::Device {
+    type Wire = Relay;
+
+    fn ids(&self) -> (u16, u16) {
+        (self.vendor_id(), self.product_id())
+    }
+    /// Its path would say, and can hold the serial number.
+    fn place(&self) -> String {
+        "Windows' camera driver".into()
+    }
+    fn maker(&self) -> &str {
+        self.maker()
+    }
+    fn name(&self) -> &str {
+        self.name()
+    }
+    fn open(&self) -> Result<Self::Wire, Error> {
+        self.open()
+    }
+}
+
+fn with_devices<D: Listed>(devices: &[D], args: &Args) -> Outcome<()> {
     if devices.is_empty() {
         println!("No still-image device on the bus.");
         return Ok(());
     }
     for (i, d) in devices.iter().enumerate() {
-        let (vendor, product) = (d.vendor_id(), d.product_id());
+        let (vendor, product) = d.ids();
         let known = Maker::of_usb(vendor).and_then(|maker| maker.known_body(product));
         println!(
             "{}. {vendor:04x}:{product:04x} at {}: {} {} ({})",
@@ -188,7 +302,18 @@ fn run() -> Outcome<()> {
         .checked_sub(1)
         .and_then(|i| devices.get(i))
         .ok_or("there is no camera with that number")?;
-    let vendor = device.vendor_id();
+    let (vendor, _) = device.ids();
+    if may_freeze(vendor, args) {
+        // By itself, so that a camera that freezes has no setting of ours
+        // to be put back.
+        let changes = &args.changes;
+        if changes.iso.is_some() || changes.aperture.is_some() || changes.shutter.is_some() {
+            return Err(
+                "on a Nikon, shoot to the computer without --iso, --aperture, or --shutter".into(),
+            );
+        }
+        ask_first()?;
+    }
     // Made before the camera is touched, and never over a file.
     let path = args.trace.as_deref();
     let (transport, trace) = with_trace(path, || device.open())?;
@@ -201,9 +326,44 @@ fn run() -> Outcome<()> {
             };
             let maker = Maker::of_usb(vendor);
             let traced = Traced::new(transport, maker, redact, io::BufWriter::new(file));
-            with_camera(Session::open(traced)?, vendor, &args)
+            with_camera(Session::open(traced)?, vendor, args)
         }
-        None => with_camera(Session::open(transport)?, vendor, &args),
+        None => with_camera(Session::open(transport)?, vendor, args),
+    }
+}
+
+/// Whether this run asks a Nikon for a frame in its memory alone. There
+/// is a report of a D750 that froze at that release (0x9207 with 1 as
+/// its second parameter) until it was switched off.
+fn may_freeze(vendor: u16, args: &Args) -> bool {
+    Maker::of_usb(vendor) == Some(Maker::Nikon)
+        && args.shot.capture
+        && matches!(args.changes.destination, Some(Place::Computer))
+}
+
+const FREEZES: &str = "WARNING: on one Nikon, a D750, a shot to the computer alone is reported to \
+    have frozen the camera until it was switched off and on. Make this your last step. \
+    Nothing was sent to the camera yet. Press Enter to shoot, or close this window to leave it.";
+
+/// Warn, and go on only at an Enter.
+fn ask_first() -> Outcome<()> {
+    println!("{FREEZES}");
+    // The run sheet sends what we print to a file, where nobody would
+    // see that we wait.
+    if !io::stdout().is_terminal() {
+        let console = if cfg!(windows) { "CONOUT$" } else { "/dev/tty" };
+        let shown = OpenOptions::new()
+            .write(true)
+            .open(console)
+            .and_then(|mut console| writeln!(console, "{FREEZES}"));
+        if shown.is_err() {
+            return Err("there is no window to ask in, so nothing was sent".into());
+        }
+    }
+    if enter_pressed(io::stdin().lock(), TYPED_AHEAD) {
+        Ok(())
+    } else {
+        Err("Enter was not pressed, so nothing was sent".into())
     }
 }
 
@@ -235,9 +395,13 @@ fn with_trace<T>(
     }
 }
 
-fn with_camera<T: Transport>(session: Session<T>, vendor: u16, args: &Args) -> Outcome<()> {
+fn with_camera<T: Transport>(mut session: Session<T>, vendor: u16, args: &Args) -> Outcome<()> {
     if args.info {
         print_info(&session, args.keep_private);
+        // Not where more is to come: a run is sent what it always was.
+        if !args.follow && !args.fuji {
+            print_cards(&mut session);
+        }
     }
     let session = if args.follow {
         let stop = Arc::new(AtomicBool::new(false));
@@ -277,16 +441,29 @@ fn private(text: &str, keep: bool) -> String {
 
 fn print_info<T: Transport>(session: &Session<T>, keep_private: bool) {
     let info = session.info();
-    println!("Maker: {}", info.manufacturer.escape_debug());
-    println!("Model: {}", info.model.escape_debug());
-    println!("Firmware: {}", info.version.escape_debug());
+    // Read by a layout that did not fit, any text could be another.
+    let text = |text: &str| private(text, keep_private || info.layout.is_some());
+    println!("Maker: {}", text(&info.manufacturer));
+    println!("Model: {}", text(&info.model));
+    println!("Firmware: {}", text(&info.version));
     println!("Serial number: {}", private(&info.serial, keep_private));
     println!(
-        "Vendor extension: {:#x}, version {}, {:?}",
-        info.vendor_extension, info.vendor_extension_version, info.vendor_extension_desc
+        "Vendor extension: {:#x}, version {}, \"{}\"",
+        info.vendor_extension,
+        info.vendor_extension_version,
+        text(&info.vendor_extension_desc)
+    );
+    println!(
+        "Layout: {}",
+        match info.layout {
+            Some(Layout::STANDARD) => "the standard's".into(),
+            Some(layout) => format!("the system's own, {layout:?}"),
+            None => "not one we know".into(),
+        }
     );
     for (name, codes) in [
-        ("Operations", &info.operations),
+        ("Operations", &info.operations[..]),
+        ("Of these, only in the system's own list", session.added()),
         ("Events", &info.events),
         ("Properties", &info.properties),
         ("Capture formats", &info.capture_formats),
@@ -294,6 +471,21 @@ fn print_info<T: Transport>(session: &Session<T>, keep_private: bool) {
     ] {
         let codes: Vec<String> = codes.iter().map(|c| format!("{c:04x}")).collect();
         println!("{name}: {}", codes.join(" "));
+    }
+}
+
+/// The numbers of its cards, which say nothing of what is on them.
+fn print_cards<T: Transport>(session: &mut Session<T>) {
+    if !session.info().does(op::GET_STORAGE_IDS) {
+        println!("Cards: this camera does not list them");
+        return;
+    }
+    match session.storage_ids() {
+        Ok(ids) => {
+            let ids: Vec<String> = ids.iter().map(|id| format!("{id:08x}")).collect();
+            println!("Cards: {}", ids.join(" "));
+        }
+        Err(e) => println!("Cards: {e}"),
     }
 }
 
@@ -355,21 +547,28 @@ fn describe_back(back: &PutBack, format: bool) -> String {
     parts.join(" ")
 }
 
-/// Note when Enter is pressed. An input that is closed is no key, and
-/// what comes within `ahead` was typed before the run.
-fn heed_enter(mut input: impl BufRead, ahead: Duration, stop: &AtomicBool) {
+/// Note when Enter is pressed, for a run to end.
+fn heed_enter(input: impl BufRead, ahead: Duration, stop: &AtomicBool) {
+    if enter_pressed(input, ahead) {
+        stop.store(true, Ordering::Relaxed);
+        println!("Stopping. Wait for the program to end.");
+    }
+}
+
+/// Wait for Enter. An input that is closed is no key, and what comes
+/// within `ahead` was typed before we asked.
+fn enter_pressed(mut input: impl BufRead, ahead: Duration) -> bool {
     let began = Instant::now();
     let mut line = Vec::new();
     while let Ok(1..) = input.read_until(b'\n', &mut line)
         && line.ends_with(b"\n")
     {
         if began.elapsed() >= ahead {
-            stop.store(true, Ordering::Relaxed);
-            println!("Stopping. Wait for the program to end.");
-            return;
+            return true;
         }
         line.clear();
     }
+    false
 }
 
 const SETTINGS: [Setting; 3] = [Setting::Iso, Setting::Aperture, Setting::Shutter];
@@ -648,7 +847,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use greycard_tether::codes::{op, response};
+    use greycard_tether::codes::response;
     use greycard_tether::tether::Reading;
     use greycard_tether::transport::{Command, Data, Event, Response};
     use greycard_tether::wire::Params;
@@ -999,5 +1198,124 @@ mod tests {
         let good = Args::try_parse_from(["probe", "--canon", "--capture"]).unwrap();
         assert!(good.follow && good.shot.capture);
         assert!(Args::try_parse_from(["probe", "--capture"]).is_err());
+    }
+
+    /// A camera that notes the number of all it is asked, and whose
+    /// system opens the session or does not.
+    struct Asked {
+        log: Rc<RefCell<Vec<u16>>>,
+        own_session: bool,
+    }
+
+    impl Transport for Asked {
+        fn transact(&mut self, command: &Command, data: Data<'_>) -> Result<Response, Error> {
+            self.log.borrow_mut().push(command.operation);
+            let mut answer = Vec::new();
+            match command.operation {
+                op::GET_DEVICE_INFO => {
+                    // The version, the vendor, its version, no text, and
+                    // the mode.
+                    answer.extend([100, 0, 0x0A, 0, 0, 0, 100, 0, 0, 0, 0]);
+                    // All that could change something is there to be asked.
+                    let all = [0x1001u16, 0x1002, 0x1003, 0x1004, 0x100E, 0x9127, 0x9207];
+                    answer.extend((all.len() as u32).to_le_bytes());
+                    answer.extend(all.iter().flat_map(|code| code.to_le_bytes()));
+                    answer.extend([0; 16]);
+                }
+                op::GET_STORAGE_IDS => answer.extend([1, 0, 0, 0, 1, 0, 1, 0]),
+                _ => {}
+            }
+            if let Data::In { sink, .. } = data {
+                sink.write_all(&answer).map_err(Error::Write)?;
+            } else {
+                assert!(matches!(data, Data::None));
+            }
+            Ok(Response {
+                code: response::OK,
+                params: Params::default(),
+            })
+        }
+        fn next_event(&mut self, _: Duration) -> Result<Option<Event>, Error> {
+            Ok(None)
+        }
+        fn reset(&mut self) -> Result<(), Error> {
+            Ok(())
+        }
+        fn manages_session(&self) -> bool {
+            self.own_session
+        }
+    }
+
+    impl Listed for Asked {
+        type Wire = Asked;
+
+        fn ids(&self) -> (u16, u16) {
+            (usb::NIKON, 0x0437)
+        }
+        fn place(&self) -> String {
+            String::new()
+        }
+        fn maker(&self) -> &str {
+            ""
+        }
+        fn name(&self) -> &str {
+            ""
+        }
+        fn open(&self) -> Result<Asked, Error> {
+            Ok(Asked {
+                log: self.log.clone(),
+                own_session: self.own_session,
+            })
+        }
+    }
+
+    fn asked(flags: &[&str], own_session: bool) -> Outcome<Vec<u16>> {
+        let log = Rc::default();
+        let camera = Asked { log, own_session };
+        let args = Args::try_parse_from([&["probe"], flags].concat())?;
+        with_devices(std::slice::from_ref(&camera), &args)?;
+        Ok(camera.log.take())
+    }
+
+    #[test]
+    fn a_list_asks_nothing_and_an_info_only_reads() {
+        for flags in [&[][..], &["--list"]] {
+            assert!(asked(flags, true).unwrap().is_empty());
+        }
+        assert_eq!(asked(&["--info"], true).unwrap(), [0x1001, 0x1004]);
+        assert_eq!(
+            asked(&["--info"], false).unwrap(),
+            [0x1002, 0x1001, 0x1004, 0x1003]
+        );
+        assert!(asked(&["--list", "--info"], true).is_err());
+    }
+
+    #[test]
+    fn a_nikon_is_asked_about_before_a_shot_to_its_memory() {
+        let shot = ["--follow", "--capture", "--download", "x"];
+        let args = |more: &[&str]| Args::try_parse_from([&["probe"], &shot[..], more].concat());
+        let memory = args(&["--destination", "computer"]).unwrap();
+        assert!(may_freeze(usb::NIKON, &memory));
+        assert!(!may_freeze(usb::CANON, &memory));
+        assert!(!may_freeze(usb::NIKON, &args(&[]).unwrap()));
+        assert!(!may_freeze(
+            usb::NIKON,
+            &args(&["--destination", "card"]).unwrap()
+        ));
+        // With a setting to put back it is refused before it asks.
+        let folder = folder("nikon");
+        let flags = [
+            "--follow",
+            "--capture",
+            "--destination",
+            "computer",
+            "--iso",
+            "400",
+            "--download",
+            folder.to_str().unwrap(),
+        ];
+        let e = asked(&flags, true).unwrap_err();
+        assert!(e.to_string().contains("--iso"), "{e}");
+        fs::remove_dir(folder).unwrap();
     }
 }

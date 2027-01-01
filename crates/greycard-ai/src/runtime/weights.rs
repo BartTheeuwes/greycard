@@ -353,6 +353,7 @@ mod tests {
                     Provider::WebGpu,
                     &[],
                     &ExternalWeights::default(),
+                    None,
                 )
             });
             session.map(|_| told)

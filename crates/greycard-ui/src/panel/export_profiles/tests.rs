@@ -59,6 +59,10 @@ fn keys_shown(app: &App) -> Vec<String> {
 #[test]
 fn a_profile_from_a_file_is_the_sheets_space_and_is_offered_again() {
     let app = crate::testing::window(1);
+    // Tall enough that none of the sheet's rows is scrolled out of
+    // view: one that is cannot be found.
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1400.0));
     let dir = crate::testing::scratch_dir("export-profiles");
     let (state, _worker) = crate::testing::state_for(&app, vec![dir.join("a.cr3")]);
     let file = dir.join("greycard").join("settings.json");

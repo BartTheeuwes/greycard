@@ -18,11 +18,16 @@ param([switch]$Remove)
 $ErrorActionPreference = 'Stop'
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$target = if ($env:GREYCARD_PREFIX) {
+$given = if ($env:GREYCARD_PREFIX) {
     $env:GREYCARD_PREFIX
 } else {
     Join-Path $env:LOCALAPPDATA 'Programs\greycard'
 }
+# A full path with no trailing backslash, a drive's root aside. From
+# here every cmdlet gets it as -LiteralPath: a folder may have [ and ]
+# in its name, which -Path reads as a wildcard.
+$target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($given).TrimEnd('\')
+if ($target -match '^[A-Za-z]:$') { $target += '\' }
 $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 $shortcut = Join-Path $startMenu 'greycard.lnk'
 
@@ -60,6 +65,12 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wPa
     } catch { }
 }
 
+# Whether a Path entry is the install folder, as a full path or as
+# GREYCARD_PREFIX spelled it, which is what earlier versions wrote.
+function Test-OurEntry([string]$entry) {
+    @($target.TrimEnd('\'), $given.TrimEnd('\')) -contains $entry.TrimEnd('\')
+}
+
 # Explorer caches associations; after register.cmd or unregister.cmd
 # this tells it to look again (SHCNE_ASSOCCHANGED), from this process,
 # since a batch file cannot make the call. A courtesy too: the entries
@@ -76,20 +87,130 @@ public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwIte
     } catch { }
 }
 
+# What the install put in $target, a relative path a line. The install
+# writes it and the uninstall takes these and nothing else: the folder
+# may hold the user's own files too.
+$listName = 'greycard-files.txt'
+
+# What a release's zip put there before there was a list: the names of
+# every one from 0.1.0 through 0.15.0. Later ones write the list, so
+# nothing is added here.
+$beforeLists = @(
+    'greycard-ui.exe', 'greycard.exe',
+    'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140.dll',
+    'application-x-greycard-edit.ico',
+    'LICENSE', 'THIRD-PARTY-NOTICES', 'README.md', 'register.cmd', 'unregister.cmd'
+)
+# And what the x64 zips alone carried. Every one of those had Dawn, so
+# without webgpu_dawn.dll beside it an onnxruntime.dll is the user's
+# own, as someone on ARM64 may have put there.
+$beforeListsX64 = @(
+    'webgpu_dawn.dll', 'onnxruntime.dll', 'dxcompiler.dll', 'dxil.dll', 'vcruntime140_1.dll'
+)
+
+# Every file under $dir, as paths relative to it.
+function Get-RelativeFiles([string]$dir, [string]$under = '') {
+    foreach ($item in Get-ChildItem -LiteralPath $dir -Force) {
+        if ($item.PSIsContainer) {
+            Get-RelativeFiles $item.FullName "$under$($item.Name)\"
+        } else {
+            "$under$($item.Name)"
+        }
+    }
+}
+
+function Test-File([string]$path) { Test-Path -LiteralPath $path -PathType Leaf }
+
+# The list in $dir, or nothing when there is none.
+function Read-List([string]$dir) {
+    $list = Join-Path $dir $listName
+    if (Test-File $list) {
+        Get-Content -LiteralPath $list -Encoding UTF8 | Where-Object { $_.Trim() }
+    }
+}
+
+function Write-List([string]$dir, [string[]]$files) {
+    $list = Join-Path $dir $listName
+    # Never through a link: that would write over a file elsewhere.
+    # This takes the link and leaves what it points at.
+    $item = Get-Item -LiteralPath $list -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        [IO.File]::Delete($list)
+    }
+    Set-Content -LiteralPath $list -Value $files -Encoding UTF8 -Force
+}
+
+# The files an earlier install left in $dir: its list, or, where there
+# is a greycard and no list, the names above that are there. Nothing
+# when it holds no greycard.
+function Get-InstalledFiles([string]$dir) {
+    $listed = @(Read-List $dir)
+    if ($listed.Count) { return $listed }
+    if ((Test-File (Join-Path $dir 'greycard-ui.exe')) -or (Test-File (Join-Path $dir 'greycard.exe'))) {
+        $names = $beforeLists
+        if (Test-File (Join-Path $dir 'webgpu_dawn.dll')) { $names += $beforeListsX64 }
+        $names | Where-Object { Test-File (Join-Path $dir $_) }
+    }
+}
+
+# The full path of a listed file, or nothing when the line could lead
+# out of $root: a drive or a rooted path, a '..', or a link or junction
+# anywhere on the way, the file itself included. $root is a full path
+# with no trailing backslash.
+function Resolve-Listed([string]$root, [string]$relative) {
+    $parts = $relative -split '[\\/]'
+    foreach ($part in $parts) {
+        # A name of dots and spaces alone is '.', '..', or one Windows
+        # trims to it; an empty one is a leading or doubled backslash.
+        # The rest is what no file's name can hold, a colon (a drive, or
+        # a stream) and the control characters among it.
+        if ($part -match '^[. ]*$' -or $part -match '[\x00-\x1f:*?"<>|]') { return }
+    }
+    $path = $root
+    foreach ($part in $parts) {
+        $path = Join-Path $path $part
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        # Gone already: nothing further down to follow.
+        if (-not $item) { break }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    }
+    Join-Path $root ($parts -join '\')
+}
+
+function Test-EmptyFolder([string]$dir) {
+    -not (Get-ChildItem -LiteralPath $dir -Force | Select-Object -First 1)
+}
+
 if ($Remove) {
     # A GREYCARD_PREFIX set wrong must not take another folder with it:
-    # only one holding a binary the install puts there (either, since a
-    # removal stopped by the other running may have taken one), and
-    # never a drive's root or the user's profile.
-    $full = [IO.Path]::GetFullPath($target).TrimEnd('\')
-    $root = [IO.Path]::GetPathRoot($full).TrimEnd('\')
-    $ours = (Test-Path (Join-Path $target 'greycard-ui.exe')) -or
-        (Test-Path (Join-Path $target 'greycard.exe'))
-    $notOurs = ($full -eq $root) -or ($full -eq "$env:USERPROFILE".TrimEnd('\')) -or
-        ((Test-Path $target) -and -not $ours)
-    if ($notOurs) {
+    # only one holding a binary the install puts there or its list (any
+    # of the three, since a removal stopped by a file in use may have
+    # taken the others), and never a drive's root or the user's profile.
+    $exists = Test-Path -LiteralPath $target
+    $ours = (Test-File (Join-Path $target 'greycard-ui.exe')) -or
+        (Test-File (Join-Path $target 'greycard.exe')) -or
+        (Test-File (Join-Path $target $listName))
+    $root = [IO.Path]::GetPathRoot($target).TrimEnd('\')
+    $never = ($target.TrimEnd('\') -eq $root) -or ($target -eq "$env:USERPROFILE".TrimEnd('\'))
+    # An empty one has nothing to lose: emptied by hand, or left by an
+    # earlier run when a terminal held it. It goes on, as a folder that
+    # is gone does, since the shortcut, the Path entry, and the
+    # associations may still be there.
+    $empty = (Test-Path -LiteralPath $target -PathType Container) -and (Test-EmptyFolder $target)
+    if ($never -or ($exists -and -not $ours -and -not $empty)) {
         Write-Host "  $target is not a greycard install; nothing removed" -ForegroundColor Yellow
         exit 1
+    }
+
+    # A greycard running from this folder is found before anything is
+    # taken. A process whose path we may not read is left to the
+    # removal below, which stops at its file.
+    foreach ($process in @(Get-Process -Name 'greycard-ui', 'greycard' -ErrorAction SilentlyContinue)) {
+        $exe = try { [string]$process.Path } catch { '' }
+        if ($exe.StartsWith("$target\", [StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host "  $target is in use; close greycard and run this again" -ForegroundColor Yellow
+            exit 1
+        }
     }
 
     Write-Host "removing greycard from $target"
@@ -98,20 +219,20 @@ if ($Remove) {
     # setup's install the one beside this script does the same work
     # (it names no path of its own).
     $unregister = @((Join-Path $target 'unregister.cmd'), (Join-Path $here 'unregister.cmd')) |
-        Where-Object { Test-Path $_ } | Select-Object -First 1
+        Where-Object { Test-File $_ } | Select-Object -First 1
     if ($unregister) {
         & cmd.exe /c "`"$unregister`""
         Send-AssocChanged
     }
 
-    if (Test-Path $shortcut) {
-        Remove-Item $shortcut -Force
+    if (Test-File $shortcut) {
+        Remove-Item -LiteralPath $shortcut -Force
         Write-Host "  $shortcut"
     }
 
     $path = Get-UserPath
     if ($path.Key) {
-        $kept = @($path.Value -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $target.TrimEnd('\') })
+        $kept = @($path.Value -split ';' | Where-Object { $_ -and -not (Test-OurEntry $_) })
         if ($kept.Count -ne @($path.Value -split ';' | Where-Object { $_ }).Count) {
             $path.Key.SetValue('Path', ($kept -join ';'), $path.Kind)
             Write-Host "  taken off your Path"
@@ -120,13 +241,71 @@ if ($Remove) {
         $path.Key.Close()
     }
 
-    if (Test-Path $target) {
+    if ($exists) {
+        $refused = 0
         try {
-            Remove-Item $target -Recurse -Force
-            Write-Host "  $target"
+            $files = @(Get-InstalledFiles $target)
+            # An install from before the list gets one now, so a removal
+            # stopped partway can be run again.
+            if ($files.Count -and -not @(Read-List $target).Count) {
+                Write-List $target $files
+            }
+
+            # The executables first, since one in use is the likeliest
+            # thing to stop this. The list stays to the end.
+            $first = 'greycard-ui.exe', 'greycard.exe'
+            $files = @($first | Where-Object { $files -contains $_ }) +
+                @($files | Where-Object { $first -notcontains $_ -and $_ -ne $listName })
+            $folders = @()
+            foreach ($relative in $files) {
+                $file = Resolve-Listed $target $relative
+                if (-not $file) {
+                    Write-Host "  $relative is a link or leads out of this folder; left alone" -ForegroundColor Yellow
+                    $refused++
+                    continue
+                }
+                if (Test-File $file) {
+                    Remove-Item -LiteralPath $file -Force
+                }
+                $folder = [IO.Path]::GetDirectoryName($file)
+                while ($folder.Length -gt $target.Length) {
+                    $folders += $folder
+                    $folder = [IO.Path]::GetDirectoryName($folder)
+                }
+            }
+            # The folders those were in, the deepest first, each only
+            # when that left it empty. Directory.Delete with $false
+            # fails on a folder with anything in it, where Remove-Item
+            # would offer to take that too.
+            foreach ($folder in @($folders | Sort-Object -Unique | Sort-Object Length -Descending)) {
+                if ((Test-Path -LiteralPath $folder -PathType Container) -and (Test-EmptyFolder $folder)) {
+                    [IO.Directory]::Delete($folder, $false)
+                }
+            }
+            if (-not $refused) {
+                $list = Join-Path $target $listName
+                if (Test-File $list) { Remove-Item -LiteralPath $list -Force }
+            }
         } catch {
-            Write-Host "  $target is in use; close greycard and run this again" -ForegroundColor Yellow
+            Write-Host "  stopped: $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-Host "  some of greycard's files are still in $target; close whatever is using them and run this again" -ForegroundColor Yellow
             exit 1
+        }
+        if ($refused) {
+            Write-Host "  $listName stays in $target, since it names what was left alone" -ForegroundColor Yellow
+            exit 1
+        }
+
+        if (-not (Test-EmptyFolder $target)) {
+            Write-Host "  greycard's files are gone from $target; other files are there, so the folder stays"
+        } else {
+            # A terminal open in the folder holds it, and only it.
+            try {
+                [IO.Directory]::Delete($target, $false)
+                Write-Host "  $target"
+            } catch {
+                Write-Host "  greycard's files are gone from $target; the empty folder could not be removed, so it stays"
+            }
         }
     }
 
@@ -136,7 +315,7 @@ if ($Remove) {
 }
 
 $source = Join-Path $here 'bin'
-if (-not (Test-Path (Join-Path $source 'greycard-ui.exe'))) {
+if (-not (Test-File (Join-Path $source 'greycard-ui.exe'))) {
     throw "install.ps1: run this from the unpacked greycard archive; there is no bin\greycard-ui.exe beside it."
 }
 
@@ -151,17 +330,30 @@ foreach ($name in 'greycard-ui', 'greycard') {
     }
 }
 
-New-Item -ItemType Directory -Force -Path $target | Out-Null
-Copy-Item (Join-Path $source '*') $target -Recurse -Force
-foreach ($name in 'LICENSE', 'THIRD-PARTY-NOTICES', 'README.md', 'register.cmd', 'unregister.cmd') {
-    $file = Join-Path $here $name
-    if (Test-Path $file) { Copy-Item $file $target -Force }
+$shipped = @(Get-RelativeFiles $source)
+$documents = @('LICENSE', 'THIRD-PARTY-NOTICES', 'README.md', 'register.cmd', 'unregister.cmd' |
+    Where-Object { Test-File (Join-Path $here $_) })
+$shipped += $documents
+
+[IO.Directory]::CreateDirectory($target) | Out-Null
+# The list goes down before the files do, so a copy that stops partway
+# leaves none unlisted; the uninstall passes over a name that is not
+# there. An earlier install's files stay on it, so one this version no
+# longer ships still goes at uninstall.
+$listed = @(@(Get-InstalledFiles $target) + $shipped | Sort-Object -Unique)
+Write-List $target $listed
+
+foreach ($item in Get-ChildItem -LiteralPath $source -Force) {
+    Copy-Item -LiteralPath $item.FullName -Destination $target -Recurse -Force
 }
-Get-ChildItem $target -File | ForEach-Object { Write-Host "  $($_.Name)" }
+foreach ($name in $documents) {
+    Copy-Item -LiteralPath (Join-Path $here $name) -Destination $target -Force
+}
+$shipped | ForEach-Object { Write-Host "  $_" }
 
 # The Start menu entry. greycard-ui carries its own icon as a resource,
 # so the shortcut needs no .ico pointed at it.
-New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
+[IO.Directory]::CreateDirectory($startMenu) | Out-Null
 $shell = New-Object -ComObject WScript.Shell
 $link = $shell.CreateShortcut($shortcut)
 $link.TargetPath = Join-Path $target 'greycard-ui.exe'
@@ -174,7 +366,7 @@ Write-Host "  $shortcut"
 $path = Get-UserPath
 if ($path.Key) {
     $entries = @($path.Value -split ';' | Where-Object { $_ })
-    if (-not ($entries | Where-Object { $_.TrimEnd('\') -eq $target.TrimEnd('\') })) {
+    if (-not ($entries | Where-Object { Test-OurEntry $_ })) {
         $path.Key.SetValue('Path', ((@($entries) + $target) -join ';'), $path.Kind)
         Write-Host "  put on your Path; open a new terminal to get greycard by name"
         Send-SettingChange

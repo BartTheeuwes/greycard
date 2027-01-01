@@ -15,7 +15,7 @@ use greycard_core::raw::{CfaPattern, Mosaic};
 /// The display curve's way with color. The first two are the same
 /// curve on a neutral and differ on a color as it rolls off toward
 /// white; the third is another transform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DisplayCurve {
     /// The curve on each channel on its own: a bright saturated color

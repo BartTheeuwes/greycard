@@ -6,16 +6,20 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use greycard_edit::{Edit, Placement, Preset, Section, meta};
 
 use crate::testing::{remove_scratch, state_for, window};
 use crate::{App, Shared};
 
-/// A sidecar a build at schema 44 wrote: floors read 10, write 44, a
-/// state at 44 with a field this build does not know, a rating, the
-/// reject flag, and a turn.
-const NEWER: &str = r#"{"floors": {"read": 10, "write": 44}, "current": {"version": 44, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#;
+/// A sidecar a build one level past this one's wrote: floors read 10,
+/// write that level, a state at it with a field this build does not
+/// know, a rating, the reject flag, and a turn.
+static NEWER: LazyLock<String> = LazyLock::new(|| {
+    r#"{"floors": {"read": 10, "write": NEWER}, "current": {"version": NEWER, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#
+        .replace("NEWER", &(greycard_edit::Floors::KNOWN + 1).to_string())
+});
 
 const WORDS: &str = "Read-only: made with a newer greycard";
 
@@ -45,7 +49,7 @@ fn newer(
         s.record(e);
         s.save_unchecked(f, Placement::Beside).unwrap();
     }
-    std::fs::write(greycard_edit::Sidecar::path_for(&files[0]), NEWER).unwrap();
+    std::fs::write(greycard_edit::Sidecar::path_for(&files[0]), &*NEWER).unwrap();
     let app = window(count);
     let (state, worker) = state_for(&app, files.clone());
     {
@@ -65,7 +69,7 @@ fn newer(
 /// The newer build's file, as it left it, and no XMP beside the frame.
 fn untouched(files: &[PathBuf]) {
     let gcd = greycard_edit::Sidecar::path_for(&files[0]);
-    assert_eq!(std::fs::read_to_string(gcd).unwrap(), NEWER);
+    assert_eq!(std::fs::read_to_string(gcd).unwrap(), *NEWER);
     assert!(
         greycard_edit_io::xmp::paths_of(&files[0]).is_empty(),
         "no XMP"
@@ -128,7 +132,7 @@ fn a_step_on_a_newer_build_s_frame_is_refused_and_said() {
 /// the status line says why.
 #[test]
 fn a_key_over_a_newer_build_s_frame_leaves_it_and_says_so() {
-    let (app, state, _worker, dir, files) = newer("keys", 2);
+    let (app, state, worker, dir, files) = newer("keys", 2);
     {
         let mut st = state.borrow_mut();
         crate::panel::browser::set_meta(&mut st, &app, &[0, 1], meta::Change::Rating(5));
@@ -143,7 +147,7 @@ fn a_key_over_a_newer_build_s_frame_leaves_it_and_says_so() {
         assert_eq!(st.sidecars[0].meta.flag, meta::Flag::Reject);
         // An undo of a key on a frame a newer build saved since: left.
         st.sidecars[1].newer = Some(12);
-        crate::panel::browser::step_tags(&mut st, &app, true);
+        crate::panel::browser::step_tags(&mut st, &app, &worker, true);
         assert_eq!(st.sidecars[1].meta.rating, 5);
         st.sidecars[1].newer = None;
     }

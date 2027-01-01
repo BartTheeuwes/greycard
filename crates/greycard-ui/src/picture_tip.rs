@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(said_lines.next(), Some("2024-08-24 15:32:39"));
         let camera = said_lines.next().expect("the body and lens");
         assert!(camera.contains("EOS R5"), "{camera}");
-        assert!(camera.contains("RF35mm F1.4 L VCM"), "{camera}");
+        assert!(camera.contains("RF 35mm F1.4L VCM"), "{camera}");
         let exposure = said_lines.next().expect("the exposure");
         assert!(exposure.contains("ISO 100"), "{exposure}");
         assert!(exposure.contains("1/2500"), "{exposure}");

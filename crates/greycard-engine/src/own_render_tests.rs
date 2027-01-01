@@ -2,10 +2,9 @@
 //! of the same frame: local, ignored, and reading only a folder the
 //! environment names, so nothing of the frames is in the repository.
 //! The own render is the file's tone (its gain table map, its tone
-//! curve, its `BaselineExposure`) and not its profile's color: the
-//! embedded profile reads no `ProfileHueSatMap` and no
-//! `ProfileLookTable` (`Profile::from_frame`), which a Pixel's DNG
-//! carries, so a Pixel's frame is short of its phone's color.
+//! curve, its `BaselineExposure`) and its profile's color where it
+//! carries one: the `ProfileHueSatMap` and the `ProfileLookTable`
+//! (`Profile::from_frame`) of a Pixel's DNG.
 //!
 //! `GREYCARD_OWN_RENDER_FRAMES` names a folder of DNGs, each beside
 //! the phone's JPEG of the same frame, paired by name: the stem, less
@@ -501,6 +500,26 @@ fn a_galaxys_layout_opens_at_the_files_exposure() {
     assert!(off.abs() < 0.1, "{off:+.3} stops off the file's exposure");
 }
 
+/// A Galaxy's gain maps are applied exactly once: at half the level
+/// with a gain of 2, the file is as bright as at the whole level with a
+/// gain of one. With a gain of one at half the level it is well darker,
+/// so the first check can fail.
+#[test]
+fn a_galaxys_gain_maps_are_applied_once() {
+    use greycard_core::testing::own_render::galaxy_dng_with_gain_map;
+    let mean = |level: u16, last: f32| {
+        let galaxy = galaxy_dng_with_gain_map(level, 1.0, 3.0, last);
+        let new = new_edit(&galaxy);
+        assert_eq!(new.own_render, Some(true));
+        mean_of(&galaxy, &new)
+    };
+    let (whole, lifted, half) = (mean(1474, 1.0), mean(737, 2.0), mean(737, 1.0));
+    let (off, darker) = ((lifted / whole).log2(), (half / whole).log2());
+    println!("whole {whole:.5}, lifted {lifted:.5} ({off:+.5}), half {half:.5} ({darker:+.3})");
+    assert!(off.abs() < 0.001, "{off:+.5} stops off the whole level");
+    assert!(darker < -1.0, "only {darker:+.3} stops with no gain");
+}
+
 /// A file with a map and a curve, and one with neither, start as they
 /// did: the first with its own render on its own curve (a map of gain
 /// one, so the curve at the file's mid grey), the second with none and
@@ -537,6 +556,39 @@ fn a_map_with_a_curve_and_a_file_with_neither_are_as_they_were() {
         ..with
     });
     assert_eq!(new_edit(&none), Edit::default());
+}
+
+/// A phone's DNG that brings a look table with its render, one that
+/// halves every value: a new edit opens it with the table on, its grey
+/// on the file's curve at half of mid grey. An edit made before the render was read
+/// develops it as the same file without the table, to the bit.
+#[test]
+fn a_files_look_table_goes_on_with_its_own_render() {
+    use greycard_core::testing::own_render::{Linear, linear_dng, linear_dng_with, table_tags};
+    let l = Linear {
+        level: 877,
+        gain: Some(1.0),
+        curve: true,
+        baseline: Some(3.75),
+    };
+    let mut look = greycard_core::dcp::HueSatMap::identity(4, 2, 2);
+    for e in &mut look.data {
+        e[2] = 0.5;
+    }
+    let (with, without) = (
+        linear_dng_with(l, table_tags(&[], Some(&look))),
+        linear_dng(l),
+    );
+    let new = new_edit(&with);
+    assert_eq!(new.own_render, Some(true));
+    let curve =
+        greycard_core::tone_curve::ToneCurve::new(&[[0.0, 0.0], [0.3, 0.55], [1.0, 1.0]]).unwrap();
+    let off = (mean_of(&with, &new) / f64::from(curve.at(0.09))).log2();
+    assert!(off.abs() < 0.1, "{off:+.3} stops off half of mid grey");
+    let off = (mean_of(&without, &new) / f64::from(curve.at(0.18))).log2();
+    assert!(off.abs() < 0.1, "{off:+.3} stops off mid grey");
+    let old = Edit::default();
+    assert_eq!(mean_of(&with, &old), mean_of(&without, &old));
 }
 
 /// A DNG carrying its maker's `BaselineExposure` of `t` and nothing

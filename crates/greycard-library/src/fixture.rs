@@ -89,6 +89,23 @@ pub fn write_frame_set(path: &Path, frame: &Frame<'_>, seed: u16) {
     write_frame_with(path, frame, 4, 3, &data, camera);
 }
 
+/// [`write_frame`] of an exposure bracket, as a camera set to bracket in
+/// manual exposure writes one: `ExposureMode` 2, the capture's fraction
+/// of a second.
+pub fn write_frame_of_a_bracket(path: &Path, frame: &Frame<'_>, seed: u16, subseconds: &str) {
+    let data: Vec<u16> = (0..36).map(|i| (i as u16).wrapping_add(seed)).collect();
+    let camera = Camera {
+        subseconds: Some(subseconds),
+        set: RawExif {
+            exposure_mode: Some(2),
+            exposure_program: Some(1),
+            ..RawExif::default()
+        },
+        ..Camera::default()
+    };
+    write_frame_with(path, frame, 4, 3, &data, camera);
+}
+
 fn write_frame_of_with_subseconds(
     path: &Path,
     frame: &Frame<'_>,

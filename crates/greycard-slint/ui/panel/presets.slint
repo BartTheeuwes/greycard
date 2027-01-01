@@ -8,11 +8,12 @@
 // their own, then the presets in no group, under none, then each
 // group under its name. A header's click folds its section. A star on
 // a preset's row makes it a favorite, and a right-click on the row
-// moves it into a group or out; one on a group's header renames it.
+// moves it into a group or out, or renames it; one on a group's header
+// renames the group.
 
 import { PopMenu, PopItem, PopLine, PopSub } from "../kit/menu.slint";
 import { Theme, MenuFit } from "../theme.slint";
-import { Tips, TipArea, Section, PanelButton, ScrollPane } from "../controls.slint";
+import { NameTip, Tips, TipArea, Section, PanelButton, ScrollPane } from "../controls.slint";
 import { PresetRow } from "../structs.slint";
 
 // The list's new words, in one place for their review. The group
@@ -25,6 +26,7 @@ export global PresetWords {
     out property <string> remove-favorite: @tr("Remove from favorites");
     out property <string> move-to-group: @tr("Move to group");
     out property <string> new-group: @tr("New group...");
+    out property <string> rename-preset: @tr("Rename...");
     out property <string> rename-group: @tr("Rename group...");
     out property <string> remove-from-group: @tr("Remove from group");
     out property <string> group-name: @tr("Group name");
@@ -83,6 +85,8 @@ export component PresetsSection inherits Section {
     callback moved(int, int);
     /// A preset out of its group.
     callback ungrouped(int);
+    /// A preset's rename asked.
+    callback rename(int);
     /// A group's rename asked, by its name.
     callback group-rename(string);
     /// How many frames the browser's selection holds.
@@ -103,6 +107,7 @@ export component PresetsSection inherits Section {
     property <string> menu-group;
     property <bool> menu-favorite;
     property <bool> menu-header;
+    property <bool> menu-shipped;
 
     title: @tr("PRESETS");
     collapsed <=> root.collapsed-presets;
@@ -149,12 +154,16 @@ export component PresetsSection inherits Section {
                     activated => { root.moved(root.menu-index, -1); }
                 }
             }
+            if !root.menu-header && !root.menu-shipped: PopItem {
+                text: PresetWords.rename-preset;
+                activated => { root.rename(root.menu-index); }
+            }
             if !root.menu-header && root.menu-group != "": PopItem {
                 text: PresetWords.remove-from-group;
                 activated => { root.ungrouped(root.menu-index); root.menu-done(); }
             }
         }
-        ScrollPane {
+        preset-pane := ScrollPane {
             // A row scrolled from under a resting pointer takes its word along.
             changed content-y => { Tips.show("", 0, 0); }
             preset-list := VerticalLayout {
@@ -182,11 +191,14 @@ export component PresetsSection inherits Section {
                             }
                         }
                         property <bool> skip;
+                        // Its presses, for the name's tip.
+                        property <int> downs;
                         // With no frame a preset row is not laid over
                         // anything, and still has its menu and star.
                         mouse-cursor: row.header || root.selected >= 0 ? MouseCursor.pointer : MouseCursor.default;
                         pointer-event(e) => {
                             if (e.kind != PointerEventKind.down) { return; }
+                            self.downs += 1;
                             // As a collection's row: the press that
                             // closes a menu is nothing more, and a
                             // right-click asks for the row's own.
@@ -202,6 +214,7 @@ export component PresetsSection inherits Section {
                                 root.menu-group = row.group;
                                 root.menu-favorite = row.favorite;
                                 root.menu-header = row.header;
+                                root.menu-shipped = row.shipped;
                                 menu.open(
                                     self.absolute-position.x + self.mouse-x - box.absolute-position.x,
                                     self.absolute-position.y + self.mouse-y - box.absolute-position.y);
@@ -247,7 +260,7 @@ export component PresetsSection inherits Section {
                         // area sit under it.
                         padding-right: Theme.space-1 + Theme.scrollbar-band;
                         spacing: Theme.space-1;
-                        Text {
+                        preset-name := Text {
                             // Said by the row, which it names.
                             accessible-role: none;
                             text: row.text;
@@ -256,6 +269,20 @@ export component PresetsSection inherits Section {
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
+                            // Cut short, the whole name at the pointer:
+                            // two names may differ only past the cut.
+                            NameTip {
+                                width: 100%;
+                                height: 100%;
+                                name: row.text;
+                                cut: preset-name.preferred-width > preset-name.width;
+                                row-hover: preset-row.has-hover;
+                                hover: preset-row.has-hover;
+                                pointer-x: preset-row.mouse-x;
+                                pointer-y: preset-row.mouse-y;
+                                downs: preset-row.downs;
+                                scroll: preset-pane.content-y;
+                            }
                         }
                         // The star: filled for a favorite, outlined
                         // under the pointer otherwise, and a click

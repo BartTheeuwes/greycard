@@ -1,10 +1,13 @@
-// The METADATA section: the selection's title, caption, keywords, and
-// location, typed in the window and written to every frame chosen, as
-// a rating key writes its stars (`panel/words.rs`).
+// The METADATA section: the selection's title, caption, keywords,
+// location, and credit, typed in the window and written to every frame
+// chosen, as a rating key writes its stars (`panel/words.rs`); and its
+// files' EXIF, to read. The Fields menu says which (`panel/fields.rs`).
 
 
 import { Theme } from "../theme.slint";
 import { KeywordChip, FrameTexts, FrameMarks } from "../structs.slint";
+import { ChoiceRow, MenuOption } from "../kit/dropdown.slint";
+import { MetaFields } from "../stores/meta-fields.slint";
 import { Section, Typing, Folds, TextField } from "../controls.slint";
 
 // A keyword on the selection: the word, and a cross that takes it off
@@ -114,7 +117,46 @@ component FieldName inherits Text {
     vertical-alignment: center;
 }
 
+// A heading over the fields of one kind, where two are shown.
+component GroupName inherits Text {
+    height: Theme.control-height - 4px;
+    color: Theme.text-secondary;
+    font-size: Theme.font-xs;
+    font-weight: Theme.weight-semibold;
+    vertical-alignment: center;
+}
+
+// What the files say of one thing: its name, and the value beside it,
+// which wraps in its own column.
+component ExifLine inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    padding-bottom: 2px;
+    spacing: Theme.space-2;
+    Text {
+        width: parent.width * 42%;
+        text: root.name;
+        color: Theme.text;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    value-text := Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+}
+
 export component MetaSection inherits Section {
+    // What the Fields menu has it show: the files' EXIF, IPTC's fields,
+    // or both; and the words typed in, which are IPTC's and Default's.
+    property <bool> both: MetaFields.shown == "exif-iptc";
+    property <bool> exif: root.both || MetaFields.shown == "exif";
+    property <bool> iptc: root.both || MetaFields.shown == "iptc";
+    property <bool> plain: !root.exif && !root.iptc;
+    property <bool> words: root.iptc || root.plain;
     /// Whether a frame is chosen at all: the fields are dead without.
     in property <bool> frame-meta-on;
     /// Each text every frame chosen has, empty when they differ, and
@@ -125,8 +167,8 @@ export component MetaSection inherits Section {
     /// a geotag or Paste position; empty for none, Mixed where two
     /// differ.
     in property <string> frame-position;
-    /// The artist and the copyright the frames chosen have in their own
-    /// files: read-only, and empty or Mixed as the position is.
+    /// The author and the copyright the frames chosen have, else their
+    /// own files: read-only, and empty or Mixed as the position is.
     in property <string> frame-author;
     in property <string> frame-copyright;
     /// The fields' texts and which were typed in since they were last
@@ -141,8 +183,22 @@ export component MetaSection inherits Section {
     in-out property <int> keyword-pick;
     in property <int> set-count;
     in-out property <bool> collapsed-metadata;
+    // What the section's two menus offer.
+    property <[MenuOption]> fields-options: [
+        { key: "default", label: @tr("metadata fields" => "Default") },
+        { key: "exif", label: "EXIF" },
+        { key: "iptc", label: "IPTC" },
+        { key: "exif-iptc", label: "EXIF + IPTC" },
+    ];
+    property <[MenuOption]> status-options: [
+        { key: "unknown", label: @tr("copyright status" => "Unknown") },
+        { key: "copyrighted", label: @tr("Copyrighted") },
+        { key: "public-domain", label: @tr("Public domain") },
+    ];
     /// A field sent: its place in `meta::Text::ALL`, and its text.
     callback text-edited(int, string);
+    /// The Fields menu's choice; what is typed is to be sent first.
+    callback fields-picked(string);
     callback keyword-typed(string);
     callback keyword-added(string);
     callback keyword-removed(string);
@@ -165,267 +221,398 @@ export component MetaSection inherits Section {
         root.keyword-pick = -1;
     }
 
-    // Each name over its field rather than beside it: the left pane,
-    // where the section is over the grid, is narrower than the panel,
-    // and a field there beside its name would run past its edge.
-    FieldName { text: @tr("Title"); }
-    Rectangle { height: Theme.space-1; }
-    title-field := WordField {
-        text <=> root.texts-typed.title;
-        dirty <=> root.texts-dirty.title;
-        shown: root.frame-texts.title;
-        mixed: root.frame-texts-mixed.title;
-        name: @tr("Frame title");
-        enabled: root.frame-meta-on;
-        sent(t) => { root.text-edited(0, t); }
-        focus-keys => { root.focus-keys(); }
+    fields-row := ChoiceRow {
+        // METADATA section: the menu of which fields the section shows
+        label: @tr("Fields");
+        current: MetaFields.shown;
+        value: MetaFields.shown == "exif" ? "EXIF"
+            : MetaFields.shown == "iptc" ? "IPTC"
+            : MetaFields.shown == "exif-iptc" ? "EXIF + IPTC"
+            : @tr("metadata fields" => "Default");
+        options: root.fields-options;
+        selected(key) => { root.fields-picked(key); }
     }
     Rectangle { height: Theme.space-1; }
-    FieldName { text: @tr("Caption"); }
-    Rectangle { height: Theme.space-1; }
-    caption-field := WordField {
-        text <=> root.texts-typed.caption;
-        dirty <=> root.texts-dirty.caption;
-        shown: root.frame-texts.caption;
-        mixed: root.frame-texts-mixed.caption;
-        name: @tr("Caption");
-        enabled: root.frame-meta-on;
-        sent(t) => { root.text-edited(1, t); }
-        focus-keys => { root.focus-keys(); }
-    }
-    Rectangle { height: Theme.space-1; }
-    Text {
-        text: @tr("Keywords");
-        color: Theme.text;
-        font-size: Theme.font-sm;
-        vertical-alignment: center;
-    }
-    Rectangle { height: Theme.space-1; }
-    // The chips' flow, as tall as its rows at the width it is given,
-    // so the section grows with them and the field below keeps its own
-    // line. Measured in a box of its own: in the section's column the
-    // flow's rows are counted at another width than it is laid out at,
-    // too few with many words, and the field is clipped under the
-    // section's foot.
-    if root.frame-keywords.length > 0: Rectangle {
-        height: chips.preferred-height;
-        chips := FlexboxLayout {
-            width: parent.width;
-            height: self.preferred-height;
-            spacing: Theme.space-1;
-            for chip in root.frame-keywords: WordChip {
-                word: chip.shown;
-                all: chip.all;
-                removed => { root.keyword-removed(chip.word); root.focus-keys(); }
-                spread => { root.keyword-added(chip.word); root.focus-keys(); }
-            }
+    if root.both: GroupName { text: "EXIF"; }
+    if root.exif: VerticalLayout {
+        for row in MetaFields.exif: ExifLine {
+            name: row.name;
+            value: row.value;
+        }
+        if root.frame-meta-on && MetaFields.exif.length == 0: Text {
+            text: @tr("No EXIF for this selection.");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
         }
     }
-    keyword-field := TextField {
-        text <=> root.keyword-text;
-        // Metadata: the keyword field's hint
-        name: @tr("Add keywords");
-        enabled: root.frame-meta-on;
-        placeholder-text: @tr("Add keywords");
-        edited(t) => { root.keyword-typed(t); }
-        // Enter takes the completion picked, or what is typed; on an
-        // empty field it gives the keys back.
-        accepted(t) => {
-            if (root.keyword-text == "" && root.keyword-pick < 0) {
-                root.focus-keys();
-            } else {
-                root.take(root.keyword-pick);
-            }
+    if root.both: Rectangle { height: Theme.space-2; }
+    if root.both: GroupName { text: "IPTC"; }
+    if root.words: VerticalLayout {
+        // Each name over its field rather than beside it: the left pane,
+        // where the section is over the grid, is narrower than the panel,
+        // and a field there beside its name would run past its edge.
+        FieldName { text: @tr("Title"); }
+        Rectangle { height: Theme.space-1; }
+        title-field := WordField {
+            text <=> root.texts-typed.title;
+            dirty <=> root.texts-dirty.title;
+            shown: root.frame-texts.title;
+            mixed: root.frame-texts-mixed.title;
+            name: @tr("Frame title");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(0, t); }
+            focus-keys => { root.focus-keys(); }
         }
-        changed has-focus => {
-            Typing.box-focus(self.has-focus);
-            if (self.has-focus) {
-                root.keyword-focused();
-            } else {
-                root.keyword-completions = [];
-                root.keyword-pick = -1;
-            }
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("Caption"); }
+        Rectangle { height: Theme.space-1; }
+        caption-field := WordField {
+            text <=> root.texts-typed.caption;
+            dirty <=> root.texts-dirty.caption;
+            shown: root.frame-texts.caption;
+            mixed: root.frame-texts-mixed.caption;
+            name: @tr("Caption");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(1, t); }
+            focus-keys => { root.focus-keys(); }
         }
-        key-pressed(e) => {
-            if (e.text == Key.Escape) {
-                root.keyword-text = "";
-                root.keyword-completions = [];
-                root.keyword-pick = -1;
-                root.focus-keys();
-                return accept;
-            }
-            // Tab takes the completion picked, or the first; with
-            // nothing offered it is Tab as ever.
-            if (e.text == Key.Tab && root.keyword-completions.length > 0) {
-                root.take(max(0, root.keyword-pick));
-                return accept;
-            }
-            if (e.text == Key.DownArrow && root.keyword-completions.length > 0) {
-                root.keyword-pick = min(root.keyword-completions.length - 1, root.keyword-pick + 1);
-                return accept;
-            }
-            if (e.text == Key.UpArrow && root.keyword-completions.length > 0) {
-                root.keyword-pick = max(-1, root.keyword-pick - 1);
-                return accept;
-            }
-            return reject;
+        Rectangle { height: Theme.space-1; }
+        Text {
+            text: @tr("Keywords");
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
         }
-    }
-    // The library's words that begin with what is typed, under the
-    // field while it has the keys: a click, Tab or Enter on the one
-    // Up and Down are on takes it.
-    if root.keyword-completions.length > 0 && keyword-field.has-focus: keyword-list := Rectangle {
-        // The list is in the section's column, so in the panel it can
-        // open past the view's foot, as it does under the last section
-        // of the Develop tab. The panel brings the field and the list
-        // into view, and does nothing when they are in view already.
-        // The pane beside the grid is not the panel's to scroll. As a
-        // section opened by its header (`Section`), the list is followed
-        // as it opens, grows, or shrinks, until its layout settles or
-        // the user scrolls: a move of the panel alone is no reveal, so
-        // the wheel is not pulled back.
-        property <bool> chased: false;
-        property <length> chased-y: self.chased ? self.absolute-position.y : 0px;
-        changed chased-y => { self.show(); }
-        property <int> let-go: Folds.let-go;
-        changed let-go => { self.chased = false; }
-        function follow() {
-            if (!root.one-of-panel) { return; }
-            self.chased = true;
-            // Not laid out yet: its height, when it comes, follows.
-            if (self.height > 0px) {
-                Folds.reveal-first = true;
-                self.show();
-            }
-        }
-        function show() {
-            if (!self.chased || self.height <= 0px) { return; }
-            Folds.reveal-y = keyword-field.absolute-position.y;
-            Folds.reveal-height = self.absolute-position.y + self.height - keyword-field.absolute-position.y;
-            Folds.reveal += 1;
-        }
-        init => { self.follow(); }
-        changed height => { self.follow(); }
-        // Past the layout's settling, with room for a slow frame.
-        Timer {
-            interval: 400ms;
-            running: keyword-list.chased;
-            triggered => { keyword-list.chased = false; }
-        }
-        border-radius: Theme.radius-sm;
-        border-width: 1px;
-        border-color: Theme.border-strong;
-        background: Theme.raised;
-        VerticalLayout {
-            padding: 2px;
-            for word[i] in root.keyword-completions: Rectangle {
-                height: Theme.control-height - 6px;
-                border-radius: Theme.radius-sm;
-                background: i == root.keyword-pick ? Theme.selection : (row.has-hover ? Theme.hover : transparent);
-                Text {
-                    x: Theme.space-2;
-                    width: parent.width - 2 * Theme.space-2;
-                    text: word;
-                    color: Theme.text;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                row := TouchArea {
-                    // To a screen reader a button, named by its word.
-                    accessible-role: button;
-                    accessible-label: word;
-                    accessible-action-default => { root.take(i); keyword-field.focus(); }
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => { root.take(i); keyword-field.focus(); }
+        Rectangle { height: Theme.space-1; }
+        // The chips' flow, as tall as its rows at the width it is given,
+        // so the section grows with them and the field below keeps its own
+        // line. Measured in a box of its own: in the section's column the
+        // flow's rows are counted at another width than it is laid out at,
+        // too few with many words, and the field is clipped under the
+        // section's foot.
+        if root.frame-keywords.length > 0: Rectangle {
+            height: chips.preferred-height;
+            chips := FlexboxLayout {
+                width: parent.width;
+                height: self.preferred-height;
+                spacing: Theme.space-1;
+                for chip in root.frame-keywords: WordChip {
+                    word: chip.shown;
+                    all: chip.all;
+                    removed => { root.keyword-removed(chip.word); root.focus-keys(); }
+                    spread => { root.keyword-added(chip.word); root.focus-keys(); }
                 }
             }
         }
+        keyword-field := TextField {
+            text <=> root.keyword-text;
+            // Metadata: the keyword field's hint
+            name: @tr("Add keywords");
+            enabled: root.frame-meta-on;
+            placeholder-text: @tr("Add keywords");
+            edited(t) => { root.keyword-typed(t); }
+            // Enter takes the completion picked, or what is typed; on an
+            // empty field it gives the keys back.
+            accepted(t) => {
+                if (root.keyword-text == "" && root.keyword-pick < 0) {
+                    root.focus-keys();
+                } else {
+                    root.take(root.keyword-pick);
+                }
+            }
+            changed has-focus => {
+                Typing.box-focus(self.has-focus);
+                if (self.has-focus) {
+                    root.keyword-focused();
+                } else {
+                    root.keyword-completions = [];
+                    root.keyword-pick = -1;
+                }
+            }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.keyword-text = "";
+                    root.keyword-completions = [];
+                    root.keyword-pick = -1;
+                    root.focus-keys();
+                    return accept;
+                }
+                // Tab takes the completion picked, or the first; with
+                // nothing offered it is Tab as ever.
+                if (e.text == Key.Tab && root.keyword-completions.length > 0) {
+                    root.take(max(0, root.keyword-pick));
+                    return accept;
+                }
+                if (e.text == Key.DownArrow && root.keyword-completions.length > 0) {
+                    root.keyword-pick = min(root.keyword-completions.length - 1, root.keyword-pick + 1);
+                    return accept;
+                }
+                if (e.text == Key.UpArrow && root.keyword-completions.length > 0) {
+                    root.keyword-pick = max(-1, root.keyword-pick - 1);
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        // The library's words that begin with what is typed, under the
+        // field while it has the keys: a click, Tab or Enter on the one
+        // Up and Down are on takes it.
+        if root.keyword-completions.length > 0 && keyword-field.has-focus: keyword-list := Rectangle {
+            // The list is in the section's column, so in the panel it can
+            // open past the view's foot, as it does under the last section
+            // of the Develop tab. The panel brings the field and the list
+            // into view, and does nothing when they are in view already.
+            // The pane beside the grid is not the panel's to scroll. As a
+            // section opened by its header (`Section`), the list is followed
+            // as it opens, grows, or shrinks, until its layout settles or
+            // the user scrolls: a move of the panel alone is no reveal, so
+            // the wheel is not pulled back.
+            property <bool> chased: false;
+            property <length> chased-y: self.chased ? self.absolute-position.y : 0px;
+            changed chased-y => { self.show(); }
+            property <int> let-go: Folds.let-go;
+            changed let-go => { self.chased = false; }
+            function follow() {
+                if (!root.one-of-panel) { return; }
+                self.chased = true;
+                // Not laid out yet: its height, when it comes, follows.
+                if (self.height > 0px) {
+                    Folds.reveal-first = true;
+                    self.show();
+                }
+            }
+            function show() {
+                if (!self.chased || self.height <= 0px) { return; }
+                Folds.reveal-y = keyword-field.absolute-position.y;
+                Folds.reveal-height = self.absolute-position.y + self.height - keyword-field.absolute-position.y;
+                Folds.reveal += 1;
+            }
+            init => { self.follow(); }
+            changed height => { self.follow(); }
+            // Past the layout's settling, with room for a slow frame.
+            Timer {
+                interval: 400ms;
+                running: keyword-list.chased;
+                triggered => { keyword-list.chased = false; }
+            }
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.raised;
+            VerticalLayout {
+                padding: 2px;
+                for word[i] in root.keyword-completions: Rectangle {
+                    height: Theme.control-height - 6px;
+                    border-radius: Theme.radius-sm;
+                    background: i == root.keyword-pick ? Theme.selection : (row.has-hover ? Theme.hover : transparent);
+                    Text {
+                        x: Theme.space-2;
+                        width: parent.width - 2 * Theme.space-2;
+                        text: word;
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    row := TouchArea {
+                        // To a screen reader a button, named by its word.
+                        accessible-role: button;
+                        accessible-label: word;
+                        accessible-action-default => { root.take(i); keyword-field.focus(); }
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.take(i); keyword-field.focus(); }
+                    }
+                }
+            }
+        }
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("Sublocation"); }
+        Rectangle { height: Theme.space-1; }
+        sublocation-field := WordField {
+            text <=> root.texts-typed.sublocation;
+            dirty <=> root.texts-dirty.sublocation;
+            shown: root.frame-texts.sublocation;
+            mixed: root.frame-texts-mixed.sublocation;
+            name: @tr("Sublocation");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(2, t); }
+            focus-keys => { root.focus-keys(); }
+        }
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("City"); }
+        Rectangle { height: Theme.space-1; }
+        city-field := WordField {
+            text <=> root.texts-typed.city;
+            dirty <=> root.texts-dirty.city;
+            shown: root.frame-texts.city;
+            mixed: root.frame-texts-mixed.city;
+            name: @tr("City");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(3, t); }
+            focus-keys => { root.focus-keys(); }
+        }
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("State/Province"); }
+        Rectangle { height: Theme.space-1; }
+        state-field := WordField {
+            text <=> root.texts-typed.state;
+            dirty <=> root.texts-dirty.state;
+            shown: root.frame-texts.state;
+            mixed: root.frame-texts-mixed.state;
+            name: @tr("State/Province");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(4, t); }
+            focus-keys => { root.focus-keys(); }
+        }
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("Country"); }
+        Rectangle { height: Theme.space-1; }
+        country-field := WordField {
+            text <=> root.texts-typed.country;
+            dirty <=> root.texts-dirty.country;
+            shown: root.frame-texts.country;
+            mixed: root.frame-texts-mixed.country;
+            name: @tr("Country");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(5, t); }
+            focus-keys => { root.focus-keys(); }
+        }
     }
-    Rectangle { height: Theme.space-1; }
-    FieldName { text: @tr("Sublocation"); }
-    Rectangle { height: Theme.space-1; }
-    sublocation-field := WordField {
-        text <=> root.texts-typed.sublocation;
-        dirty <=> root.texts-dirty.sublocation;
-        shown: root.frame-texts.sublocation;
-        mixed: root.frame-texts-mixed.sublocation;
-        name: @tr("Sublocation");
-        enabled: root.frame-meta-on;
-        sent(t) => { root.text-edited(2, t); }
-        focus-keys => { root.focus-keys(); }
-    }
-    Rectangle { height: Theme.space-1; }
-    FieldName { text: @tr("City"); }
-    Rectangle { height: Theme.space-1; }
-    city-field := WordField {
-        text <=> root.texts-typed.city;
-        dirty <=> root.texts-dirty.city;
-        shown: root.frame-texts.city;
-        mixed: root.frame-texts-mixed.city;
-        name: @tr("City");
-        enabled: root.frame-meta-on;
-        sent(t) => { root.text-edited(3, t); }
-        focus-keys => { root.focus-keys(); }
-    }
-    Rectangle { height: Theme.space-1; }
-    FieldName { text: @tr("State/Province"); }
-    Rectangle { height: Theme.space-1; }
-    state-field := WordField {
-        text <=> root.texts-typed.state;
-        dirty <=> root.texts-dirty.state;
-        shown: root.frame-texts.state;
-        mixed: root.frame-texts-mixed.state;
-        name: @tr("State/Province");
-        enabled: root.frame-meta-on;
-        sent(t) => { root.text-edited(4, t); }
-        focus-keys => { root.focus-keys(); }
-    }
-    Rectangle { height: Theme.space-1; }
-    FieldName { text: @tr("Country"); }
-    Rectangle { height: Theme.space-1; }
-    country-field := WordField {
-        text <=> root.texts-typed.country;
-        dirty <=> root.texts-dirty.country;
-        shown: root.frame-texts.country;
-        mixed: root.frame-texts-mixed.country;
-        name: @tr("Country");
-        enabled: root.frame-meta-on;
-        sent(t) => { root.text-edited(5, t); }
-        focus-keys => { root.focus-keys(); }
+    // Who made the frames and on what terms they may be used: the
+    // frames' own, over what Settings writes into every export.
+    if root.iptc: VerticalLayout {
+        // METADATA section: the field of who made the frame
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("Author"); }
+        Rectangle { height: Theme.space-1; }
+        author-field := WordField {
+            text <=> root.texts-typed.author;
+            dirty <=> root.texts-dirty.author;
+            shown: root.frame-texts.author;
+            mixed: root.frame-texts-mixed.author;
+            name: @tr("Author");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(6, t); }
+            focus-keys => { root.focus-keys(); }
+        }
+        // METADATA section: the field of the copyright notice
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("Copyright"); }
+        Rectangle { height: Theme.space-1; }
+        copyright-field := WordField {
+            text <=> root.texts-typed.copyright;
+            dirty <=> root.texts-dirty.copyright;
+            shown: root.frame-texts.copyright;
+            mixed: root.frame-texts-mixed.copyright;
+            name: @tr("Copyright");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(7, t); }
+            focus-keys => { root.focus-keys(); }
+        }
+        Rectangle { height: Theme.space-1; }
+        status-row := ChoiceRow {
+            // METADATA section: whether the frame is under copyright
+            label: @tr("Copyright status");
+            current: MetaFields.status;
+            value: MetaFields.status == "copyrighted" ? @tr("Copyrighted")
+                : MetaFields.status == "public-domain" ? @tr("Public domain")
+                : MetaFields.status == "unknown" ? @tr("copyright status" => "Unknown")
+                : @tr("Mixed");
+            enabled: root.frame-meta-on;
+            options: root.status-options;
+            selected(key) => { MetaFields.status-picked(key); }
+        }
+        // METADATA section: the field of what the frame may be used for
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("Usage terms"); }
+        Rectangle { height: Theme.space-1; }
+        usage-terms-field := WordField {
+            text <=> root.texts-typed.usage-terms;
+            dirty <=> root.texts-dirty.usage-terms;
+            shown: root.frame-texts.usage-terms;
+            mixed: root.frame-texts-mixed.usage-terms;
+            name: @tr("Usage terms");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(8, t); }
+            focus-keys => { root.focus-keys(); }
+        }
+        // METADATA section: the address of the page the terms are on
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("Copyright web page"); }
+        Rectangle { height: Theme.space-1; }
+        rights-url-field := WordField {
+            text <=> root.texts-typed.rights-url;
+            dirty <=> root.texts-dirty.rights-url;
+            shown: root.frame-texts.rights-url;
+            mixed: root.frame-texts-mixed.rights-url;
+            name: @tr("Copyright web page");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(9, t); }
+            focus-keys => { root.focus-keys(); }
+        }
+        // METADATA section: the author's e-mail address
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("E-mail"); }
+        Rectangle { height: Theme.space-1; }
+        email-field := WordField {
+            text <=> root.texts-typed.email;
+            dirty <=> root.texts-dirty.email;
+            shown: root.frame-texts.email;
+            mixed: root.frame-texts-mixed.email;
+            name: @tr("E-mail");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(10, t); }
+            focus-keys => { root.focus-keys(); }
+        }
+        // METADATA section: the author's website
+        Rectangle { height: Theme.space-1; }
+        FieldName { text: @tr("Website"); }
+        Rectangle { height: Theme.space-1; }
+        website-field := WordField {
+            text <=> root.texts-typed.website;
+            dirty <=> root.texts-dirty.website;
+            shown: root.frame-texts.website;
+            mixed: root.frame-texts-mixed.website;
+            name: @tr("Website");
+            enabled: root.frame-meta-on;
+            sent(t) => { root.text-edited(11, t); }
+            focus-keys => { root.focus-keys(); }
+        }
     }
     // Where the frames were taken, read-only: a geotag or the frame
     // menu's Paste position sets it.
-    if root.frame-position != "": Rectangle { height: Theme.space-1; }
+    if root.plain && root.frame-position != "": Rectangle { height: Theme.space-1; }
     // METADATA section: the read-only line of the frames' GPS position
-    if root.frame-position != "": FieldName { text: @tr("metadata" => "Position"); }
-    if root.frame-position != "": Text {
+    if root.plain && root.frame-position != "": FieldName { text: @tr("metadata" => "Position"); }
+    if root.plain && root.frame-position != "": Text {
         text: root.frame-position;
         color: Theme.text-secondary;
         font-size: Theme.font-sm;
         wrap: word-wrap;
     }
-    // The name and the notice in the files' own EXIF, read-only. What
-    // Settings writes into every export instead is not said here.
-    if root.frame-author != "": Rectangle { height: Theme.space-1; }
+    // The name and the notice, read-only: the frames' own, else the ones
+    // in their files' EXIF. What Settings writes into every export
+    // instead is not said here.
+    if root.plain && root.frame-author != "": Rectangle { height: Theme.space-1; }
     // METADATA section: the read-only line of the camera's author name
-    if root.frame-author != "": FieldName { text: @tr("Author"); }
-    if root.frame-author != "": author-text := Text {
+    if root.plain && root.frame-author != "": FieldName { text: @tr("Author"); }
+    if root.plain && root.frame-author != "": author-text := Text {
         text: root.frame-author;
         color: Theme.text-secondary;
         font-size: Theme.font-sm;
         wrap: word-wrap;
     }
-    if root.frame-copyright != "": Rectangle { height: Theme.space-1; }
+    if root.plain && root.frame-copyright != "": Rectangle { height: Theme.space-1; }
     // METADATA section: the read-only line of the camera's copyright
-    if root.frame-copyright != "": FieldName { text: @tr("Copyright"); }
-    if root.frame-copyright != "": copyright-text := Text {
+    if root.plain && root.frame-copyright != "": FieldName { text: @tr("Copyright"); }
+    if root.plain && root.frame-copyright != "": copyright-text := Text {
         text: root.frame-copyright;
         color: Theme.text-secondary;
         font-size: Theme.font-sm;
         wrap: word-wrap;
     }
-    if root.set-count > 1: Text {
+    if root.words && root.set-count > 1: Text {
         text: @tr("What is typed goes on all {n} frame selected; a dimmed keyword is on some of them." | "What is typed goes on all {n} frames selected; a dimmed keyword is on some of them." % root.set-count);
         color: Theme.text-muted;
         font-size: Theme.font-xs;

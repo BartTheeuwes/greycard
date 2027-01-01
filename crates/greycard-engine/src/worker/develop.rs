@@ -4,7 +4,9 @@
 use super::*;
 use crate::highlight_fill::KeptFill;
 use crate::stages::{Keep, LEARNED_DENOISER, Skip, Stage, Step};
-use crate::walk::{Buf, Hold, NoHold, NoLearned, On, Place, StageTime, walk};
+#[cfg(test)]
+use crate::walk::NoHold;
+use crate::walk::{Buf, Hold, Leaving, NoLearned, On, Place, StageTime, walk};
 
 /// [`develop_round`] with every fill made in the one walk, as the
 /// tests develop.
@@ -284,8 +286,10 @@ pub(super) fn develop_round(
                 .is_some_and(|k| k.steps[..] == steps.steps[..=at])
     });
     // What a first round's walk asks whether to give way: the round's
-    // hold where it gives way to a newer request, else nothing.
-    let first: &dyn Hold = if round.supersede { hold } else { &NoHold };
+    // hold where it gives way to a newer request, else only whether the
+    // editor is stopping.
+    let leaving = Leaving(hold);
+    let first: &dyn Hold = if round.supersede { hold } else { &leaving };
     let Some(at) = pending else {
         // The settle, the rest of a round that sharpened only what was
         // shown, which gives way to a newer develop.
@@ -455,8 +459,8 @@ pub(super) fn develop_with(
     };
     // The window's first round prints the film at about the size the
     // window shows the picture, laid up on the frame's (the film's
-    // passes are sized on a 35 mm frame, so it is the same print at a
-    // coarser pitch); the settle after it prints the frame's own. Not
+    // passes are sized on the film's format, so it is the same print at
+    // a coarser pitch); the settle after it prints the frame's own. Not
     // where the device is to print it: there the frame's own print is
     // quick enough for a drag, as every other stage on the device is,
     // and no settle follows. Should the device decline or fail it all
@@ -521,8 +525,19 @@ pub(super) fn develop_with(
         // would not run the sharpen, whose blend and measure the
         // viewport shows, and a walk with a device ends at the
         // viewport's texture. (The fill round's list never starts from
-        // it: the picture without the fill is another list's.)
-        h.kept.take_working(Keep::Developed);
+        // it: the picture without the fill is another list's.) A held
+        // slider's walk starts from it: it is never sharpened, and what
+        // it keeps is its own, so a move that leaves the Detail section
+        // and the effects alone is the film's alone. So does a print's on
+        // the device: nothing of the sharpen but the picture reaches the
+        // viewport there, and a move of what the film reads, the Exposure
+        // it spends among it, is then the print and nothing before it.
+        let print_alone = gpu.is_some()
+            && steps.ops().any(|s| matches!(s, Stage::Film(_)))
+            && h.kept.serves(&steps, &plan, Keep::Developed);
+        if !print_alone && !matches!(how, Walk::Held(..)) {
+            h.kept.take_working(Keep::Developed);
+        }
     }
     let print = ai.base_print(edit, turn, crate::mask_base::Size::Full);
     // A round whose base is not kept makes it again, the learned
@@ -738,9 +753,12 @@ pub(super) fn develop_with(
     h.on_gpu = crate::walk::base_on_device(&steps, &walked.places);
     // A develop with a device lent that came back in memory ran
     // nothing of the edit there past the inline ops: what the device
-    // holds was for another edit, and goes. One without a device
-    // leaves the window's as they are.
-    if gpu.is_some() && !matches!(walked.buf, Buf::Texture(_)) {
+    // holds was for another edit, and goes; so where the film, which
+    // reads a picture in memory, left its print on the device. One
+    // without a device leaves the window's as they are, and a held
+    // slider's keeps what its next move reads.
+    let print = walked.meta.source.is_film() && !matches!(how, Walk::Held(..));
+    if gpu.is_some() && (print || !matches!(walked.buf, Buf::Texture(_))) {
         h.kept.forget_device();
     }
     // A run the device declined went on on the CPU, which kept its
@@ -754,6 +772,11 @@ pub(super) fn develop_with(
         .is_some_and(|pre| !Arc::ptr_eq(pre, &h.patched_picture()))
     {
         h.kept.take_working(Keep::PreSharpen);
+    }
+    // And a film the device did not print has its print in memory: the
+    // picture before it goes too, the one or the other being held.
+    if gpu.is_some() && print && !matches!(walked.buf, Buf::Texture(_)) {
+        h.kept.take_working(Keep::Developed);
     }
     let patched = h.patched_picture();
     // The refined masks' picture, made only for an edit that refines a
@@ -847,6 +870,7 @@ pub(super) fn develop_with(
     // The edit's pictures wait for the depth too: a picture without what
     // reads it is not the edit's.
     h.filling = !fills.pending.is_empty() || fills.depth == DepthReport::Pending;
+    h.film_waits = !fills.film_waits.is_empty();
     let mut stages: Stages = std::mem::take(&mut walked.seconds);
     let (image, picture) = match walked.buf {
         Buf::Texture(texture) => (Developed::Texture(texture), None),
@@ -933,7 +957,8 @@ pub(super) fn develop_with(
 /// the walk. Nothing of the open frame's develop is written: its kept
 /// points, its base and stamp, the edit its masks see, and the develop
 /// it last delivered stay as they were, so its next develop goes on
-/// from them. No fill is made.
+/// from them. No fill is made. None once `hold` says the editor is
+/// stopping, which it alone gives way to.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn develop_aside(
     input: &Input,
@@ -948,7 +973,8 @@ pub(super) fn develop_aside(
     ),
     gpu: &mut Option<greycard_gpu::Context>,
     deliver: &Deliver,
-) -> Outcome {
+    hold: &dyn Hold,
+) -> Option<Outcome> {
     let facts = input.walked().facts(turn);
     let mut aside = FrameKept::new(&facts);
     if let Some(h) = held.filter(|h| h.facts == aside.facts) {
@@ -958,7 +984,7 @@ pub(super) fn develop_aside(
         aside.image = h.image.clone();
     }
     let mut round = Round::aside();
-    develop_round(
+    let (outcome, _) = develop_round(
         input,
         edit,
         turn,
@@ -969,9 +995,9 @@ pub(super) fn develop_aside(
         gpu,
         deliver,
         &mut round,
-        &NoHold,
-    )
-    .0
+        hold,
+    );
+    (!round.gave_way).then_some(outcome)
 }
 
 /// What of the edit the frame could not take, by name and why, other

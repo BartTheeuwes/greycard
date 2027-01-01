@@ -24,6 +24,7 @@
 
 use rayon::prelude::*;
 
+use super::cpu::CpuCopy;
 use super::denoise::{MAX_BANDS, Vst, band_variances, variance_grids};
 use super::noise::{MID_GREY, NoiseModel};
 
@@ -590,6 +591,20 @@ fn denoise_tile<const C: usize>(
 /// is the same count as before. The zero offset is the middle one, and
 /// its weight is exactly one.
 ///
+/// Runs the widest copy the processor has ([`CpuCopy`]). The AVX2 one
+/// took 12% off the means on a Ryzen 5 5600X.
+fn accumulate<const C: usize>(
+    input: &[f32],
+    p: &Params,
+    s: &mut Scratch,
+    xs: (usize, usize),
+    ys: (usize, usize),
+) {
+    accumulate_on::<C>(CpuCopy::best(), input, p, s, xs, ys);
+}
+
+/// [`accumulate`] by the copy given.
+///
 /// Kept out of [`denoise_tile`], whose caller holds the frame's own
 /// rows as `&mut [f32]` read out of a slice. When the means were made
 /// faster, folding the writing out in beside this loop measured a
@@ -600,45 +615,22 @@ fn denoise_tile<const C: usize>(
 /// and the scratch reach the loops as arguments; the scratch's own
 /// buffers are behind loaded pointers, so the loops run behind a
 /// runtime overlap check either way. The split is harmless and kept.
-///
-/// On an x86-64 processor with AVX2 the same body runs compiled for it,
-/// eight floats a step where the base target takes four. Only the width
-/// changes: Rust never fuses a multiply and an add of its own accord, so
-/// each lane does the same operations in the same order and the sums
-/// come out the same to the bit. 12% of the means on a Ryzen 5 5600X.
 #[inline(never)]
-fn accumulate<const C: usize>(
+fn accumulate_on<const C: usize>(
+    copy: CpuCopy,
     input: &[f32],
     p: &Params,
     s: &mut Scratch,
     xs: (usize, usize),
     ys: (usize, usize),
 ) {
-    #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
-        // SAFETY: the processor was just seen to have AVX2.
-        unsafe { accumulate_avx2::<C>(input, p, s, xs, ys) };
-        return;
-    }
-    accumulate_body::<C>(input, p, s, xs, ys);
+    copy.run(
+        #[inline(always)]
+        || accumulate_body::<C>(input, p, s, xs, ys),
+    );
 }
 
-/// [`accumulate`]'s body compiled for AVX2. Safe in itself, and unsafe
-/// to call from code not compiled for AVX2, which must first see that
-/// the processor has it.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-fn accumulate_avx2<const C: usize>(
-    input: &[f32],
-    p: &Params,
-    s: &mut Scratch,
-    xs: (usize, usize),
-    ys: (usize, usize),
-) {
-    accumulate_body::<C>(input, p, s, xs, ys);
-}
-
-/// [`accumulate`] itself, inlined into each target's copy.
+/// [`accumulate`] itself, inlined into each copy.
 #[inline(always)]
 fn accumulate_body<const C: usize>(
     input: &[f32],
@@ -1287,9 +1279,17 @@ mod tests {
     /// bits, over one channel and three, over the automatic patch, whose
     /// window is summed in the weight's loop, and the others, and over
     /// tiles cut short.
-    #[cfg(target_arch = "x86_64")]
     #[test]
     fn the_avx2_means_give_the_base_ones_bits() {
+        fn base<const C: usize>(
+            input: &[f32],
+            p: &Params,
+            s: &mut Scratch,
+            xs: (usize, usize),
+            ys: (usize, usize),
+        ) {
+            accumulate_on::<C>(CpuCopy::BASE, input, p, s, xs, ys);
+        }
         fn wide<const C: usize>(
             input: &[f32],
             p: &Params,
@@ -1297,8 +1297,8 @@ mod tests {
             xs: (usize, usize),
             ys: (usize, usize),
         ) {
-            // SAFETY: the test has seen that the processor has AVX2.
-            unsafe { accumulate_avx2::<C>(input, p, s, xs, ys) }
+            let avx2 = CpuCopy::avx2().expect("the test has seen AVX2");
+            accumulate_on::<C>(avx2, input, p, s, xs, ys);
         }
         fn compare<const C: usize>(g: &mut Gauss) {
             for &(w, h) in &[(5, 3), (23, 19), (97, 130)] {
@@ -1316,14 +1316,14 @@ mod tests {
                         out.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
                     };
                     assert_eq!(
-                        means(accumulate_body::<C>),
+                        means(base::<C>),
                         means(wide::<C>),
                         "{C} channels {w}x{h} patch {patch}"
                     );
                 }
             }
         }
-        if !std::arch::is_x86_feature_detected!("avx2") {
+        if CpuCopy::avx2().is_none() {
             eprintln!("no AVX2 on this processor, nothing compared");
             return;
         }

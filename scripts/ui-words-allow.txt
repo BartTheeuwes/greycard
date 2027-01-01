@@ -8,3 +8,6 @@ oxford | click a tone to add a point, drag up or down to move it; Esc to finish 
 sentence-case | click the person, or All people | names the All people button
 sentence-case | no one there: click a person, or All people | names the All people button
 colon-case | A slash puts it in sets: Clients/2026/Cover | an example of a typed name
+sentence-case | Muted Slide | the name of a built-in preset
+sentence-case | Red-Filter Mono | the name of a built-in preset
+sentence-case | Warm Negative | the name of a built-in preset

@@ -47,7 +47,14 @@ impl Shown {
         if w <= 0.0 || h <= 0.0 || geometry.is_identity_on(w, h, camera) {
             return None;
         }
-        let g = geometry.decided_at(w, h, camera);
+        let mut g = geometry.decided_at(w, h, camera);
+        // The crop is the same fractions of the picture desqueezed or
+        // not, so a desqueeze alone moves no outline: said by the
+        // picture's own pixels, not by the longer side's rounding, or a
+        // Fill by the edge would be made again for a squeeze undone.
+        if !g.leans() {
+            g.desqueeze = 1.0;
+        }
         let f = g.frame(w, h, None);
         let (x0, y0) = f.origin;
         let (x1, y1) = (x0 + f.size.0, y0 + f.size.1);
@@ -226,6 +233,26 @@ mod tests {
             assert_eq!(Shown::of(&g, 400.0, 300.0, None), None, "{g:?}");
         }
         assert_eq!(fingerprint(None), None);
+    }
+
+    /// A desqueeze hides nothing, and leaves what a crop hides as it was
+    /// to the bit, so no fill is made again for it.
+    #[test]
+    fn a_desqueeze_moves_no_outline() {
+        let on = |g: &Geometry, f: f32| Geometry {
+            desqueeze: f,
+            ..g.clone()
+        };
+        let crop = cropped(0.1, 0.2, 0.8, 0.7);
+        for (w, h) in [(5999.0, 4001.0), (4001.0, 5999.0), (6000.0, 4000.0)] {
+            for f in [1.25, 1.33, 1.5, 1.8, 2.0] {
+                assert_eq!(Shown::of(&on(&Geometry::default(), f), w, h, None), None);
+                assert_eq!(
+                    Shown::of(&on(&crop, f), w, h, None),
+                    Shown::of(&crop, w, h, None)
+                );
+            }
+        }
     }
 
     /// A crop hides the pixels outside it, and only those.

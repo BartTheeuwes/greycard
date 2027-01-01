@@ -16,11 +16,11 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use greycard_edit::look::{self, Entry};
+use greycard_edit::look::{self, Entry, Place};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::delete::{self, Deleted, Doomed, How, Offer, TRASH_SUPPORTED};
-use crate::panel::assets::show_looks_again;
+use crate::panel::assets::{LookSheet, look_sheet, looks_changed};
 use crate::{App, Shared, State, tr};
 
 /// The sheet's question while it is up.
@@ -29,8 +29,10 @@ pub(crate) struct Asked {
     pub(crate) name: String,
     /// The files to remove, the look's own first.
     pub(crate) files: Vec<PathBuf>,
-    /// The look's folder, the only place a file may go from.
-    pub(crate) folder: PathBuf,
+    /// The names of its files that are links, and stay.
+    links: Vec<String>,
+    /// The look folder.
+    pub(crate) store: PathBuf,
     /// What the sheet offered; an answer it did not offer is a no.
     pub(crate) offer: Offer,
     /// Counts the questions, so a count of pictures that lands after
@@ -44,16 +46,25 @@ pub(crate) struct Job {
     name: String,
     files: Vec<PathBuf>,
     how: How,
-    allowed: Vec<PathBuf>,
+    /// The look folder: the look's own in it is the only place a file
+    /// may go from.
+    store: PathBuf,
 }
 
 /// What came back from the thread.
 pub(crate) struct Done {
     name: String,
     how: How,
+    store: PathBuf,
+    /// How many of the files the sheet named were there to delete: none
+    /// for a look someone else took away meanwhile.
     total: usize,
-    /// How many of the files are no longer in the folder.
+    /// How many of those are no longer in the folder.
     gone: usize,
+    /// Every file the sheet named that is not there now.
+    absent: Vec<PathBuf>,
+    /// The folder the trash refused files from, as the disk spells it.
+    refused_in: Option<PathBuf>,
     deleted: Deleted,
     panicked: Option<String>,
 }
@@ -76,18 +87,32 @@ pub(crate) fn folder_of(name: &str, store: &Path) -> Option<PathBuf> {
     greycard_edit_io::looks::folder_of(name, store)
 }
 
-/// The files of the look named, as `looks` lists them: its own file
-/// and each curve's table, those in its folder ([`folder_of`]) of
-/// `store` and nothing else.
-pub(crate) fn files_of(looks: &[Entry], name: &str, store: &Path) -> Vec<PathBuf> {
-    let Some(folder) = folder_of(name, store) else {
-        return Vec::new();
+/// The tables of the look named, as `looks` lists them: its own file and
+/// each curve's, those in its folder of `store` and nothing else. By the
+/// listing's word ([`Place`]), so nothing is looked at on disk: what
+/// acts on the files asks the disk itself, off the window's thread.
+pub(crate) fn tables_in<'a>(looks: &'a [Entry], name: &str, store: &Path) -> Vec<&'a Entry> {
+    let folder = match look::folder_part(name) {
+        Some(folder) => greycard_core::profile_folder::join(store, folder),
+        None => Some(store.to_path_buf()),
     };
     look::tables_of(looks, name)
         .into_iter()
-        .map(|e| e.path.clone())
-        .filter(|p| p.parent() == Some(folder.as_path()))
+        .filter(|e| e.place != Place::Elsewhere && e.path.parent() == folder.as_deref())
         .collect()
+}
+
+/// The files of [`tables_in`].
+pub(crate) fn files_of(looks: &[Entry], name: &str, store: &Path) -> Vec<PathBuf> {
+    tables_in(looks, name, store)
+        .into_iter()
+        .map(|e| e.path.clone())
+        .collect()
+}
+
+/// Whether the listing on show has a file of the look, a link included.
+pub(crate) fn has_files(st: &State, name: &str) -> bool {
+    store().is_some_and(|dir| !tables_in(&st.develop.looks, name, &dir).is_empty())
 }
 
 /// Whether the look the panel has chosen has files to remove: a link is
@@ -95,9 +120,9 @@ pub(crate) fn files_of(looks: &[Entry], name: &str, store: &Path) -> Vec<PathBuf
 pub(crate) fn removable(looks: &[Entry], name: &str) -> bool {
     name != "none"
         && store().is_some_and(|dir| {
-            files_of(looks, name, &dir)
+            tables_in(looks, name, &dir)
                 .iter()
-                .any(|f| !std::fs::symlink_metadata(f).is_ok_and(|m| m.file_type().is_symlink()))
+                .any(|e| e.place == Place::Own)
         })
 }
 
@@ -208,8 +233,9 @@ fn offer_note(offer: Offer, files: usize) -> String {
     }
 }
 
-/// Open the sheet for the look the panel has chosen, or say in the
-/// status line why there is nothing to ask.
+/// The sheet asked for on the look the panel has chosen
+/// ([`look_sheet`]), or the status line's word on why there is nothing
+/// to ask.
 pub(crate) fn ask(st: &mut State, app: &App) {
     if st.sheets.look_removing {
         app.set_status(tr!("a look is still being deleted").into());
@@ -220,34 +246,67 @@ pub(crate) fn ask(st: &mut State, app: &App) {
         app.set_status(tr!("no look is chosen to delete").into());
         return;
     }
-    let Some(dir) = store() else {
+    if store().is_none() {
         app.set_status(tr!("there is no look folder on this machine").into());
         return;
-    };
-    // The directory as it is now, not as it was when the section was
-    // opened: a table added or moved since is the look's too.
-    st.develop.looks = list_in(Some(dir.clone()));
-    let all = files_of(&st.develop.looks, &name, &dir);
-    if all.is_empty() {
-        app.set_status(
-            tr!(
-                "{name} has no file in the look folder to delete",
-                name = name
-            )
-            .into(),
-        );
-        return;
     }
-    // A link is never removed (the move refuses one, and a link's
-    // target is not the look folder's): said, and left out.
-    let (links, files): (Vec<PathBuf>, Vec<PathBuf>) = all
+    look_sheet(st, app, LookSheet::Remove, &name);
+}
+
+/// The look's files as the listing has them: those to delete, and the
+/// names of its links. A link is never removed (the move refuses one,
+/// and a link's target is not the look folder's): said, and left out.
+fn listed_files(st: &State, name: &str, store: &Path) -> (Vec<PathBuf>, Vec<String>) {
+    let (links, files): (Vec<&Entry>, Vec<&Entry>) = tables_in(&st.develop.looks, name, store)
         .into_iter()
-        .partition(|f| std::fs::symlink_metadata(f).is_ok_and(|m| m.file_type().is_symlink()));
-    let link_names: Vec<String> = links
+        .partition(|e| e.place == Place::Link);
+    let links = links
         .iter()
-        .filter_map(|f| f.file_name())
+        .filter_map(|e| e.path.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .collect();
+    (files.iter().map(|e| e.path.clone()).collect(), links)
+}
+
+/// Another listing is on show: the sheet, when it is up, is of the files
+/// it has now, a table added since among them; it goes when the look has
+/// none left, and the status line says so.
+pub(crate) fn listed(st: &mut State, app: &App) {
+    let Some(asked) = &st.sheets.look_remove else {
+        return;
+    };
+    let name = asked.name.clone();
+    let (files, links) = listed_files(st, &name, &asked.store);
+    if (&files, &links) == (&asked.files, &asked.links) {
+        return;
+    }
+    if files.is_empty() {
+        st.sheets.look_remove = None;
+        app.set_look_remove_open(false);
+    }
+    open(st, app, &name);
+}
+
+/// What the status line says of a look with no file to delete.
+fn none_to_delete(name: &str) -> String {
+    tr!(
+        "{name} has no file in the look folder to delete",
+        name = name
+    )
+}
+
+/// The sheet up over the look's files as the listing has them, or the
+/// status line's word on why there is nothing to ask.
+pub(crate) fn open(st: &mut State, app: &App, name: &str) {
+    let Some(dir) = store() else {
+        return;
+    };
+    let name = name.to_string();
+    let (files, link_names) = listed_files(st, &name, &dir);
+    if files.is_empty() && link_names.is_empty() {
+        app.set_status(none_to_delete(&name).into());
+        return;
+    }
     if files.is_empty() {
         app.set_status(
             tr!(
@@ -260,12 +319,12 @@ pub(crate) fn ask(st: &mut State, app: &App) {
         );
         return;
     }
-    let folder = folder_of(&name, &dir).unwrap_or_else(|| dir.clone());
-    let canonical = dunce::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
-    let offer = delete::offer(
-        TRASH_SUPPORTED,
-        st.sheets.trash_refused.contains(&canonical),
-    );
+    // By the folder as the listing spells it, which [`land`] keeps
+    // beside the disk's own spelling.
+    let refused = files[0]
+        .parent()
+        .is_some_and(|folder| st.sheets.trash_refused.contains(folder));
+    let offer = delete::offer(TRASH_SUPPORTED, refused);
     let counted = uses(st, &name);
     // The files that go, by name, always: one file alone as well, so
     // what reaches the trash is read before it is sent. The folder
@@ -326,7 +385,8 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     st.sheets.look_remove = Some(Asked {
         name: name.clone(),
         files,
-        folder,
+        links: link_names,
+        store: dir,
         offer,
         generation,
     });
@@ -370,32 +430,40 @@ fn count_unread(_app: &App, _generation: u64, _counted: Uses, _name: String, _pl
 impl Job {
     /// The removal, `trash` the system trash for [`How::Trash`]: every
     /// file of the look in one call, as the delete does a frame's.
+    ///
+    /// The sheet's files are a listing's, which may be behind the folder:
+    /// one taken away meanwhile is not counted as deleted, and what the
+    /// files are now, a link among them, is asked of the disk here.
     pub(crate) fn run_with(self, trash: impl Fn(&[PathBuf]) -> Result<(), String>) -> Done {
-        let total = self.files.len();
+        greycard_edit_io::disk::touched();
+        let there: Vec<PathBuf> = self.files.iter().filter(|f| !absent(f)).cloned().collect();
+        let allowed = delete::allowed(folder_of(&self.name, &self.store).as_slice());
         let plan = delete::Plan {
-            frames: self
-                .files
+            frames: there
                 .first()
                 .map(|first| Doomed {
                     frame: first.clone(),
                     companions: Vec::new(),
-                    sidecars: self.files[1..].to_vec(),
+                    sidecars: there[1..].to_vec(),
                 })
                 .into_iter()
                 .collect(),
             refused: Vec::new(),
         };
-        let deleted = delete::delete(&plan, self.how, &self.allowed, trash);
-        let gone = self
-            .files
-            .iter()
-            .filter(|f| std::fs::symlink_metadata(f).is_err())
-            .count();
+        let deleted = delete::delete(&plan, self.how, &allowed, trash);
+        let refused_in = deleted
+            .trash_refused
+            .as_ref()
+            .and_then(|r| dunce::canonicalize(r.frame.parent()?).ok());
+        greycard_edit_io::looks::forget();
         Done {
             name: self.name,
             how: self.how,
-            total,
-            gone,
+            store: self.store,
+            total: there.len(),
+            gone: there.iter().filter(|f| absent(f)).count(),
+            absent: self.files.into_iter().filter(|f| absent(f)).collect(),
+            refused_in,
             deleted,
             panicked: None,
         }
@@ -406,6 +474,7 @@ impl Job {
     /// crate panics when it cannot set up COM on Windows.
     pub(crate) fn run_guarded(self) -> Done {
         let (name, how, files) = (self.name.clone(), self.how, self.files.clone());
+        let store = self.store.clone();
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.run_with(crate::panel::delete::system_trash)
         })) {
@@ -413,16 +482,22 @@ impl Job {
             Err(payload) => Done {
                 name,
                 how,
+                store,
                 total: files.len(),
-                gone: files
-                    .iter()
-                    .filter(|f| std::fs::symlink_metadata(f).is_err())
-                    .count(),
+                gone: files.iter().filter(|f| absent(f)).count(),
+                absent: files.into_iter().filter(|f| absent(f)).collect(),
+                refused_in: None,
                 deleted: Deleted::default(),
                 panicked: Some(crate::worker::panic_message(payload.as_ref())),
             },
         }
     }
+}
+
+/// Whether nothing is at `path`. A file the disk will not say of is not
+/// known to be gone.
+fn absent(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// The sheet's answer: 0 no, 1 the trash, 2 permanently. An answer the
@@ -455,7 +530,7 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
         name: asked.name,
         files: asked.files,
         how,
-        allowed: delete::allowed(&[asked.folder]),
+        store: asked.store,
     };
     if !send_off(app, job) {
         st.sheets.look_removing = false;
@@ -511,6 +586,9 @@ fn summary(done: &Done) -> String {
             why = why
         );
     }
+    if done.total == 0 {
+        return none_to_delete(&done.name);
+    }
     let how = match done.how {
         How::Trash => tr!("moved to the trash"),
         How::Permanent => tr!("deleted permanently"),
@@ -561,30 +639,26 @@ fn files(n: usize) -> String {
     tr!("{n} file" | "{n} files" % n)
 }
 
-/// A removal is done: the look list read again, the viewport's cached
-/// look and the tables kept in memory dropped, the status said. The
-/// open picture that named the look shows it as "(missing)" and renders
-/// without it, as it would one already missing; no sidecar is touched.
+/// A removal is done: the files gone are off the look list, the
+/// viewport's cached look is dropped, the status said. The open picture
+/// that named the look shows it as "(missing)" and renders without it,
+/// as it would one already missing; no sidecar is touched.
 pub(crate) fn land(st: &mut State, app: &App, done: Done) {
     st.sheets.look_removing = false;
-    if let Some(r) = &done.deleted.trash_refused
-        && let Some(dir) = r.frame.parent()
-    {
-        let dir = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        st.sheets.trash_refused.insert(dir);
+    if let Some(r) = &done.deleted.trash_refused {
+        let listed = r.frame.parent().map(Path::to_path_buf);
+        st.sheets
+            .trash_refused
+            .extend(listed.into_iter().chain(done.refused_in.clone()));
     }
     let status = summary(&done);
     tracing::info!("remove look: {status}");
     app.set_status(status.into());
-    st.develop.looks = list_in(store());
-    greycard_edit_io::looks::forget();
-    st.develop.look_for = None;
-    show_looks_again(st, app);
-    crate::edited::looks_moved(st);
-    app.window().request_redraw();
+    looks_changed(st, app, &done.store, &[], &done.absent);
 }
 
 /// The look list, from the store the sheet works on.
+#[cfg(test)]
 pub(crate) fn list_in(dir: Option<PathBuf>) -> Vec<Entry> {
     let Some(dir) = dir else {
         return Vec::new();
@@ -619,7 +693,7 @@ mod tests {
 
     use super::*;
     use crate::panel::assets::show_looks;
-    use crate::testing::{LOOK_STORE, click, press, state_for, window};
+    use crate::testing::{LOOK_STORE, LooksHere, click, press, state_for, window};
     use slint::Model;
     use slint::platform::Key;
 
@@ -657,6 +731,13 @@ mod tests {
         let path = dir.join(file);
         std::fs::write(&path, text).unwrap();
         path
+    }
+
+    /// The look chosen as a pick has it, on the panel and in the edit.
+    fn choose(state: &Rc<Shared>, app: &App, name: &str) {
+        app.set_look_name(name.into());
+        state.borrow_mut().develop.edit.look_lut.lut =
+            greycard_edit::look::LutChoice::Named(name.into());
     }
 
     /// A store holding Neon (per channel and AgX), a look of its own
@@ -729,7 +810,7 @@ mod tests {
         let app = window(2);
         let (state, _worker) = state_for(&app, crate::testing::folder(2));
         state.borrow_mut().window.deletes_allowed = true;
-        app.set_look_name("Film/Kodak/Neon".into());
+        choose(&state, &app, "Film/Kodak/Neon");
         ask(&mut state.borrow_mut(), &app);
         assert!(app.get_look_remove_open());
         assert_eq!(
@@ -770,7 +851,7 @@ mod tests {
         let app = window(2);
         let (state, _worker) = state_for(&app, crate::testing::folder(2));
         state.borrow_mut().window.deletes_allowed = true;
-        app.set_look_name("Gold".into());
+        choose(&state, &app, "Gold");
         ask(&mut state.borrow_mut(), &app);
         assert!(app.get_look_remove_open());
         let listed: Vec<String> = app
@@ -928,7 +1009,7 @@ mod tests {
             name: "Neon".into(),
             files: files.clone(),
             how: How::Trash,
-            allowed: delete::allowed(std::slice::from_ref(&store)),
+            store: store.clone(),
         }
         .run_with(fake);
         assert_eq!(taken.borrow().len(), 1);
@@ -950,7 +1031,7 @@ mod tests {
             name: "Neon".into(),
             files,
             how: How::Trash,
-            allowed: delete::allowed(std::slice::from_ref(&store)),
+            store: store.clone(),
         }
         .run_with(|_| Err("no trash on this disk".into()));
         assert_eq!(done.gone, 0);
@@ -977,7 +1058,7 @@ mod tests {
             name: "Stray".into(),
             files: vec![stray.clone()],
             how: How::Permanent,
-            allowed: delete::allowed(&[store]),
+            store: store.clone(),
         }
         .run_with(|_| Ok(()));
         assert!(stray.exists());
@@ -1001,7 +1082,7 @@ mod tests {
         {
             let mut st = state.borrow_mut();
             st.window.deletes_allowed = true;
-            st.develop.looks = list_in(Some(store.clone()));
+            crate::panel::assets::looks_now(&mut st);
             st.current = Some(0);
             st.develop.edit.look_lut = greycard_edit::look::LookLut {
                 enabled: true,
@@ -1111,7 +1192,7 @@ mod tests {
         std::fs::remove_file(&before).unwrap();
         state.borrow_mut().develop.looks = list_in(Some(store.clone()));
         std::fs::write(&before, held).unwrap();
-        app.set_look_name("Neon".into());
+        choose(&state, &app, "Neon");
         ask(&mut state.borrow_mut(), &app);
         let listed: Vec<String> = app
             .get_look_remove_files()
@@ -1139,7 +1220,7 @@ mod tests {
         LOOK_STORE.with(|s| *s.borrow_mut() = Some(store.clone()));
         let app = window(2);
         let (state, _worker) = state_for(&app, crate::testing::folder(2));
-        app.set_look_name("Linky".into());
+        choose(&state, &app, "Linky");
         ask(&mut state.borrow_mut(), &app);
         assert!(!app.get_look_remove_open());
         assert!(
@@ -1149,7 +1230,7 @@ mod tests {
         );
         // Neon has a link and a real AgX table: the sheet offers the
         // one and says the other stays.
-        app.set_look_name("Neon".into());
+        choose(&state, &app, "Neon");
         ask(&mut state.borrow_mut(), &app);
         assert!(app.get_look_remove_open());
         let listed: Vec<String> = app
@@ -1190,8 +1271,11 @@ mod tests {
         let refusal = |frame_gone, left: Vec<PathBuf>| Done {
             name: "Neon".into(),
             how: How::Trash,
+            store: PathBuf::from("/looks"),
             total: 2,
             gone: 1,
+            absent: Vec::new(),
+            refused_in: None,
             deleted: Deleted {
                 trash_refused: Some(delete::Refusal {
                     frame: PathBuf::from("/looks/Neon.cube"),
@@ -1229,5 +1313,106 @@ mod tests {
         assert!(app.get_status().contains("no look is chosen"));
         LOOK_STORE.with(|s| *s.borrow_mut() = None);
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The look folder off the window's thread, "One" and "Two" in it
+    /// and listed, "One" chosen; and the disk touches made here so far.
+    fn on_one(here: &LooksHere) -> (App, Rc<Shared>, usize) {
+        here.put("One");
+        here.put("Two");
+        let app = window(2);
+        let (state, _worker) = state_for(&app, crate::testing::folder(2));
+        let asked = std::time::Instant::now();
+        {
+            let mut st = state.borrow_mut();
+            st.window.deletes_allowed = true;
+            st.develop.edit.look_lut.lut = greycard_edit::look::LutChoice::Named("One".into());
+            crate::panel::assets::looks_wanted(&mut st, &app);
+        }
+        here.come(&state, &app, asked);
+        (app, state, greycard_edit_io::disk::touches_here())
+    }
+
+    /// The job sent, run on a thread as the window has it, its files
+    /// deleted, and landed.
+    fn run_sent(state: &Rc<Shared>, app: &App) {
+        let job = SENT.with(|s| s.borrow_mut().pop()).expect("a job");
+        let done = std::thread::spawn(move || job.run_with(|_| Err("no trash".into())))
+            .join()
+            .unwrap();
+        land(&mut state.borrow_mut(), app, done);
+    }
+
+    fn listed_names(state: &Rc<Shared>) -> Vec<String> {
+        let st = state.borrow();
+        st.develop.looks.iter().map(|e| e.name.clone()).collect()
+    }
+
+    /// A delete from the button to its end while a walk of the folder is
+    /// out that does not return: nothing is walked or looked at on the
+    /// window's thread, the list has the look off it at once, and the
+    /// walk that was out does not bring it back.
+    #[test]
+    fn a_delete_waits_for_no_walk_and_touches_nothing_here() {
+        let here = LooksHere::new("delete-off");
+        let (app, state, touches) = on_one(&here);
+        let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
+        crate::panel::assets::looks_wanted(&mut state.borrow_mut(), &app);
+        let asked = std::time::Instant::now();
+        // The trash refuses it once, so the next sheet offers more.
+        app.invoke_look_remove_asked();
+        assert!(app.get_look_remove_open() && !app.get_look_remove_permanent());
+        app.invoke_look_remove_answered(1);
+        run_sent(&state, &app);
+        assert!(app.get_status().contains("the trash refused One.cube"));
+        assert_eq!(listed_names(&state), ["One", "Two"]);
+        app.invoke_look_remove_asked();
+        assert!(app.get_look_remove_permanent());
+        app.invoke_look_remove_answered(2);
+        run_sent(&state, &app);
+        assert_eq!(app.get_status(), "deleted One: 1 file deleted permanently",);
+        assert_eq!(listed_names(&state), ["Two"]);
+        assert_eq!(there(&here.dir()), ["Two.cube"]);
+        assert!(!app.get_look_removable());
+        assert_eq!(greycard_edit_io::disk::touches_here(), touches);
+        drop(stall);
+        here.come(&state, &app, asked);
+        assert_eq!(listed_names(&state), ["Two"]);
+    }
+
+    /// The look taken away outside the app since it was listed: the
+    /// delete says it was not there, not that it deleted it. Found by a
+    /// walk with the sheet up, the sheet goes.
+    #[test]
+    fn a_look_gone_a_moment_ago_is_not_called_deleted() {
+        let here = LooksHere::new("delete-gone");
+        let (app, state, touches) = on_one(&here);
+        let none = "One has no file in the look folder to delete";
+        let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
+        app.invoke_look_remove_asked();
+        std::fs::remove_file(here.dir().join("One.cube")).unwrap();
+        app.invoke_look_remove_answered(1);
+        run_sent(&state, &app);
+        assert_eq!(app.get_status(), none);
+        assert_eq!(listed_names(&state), ["Two"]);
+        drop(stall);
+
+        here.put("One");
+        let asked = std::time::Instant::now();
+        crate::panel::assets::looks_wanted(&mut state.borrow_mut(), &app);
+        here.come(&state, &app, asked);
+        app.set_status("".into());
+        app.invoke_look_remove_asked();
+        assert!(app.get_look_remove_open());
+        // A walk finds the folder half gone: Two not there, One still.
+        std::fs::remove_file(here.dir().join("Two.cube")).unwrap();
+        here.walk_out();
+        greycard_core::testing::rename_retry(here.dir(), here.0.join("away"));
+        let asked = std::time::Instant::now();
+        crate::panel::assets::looks_wanted(&mut state.borrow_mut(), &app);
+        here.come(&state, &app, asked);
+        assert!(!app.get_look_remove_open());
+        assert_eq!(app.get_status(), none);
+        assert_eq!(greycard_edit_io::disk::touches_here(), touches);
     }
 }

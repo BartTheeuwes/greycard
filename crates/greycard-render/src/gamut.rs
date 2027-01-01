@@ -31,10 +31,11 @@
 //! (2021) takes it, and the roll is ACES' curve (ACES 1.3, Reference
 //! Gamut Compression). Both are written here from the published math;
 //! no code is taken from either. Along the ray each output channel is
-//! a cubic in the share of the color's chroma, and the edge is found by
-//! a fixed number of halvings ([`Op::reach_of`]), so the shader
-//! (`viewport.wgsl`) does the same arithmetic with no loop that depends
-//! on the data.
+//! a cubic in the share of the color's chroma, and the edge is where one
+//! rising function of that share is zero ([`Op::reach_of`]). The shader
+//! (`viewport.wgsl`) finds it by a fixed number of halvings, with no loop
+//! that depends on the data; here a secant finds it in fewer looks, to
+//! the same place within rounding.
 
 use greycard_core::color::{LAB_TO_LMS, LMS_TO_LAB, Matrix3, Oklab, apply3, invert3, mul3};
 
@@ -56,7 +57,8 @@ pub const POWER: f32 = 1.2;
 /// and it costs more hue.
 pub const SPRING: f32 = 0.1;
 
-/// The halvings that find the edge: to a millionth of the way out.
+/// The halvings that find the edge in the shader, and here where the
+/// secant has not: to a millionth of the way out.
 pub const BISECT: u32 = 20;
 
 /// The floor's weight (§6.2): `3 * 2^-7.5`, held to its four places.
@@ -433,14 +435,27 @@ impl Op {
     }
 
     /// [`Op::reach_of`] along the color's ray, worked out already.
-    fn reach_along(&self, ray: &Ray, [l, a, b]: [f32; 3]) -> f32 {
-        if !(l > 0.0 && a.hypot(b) > 1e-7) {
+    fn reach_along(&self, ray: &Ray, lab: [f32; 3]) -> f32 {
+        let Some((rise, span)) = self.rise_along(ray, lab) else {
             return 0.0;
+        };
+        match rise.edge(span) {
+            Some(edge) if edge < span => 1.0 / edge,
+            _ => 0.0,
+        }
+    }
+
+    /// What [`Op::reach_along`] looks for the edge on, and how far out;
+    /// none for a neutral or a black.
+    #[inline]
+    fn rise_along(&self, ray: &Ray, [l, a, b]: [f32; 3]) -> Option<(Rise, f32)> {
+        if !(l > 0.0 && a.hypot(b) > 1e-7) {
+            return None;
         }
         let span = 1.0 / self.params.onset();
         let grey = ray.0[0][0];
         if grey.is_nan() || grey <= 0.0 {
-            return 0.0;
+            return None;
         }
         // Where the straight line from grey through the color leaves the
         // lower faces, as a share of the way to it.
@@ -456,22 +471,7 @@ impl Op {
         let n = at[0].max(at[1]).max(at[2]).max(grey);
         let ch: [Cubic; 3] =
             [0, 1, 2].map(|k| [ray.0[0][k], ray.0[1][k], ray.0[2][k], ray.0[3][k]]);
-        let turn = ch.map(|h| turns(&h, span));
-        let rise = |e: f32| depth(&ch, &turn, t0, e) / n + SPRING * (e - chord);
-        if rise(span) <= 0.0 {
-            return 0.0;
-        }
-        let (mut lo, mut hi) = (0.0f32, span);
-        for _ in 0..BISECT {
-            let mid = 0.5 * (lo + hi);
-            if rise(mid) > 0.0 {
-                hi = mid;
-            } else {
-                lo = mid;
-            }
-        }
-        let edge = 0.5 * (lo + hi);
-        if edge >= span { 0.0 } else { 1.0 / edge }
+        Some((Rise::of(ch, span, t0, n, chord), span))
     }
 
     /// The reach of a working-space color.
@@ -571,7 +571,9 @@ fn turns(h: &Cubic, len: f32) -> ([f32; 4], usize) {
 /// under zero between them; short of it, the least any one channel has
 /// been under zero all the way between. Rising with `e`, and the
 /// deepest channel's depth at `t0` there. Each channel's least and most
-/// over a stretch are at its ends or where it turns (`turn`).
+/// over a stretch are at its ends or where it turns (`turn`). One place
+/// at a time: what [`Rise`] is held to.
+#[cfg(test)]
 fn depth(ch: &[Cubic; 3], turn: &[([f32; 4], usize); 3], t0: f32, e: f32) -> f32 {
     let (a, b) = if e >= t0 { (t0, e) } else { (e, t0) };
     let mut d = f32::NEG_INFINITY;
@@ -590,6 +592,119 @@ fn depth(ch: &[Cubic; 3], turn: &[([f32; 4], usize); 3], t0: f32, e: f32) -> f32
         d = d.max(if e >= t0 { -low } else { -high });
     }
     d
+}
+
+/// The looks [`Rise::edge`] takes along a secant before it halves: most
+/// colors need three or four.
+const SECANTS: u32 = 8;
+
+/// A rise this near zero is on the edge: over [`SPRING`], its least
+/// slope, 3e-6 of the way out at most.
+const ON_EDGE: f32 = 3e-7;
+
+/// How far the ray is out of the cube at a share of the way, over the
+/// brightest channel, and the spring to the chord: [`depth`] and
+/// [`SPRING`], with what no place changes worked out once.
+struct Rise {
+    ch: [Cubic; 3],
+    /// Each channel at `t0`.
+    at: [f32; 3],
+    /// Where a channel turns before the span, which channel, and its
+    /// value there: the first `turns` of them.
+    turn: [(f32, usize, f32); 6],
+    turns: usize,
+    t0: f32,
+    n: f32,
+    chord: f32,
+}
+
+impl Rise {
+    #[inline]
+    fn of(ch: [Cubic; 3], span: f32, t0: f32, n: f32, chord: f32) -> Self {
+        let mut turn = [(0.0, 0, 0.0); 6];
+        let mut count = 0;
+        for (k, h) in ch.iter().enumerate() {
+            let (cuts, m) = turns(h, span);
+            for u in &cuts[1..m - 1] {
+                turn[count] = (*u, k, eval(h, *u));
+                count += 1;
+            }
+        }
+        Rise {
+            ch,
+            at: ch.map(|h| eval(&h, t0)),
+            turn,
+            turns: count,
+            t0,
+            n,
+            chord,
+        }
+    }
+
+    #[inline]
+    fn at(&self, e: f32) -> f32 {
+        // Each channel's least over the stretch from `t0`, or its most
+        // over the one up to it: at the ends, and where it turns.
+        let least = |a: f32, b: f32| if a < b { a } else { b };
+        let most = |a: f32, b: f32| if a > b { a } else { b };
+        let mut v = self.ch.map(|h| eval(&h, e));
+        let turn = &self.turn[..self.turns];
+        if e >= self.t0 {
+            v = [0, 1, 2].map(|k| least(v[k], self.at[k]));
+            for &(u, k, x) in turn {
+                if u > self.t0 && u < e {
+                    v[k] = least(v[k], x);
+                }
+            }
+        } else {
+            v = [0, 1, 2].map(|k| most(v[k], self.at[k]));
+            for &(u, k, x) in turn {
+                if u < self.t0 && u > e {
+                    v[k] = most(v[k], x);
+                }
+            }
+        }
+        -least(least(v[0], v[1]), v[2]) / self.n + SPRING * (e - self.chord)
+    }
+
+    /// Where the rise turns over zero in `(0, span)`; none where it is
+    /// not over it at `span`. It climbs by [`SPRING`] at least, so there
+    /// is one such place: a secant from the chord finds it, held between
+    /// the nearest looks on either side, and past [`SECANTS`] looks that
+    /// stretch is halved.
+    #[inline]
+    fn edge(&self, span: f32) -> Option<f32> {
+        let end = self.at(span);
+        if end <= 0.0 {
+            return None;
+        }
+        let (mut lo, mut hi) = (0.0f32, span);
+        let (mut e0, mut r0) = (span, end);
+        let mut e = if self.chord < span {
+            self.chord
+        } else {
+            0.5 * span
+        };
+        for look in 0..SECANTS + BISECT {
+            let r = self.at(e);
+            if r > 0.0 {
+                hi = e;
+            } else {
+                lo = e;
+            }
+            let slope = (r0 - r) / (e0 - e);
+            let step = r / if slope > SPRING { slope } else { SPRING };
+            if r.abs() < ON_EDGE {
+                return Some(e - step);
+            }
+            (e0, r0) = (e, r);
+            e -= step;
+            if look >= SECANTS || !(e > lo && e < hi) {
+                e = 0.5 * (lo + hi);
+            }
+        }
+        Some(e)
+    }
 }
 
 /// One op kept on a thread, by the matrix and thresholds it was made

@@ -71,6 +71,7 @@ fn moved() -> Edit {
     e.film.base = Some(-0.3);
     e.film.set_halation(0.0);
     e.film.set_grain(1.5);
+    e.film.format = greycard_edit::FilmFormat::FourFive;
     e.demosaic = Demosaic::Rcd;
     e.highlight_fill = Some("hl-1".into());
     e.geometry.crop = Some(Crop {
@@ -88,6 +89,7 @@ fn moved() -> Edit {
     e.geometry.angle = 3.0;
     e.geometry.vertical = 5.0;
     e.geometry.horizontal = -2.0;
+    e.geometry.desqueeze = 1.5;
     e
 }
 
@@ -180,6 +182,40 @@ fn every_header_reset_puts_back_what_a_new_edit_has() {
     assert!(!reset_section(&mut e, &original, Some(0), "noise"));
     assert!(!reset_section(&mut e, &original, Some(5), "light"));
     assert_eq!(e, masked);
+}
+
+/// The film switched on and off again keeps the stocks it named, and
+/// its reset is hidden: off, it renders as one never touched. Switched
+/// back on it is lit, with the same stocks; off where a new edit has
+/// it on, it is lit too.
+#[test]
+fn the_films_reset_is_hidden_once_it_is_off_again() {
+    let (app, state) = open_with(Edit::default());
+    let pack = greycard_engine::film::made_pack();
+    crate::panel::film::offer(&app, pack.clone());
+    assert!(!live(&app, "film"), "never touched");
+    let switch = |on: bool| {
+        app.set_film_enabled(on);
+        app.invoke_develop_changed();
+        save(&app, &state);
+    };
+    switch(true);
+    let on = current(&state).film;
+    assert!(on.enabled && !on.negative.is_empty() && !on.paper.is_empty());
+    assert!(live(&app, "film"), "on");
+    switch(false);
+    let off = current(&state).film;
+    assert!(!off.enabled);
+    assert_eq!((&off.negative, &off.paper), (&on.negative, &on.paper));
+    assert!(!live(&app, "film"), "off again");
+    switch(true);
+    let again = current(&state).film;
+    assert_eq!((again.negative, again.paper), (on.negative, on.paper));
+    assert!(live(&app, "film"), "on once more");
+
+    let mut start = Edit::default();
+    start.film.enabled = true;
+    assert!(!section_at_reset(&Edit::default(), &start, None, "film"));
 }
 
 /// Each header in `app.slint` that draws a reset is wired to its own
@@ -532,6 +568,7 @@ fn the_crop_resets_through_its_header() {
     edit.geometry.aspect = Aspect::Ratio { w: 1.0, h: 1.0 };
     edit.geometry.angle = 2.0;
     edit.geometry.vertical = 4.0;
+    edit.geometry.desqueeze = 1.33;
     let (app, state) = open_with(edit.clone());
     app.set_panel_tab("Crop".into());
     app.invoke_tab_changed("Crop".into());
@@ -541,6 +578,7 @@ fn the_crop_resets_through_its_header() {
     resets_through_the_window(&app, &state, "CropSection", "crop", &expect);
     let mut expect = edit.clone();
     expect.geometry.vertical = 0.0;
+    expect.geometry.desqueeze = 1.0;
     resets_through_the_window(&app, &state, "PerspectiveSection", "perspective", &expect);
 }
 
@@ -1083,6 +1121,7 @@ fn review_rotate_property() {
                                     stretch,
                                     shear,
                                     strength,
+                                    desqueeze: 1.0,
                                     crop,
                                     aspect,
                                     portrait,

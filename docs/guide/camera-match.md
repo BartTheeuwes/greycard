@@ -69,7 +69,7 @@ sample.
 | Camera | Tone settings |
 |---|---|
 | Canon | Auto Lighting Optimizer, Highlight Tone Priority |
-| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue, a white balance shift (except on a body whose raw already has the shift: the X-H2 and the GFX100RF) *(a DR100, DR200, or DR400 recipe of 20 or more frames with the same Color, Color Chrome, Highlight/Shadow Tone, and white balance shift settings gets its own named group and look, preferring DR100 frames when 20 or more exist)* |
+| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue, a white balance shift (except on a body whose raw already has the shift: the X-H2 and the GFX100RF) *(a DR100, DR200, or DR400 recipe of 20 or more frames with the same Color, Color Chrome, Highlight/Shadow Tone, and white balance shift settings gets its own named group and look, preferring DR100 frames when 20 or more exist; see [Fujifilm settings](#fujifilm-settings))* |
 | Nikon | Active D-Lighting, Contrast or Saturation set to A |
 | Sony | Dynamic Range Optimizer (any level or Auto) |
 | Panasonic | Intelligent D-Range (Intelligent Exposure on older bodies) |
@@ -114,6 +114,18 @@ the line under it counts the frames read ("Reading picture styles:
 120 of 800"). A folder outside your library is read from the files
 themselves, which on a network share takes a few seconds for a few
 hundred frames. macOS's `._` files beside the raws are passed over.
+
+In **This folder** scope, greycard also picks up Fujifilm JPEGs
+(`.jpg` or `.jpeg`) saved beside `.RAF` files, such as exports from
+Fujifilm X RAW Studio, when their filename matches the raw's stem
+(`DSCH2175.jpg`) or starts with the stem followed by `_`, `-`, a
+space, or `(` (`DSCH2175_CN.jpg`, `DSCH2175(1).jpg`). Each JPEG is
+checked against its raw's embedded JPEG for the same camera,
+timestamp, uncropped aspect ratio, sRGB color space, and base white
+balance; third-party editor exports are skipped. One raw contributes
+at most once to each style or recipe group, so you can export several
+different film simulations or recipes from the same set of raws into
+one folder and fit each of them in a single run.
 
 Each group's result appears as a line when it is done. When the run
 ends, the new looks are in the LOOK section's list. **Fit** then
@@ -256,6 +268,77 @@ A look fitted by an earlier version is at the top of `looks`. It is
 still read there, and fitting it again replaces it in place. You can
 leave it where it is: moving it into `fitted` makes edits that use it
 show it as missing.
+
+## Fujifilm settings
+
+Fujifilm `.RAF` files carry three separate kinds of camera settings,
+and greycard handles each at its own stage so one fitted look stays
+reusable across shoots:
+
+| Stage | Fujifilm setting | Where it acts |
+|---|---|---|
+| 1. Raw decode | White balance (and WB shift on `X-H2`, `GFX100RF`) | Camera white balance before your sliders |
+| 2. Capture lift | Dynamic Range (`DR200`, `DR400`, `DR Auto`) and D-Range Priority (`Weak`, `Strong`, `Auto`) | Exposure zero and highlight shoulder before your sliders |
+| 3. Fitted look | Film simulation, recipe settings, D-Range Priority tone curve, and unshifted WB shift | Look table at the end of Develop, reusable across DR settings |
+
+- **White balance and white balance shift** run at raw decode, from
+  the raw's own gains. On bodies whose raw already carries the camera's
+  white balance shift (`X-H2` and `GFX100RF`), the shift is not part of
+  the look. On other Fujifilm bodies (such as `GFX 50R`, `X-Pro2`, and
+  `X-Pro1`), the raw opens unshifted, so a nonzero shift counts as part
+  of the recipe (`WB R+x B-y`).
+- **Dynamic Range (`DR200`, `DR400`, `DR Auto`) and D-Range Priority
+  (`Weak`, `Strong`, `Auto`)** are applied per frame as a capture lift
+  before your edit sliders and before the look: `+1` stop into the
+  highlight shoulder for `DR200` and D-Range Priority `Weak` (or `Auto`
+  choosing `Weak`), and `+2` stops for `DR400` and D-Range Priority
+  `Strong` (or `Auto` choosing `Strong`). Fitted looks therefore stay
+  out of the DR setting: a DR100 look applied to lifted DR200 or DR400
+  frames lands close, with slightly brighter highlights on some recipes.
+- **Film simulation and recipe settings** (`Color`, `Color Chrome
+  Effect`, `Color Chrome FX Blue`, `Highlight Tone`, `Shadow Tone`,
+  and, where unshifted in the raw, white balance shift) go into the
+  fitted look. A recipe with 20 or more frames across DR100, DR200, or
+  DR400 gets its own named group, preferring DR100 frames when 20 or
+  more exist. **D-Range Priority** (`Weak`, `Strong`, or `Auto`
+  choosing either) also locks Highlight and Shadow Tone to `0` and
+  applies its own stronger tone curve on top of the capture lift, so it
+  gets its own group in the fit. Spatial settings (`Clarity`, `Grain`,
+  `Sharpness`, `Noise Reduction`) are ignored by the fit.
+
+### What to shoot for a Fujifilm look
+
+- **20 to 40 frames across several folders and lighting conditions.**
+  Include neutral tones (greys, whites, pavement, walls) across
+  brightness levels so the grey check can tell genuine film-simulation
+  toning from an invented cast.
+- **Prefer DR100 when building a look** if you have enough frames.
+  When a recipe has fewer than 20 DR100 frames, lifted DR200 and DR400
+  frames of the same recipe fill the group automatically.
+- **Keep D-Range Priority off** unless you specifically want a separate
+  D-Range Priority look.
+- **Using Fujifilm X RAW Studio afterward:** in **This folder** scope,
+  you can export sRGB JPEGs of other film simulations or recipes beside
+  the `.RAF` files and fit them in one run (see [Fitting a
+  look](#fitting-a-look)). On `X-H2` and `GFX100RF`, start from
+  unshifted raws if you plan to change white balance shift in X RAW
+  Studio.
+
+### What to check before pressing Fit
+
+- Read the group lines in the **Fit this camera's look...** menu
+  before pressing **Fit**: confirm your recipe split out under its own
+  name rather than falling back into the base simulation group with
+  `0 with the adaptive settings off`.
+- Use the pencil button beside a new recipe group in the menu if you
+  want to give it your own name before its first fit.
+- When fitting from X RAW Studio JPEGs in **This folder** scope, keep
+  the exports in sRGB, uncropped, and at the raw's base white balance.
+  Because X RAW Studio leaves the raw's white balance gains untouched,
+  on `X-H2` and `GFX100RF` a raw shot with a white balance shift only
+  pairs with an external JPEG carrying the same shift; an unshifted raw
+  (or any body whose raw opens unshifted) learns any external shift as
+  part of the look.
 
 ## Limits
 

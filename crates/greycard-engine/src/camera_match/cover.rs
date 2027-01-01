@@ -288,6 +288,8 @@ mod tests {
     fn frame(folder: &str, i: usize, lens: &str) -> Frame {
         Frame {
             path: PathBuf::from(format!("/photos/{folder}/IMG_{i:04}.CR3")),
+            jpeg: None,
+            lift: None,
             taken: Some(format!("2026-01-01 00:00:{i:02}")),
             lens: Some(lens.into()),
             fixed: true,

@@ -148,7 +148,8 @@ Afterwards a rebuild of your own change is seconds.
 The binaries do not link ONNX Runtime, the library the learned
 masks, the denoiser and the fill run on: they load it the first time
 a model is wanted, so a processor it cannot run on still starts the
-editor. `scripts/ort-dylib.sh` makes that library, once, out of the
+editor. (On Windows on x86-64 the editor loads it at its start, to
+learn whether Windows lets it.) `scripts/ort-dylib.sh` makes that library, once, out of the
 static build `ort`'s authors publish: it fetches the archive into
 `target/ort-dylib/`, checks its hash, links `libonnxruntime.so`
 (`.dylib` on a Mac, `onnxruntime.dll` on Windows) with your C++
@@ -308,7 +309,9 @@ as the release does ([§440](notes/440-the-mac-build-signed-and-notarized.md)).
 
 On Windows it writes `greycard-<version>-<arch>-windows.zip`, with
 `install.cmd` and `uninstall.cmd` in the staging directory beside
-`bin\`. With [Inno Setup 7](https://jrsoftware.org/isdl.php)
+`bin\`. The install lists what it put in its folder in
+`greycard-files.txt` there, and the uninstall takes those files and
+nothing else; the folder goes too once it is empty. With [Inno Setup 7](https://jrsoftware.org/isdl.php)
 installed, `scripts/windows-setup.ps1` then compiles
 `packaging/windows/greycard.iss` over that staging directory into
 `target/dist/greycard-<version>-<arch>-windows-setup.exe`, the
@@ -325,7 +328,9 @@ built (`scripts/signpath.sh` and the release workflow's Windows
 signing step).
 `scripts/windows-setup-check.ps1` installs the setup into your own
 profile, checks it, and uninstalls it, which is what the release runs
-on its runner.
+on its runner. `scripts/windows-zip-check.ps1 -Stage` with the staging
+directory does the same for the zip's `install.ps1`; run it only where
+greycard is not installed.
 
 On Linux, `scripts/appimage.sh` then turns that staging directory
 into `target/dist/greycard-<version>-linux-<arch>.AppImage`, which the
@@ -456,6 +461,15 @@ one. Inside a VM or over plain SSH there usually is none.
 missing `libwebgpu_dawn.so` is the same cure as above; a `GLIBC_2.xx`
 not found means the library was linked on a newer system than the one
 running it, which a library made on the same machine never is.
+
+**"Windows blocked greycard's own ONNX Runtime"**, or **"Windows could
+not load …"** — `onnxruntime.dll` is there and Windows refused it when
+greycard started. The log has its path and Windows' own reason and
+number: 4551 is Smart App Control or another App Control policy, which
+a build of your own, unsigned, meets too; 126 is a DLL it needs
+missing, `webgpu_dawn.dll` most likely, with the same cure as above.
+The editor offers Microsoft's CPU-only runtime in its place, and
+`greycard models --fetch onnxruntime` fetches it.
 
 **The build is killed partway through** — it ran out of memory.
 `cargo build --release -j 2` builds fewer crates at once.

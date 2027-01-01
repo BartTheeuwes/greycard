@@ -260,6 +260,7 @@ fn show_facts(st: &mut State, app: &App, file: usize) {
     app.set_menu_flag(shared(metas.iter().map(|m| m.flag.code())));
     app.set_menu_label(shared(metas.iter().map(|m| m.label.code())));
     crate::panel::position::menu_asked(st, app, file, &frames);
+    crate::panel::merge::offer(st, app);
     crate::panel::cull::show_back(st, app);
 }
 
@@ -285,6 +286,7 @@ pub(crate) fn selection_facts(state: &Rc<Shared>, app: &App) {
     let mut st = state.borrow_mut();
     if let Some(file) = st.current {
         show_bar_facts(&mut st, app, file);
+        crate::panel::merge::offer(&mut st, app);
     }
 }
 

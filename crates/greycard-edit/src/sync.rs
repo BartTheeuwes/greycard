@@ -4787,6 +4787,7 @@ mod tests {
             place: true,
             paths: true,
             credit: true,
+            contact: true,
             unturned: None,
             said: None,
             stood: None,

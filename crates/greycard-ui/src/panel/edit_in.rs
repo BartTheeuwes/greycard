@@ -561,8 +561,8 @@ fn raws_unread(st: &State, frames: &[usize]) -> Vec<crate::rows::Wanted> {
 
 /// The export Edit in writes: the sheet's defaults as TIFF 16-bit, in
 /// the color space and with the metadata the sheet holds. A grey space
-/// is sRGB here: what the app saves is read back, and a picture's grey
-/// profile is not (`greycard_core::picture`).
+/// is sRGB here, in color: the other program gets the picture with its
+/// toning, which one grey channel would drop.
 pub(crate) fn settings_for(app: &App) -> crate::export::Settings {
     let mut settings = Sheet {
         format: Format::Tiff.name().into(),
@@ -960,6 +960,12 @@ fn start(
     st.work.edit_in.frame_args = chosen.args;
     st.work.edit_in.frame_name = chosen.name;
     st.work.edit_in.set = set;
+}
+
+/// Whether `set` is the frame on its way to an app.
+pub(crate) fn is_its(st: &State, set: &Arc<queue::Set>) -> bool {
+    let its = st.work.edit_in.set.as_ref();
+    its.is_some_and(|s| Arc::ptr_eq(s, set))
 }
 
 /// A frame of `set` done: when it is Edit in's and was written, the

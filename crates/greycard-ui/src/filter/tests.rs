@@ -787,3 +787,54 @@ fn the_type_menu_and_the_file_type_chips_are_one_state() {
     f.choose_kind("mixed");
     assert_eq!(f.kind_choice(), "raw");
 }
+
+/// The GPS data facet is the index's to answer, typed or ticked, and
+/// its two chips are said in words.
+#[test]
+fn the_gps_facet_asks_the_index_and_says_its_chips_in_words() {
+    assert_eq!(facet_caption(Facet::Gps), "GPS data");
+    assert_eq!(facet_chip_text(Facet::Gps, "yes"), "Has GPS data");
+    assert_eq!(facet_chip_text(Facet::Gps, "no"), "No GPS data");
+    assert!(!in_hand(Facet::Gps));
+
+    let mut chips = Filter::default();
+    chips.toggle_facet(Facet::Gps, "no");
+    assert!(chips.asks_index(&chips.typed()));
+    assert_eq!(chips.describe(), "no GPS data");
+    // A chip held out is said as the other one.
+    let mut held = Filter::default();
+    held.exclude_facet(Facet::Gps, "yes");
+    assert_eq!(held.describe(), "no GPS data");
+    let mut held = Filter::default();
+    held.exclude_facet(Facet::Gps, "no");
+    assert_eq!(held.describe(), "has GPS data");
+    // Both held out is neither, not both.
+    let mut both = Filter::default();
+    both.exclude_facet(Facet::Gps, "yes");
+    both.exclude_facet(Facet::Gps, "no");
+    assert_eq!(both.describe(), "not has GPS data or no GPS data");
+
+    let typed = Filter {
+        text: "has:gps".into(),
+        ..Filter::default()
+    };
+    assert!(typed.asks_index(&typed.typed()));
+}
+
+/// `--filter gps:paris` is words for the field, not a chip to
+/// wait for: the language asks for a position as `has:gps`.
+#[test]
+fn the_command_line_leaves_a_gps_term_to_the_text() {
+    let input = "gps:paris has:gps gps=yes gps!=x gps";
+    let (text, wanted) = from_cli(input);
+    assert_eq!(text, input);
+    assert!(wanted.is_empty());
+    let typed = Filter {
+        text,
+        ..Filter::default()
+    }
+    .typed();
+    assert_eq!(typed.words, ["gps:paris", "gps=yes", "gps!=x", "gps"]);
+    assert_eq!(typed.index, [greycard_library::filter::Term::HasGps(true)]);
+    assert!(typed.errors.is_empty());
+}

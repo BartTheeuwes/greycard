@@ -1,0 +1,163 @@
+// Shared shape and People part picker menus used by New mask, the empty Masks
+// tab, Add/Subtract buttons, and the Intersect with submenus.
+
+import { PopMenu, PopItem, PopLine, PopSub } from "../kit/menu.slint";
+
+// People part rows shared by `PeopleMenuPopup` and `PeopleSub`. Labels match
+// `greycard_edit::mask::PARTS`.
+component PeopleRows inherits VerticalLayout {
+    callback part-picked(string);
+
+    PopItem { text: @tr("Whole person"); lift: root.y; activated => { root.part-picked("Whole person"); } }
+    PopLine { }
+    PopItem { text: @tr("Face"); lift: root.y; enabled: false; }
+    PopItem { text: @tr("Face"); lift: root.y; activated => { root.part-picked("Face"); } }
+    PopItem { text: @tr("Facial skin"); lift: root.y; activated => { root.part-picked("Facial skin"); } }
+    PopItem { text: @tr("Eyebrows"); lift: root.y; activated => { root.part-picked("Eyebrows"); } }
+    PopItem { text: @tr("Eyes"); lift: root.y; activated => { root.part-picked("Eyes"); } }
+    PopItem { text: @tr("Iris"); lift: root.y; activated => { root.part-picked("Iris"); } }
+    PopItem { text: @tr("Lips"); lift: root.y; activated => { root.part-picked("Lips"); } }
+    PopItem { text: @tr("Teeth"); lift: root.y; activated => { root.part-picked("Teeth"); } }
+    PopLine { }
+    PopItem { text: @tr("Body"); lift: root.y; enabled: false; }
+    PopItem { text: @tr("Skin"); lift: root.y; activated => { root.part-picked("Skin"); } }
+    PopItem { text: @tr("Hair"); lift: root.y; activated => { root.part-picked("Hair"); } }
+    PopItem { text: @tr("Hands"); lift: root.y; activated => { root.part-picked("Hands"); } }
+    PopLine { }
+    PopItem { text: @tr("Clothing"); lift: root.y; enabled: false; }
+    PopItem { text: @tr("clothing" => "Top"); lift: root.y; activated => { root.part-picked("Top"); } }
+    PopItem { text: @tr("Bottoms"); lift: root.y; activated => { root.part-picked("Bottoms"); } }
+    PopItem { text: @tr("Shoes"); lift: root.y; activated => { root.part-picked("Shoes"); } }
+    PopItem { text: @tr("All clothing"); lift: root.y; activated => { root.part-picked("All clothing"); } }
+}
+
+export component PeopleMenuPopup inherits Rectangle {
+    callback part-picked(string);
+
+    public function open(at-x: length, at-y: length) {
+        cma.open(at-x, at-y);
+    }
+
+    width: 0px;
+    height: 0px;
+    cma := PopMenu {
+        PeopleRows { part-picked(part) => { root.part-picked(part); } }
+    }
+}
+
+component PeopleSub inherits PopSub {
+    callback part-picked(string);
+    text: @tr("People");
+    PeopleRows { part-picked(part) => { root.part-picked(part); } }
+}
+
+// Quick Brush entries shared by `QuickBrushMenuPopup` and the New mask
+// menu. `picked` emits the brush's id.
+component QuickBrushRows inherits VerticalLayout {
+    callback picked(string);
+
+    PopItem { text: @tr("Exposure (-)"); lift: root.y; activated => { root.picked("exposure-minus"); } }
+    PopItem { text: @tr("Exposure (+)"); lift: root.y; activated => { root.picked("exposure-plus"); } }
+    PopItem { text: @tr("Highlights (-)"); lift: root.y; activated => { root.picked("highlights-minus"); } }
+    PopItem { text: @tr("Highlights (+)"); lift: root.y; activated => { root.picked("highlights-plus"); } }
+    PopItem { text: @tr("Midtones (-)"); lift: root.y; activated => { root.picked("midtones-minus"); } }
+    PopItem { text: @tr("Midtones (+)"); lift: root.y; activated => { root.picked("midtones-plus"); } }
+    PopItem { text: @tr("Shadows (-)"); lift: root.y; activated => { root.picked("shadows-minus"); } }
+    PopItem { text: @tr("Shadows (+)"); lift: root.y; activated => { root.picked("shadows-plus"); } }
+    PopItem { text: @tr("Saturation (-)"); lift: root.y; activated => { root.picked("saturation-minus"); } }
+    PopItem { text: @tr("Saturation (+)"); lift: root.y; activated => { root.picked("saturation-plus"); } }
+    PopItem { text: @tr("Clarity (-)"); lift: root.y; activated => { root.picked("clarity-minus"); } }
+    PopItem { text: @tr("Clarity (+)"); lift: root.y; activated => { root.picked("clarity-plus"); } }
+}
+
+export component QuickBrushMenuPopup inherits Rectangle {
+    callback picked(string);
+
+    public function open(at-x: length, at-y: length) {
+        cma.open(at-x, at-y);
+    }
+
+    width: 0px;
+    height: 0px;
+    cma := PopMenu {
+        QuickBrushRows { picked(which) => { root.picked(which); } }
+    }
+}
+
+// Shape rows shared by `ShapePickerMenu` and `IntersectSub`: learned shapes,
+// People submenu, drawn shapes, range shapes, and the whole frame.
+component ShapePickerRows inherits VerticalLayout {
+    in property <bool> depth-offered;
+    callback shape-picked(string);
+    callback part-picked(string);
+    callback landscape-picked();
+
+    PopItem { text: @tr("Subject"); lift: root.y; activated => { root.shape-picked("Subject"); } }
+    PopItem { text: @tr("Sky"); lift: root.y; activated => { root.shape-picked("Sky"); } }
+    PopItem { text: @tr("Background"); lift: root.y; activated => { root.shape-picked("Background"); } }
+    PopItem { text: @tr("Landscape"); lift: root.y; activated => { root.landscape-picked(); } }
+    PopItem { text: @tr("Object"); lift: root.y; activated => { root.shape-picked("Object"); } }
+    if root.depth-offered: PopItem { text: @tr("Depth"); lift: root.y; activated => { root.shape-picked("Depth"); } }
+    PeopleSub { lift: root.y; part-picked(part) => { root.part-picked(part); } }
+    PopLine { }
+    PopItem { text: @tr("Brush"); lift: root.y; activated => { root.shape-picked("Brush"); } }
+    PopItem { text: @tr("Linear"); lift: root.y; activated => { root.shape-picked("Linear"); } }
+    PopItem { text: @tr("Radial"); lift: root.y; activated => { root.shape-picked("Radial"); } }
+    PopLine { }
+    PopItem { text: @tr("Luminance"); lift: root.y; activated => { root.shape-picked("Luminance"); } }
+    PopItem { text: @tr("Color"); lift: root.y; activated => { root.shape-picked("Color"); } }
+    PopLine { }
+    // A shape: a mask over all of the picture
+    PopItem { text: @tr("Fill frame"); lift: root.y; activated => { root.shape-picked("Fill frame"); } }
+}
+
+export component ShapePickerMenu inherits Rectangle {
+    in property <bool> depth-offered;
+    // Whether to add the Quick Brush submenu after the shapes. The New mask
+    // menu sets it.
+    in property <bool> quick-brushes;
+    in property <bool> quick-brushes-enabled: true;
+    callback shape-picked(string);
+    callback part-picked(string);
+    callback landscape-picked();
+    callback quick-brush(string);
+
+    public function open(at-x: length, at-y: length) {
+        cma.open(at-x, at-y);
+    }
+
+    width: 0px;
+    height: 0px;
+    cma := PopMenu {
+        ShapePickerRows {
+            depth-offered: root.depth-offered;
+            shape-picked(s) => { root.shape-picked(s); }
+            part-picked(p) => { root.part-picked(p); }
+            landscape-picked => { root.landscape-picked(); }
+        }
+        if root.quick-brushes: VerticalLayout {
+            PopLine { }
+            PopSub {
+                text: @tr("Quick Brush");
+                enabled: root.quick-brushes-enabled;
+                lift: parent.y;
+                QuickBrushRows { picked(which) => { root.quick-brush(which); } }
+            }
+        }
+    }
+}
+
+export component IntersectSub inherits PopSub {
+    in property <bool> depth-offered;
+    callback shape-picked(string);
+    callback part-picked(string);
+    callback landscape-picked();
+    // Masks list: a mask's or a shape's menu, a shape kept only where the mask is
+    text: @tr("Intersect with");
+    ShapePickerRows {
+        depth-offered: root.depth-offered;
+        shape-picked(s) => { root.shape-picked(s); }
+        part-picked(p) => { root.part-picked(p); }
+        landscape-picked => { root.landscape-picked(); }
+    }
+}

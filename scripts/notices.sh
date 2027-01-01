@@ -16,7 +16,8 @@
 #                                    package.sh puts beside the
 #                                    binaries, Inno Setup's programs
 #                                    in the Windows installer, and the
-#                                    artwork compiled into them
+#                                    artwork and presets compiled into
+#                                    them
 #   crates/greycard-slint/ui/icons/LICENSE
 #                                    the interface icons' license, read
 #                                    where the icons are kept
@@ -66,7 +67,7 @@ out=${1:-target/THIRD-PARTY-NOTICES}
 # word "copyright", and a project missing from `known` credited beside
 # one in it. Add a project to `known` as it is ported. Before
 # cargo-about, so it runs without it.
-known="RawTherapee darktable RCD Exiv2 ExifTool Pillow OpenColorIO dcraw LibRaw Blender G'MIC image-rs rawler PyMatting spektrafilm Mimizan libgphoto2"
+known="RawTherapee darktable RCD Exiv2 ExifTool Pillow OpenColorIO dcraw LibRaw Blender G'MIC image-rs rawler PyMatting spektrafilm Mimizan libgphoto2 colour-science"
 unlisted=$(git ls-files 'crates/*.rs' 'crates/*.wgsl' | while read -r f; do
     header=$(awk '/^[[:space:]]*(\/\/|$)/ {
         sub(/^[[:space:]]*\/\/[!\/]?[[:space:]]*/, ""); printf "%s ", $0; next

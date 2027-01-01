@@ -80,6 +80,7 @@ use ::rawler::formats::bmff::{BmffError, FileBox};
 use ::rawler::formats::tiff::reader::TiffReader;
 use ::rawler::formats::tiff::{IFD, Value};
 
+use super::focus::{RAF_HEAD, raf_cropped_size};
 use super::rawler_backend::{RAF_MAGIC, be_u32_at, guarded, half_copy_at};
 use crate::error::{Error, Result};
 use crate::raw::{CameraFrame, Rect};
@@ -1444,7 +1445,8 @@ impl<R: Read + Seek> Tiff<R> {
             )));
         }
         self.r.seek(SeekFrom::Start(at))?;
-        let mut buf = vec![0; n as usize];
+        let n = usize::try_from(n).map_err(std::io::Error::other)?;
+        let mut buf = crate::fs::zeroed(n)?;
         self.r.read_exact(&mut buf)?;
         Ok(buf)
     }
@@ -1626,9 +1628,11 @@ fn canon_style_name(code: i64) -> (String, bool) {
     (name.to_string(), code != 0x87)
 }
 
-/// FileInfo, an int16s array; ShutterMode is element 23 (0
-/// mechanical, 1 electronic first curtain, 2 electronic).
+/// FileInfo, an int16s array; BracketMode is element 3 (0 off, 1 AEB,
+/// 2 FEB, 3 ISO, 4 WB) and ShutterMode element 23 (0 mechanical,
+/// 1 electronic first curtain, 2 electronic).
 const CANON_FILE_INFO: u16 = 0x0093;
+const CANON_BRACKET_MODE: usize = 3;
 const CANON_SHUTTER_MODE: usize = 23;
 /// LightingOpt's LongExposureNoiseReduction (0 off, 1 auto, 2 on) and
 /// DualPixelRaw (0 off, 1 on).
@@ -1642,9 +1646,9 @@ const CANON_HDR: usize = 1;
 const CANON_ASPECT_INFO: u16 = 0x009a;
 
 /// The capture modes a CR3's maker note records that can change where
-/// its sensor clips, each `None` when the note does not say. Indexes
-/// as exiv2's CanonFi, CanonLiOp, and CanonHdr groups and its
-/// AspectInfo, checked against exiv2 on R6 II and R5 II files. Public
+/// its sensor clips, and the bracket it was set to, each `None` when
+/// the note does not say. Indexes as exiv2's CanonFi, CanonLiOp, and
+/// CanonHdr groups and its AspectInfo, checked against exiv2 on R6 II and R5 II files. Public
 /// only as what [`canon_modes_of_note`] answers, for the fuzz target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CanonModes {
@@ -1653,6 +1657,7 @@ pub struct CanonModes {
     pub(crate) long_exposure_nr: Option<i64>,
     pub(crate) dual_pixel_raw: Option<i64>,
     pub(crate) hdr: Option<i64>,
+    pub(crate) bracket: Option<i64>,
     /// The aspect code, the width, and the height.
     pub(crate) aspect: Option<(i64, i64, i64)>,
 }
@@ -1742,6 +1747,21 @@ fn note_fits(bytes: &[u8]) -> bool {
     fits().unwrap_or(false)
 }
 
+/// Whether a CR3's camera was set to bracket its exposures, by the
+/// shutter and the aperture or by the ISO; `None` where its note does
+/// not say.
+pub(crate) fn canon_brackets(file: impl Read + Seek) -> Option<bool> {
+    brackets_of(&canon_modes(file)?)
+}
+
+fn brackets_of(modes: &CanonModes) -> Option<bool> {
+    match modes.bracket? {
+        1 | 3 => Some(true),
+        0 | 2 | 4 => Some(false),
+        _ => None,
+    }
+}
+
 /// The modes read off a Canon maker note.
 fn modes_of(note: &::rawler::formats::tiff::GenericTiffReader) -> CanonModes {
     let at = |tag, index, read: fn(&Value, usize) -> Option<i64>| {
@@ -1757,6 +1777,7 @@ fn modes_of(note: &::rawler::formats::tiff::GenericTiffReader) -> CanonModes {
         long_exposure_nr: at(CANON_LIGHTING_OPT, CANON_LONG_EXPOSURE_NR, i32_at),
         dual_pixel_raw: at(CANON_LIGHTING_OPT, CANON_DUAL_PIXEL_RAW, i32_at),
         hdr: at(CANON_HDR_INFO, CANON_HDR, i32_at),
+        bracket: at(CANON_FILE_INFO, CANON_BRACKET_MODE, i16_at),
         aspect: long(0)
             .zip(long(1))
             .zip(long(2))
@@ -1842,14 +1863,16 @@ fn canon_from_note(note: &impl TiffReader) -> CameraStyle {
 // numbers and values are exiv2's (its Fujifilm group), checked against
 // exiv2's output on GFX 100S II files.
 
+const FUJI_WHITE_BALANCE: u16 = 0x1002;
+const FUJI_COLOR: u16 = 0x1003;
+const FUJI_COLOR_TEMPERATURE: u16 = 0x1005;
+const FUJI_WHITE_BALANCE_SHIFT: u16 = 0x100a;
 const FUJI_SHADOW_TONE: u16 = 0x1040;
 const FUJI_HIGHLIGHT_TONE: u16 = 0x1041;
-const FUJI_COLOR_CHROME_EFFECT: u16 = 0x1048;
-const FUJI_COLOR_CHROME_FX_BLUE: u16 = 0x104e;
-const FUJI_COLOR: u16 = 0x1003;
-const FUJI_WHITE_BALANCE_SHIFT: u16 = 0x100a;
 const FUJI_GRAIN_ROUGHNESS: u16 = 0x1047;
+const FUJI_COLOR_CHROME_EFFECT: u16 = 0x1048;
 const FUJI_GRAIN_SIZE: u16 = 0x104c;
+const FUJI_COLOR_CHROME_FX_BLUE: u16 = 0x104e;
 const FUJI_FILM_MODE: u16 = 0x1401;
 const FUJI_DYNAMIC_RANGE_SETTING: u16 = 0x1402;
 const FUJI_DEVELOPMENT_DYNAMIC_RANGE: u16 = 0x1403;
@@ -1857,6 +1880,8 @@ const FUJI_AUTO_DYNAMIC_RANGE: u16 = 0x140b;
 const FUJI_D_RANGE_PRIORITY: u16 = 0x1443;
 const FUJI_D_RANGE_PRIORITY_FIXED: u16 = 0x1444;
 const FUJI_D_RANGE_PRIORITY_AUTO: u16 = 0x1445;
+
+const TAG_DATE_TIME_ORIGINAL: u16 = 0x9003;
 
 /// A FilmMode code by the film's name, after exiv2's table.
 fn fujifilm_film_name(code: i64) -> Option<&'static str> {
@@ -1924,6 +1949,507 @@ const RAF_MODEL: std::ops::Range<usize> = 28..60;
 /// shift: the X-H2 (§879), and the GFX100RF, whose 118 shifted frames
 /// all hold gains off the unshifted ones the RAF keeps beside them.
 const FUJI_SHIFT_IN_RAW: [&str; 2] = ["X-H2", "GFX100RF"];
+
+/// The rendering settings and capture lift of an external Fujifilm
+/// JPEG (such as an X RAW Studio export) validated against its paired
+/// `.RAF` file's embedded JPEG.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternalJpegStyle {
+    pub style: CameraStyle,
+    /// Capture lift from the external JPEG's own maker notes (`0.0` for
+    /// DR100, `1.0` for DR200 / D-Range Priority Weak, `2.0` for DR400
+    /// / D-Range Priority Strong), so lowered-DR exports (e.g. a DR200
+    /// raw exported at DR100) match the target JPEG's highlight shoulder.
+    pub lift: Option<f32>,
+}
+
+/// EXIF, ICC color-space check, and pixel dimensions scanned from a
+/// JPEG's marker headers without decoding scan data.
+#[derive(Debug, Clone, Default)]
+struct JpegMeta {
+    /// Raw TIFF bytes inside `APP1 Exif\0\0`.
+    exif: Option<Vec<u8>>,
+    /// True when an `APP2 ICC_PROFILE` chunk names a non-sRGB space
+    /// (Adobe RGB, Display P3, ProPhoto / ROMM).
+    non_srgb_icc: bool,
+    /// Pixel `(width, height)` from the first SOF marker.
+    dims: Option<(u32, u32)>,
+}
+
+fn is_sof_marker(marker: u8) -> bool {
+    matches!(
+        marker,
+        0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf
+    )
+}
+
+fn scan_marker_body(marker: u8, body: &[u8], meta: &mut JpegMeta) {
+    if marker == 0xe1
+        && meta.exif.is_none()
+        && (6..=JPEG_HEAD as usize).contains(&body.len())
+        && body.starts_with(b"Exif\0\0")
+    {
+        meta.exif = Some(body[6..].to_vec());
+    } else if marker == 0xe2
+        && !meta.non_srgb_icc
+        && body.len() >= 14
+        && body.starts_with(b"ICC_PROFILE\0")
+    {
+        let take = body.len().min(4096);
+        // Strip NUL bytes so both ICC v2 ASCII and ICC v4 UTF-16BE
+        // `mluc` descriptions (such as Apple Display P3) match.
+        let lower: Vec<u8> = body[14..take]
+            .iter()
+            .filter(|&&b| b != 0)
+            .map(u8::to_ascii_lowercase)
+            .collect();
+        for needle in [
+            &b"adobe rgb"[..],
+            &b"display p3"[..],
+            &b"prophoto"[..],
+            &b"romm"[..],
+        ] {
+            if lower.windows(needle.len()).any(|w| w == needle) {
+                meta.non_srgb_icc = true;
+                break;
+            }
+        }
+    } else if is_sof_marker(marker) && meta.dims.is_none() && body.len() >= 5 {
+        let h = u16::from_be_bytes([body[1], body[2]]) as u32;
+        let w = u16::from_be_bytes([body[3], body[4]]) as u32;
+        if w > 0 && h > 0 {
+            meta.dims = Some((w, h));
+        }
+    }
+}
+
+/// Scan JPEG markers in `[at, at + len)` for EXIF, non-sRGB ICC, and
+/// SOF dimensions. Reads up to [`JPEG_HEAD`] in a single read so
+/// typical camera/X RAW Studio JPEGs incur one read syscall and zero
+/// per-marker seeks, falling back to seeking only if markers extend
+/// past [`JPEG_HEAD`].
+fn jpeg_scan_meta(file: &mut (impl Read + Seek), at: u64, len: u64) -> std::io::Result<JpegMeta> {
+    let mut meta = JpegMeta::default();
+    let end = at.saturating_add(len);
+    let head_len = len.min(JPEG_HEAD) as usize;
+    if head_len < 2 {
+        return Ok(meta);
+    }
+    file.seek(SeekFrom::Start(at))?;
+    let mut buf = vec![0u8; head_len];
+    let n = read_up_to(file, &mut buf)?;
+    buf.truncate(n);
+    if buf.len() < 2 || buf[..2] != [0xff, 0xd8] {
+        return Ok(meta);
+    }
+
+    // Fast path: scan segments inside the buffered prefix.
+    let mut rel = 2usize;
+    let mut hit_end_marker = false;
+    while rel + 4 <= buf.len() {
+        if buf[rel] != 0xff {
+            hit_end_marker = true;
+            break;
+        }
+        let marker = buf[rel + 1];
+        if marker == 0xda || marker == 0xd9 {
+            hit_end_marker = true;
+            break;
+        }
+        if marker == 0x01 || (0xd0..=0xd7).contains(&marker) {
+            rel += 2;
+            continue;
+        }
+        let seg_len = u16::from_be_bytes([buf[rel + 2], buf[rel + 3]]) as usize;
+        if seg_len < 2 || at + (rel + 2 + seg_len) as u64 > end {
+            hit_end_marker = true;
+            break;
+        }
+        if rel + 2 + seg_len > buf.len() {
+            // Segment extends past the buffered head; continue with seek loop.
+            break;
+        }
+        scan_marker_body(marker, &buf[rel + 4..rel + 2 + seg_len], &mut meta);
+        rel += 2 + seg_len;
+        if meta.exif.is_some() && meta.dims.is_some() && meta.non_srgb_icc {
+            return Ok(meta);
+        }
+    }
+    if hit_end_marker || at + (rel as u64) + 4 > end {
+        return Ok(meta);
+    }
+
+    // Fallback: seek past segments that extend beyond `JPEG_HEAD`.
+    let mut pos = at + rel as u64;
+    while pos + 4 <= end {
+        file.seek(SeekFrom::Start(pos))?;
+        let mut hdr = [0u8; 4];
+        if file.read_exact(&mut hdr).is_err() || hdr[0] != 0xff {
+            break;
+        }
+        let marker = hdr[1];
+        if marker == 0xda || marker == 0xd9 {
+            break;
+        }
+        if marker == 0x01 || (0xd0..=0xd7).contains(&marker) {
+            pos += 2;
+            continue;
+        }
+        let seg_len = u16::from_be_bytes([hdr[2], hdr[3]]) as u64;
+        if seg_len < 2 || pos + 2 + seg_len > end {
+            break;
+        }
+        let body_len = seg_len - 2;
+        if marker == 0xe1 && meta.exif.is_none() && (6..=JPEG_HEAD).contains(&body_len) {
+            let mut body = vec![0u8; body_len as usize];
+            if file.read_exact(&mut body).is_ok() {
+                scan_marker_body(marker, &body, &mut meta);
+            }
+        } else if marker == 0xe2 && !meta.non_srgb_icc && body_len >= 14 {
+            let mut body = vec![0u8; body_len.min(4096) as usize];
+            if file.read_exact(&mut body).is_ok() {
+                scan_marker_body(marker, &body, &mut meta);
+            }
+        } else if is_sof_marker(marker) && meta.dims.is_none() && body_len >= 5 {
+            let mut sof = [0u8; 5];
+            if file.read_exact(&mut sof).is_ok() {
+                scan_marker_body(marker, &sof, &mut meta);
+            }
+        }
+        pos += 2 + seg_len;
+        if meta.exif.is_some() && meta.dims.is_some() && meta.non_srgb_icc {
+            break;
+        }
+    }
+    Ok(meta)
+}
+
+/// EXIF `Orientation` of a standalone JPEG, defaulting to `Normal`.
+pub(super) fn jpeg_orientation_path(path: &Path) -> crate::raw::Orientation {
+    let read = || -> std::io::Result<crate::raw::Orientation> {
+        let mut f = BufReader::new(File::open(path)?);
+        let len = f.seek(SeekFrom::End(0))?;
+        let head = jpeg_head(&mut f, 0, len)?;
+        let Some(tiff) = jpeg_exif(&head) else {
+            return Ok(crate::raw::Orientation::Normal);
+        };
+        let Ok(root) = IFD::new_root(&mut Cursor::new(tiff), 0) else {
+            return Ok(crate::raw::Orientation::Normal);
+        };
+        let code = root
+            .get_entry(TAG_ORIENTATION)
+            .and_then(|e| int_first(&e.value))
+            .and_then(|v| u16::try_from(v).ok());
+        Ok(code
+            .and_then(crate::raw::Orientation::from_exif)
+            .unwrap_or(crate::raw::Orientation::Normal))
+    };
+    read().unwrap_or(crate::raw::Orientation::Normal)
+}
+
+/// Whether `software` is what a Fujifilm body signs its JPEGs with:
+/// "Digital Camera", the model as EXIF names it, and the firmware's
+/// version ("Digital Camera X-T4 Ver2.12"). The same on the X-T2, X-T3,
+/// X-T4, X-T5, X-E4, X100VI, and GFX100S II, and X RAW Studio, which has
+/// the camera make the JPEG, leaves the camera's. An editor writes its
+/// own name there, so no list of editors is needed.
+fn is_camera_software(software: &str, model: &str) -> bool {
+    software
+        .strip_prefix("Digital Camera ")
+        .and_then(|s| s.strip_prefix(model))
+        .is_some_and(|s| s.starts_with(" Ver"))
+}
+
+fn ifd_ascii(ifd: &IFD, tag: u16) -> Option<String> {
+    let s = match &ifd.get_entry(tag)?.value {
+        Value::Ascii(v) => v.strings().first()?.trim().to_string(),
+        _ => return None,
+    };
+    (!s.is_empty()).then_some(s)
+}
+
+/// The smallest external JPEG taken, as a share of the embedded JPEG's
+/// pixels: a quarter, half its size each way. The camera's smallest
+/// size is half of them (an X-T4's S, 3120 by 2080, against 4416 by
+/// 2944) or more.
+const EXTERNAL_LEAST: u64 = 4;
+
+fn pixels((w, h): (u32, u32)) -> u64 {
+    u64::from(w) * u64::from(h)
+}
+
+fn oriented_dims(dims: (u32, u32), orientation: u16) -> (u32, u32) {
+    if (5..=8).contains(&orientation) {
+        (dims.1, dims.0)
+    } else {
+        dims
+    }
+}
+
+fn fujifilm_note_shift(ifd: &IFD) -> Option<(i32, i32)> {
+    let Some(e) = ifd.get_entry(FUJI_WHITE_BALANCE_SHIFT) else {
+        return Some((0, 0));
+    };
+    let r = fujifilm_shift_step(i32_at(&e.value, 0)?)?;
+    let b = fujifilm_shift_step(i32_at(&e.value, 1)?)?;
+    Some((r as i32, b as i32))
+}
+
+/// Parsed reference metadata from one `.RAF` file's embedded JPEG,
+/// reused across all external JPEGs paired with that `.RAF` so the raw
+/// is only opened and scanned once per survey.
+#[derive(Debug, Clone)]
+pub struct FujifilmRawRef {
+    exif_model: String,
+    date_time_original: String,
+    oriented_dims: Option<(u32, u32)>,
+    /// The raw's own pixels, cropped as the camera crops them; `None`
+    /// where the RAF does not say.
+    raw_pixels: Option<u64>,
+    white_balance: Option<i64>,
+    color_temperature: Option<i64>,
+    raw_shift: (i32, i32),
+    raw_shift_baked: bool,
+}
+
+fn note_bytes(exif: &IFD) -> Option<&[u8]> {
+    match &exif.get_entry(TAG_MAKER_NOTE)?.value {
+        Value::Undefined(data) => Some(data.as_slice()),
+        _ => None,
+    }
+}
+
+fn fujifilm_raw_ref_from_meta(
+    raw_model: &str,
+    raw_meta: &JpegMeta,
+    raw_pixels: Option<u64>,
+) -> Result<Option<FujifilmRawRef>> {
+    let Some(raw_tiff) = &raw_meta.exif else {
+        return Ok(None);
+    };
+    let raw_root = IFD::new_root(&mut Cursor::new(raw_tiff), 0).map_err(note_error)?;
+    let Some(raw_exif) = raw_root.get_sub_ifd(TAG_EXIF_IFD) else {
+        return Ok(None);
+    };
+    let Some(date_time_original) = ifd_ascii(raw_exif, TAG_DATE_TIME_ORIGINAL) else {
+        return Ok(None);
+    };
+    let Some(raw_note) = note_bytes(raw_exif) else {
+        return Ok(None);
+    };
+    let Some(raw_ifd) = fujifilm_note_ifd(raw_note)? else {
+        return Ok(None);
+    };
+    let Some(raw_shift) = fujifilm_note_shift(&raw_ifd) else {
+        return Ok(None);
+    };
+    let exif_model = ifd_ascii(&raw_root, TAG_MODEL).unwrap_or_default();
+    let oriented_dims = raw_meta.dims.map(|rd| {
+        let ro = raw_root
+            .get_entry(TAG_ORIENTATION)
+            .and_then(|e| int_first(&e.value))
+            .and_then(|v| u16::try_from(v).ok())
+            .unwrap_or(1);
+        oriented_dims(rd, ro)
+    });
+    let tag_int = |tag: u16| raw_ifd.get_entry(tag).and_then(|e| int_first(&e.value));
+    Ok(Some(FujifilmRawRef {
+        exif_model,
+        date_time_original,
+        oriented_dims,
+        raw_pixels,
+        white_balance: tag_int(FUJI_WHITE_BALANCE),
+        color_temperature: tag_int(FUJI_COLOR_TEMPERATURE),
+        raw_shift,
+        raw_shift_baked: FUJI_SHIFT_IN_RAW
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case(raw_model)),
+    }))
+}
+
+/// Read the reference metadata from a Fujifilm `.RAF` file once, for
+/// validating one or more sibling external JPEGs via
+/// [`read_fujifilm_external_jpeg_with_ref`].
+pub fn read_fujifilm_raw_ref(raw_path: &Path) -> Result<Option<FujifilmRawRef>> {
+    guarded(
+        || half_copy_at(raw_path),
+        || {
+            let mut rf = BufReader::new(File::open(raw_path)?);
+            let mut header = [0u8; RAF_HEAD];
+            if rf.read_exact(&mut header).is_err() || !header.starts_with(RAF_MAGIC) {
+                return Ok(None);
+            }
+            let model_bytes = header[RAF_MODEL].split(|&b| b == 0).next().unwrap_or(&[]);
+            let raw_model = std::str::from_utf8(model_bytes).unwrap_or("").trim();
+            let offset = be_u32_at(&header, 84);
+            let len = be_u32_at(&header, 88);
+            let raw_meta = jpeg_scan_meta(&mut rf, offset, len)?;
+            let raw_pixels = raf_cropped_size(&mut rf, &header)?.map(|(w, h)| (w * h) as u64);
+            fujifilm_raw_ref_from_meta(raw_model, &raw_meta, raw_pixels)
+        },
+    )
+}
+
+/// Validate an external Fujifilm JPEG against a pre-parsed
+/// [`FujifilmRawRef`] from its paired `.RAF` file.
+pub fn read_fujifilm_external_jpeg_with_ref(
+    raw_ref: &FujifilmRawRef,
+    jpeg_path: &Path,
+) -> Result<Option<ExternalJpegStyle>> {
+    guarded(
+        || half_copy_at(jpeg_path),
+        || {
+            let mut ef = BufReader::new(File::open(jpeg_path)?);
+            let ext_len = ef.seek(SeekFrom::End(0))?;
+            let ext_meta = jpeg_scan_meta(&mut ef, 0, ext_len)?;
+            fujifilm_external_jpeg_from_ref_and_meta(raw_ref, &ext_meta)
+        },
+    )
+}
+
+/// Validate an external Fujifilm JPEG (such as an X RAW Studio export)
+/// against its paired `.RAF` file's embedded JPEG and return its
+/// [`CameraStyle`] and capture lift; `Ok(None)` when the JPEG is not a
+/// matching, uncropped, sRGB, WB-compatible Fujifilm maker render.
+pub fn read_fujifilm_external_jpeg(
+    raw_path: &Path,
+    jpeg_path: &Path,
+) -> Result<Option<ExternalJpegStyle>> {
+    let Some(raw_ref) = read_fujifilm_raw_ref(raw_path)? else {
+        return Ok(None);
+    };
+    read_fujifilm_external_jpeg_with_ref(&raw_ref, jpeg_path)
+}
+
+#[cfg(test)]
+fn fujifilm_external_jpeg_from_meta(
+    raw_model: &str,
+    raw_meta: &JpegMeta,
+    ext_meta: &JpegMeta,
+) -> Result<Option<ExternalJpegStyle>> {
+    let raw_pixels = raw_meta.dims.map(pixels);
+    let Some(raw_ref) = fujifilm_raw_ref_from_meta(raw_model, raw_meta, raw_pixels)? else {
+        return Ok(None);
+    };
+    fujifilm_external_jpeg_from_ref_and_meta(&raw_ref, ext_meta)
+}
+
+fn fujifilm_external_jpeg_from_ref_and_meta(
+    raw_ref: &FujifilmRawRef,
+    ext_meta: &JpegMeta,
+) -> Result<Option<ExternalJpegStyle>> {
+    if ext_meta.non_srgb_icc {
+        return Ok(None);
+    }
+    let Some(ext_tiff) = &ext_meta.exif else {
+        return Ok(None);
+    };
+    let ext_root = IFD::new_root(&mut Cursor::new(ext_tiff), 0).map_err(note_error)?;
+
+    // Provenance: Fujifilm make, matching model, and the camera's own
+    // signature, which an editor replaces.
+    let ext_make = ifd_ascii(&ext_root, TAG_MAKE).unwrap_or_default();
+    if Maker::from_make(&ext_make) != Maker::Fujifilm {
+        return Ok(None);
+    }
+    let ext_exif_model = ifd_ascii(&ext_root, TAG_MODEL).unwrap_or_default();
+    if ext_exif_model.is_empty()
+        || (!raw_ref.exif_model.is_empty()
+            && !ext_exif_model.eq_ignore_ascii_case(&raw_ref.exif_model))
+    {
+        return Ok(None);
+    }
+    if !ifd_ascii(&ext_root, TAG_SOFTWARE).is_some_and(|s| is_camera_software(&s, &ext_exif_model))
+    {
+        return Ok(None);
+    }
+
+    let Some(ext_exif) = ext_root.get_sub_ifd(TAG_EXIF_IFD) else {
+        return Ok(None);
+    };
+
+    // Matching DateTimeOriginal confirms both come from the same shot.
+    let Some(ext_dt) = ifd_ascii(ext_exif, TAG_DATE_TIME_ORIGINAL) else {
+        return Ok(None);
+    };
+    if raw_ref.date_time_original != ext_dt {
+        return Ok(None);
+    }
+
+    // Require sRGB (1) or absent EXIF ColorSpace (reject 2/65535 AdobeRGB).
+    if let Some(cs) = ext_exif
+        .get_entry(TAG_COLOR_SPACE)
+        .and_then(|e| int_first(&e.value))
+        && cs != 1
+    {
+        return Ok(None);
+    }
+
+    let (Some((rw, rh)), Some(ed)) = (raw_ref.oriented_dims, ext_meta.dims) else {
+        return Ok(None);
+    };
+
+    // Size: no more pixels than the raw has, and no fewer than a share
+    // of the embedded JPEG's, which the match is made for.
+    if raw_ref.raw_pixels.is_some_and(|most| pixels(ed) > most)
+        || pixels(ed) < pixels((rw, rh)) / EXTERNAL_LEAST
+    {
+        return Ok(None);
+    }
+
+    // Geometry: oriented aspect ratio must match the embedded JPEG within 1%.
+    let eo = ext_root
+        .get_entry(TAG_ORIENTATION)
+        .and_then(|e| int_first(&e.value))
+        .and_then(|v| u16::try_from(v).ok())
+        .unwrap_or(1);
+    let (ew, eh) = oriented_dims(ed, eo);
+    let r_ratio = rw as f64 / rh as f64;
+    let e_ratio = ew as f64 / eh as f64;
+    if (e_ratio / r_ratio - 1.0).abs() > 0.01 {
+        return Ok(None);
+    }
+
+    let Some(ext_note) = note_bytes(ext_exif) else {
+        return Ok(None);
+    };
+    let Some(ext_ifd) = fujifilm_note_ifd(ext_note)? else {
+        return Ok(None);
+    };
+
+    // Base white balance must match the raw's embedded JPEG so we do
+    // not pair a different WB mode/Kelvin against the raw's as-shot gains.
+    let tag_int = |tag: u16| ext_ifd.get_entry(tag).and_then(|e| int_first(&e.value));
+    if raw_ref.white_balance != tag_int(FUJI_WHITE_BALANCE)
+        || raw_ref.color_temperature != tag_int(FUJI_COLOR_TEMPERATURE)
+    {
+        return Ok(None);
+    }
+
+    // White balance shift (§1063): X RAW Studio never rewrites the raw's
+    // WB_GRBLevels. On FUJI_SHIFT_IN_RAW bodies, if the raw itself was
+    // shifted, only accept an external JPEG with the same shift (with
+    // shift_in_look = false); if the raw was unshifted (or the body
+    // leaves shift out of the raw), any external shift is of the look.
+    let Some(ext_shift) = fujifilm_note_shift(&ext_ifd) else {
+        return Ok(None);
+    };
+    let shift_in_look = if raw_ref.raw_shift_baked && raw_ref.raw_shift != (0, 0) {
+        if ext_shift != raw_ref.raw_shift {
+            return Ok(None);
+        }
+        false
+    } else {
+        true
+    };
+
+    let style = fujifilm_from_note(ext_note, shift_in_look)?;
+    if style.group_key().is_none() {
+        return Ok(None);
+    }
+    let lift = fujifilm_lift_of_note(ext_note)?;
+    Ok(Some(ExternalJpegStyle { style, lift }))
+}
 
 /// The head of the JPEG a RAF embeds, as [`jpeg_head`] reads it.
 fn raf_jpeg_head(mut file: impl Read + Seek) -> Result<Vec<u8>> {
@@ -3778,6 +4304,17 @@ pub(crate) mod tests {
     use super::*;
     use ::rawler::formats::tiff::GenericTiffReader;
 
+    /// A piece no buffer can hold is an error, and the next is read.
+    #[test]
+    fn a_piece_no_buffer_can_hold_is_an_error() {
+        let mut tiff = Tiff {
+            r: std::io::Cursor::new(vec![7u8; 100]),
+            len: u64::MAX,
+        };
+        assert!(tiff.read_at(0, u64::MAX / 2).is_err());
+        assert_eq!(tiff.read_at(10, 3).unwrap(), [7, 7, 7]);
+    }
+
     /// A JPEG said to be 0 or 1 bytes long is a head of that many bytes
     /// and no EXIF, not a panic; so is a RAF whose header says so, read
     /// for its style.
@@ -5159,6 +5696,7 @@ pub(crate) mod tests {
         let i32b = |v: i32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
         // (tag, type, count, bytes)
         let mut file_info = [-7i16; 24];
+        file_info[3] = 1;
         file_info[23] = shutter;
         let mut lighting = [-7i32; 12];
         lighting[3] = htp;
@@ -5274,9 +5812,22 @@ pub(crate) mod tests {
                 long_exposure_nr: Some(2),
                 dual_pixel_raw: Some(1),
                 hdr: Some(1),
+                bracket: Some(1),
                 aspect: Some((0, 6000, 4000)),
             }
         );
+        // The exposure's and the ISO's brackets, and no other.
+        for (bracket, want) in [
+            (Some(1), Some(true)),
+            (Some(3), Some(true)),
+            (Some(0), Some(false)),
+            (Some(2), Some(false)),
+            (Some(4), Some(false)),
+            (Some(-7), None),
+            (None, None),
+        ] {
+            assert_eq!(brackets_of(&CanonModes { bracket, ..modes }), want);
+        }
         let off = canon_modes_of_note(&mode_note(0, 0, 0, 0, 0)).unwrap();
         assert_eq!(off.highlight_tone_priority, Some(0));
         assert_eq!(off.hdr, Some(0));
@@ -8210,5 +8761,494 @@ pub(crate) mod tests {
         assert_eq!(whole.group_key().as_deref(), Some("Ricoh Negative Film"));
         assert_eq!(ricoh_style_of_note(b"Nikon\0\x02").unwrap(), None);
         assert!(ricoh_style_of_note(b"RICOH\0II\xff\xff").is_err());
+    }
+
+    /// Build a synthetic JPEG with APP1 EXIF, optional APP2 ICC payload,
+    /// and a SOF0 header for testing [`jpeg_scan_meta`] and
+    /// [`fujifilm_external_jpeg_from_meta`].
+    #[allow(clippy::too_many_arguments)]
+    fn ext_test_jpeg(
+        make: &str,
+        model: &str,
+        software: Option<&str>,
+        orientation: u16,
+        dt: Option<&str>,
+        color_space: Option<u16>,
+        note: Vec<u8>,
+        icc: Option<&[u8]>,
+        dims: (u16, u16),
+    ) -> Vec<u8> {
+        let mut ifd0_entries = vec![
+            ascii(TAG_MAKE, make),
+            ascii(TAG_MODEL, model),
+            short(TAG_ORIENTATION, orientation),
+        ];
+        if let Some(sw) = software {
+            ifd0_entries.push(ascii(TAG_SOFTWARE, sw));
+        }
+        let ifd0_placeholder = {
+            let mut tmp = ifd0_entries.clone();
+            tmp.push(long(TAG_EXIF_IFD, 0));
+            ifd_bytes(8, &tmp)
+        };
+        let exif_at = 8 + ifd0_placeholder.len();
+        ifd0_entries.push(long(TAG_EXIF_IFD, exif_at as u32));
+
+        let mut exif_entries = Vec::new();
+        if let Some(dt) = dt {
+            exif_entries.push(ascii(TAG_DATE_TIME_ORIGINAL, dt));
+        }
+        if let Some(cs) = color_space {
+            exif_entries.push(short(TAG_COLOR_SPACE, cs));
+        }
+        exif_entries.push((TAG_MAKER_NOTE, UNDEFINED, note.len() as u32, note));
+
+        let mut tiff = b"II*\0".to_vec();
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend(ifd_bytes(8, &ifd0_entries));
+        tiff.extend(ifd_bytes(exif_at, &exif_entries));
+
+        let mut app1 = b"Exif\0\0".to_vec();
+        app1.extend(tiff);
+
+        let mut jpeg = vec![0xff, 0xd8];
+        jpeg.extend_from_slice(&[0xff, 0xe1]);
+        jpeg.extend_from_slice(&((app1.len() + 2) as u16).to_be_bytes());
+        jpeg.extend(app1);
+        if let Some(icc_bytes) = icc {
+            let mut app2 = b"ICC_PROFILE\0\x01\x01".to_vec();
+            app2.extend_from_slice(icc_bytes);
+            jpeg.extend_from_slice(&[0xff, 0xe2]);
+            jpeg.extend_from_slice(&((app2.len() + 2) as u16).to_be_bytes());
+            jpeg.extend(app2);
+        }
+        // SOF0: precision(1) + height(2) + width(2) + components(1)
+        jpeg.extend_from_slice(&[0xff, 0xc0, 0x00, 0x08, 0x08]);
+        jpeg.extend_from_slice(&dims.1.to_be_bytes());
+        jpeg.extend_from_slice(&dims.0.to_be_bytes());
+        jpeg.push(3);
+        jpeg.extend_from_slice(&[0xff, 0xda, 0x00, 0x02]);
+        jpeg
+    }
+
+    fn scan_meta(jpeg: &[u8]) -> JpegMeta {
+        let mut c = Cursor::new(jpeg);
+        jpeg_scan_meta(&mut c, 0, jpeg.len() as u64).unwrap()
+    }
+
+    #[test]
+    fn fujifilm_external_jpeg_validates_and_reads_lowered_lift() {
+        // Raw embedded JPEG: X-H2, Astia, Manual DR200 (lift 1.0), WB Auto.
+        let raw_note = fuji_note(&[
+            short(FUJI_FILM_MODE, 0x130),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+            short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 200),
+            short(FUJI_WHITE_BALANCE, 0),
+        ]);
+        let raw_jpeg = ext_test_jpeg(
+            "FUJIFILM",
+            "X-H2",
+            Some("Digital Camera X-H2 Ver5.30"),
+            1,
+            Some("2026:03:01 12:00:00"),
+            Some(1),
+            raw_note,
+            None,
+            (7728, 5152),
+        );
+        let raw_meta = scan_meta(&raw_jpeg);
+
+        // Valid external JPEG: Classic Neg., lowered DR100 (lift None), same WB & shot.
+        let ext_note = fuji_note(&[
+            short(FUJI_FILM_MODE, 0x800),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+            short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+            short(FUJI_WHITE_BALANCE, 0),
+        ]);
+        let ok_jpeg = ext_test_jpeg(
+            "FUJIFILM",
+            "X-H2",
+            Some("Digital Camera X-H2 Ver5.30"),
+            1,
+            Some("2026:03:01 12:00:00"),
+            Some(1),
+            ext_note.clone(),
+            None,
+            (7728, 5152),
+        );
+        let got = fujifilm_external_jpeg_from_meta("X-H2", &raw_meta, &scan_meta(&ok_jpeg))
+            .unwrap()
+            .expect("valid external JPEG");
+        assert_eq!(
+            got.style.group_key().as_deref(),
+            Some("Fujifilm Classic Neg.")
+        );
+        assert!(got.style.is_fixed());
+        assert_eq!(got.lift, Some(0.0));
+
+        // Orientation-swapped matching aspect ratio (portrait 6 with swapped SOF dims) passes.
+        let rotated_ok = ext_test_jpeg(
+            "FUJIFILM",
+            "X-H2",
+            Some("Digital Camera X-H2 Ver5.30"),
+            6,
+            Some("2026:03:01 12:00:00"),
+            Some(1),
+            ext_note.clone(),
+            None,
+            (5152, 7728),
+        );
+        assert!(
+            fujifilm_external_jpeg_from_meta("X-H2", &raw_meta, &scan_meta(&rotated_ok))
+                .unwrap()
+                .is_some()
+        );
+
+        // Rejections: model, DateTimeOriginal, third-party Software, ColorSpace,
+        // ASCII Adobe RGB ICC, UTF-16BE Display P3 ICC, cropped aspect ratio, mismatched WB.
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "wrong model",
+                ext_test_jpeg(
+                    "FUJIFILM",
+                    "X-T5",
+                    Some("Digital Camera X-T5 Ver1.00"),
+                    1,
+                    Some("2026:03:01 12:00:00"),
+                    Some(1),
+                    ext_note.clone(),
+                    None,
+                    (7728, 5152),
+                ),
+            ),
+            (
+                "wrong DateTimeOriginal",
+                ext_test_jpeg(
+                    "FUJIFILM",
+                    "X-H2",
+                    Some("Digital Camera X-H2 Ver5.30"),
+                    1,
+                    Some("2026:03:01 12:00:01"),
+                    Some(1),
+                    ext_note.clone(),
+                    None,
+                    (7728, 5152),
+                ),
+            ),
+            (
+                "third-party software",
+                ext_test_jpeg(
+                    "FUJIFILM",
+                    "X-H2",
+                    Some("Adobe Photoshop Lightroom Classic 14.0"),
+                    1,
+                    Some("2026:03:01 12:00:00"),
+                    Some(1),
+                    ext_note.clone(),
+                    None,
+                    (7728, 5152),
+                ),
+            ),
+            (
+                "AdobeRGB ColorSpace",
+                ext_test_jpeg(
+                    "FUJIFILM",
+                    "X-H2",
+                    Some("Digital Camera X-H2 Ver5.30"),
+                    1,
+                    Some("2026:03:01 12:00:00"),
+                    Some(65535),
+                    ext_note.clone(),
+                    None,
+                    (7728, 5152),
+                ),
+            ),
+            (
+                "ASCII Adobe RGB ICC",
+                ext_test_jpeg(
+                    "FUJIFILM",
+                    "X-H2",
+                    Some("Digital Camera X-H2 Ver5.30"),
+                    1,
+                    Some("2026:03:01 12:00:00"),
+                    Some(1),
+                    ext_note.clone(),
+                    Some(b"desc....Adobe RGB (1998)"),
+                    (7728, 5152),
+                ),
+            ),
+            (
+                "UTF-16BE Display P3 ICC",
+                ext_test_jpeg(
+                    "FUJIFILM",
+                    "X-H2",
+                    Some("Digital Camera X-H2 Ver5.30"),
+                    1,
+                    Some("2026:03:01 12:00:00"),
+                    Some(1),
+                    ext_note.clone(),
+                    Some(b"\0D\0i\0s\0p\0l\0a\0y\0 \0P\x003"),
+                    (7728, 5152),
+                ),
+            ),
+            (
+                "cropped 16:9 aspect ratio",
+                ext_test_jpeg(
+                    "FUJIFILM",
+                    "X-H2",
+                    Some("Digital Camera X-H2 Ver5.30"),
+                    1,
+                    Some("2026:03:01 12:00:00"),
+                    Some(1),
+                    ext_note.clone(),
+                    None,
+                    (7728, 4347),
+                ),
+            ),
+            (
+                "different base WB",
+                ext_test_jpeg(
+                    "FUJIFILM",
+                    "X-H2",
+                    Some("Digital Camera X-H2 Ver5.30"),
+                    1,
+                    Some("2026:03:01 12:00:00"),
+                    Some(1),
+                    fuji_note(&[
+                        short(FUJI_FILM_MODE, 0x800),
+                        short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+                        short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+                        short(FUJI_WHITE_BALANCE, 0x100),
+                    ]),
+                    None,
+                    (7728, 5152),
+                ),
+            ),
+        ];
+        for (why, jpeg) in cases {
+            assert_eq!(
+                fujifilm_external_jpeg_from_meta("X-H2", &raw_meta, &scan_meta(&jpeg)).unwrap(),
+                None,
+                "{why} should be rejected"
+            );
+        }
+    }
+
+    /// Only a JPEG the camera signed is taken: not one an editor saved,
+    /// whatever its name, one with no Software, or one signed as another
+    /// body.
+    #[test]
+    fn an_external_jpeg_is_signed_by_its_camera() {
+        for (model, version) in [
+            ("X-T2", "Ver1.10"),
+            ("X-T4", "Ver2.12"),
+            ("X100VI", "Ver1.21"),
+            ("GFX100S II", "Ver1.20"),
+        ] {
+            let software = format!("Digital Camera {model} {version}");
+            assert!(is_camera_software(&software, model), "{software}");
+        }
+        let jpeg = |software: Option<&str>| {
+            scan_meta(&ext_test_jpeg(
+                "FUJIFILM",
+                "X-H2",
+                software,
+                1,
+                Some("2026:03:01 12:00:00"),
+                Some(1),
+                fuji_note(&[
+                    short(FUJI_FILM_MODE, 0x130),
+                    short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+                    short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+                    short(FUJI_WHITE_BALANCE, 0),
+                ]),
+                None,
+                (7728, 5152),
+            ))
+        };
+        let signed = jpeg(Some("Digital Camera X-H2 Ver5.30"));
+        let taken = |software| {
+            fujifilm_external_jpeg_from_meta("X-H2", &signed, &jpeg(software))
+                .unwrap()
+                .is_some()
+        };
+        assert!(taken(Some("Digital Camera X-H2 Ver5.33")));
+        for software in [
+            None,
+            Some("Windows Photo Editor 10.0.10011.16384"),
+            Some("digiKam-8.4.0"),
+            Some("Pixelmator Pro 3.6"),
+            Some("SILKYPIX Developer Studio"),
+            Some("Adobe Photoshop Lightroom Classic 14.0"),
+            Some("Digital Camera X-H2S Ver5.30"),
+            Some("Digital Camera"),
+        ] {
+            assert!(!taken(software), "{software:?}");
+        }
+    }
+
+    /// A RAF of an X-H2, `jpeg` embedded and its own size given in its
+    /// metadata as height, then width.
+    fn ext_test_raf(jpeg: &[u8], (w, h): (u16, u16)) -> Vec<u8> {
+        let mut raf = vec![0u8; RAF_HEAD];
+        raf[..RAF_MAGIC.len()].copy_from_slice(RAF_MAGIC);
+        raf[RAF_MODEL.start..RAF_MODEL.start + 4].copy_from_slice(b"X-H2");
+        let mut section = 1u32.to_be_bytes().to_vec();
+        section.extend([0x01, 0x11, 0x00, 0x04]);
+        section.extend(h.to_be_bytes());
+        section.extend(w.to_be_bytes());
+        let words = [
+            RAF_HEAD as u32,
+            jpeg.len() as u32,
+            (RAF_HEAD + jpeg.len()) as u32,
+            section.len() as u32,
+        ];
+        for (at, word) in (84..).step_by(4).zip(words) {
+            raf[at..at + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        raf.extend(jpeg);
+        raf.extend(section);
+        raf
+    }
+
+    /// A JPEG beside a raw is taken from half the embedded one's size
+    /// each way up to the raw's own, read from the RAF, and no smaller
+    /// or larger.
+    #[test]
+    fn an_external_jpeg_is_no_larger_than_the_raw_nor_far_smaller_than_its_own() {
+        let jpeg = |film: u16, dims| {
+            ext_test_jpeg(
+                "FUJIFILM",
+                "X-H2",
+                Some("Digital Camera X-H2 Ver5.30"),
+                1,
+                Some("2026:03:01 12:00:00"),
+                Some(1),
+                fuji_note(&[
+                    short(FUJI_FILM_MODE, film),
+                    short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+                    short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+                    short(FUJI_WHITE_BALANCE, 0),
+                ]),
+                None,
+                dims,
+            )
+        };
+        let dir = std::env::temp_dir().join(format!("greycard-ext-size-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (raw, beside) = (dir.join("a.RAF"), dir.join("a.jpg"));
+        std::fs::write(&raw, ext_test_raf(&jpeg(0x130, (4416, 2944)), (7728, 5152))).unwrap();
+        for (dims, taken) in [
+            ((7728, 5152), true),
+            ((3888, 2592), true),
+            ((2208, 1472), true),
+            ((2100, 1400), false),
+            ((300, 200), false),
+            ((7734, 5156), false),
+            ((60000, 40000), false),
+        ] {
+            std::fs::write(&beside, jpeg(0x800, dims)).unwrap();
+            let got = read_fujifilm_external_jpeg(&raw, &beside).unwrap();
+            assert_eq!(got.is_some(), taken, "{dims:?}");
+        }
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    #[test]
+    fn fujifilm_external_jpeg_respects_wb_shift_in_raw_rules() {
+        let shift_tag = |r: i32, b: i32| {
+            let mut bytes = Vec::with_capacity(8);
+            bytes.extend_from_slice(&(r * 20).to_le_bytes());
+            bytes.extend_from_slice(&(b * 20).to_le_bytes());
+            (FUJI_WHITE_BALANCE_SHIFT, SLONG, 2, bytes)
+        };
+        let make_meta = |model: &str, film: u16, shift: (i32, i32)| {
+            let note = fuji_note(&[
+                short(FUJI_FILM_MODE, film),
+                short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+                short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+                short(FUJI_WHITE_BALANCE, 0),
+                shift_tag(shift.0, shift.1),
+            ]);
+            scan_meta(&ext_test_jpeg(
+                "FUJIFILM",
+                model,
+                Some(&format!("Digital Camera {model} Ver1.00")),
+                1,
+                Some("2026:03:01 12:00:00"),
+                Some(1),
+                note,
+                None,
+                (6000, 4000),
+            ))
+        };
+
+        // X-H2 (FUJI_SHIFT_IN_RAW): unshifted raw + shifted ext -> shift belongs to the look.
+        let raw0 = make_meta("X-H2", 0x130, (0, 0));
+        let ext_shifted = make_meta("X-H2", 0x800, (2, -3));
+        let got = fujifilm_external_jpeg_from_meta("X-H2", &raw0, &ext_shifted)
+            .unwrap()
+            .expect("unshifted raw + shifted external JPEG");
+        assert_eq!(got.style.recipe.as_deref(), Some("WB R+2 B-3"));
+        assert!(!got.style.is_fixed());
+
+        // X-H2: shifted raw + different external shift -> rejected.
+        let raw_shifted = make_meta("X-H2", 0x130, (1, -1));
+        assert_eq!(
+            fujifilm_external_jpeg_from_meta("X-H2", &raw_shifted, &ext_shifted).unwrap(),
+            None
+        );
+
+        // X-H2: shifted raw + identical external shift -> accepted, shift stays out of look.
+        let ext_same = make_meta("X-H2", 0x800, (1, -1));
+        let got = fujifilm_external_jpeg_from_meta("X-H2", &raw_shifted, &ext_same)
+            .unwrap()
+            .expect("matching shift on FUJI_SHIFT_IN_RAW");
+        assert_eq!(got.style.recipe, None);
+        assert!(got.style.is_fixed());
+
+        // X-T3 (not in FUJI_SHIFT_IN_RAW): shifted raw + different ext -> accepted, shift in look.
+        let xt3_raw = make_meta("X-T3", 0x130, (1, -1));
+        let xt3_ext = make_meta("X-T3", 0x800, (2, -3));
+        let got = fujifilm_external_jpeg_from_meta("X-T3", &xt3_raw, &xt3_ext)
+            .unwrap()
+            .expect("non-FUJI_SHIFT_IN_RAW body");
+        assert_eq!(got.style.recipe.as_deref(), Some("WB R+2 B-3"));
+    }
+
+    #[test]
+    fn jpeg_scan_meta_reads_both_buffered_head_and_seek_fallback() {
+        let note = fuji_note(&[short(FUJI_FILM_MODE, 0x800)]);
+        let base = ext_test_jpeg(
+            "FUJIFILM",
+            "X-H2",
+            None,
+            1,
+            Some("2026:03:01 12:00:00"),
+            Some(1),
+            note,
+            None,
+            (7728, 5152),
+        );
+        // Fast path: all markers within JPEG_HEAD (160 KB).
+        let fast = scan_meta(&base);
+        assert!(fast.exif.is_some());
+        assert_eq!(fast.dims, Some((7728, 5152)));
+
+        // Seek fallback: insert 3 × 60 KB dummy APP0 segments before SOF0 so
+        // SOF0 sits past JPEG_HEAD (160 KB) while EXIF is in the head.
+        let sof_pos = base.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        let mut big = base[..sof_pos].to_vec();
+        for _ in 0..3 {
+            let payload_len = 60_000usize;
+            big.extend_from_slice(&[0xff, 0xe0]);
+            big.extend_from_slice(&((payload_len + 2) as u16).to_be_bytes());
+            big.resize(big.len() + payload_len, 0);
+        }
+        big.extend_from_slice(&base[sof_pos..]);
+        assert!(big.len() as u64 > JPEG_HEAD);
+        let fallback = scan_meta(&big);
+        assert_eq!(fallback.exif, fast.exif);
+        assert_eq!(fallback.dims, Some((7728, 5152)));
     }
 }

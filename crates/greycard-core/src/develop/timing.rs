@@ -371,10 +371,11 @@ fn ops_alone() {
             let (opposed, _) =
                 highlights::inpaint_opposed(&prepared.samples, w, h, &pattern, clips).unwrap();
             time("segments", runs, || {
+                let mut out = opposed.to_vec();
                 let t = Instant::now();
-                let (out, _) = segments::inpaint_segments(
+                segments::inpaint_segments(
                     &prepared.samples,
-                    &opposed,
+                    &mut out,
                     w,
                     h,
                     &pattern,
@@ -444,6 +445,74 @@ fn ops_alone() {
             }
             (t.elapsed(), im.data)
         });
+    }
+}
+
+/// The highlight reconstruction alone on a made 24 MP mosaic, Bayer and
+/// X-Trans, with none, a little, and much of it clipped: no frame
+/// needed, and the digests tell whether two builds agree to the bit.
+///
+/// ```text
+/// cargo test --release -p greycard-core --lib -- --ignored --nocapture highlights_made
+/// ```
+#[test]
+#[ignore = "a measurement, not a test"]
+fn highlights_made() {
+    let runs: usize = std::env::var("GREYCARD_RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(7);
+    let (w, h) = (6000usize, 4000usize);
+    let gains = [1.9f32, 1.0, 1.6];
+    let clips = gains.map(|g| g * highlights::CLIP_MAGIC);
+    println!("frame {w}x{h}, {} threads", rayon::current_num_threads());
+    for (sensor, pattern) in [
+        ("bayer", CfaPattern::rggb()),
+        ("xtrans", CfaPattern::xtrans()),
+    ] {
+        for (amount, radius) in [("none", 0.0f32), ("little", 40.0), ("much", 260.0)] {
+            // A lamp in every 600 pixel cell over a slow slope, a little
+            // grain on both.
+            let samples: Vec<f32> = (0..w * h)
+                .map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    let c = pattern.color_at(y, x).rgb_index().unwrap();
+                    let (dx, dy) = ((x % 600) as f32 - 300.0, (y % 600) as f32 - 300.0);
+                    let lamp = (1.0 + (radius - dx.hypot(dy)) / 60.0).clamp(0.0, 3.0);
+                    let lamp = if radius > 0.0 { lamp } else { 0.0 };
+                    let grain = ((i.wrapping_mul(2_654_435_761) >> 7) & 255) as f32 / 255.0;
+                    let light = 0.3 + 0.2 * x as f32 / w as f32 + 0.5 * lamp + 0.004 * grain;
+                    (light * [0.9, 1.0, 0.8][c]).min(gains[c])
+                })
+                .collect();
+            let (opposed, stats) =
+                highlights::inpaint_opposed(&samples, w, h, &pattern, clips).unwrap();
+            println!(
+                "{sensor} {amount}: {:.2}% clipped, {stats:?}",
+                100.0 * stats.clipped as f64 / (w * h) as f64
+            );
+            time(&format!("opposed {sensor} {amount}"), runs, || {
+                let t = Instant::now();
+                let (out, _) =
+                    highlights::inpaint_opposed(&samples, w, h, &pattern, clips).unwrap();
+                (t.elapsed(), out.into_owned())
+            });
+            if stats.clipped == 0 {
+                continue;
+            }
+            let options = segments::SegmentOptions::default();
+            let mut found = Default::default();
+            time(&format!("segments {sensor} {amount}"), runs, || {
+                let mut out = opposed.to_vec();
+                let t = Instant::now();
+                found =
+                    segments::inpaint_segments(&samples, &mut out, w, h, &pattern, clips, &options)
+                        .unwrap();
+                let e = t.elapsed();
+                (e, out)
+            });
+            println!("{found:?}");
+        }
     }
 }
 

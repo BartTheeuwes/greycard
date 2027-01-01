@@ -1,0 +1,39 @@
+// Grid thumbnail display options: toggles for file names, edit badges, and
+// divider lines, and where ratings and flags show. Configured from a cell's Grid options
+// submenu, View > Grid options, and Settings > Library. Rust computes the rows from the
+// same choices (`grid::Look`) and persists them in settings.json.
+
+import { RatingsAndFlagsDisplay } from "thumb-look.slint";
+
+export global GridLook {
+    /// The line above each picture, with the file's name and kind.
+    in-out property <bool> names: true;
+    in-out property <RatingsAndFlagsDisplay> ratings: RatingsAndFlagsDisplay.below;
+    /// Whether status badges (edits, crops, denoising, etc.) appear on the
+    /// top-right corner of each thumbnail.
+    in-out property <bool> marks: true;
+    /// Whether 1 px lines separate neighboring cells. With them a cell's
+    /// ground is a square-cornered rectangle that fills the room between
+    /// its lines.
+    in-out property <bool> dividers: false;
+    /// Invoked after a user-initiated change so Rust persists the look.
+    callback chosen();
+
+    /// True when the line below each picture is shown, with the stars, the
+    /// flag, and the stack's control.
+    out property <bool> ratings-on: self.ratings == RatingsAndFlagsDisplay.below;
+    /// The two lines' heights, set from Rust's `grid::NAME_LINE` and
+    /// `grid::RATING_LINE`.
+    in property <length> name-line: 18px;
+    in property <length> rating-line: 20px;
+    out property <length> name-h: self.names ? self.name-line : 0px;
+    out property <length> rating-h: self.ratings-on ? self.rating-line : 0px;
+    /// The room the shown lines take around a cell's picture.
+    out property <length> label: self.name-h + self.rating-h;
+    /// Packed integer encoding every persisted field, watched to keep the
+    /// menu bar checkmarks in sync.
+    out property <int> state-key: (self.names ? 1 : 0)
+        + (self.ratings == RatingsAndFlagsDisplay.below ? 0 : self.ratings == RatingsAndFlagsDisplay.photo ? 2 : 4)
+        + (self.marks ? 8 : 0)
+        + (self.dividers ? 16 : 0);
+}

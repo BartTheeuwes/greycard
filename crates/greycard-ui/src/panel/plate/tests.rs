@@ -197,7 +197,10 @@ fn a_word_never_brings_back_a_droppers_hint() {
     let (app, state, _worker) = standing();
     app.set_picking("Defringe".into());
     let hint = land(&app, &state);
-    assert_eq!(hint, crate::panel::viewport::picking_hint("Defringe"));
+    assert_eq!(
+        hint,
+        crate::panel::viewport::picking_hint(&state.borrow(), "Defringe")
+    );
     app.set_picking("".into());
     crate::panel::deliver::drop_hint(&app, &mut state.borrow_mut());
     assert_eq!(app.get_status(), "");

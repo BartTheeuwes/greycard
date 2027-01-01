@@ -171,7 +171,8 @@ pub fn sync_into(
     sections: &[Section],
     label: Option<&str>,
 ) -> Vec<usize> {
-    let carried = Preset::from_edit("", from, sections);
+    let mut carried = Preset::from_edit("", from, sections);
+    carried.of_a_frame = true;
     let learned = carried.sections.contains(&Section::Noise);
     apply_preset_into(sidecars, &carried, frames, learned.then_some(from), label)
 }

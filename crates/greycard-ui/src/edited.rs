@@ -45,13 +45,39 @@ fn key_of(st: &crate::State, c: usize) -> Option<u64> {
 /// cells ask for their pictures again (a frame whose key moved shows the
 /// camera's until the pool has made its new ones), and the index's keys
 /// are cleared to be made anew by the next pass.
+///
+/// Whether anything moved is a walk of both directories, so it is asked
+/// off the window's thread, one walk at a time; a test asks at once.
 pub(crate) fn looks_moved(st: &mut crate::State) {
+    use crate::panel::assets::{LookQueue, ask_off_thread, asked_at_once};
+    static KEYS: std::sync::Mutex<LookQueue> = std::sync::Mutex::new(LookQueue::new());
     let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) else {
         return;
     };
-    if !worker.edited().files_moved() {
+    let edited = worker.edited();
+    if asked_at_once() {
+        if edited.files_moved() {
+            read_again(st, &worker);
+        }
         return;
     }
+    ask_off_thread(&KEYS, "edit keys", false, Vec::new(), move |_| {
+        if !edited.files_moved() {
+            return;
+        }
+        let _ = slint::invoke_from_event_loop(|| {
+            let state = crate::STATE.with(|s| s.borrow().clone());
+            let worker = crate::WORKER.with(|w| w.borrow().clone());
+            if let (Some(state), Some(worker)) = (state, worker) {
+                read_again(&mut state.borrow_mut(), &worker);
+            }
+        });
+    });
+}
+
+/// The keys moved ([`looks_moved`]): the window's part of reading them
+/// again.
+fn read_again(st: &mut crate::State, worker: &crate::worker::Worker) {
     // The Original kept may be under a profile or a look moved.
     crate::panel::original::drop_picture(st);
     let held: std::collections::HashSet<Key> = worker.edited().held_frames().into_iter().collect();
@@ -61,7 +87,7 @@ pub(crate) fn looks_moved(st: &mut crate::State) {
     );
     for c in 0..st.cells.len() {
         if st.key_of(c).is_some_and(|k| held.contains(&k)) {
-            ask_again(st, &worker, c);
+            ask_again(st, worker, c);
         }
     }
     if st.culling.cull.is_some() {
@@ -101,19 +127,24 @@ pub(crate) fn film_moved(st: &mut crate::State) {
     }
 }
 
-/// What the window is doing, as the reduced develops go by it: the frame
-/// open in the editor, or none while culling, in the grid (`grid`), or
-/// with no frame. Said on every report of the strip's or the grid's
-/// range, and on the way into culling.
+/// What the window is doing, as the fills, the prefetch, and the reduced
+/// develops go by it: the frame open in the editor, or none while
+/// culling, in the grid, or with no frame. Said wherever that changes:
+/// a frame chosen, the list gone or renumbered, the open file followed
+/// to another path, culling entered or left, and the grid opened or
+/// closed (`on_grid_moved`). An open sent says its frame on its own
+/// (`Worker::send`), under the grid too, where this takes it back; the
+/// grid closed on the frame still open sends none, so nothing else says
+/// it there. Never left to the strip's report, which a hidden strip
+/// does not send (issue 1211).
 pub(crate) fn note_editing(
     st: &mut crate::State,
     app: &crate::App,
     worker: &crate::worker::Worker,
-    grid: bool,
 ) {
     let open = st
         .current
-        .filter(|_| st.culling.cull.is_none() && !grid)
+        .filter(|_| st.culling.cull.is_none() && !app.get_grid_open())
         .and_then(|c| st.key_of(c));
     let back = open.is_some() && !worker.edited().any_open();
     // The highlight fill's round waits while the editor is left: its
@@ -185,12 +216,18 @@ pub(crate) fn saved(st: &mut crate::State, c: usize) {
     // thumbnail reads it: what the cell shows now, not before the save.
     let start = sidecar.noted_start(st.version_of(c));
     let edited = is_edited(&frame.path, line.current(), start, iso);
-    let key = edited.then(|| worker.edited().key_known(&frame.path, line.current()));
+    // Nothing is looked at on disk for it: the look and the profile are
+    // as last read for a key. With one never read, the key is not known,
+    // and the tile is marked as behind until its thumbnail has read it.
+    let key = edited
+        .then(|| worker.edited().key_known(&frame.path, line.current()))
+        .flatten();
+    let unknown = edited && key.is_none();
     let before = worker.edited().key_held(&frame);
     if worker.edited().note(&frame, edited, iso, key) {
         // A rating, a flag, a keyword, an undo back to the picture: its
         // key is the one it had, and nothing is behind.
-        if picture_moved(before, key) {
+        if unknown || picture_moved(before, key) {
             behind(st, frame, c);
         }
         crate::rows::ask_shown(st, &worker, c);
@@ -419,11 +456,12 @@ pub(crate) fn file_rewritten(
             old: old.clone(),
             new: new.to_string(),
         }];
-        if st.views.stacks.heal(crate::stacks::Found {
+        let found = crate::stacks::Found {
             moved: &[],
             folders: &[],
             rehashed: &rehashed,
-        }) {
+        };
+        if crate::stacks::found(st, found) {
             crate::panel::stacks::settle(st, app, worker);
         }
     }
@@ -494,6 +532,118 @@ mod tests {
     use greycard_engine::testing::edited::{mean, scratch};
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
+
+    /// A table replaced in place outside the app is found by the walk of
+    /// the looks folder, by its length and clock: what was read of it for
+    /// a key is let go, and every frame that names it is asked again.
+    #[test]
+    fn a_walk_finds_a_look_replaced_in_place() {
+        use crate::testing::LOOK_STORE;
+        use greycard_edit::look::{LookLut, LutChoice};
+        let dir = scratch("walk-finds");
+        let looks = dir.join("looks");
+        std::fs::create_dir_all(&looks).unwrap();
+        let table = looks.join("One.cube");
+        let text = |v: &str| "LUT_3D_SIZE 2\n".to_string() + &format!("{v}\n").repeat(8);
+        std::fs::write(&table, text("0.5 0.5 0.5")).unwrap();
+        LOOK_STORE.with(|s| *s.borrow_mut() = Some(looks.clone()));
+        let app = crate::testing::window(2);
+        let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+        let edited = worker.edited();
+        edited.set_dirs(looks.clone(), dir.join("profiles"));
+        crate::WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+        let wanted = || crate::panel::assets::looks_wanted(&mut state.borrow_mut(), &app);
+        wanted();
+        let mut edit = Edit::for_picture();
+        edit.look_lut = LookLut {
+            enabled: true,
+            lut: LutChoice::Named("One".into()),
+            strength: 1.0,
+        };
+        let frame = state.borrow().key_of(1).expect("a frame");
+        let was = edited.key_of(&frame.path, &edit);
+        edited.settle_key(&frame, "ab", was, None);
+        wanted();
+        assert_eq!(edited.key_known(&frame.path, &edit), Some(was), "unmoved");
+        // The same length: the clock alone says it.
+        std::fs::write(&table, text("0.5 0.5 0.6")).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&table)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        wanted();
+        assert_eq!(edited.key_known(&frame.path, &edit), None, "let go");
+        assert!(!edited.files_moved(), "the walk's word was acted on");
+        assert_ne!(edited.key_of(&frame.path, &edit), was);
+        crate::WORKER.with(|w| *w.borrow_mut() = None);
+        LOOK_STORE.with(|s| *s.borrow_mut() = None);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame's save looks at no look on disk: its key is made with the
+    /// table as last read, so a rating marks nothing, and with one never
+    /// read the tile is behind until its thumbnail reads it. The key the
+    /// thumbnail then finds is the table's own, a replaced one included.
+    #[test]
+    fn a_save_reads_no_look_and_the_key_found_after_is_the_tables() {
+        use greycard_edit::look::{LookLut, LutChoice};
+        let dir = scratch("save-key");
+        let looks = dir.join("looks");
+        std::fs::create_dir_all(&looks).unwrap();
+        let table = looks.join("One.cube");
+        std::fs::write(&table, "LUT_3D_SIZE 2\n").unwrap();
+        let app = crate::testing::window(2);
+        let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+        let edited = worker.edited();
+        edited.set_dirs(looks.clone(), dir.join("profiles"));
+        crate::WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+        let mut edit = Edit::for_picture();
+        edit.look_lut = LookLut {
+            enabled: true,
+            lut: LutChoice::Named("One".into()),
+            strength: 1.0,
+        };
+        let frame = {
+            let mut st = state.borrow_mut();
+            st.current = Some(0);
+            st.sidecars[1].record(edit.clone());
+            st.key_of(1).expect("a frame")
+        };
+        // Read as a thumbnail's thread reads it.
+        let read = || {
+            let (edited, path, edit) = (edited.clone(), frame.path.clone(), edit.clone());
+            std::thread::spawn(move || edited.key_of(&path, &edit))
+                .join()
+                .unwrap()
+        };
+        let save = || {
+            let mut st = state.borrow_mut();
+            st.views.saved_since.clear();
+            let touches = greycard_edit_io::disk::touches_here();
+            saved(&mut st, 1);
+            assert_eq!(greycard_edit_io::disk::touches_here(), touches);
+            st.views.saved_since.contains(&frame)
+        };
+        assert!(save(), "a look never read");
+        assert_eq!(edited.key_held(&frame), Some(None));
+        let first = read();
+        edited.settle_key(&frame, "ab", first, None);
+        assert!(!save(), "a rating");
+        assert_eq!(edited.key_held(&frame), Some(Some(first)));
+        // Replaced, and the window told of it: read again.
+        std::fs::write(&table, "LUT_3D_SIZE 2\n0 0 0.5\n").unwrap();
+        assert!(edited.files_moved());
+        assert!(save(), "behind until it is read again");
+        let second = read();
+        assert_ne!(second, first);
+        edited.settle_key(&frame, "ab", second, None);
+        assert!(!save());
+        assert_eq!(edited.key_held(&frame), Some(Some(second)));
+        crate::WORKER.with(|w| *w.borrow_mut() = None);
+        crate::testing::remove_dir_retry(&dir);
+    }
 
     /// A frame whose key was found before the film's pack was read (its
     /// film keyed off then) is not left on that key: once the pack is

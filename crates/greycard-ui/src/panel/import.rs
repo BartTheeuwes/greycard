@@ -17,6 +17,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use crate::files::tilde;
 use crate::import::{self, Choice, Job, Kinds, Options, Report, Scan};
 use crate::naming::Fields;
+use crate::panel::assets::preset_shown;
 use crate::panel::browser::open_folder;
 use crate::worker::Worker;
 use crate::{App, MatchGroup, STATE, Shared, State, WORKER, chooser, settings, tr};
@@ -26,6 +27,10 @@ use crate::{App, MatchGroup, STATE, Shared, State, WORKER, chooser, settings, tr
 pub(crate) struct Sheet {
     pub(crate) source: Option<PathBuf>,
     pub(crate) destination: Option<PathBuf>,
+    /// The destinations that were no root since the sheet opened: To
+    /// lists them until it opens again, so one left for a root is not
+    /// looked for in the chooser twice.
+    pub(crate) folders: Vec<PathBuf>,
     pub(crate) backup: Option<PathBuf>,
     /// What the source holds, and the tokens of the first frame the
     /// choice takes with that frame's file, once read.
@@ -280,6 +285,122 @@ fn named<'a>(st: &'a State, name: &str) -> Option<&'a preset::Entry> {
         .find(|e| preset::shown_name(&e.preset.name) == wanted)
 }
 
+/// Put the folders To offers on the sheet: every root but the
+/// archives, in the order ROOTS has them, by its name, and where it is
+/// ([`named_with_place`]) when another offered has the name too; the
+/// other folders chosen since it opened, by their paths and in the
+/// order of those; and Choose..., the last. Beside each, the path a
+/// pick says, and a picture that tells a root from a folder.
+fn show_destinations(st: &State, app: &App) {
+    let roots = &st.views.library.roots;
+    let offered = roots.locals();
+    let names: Vec<String> = offered.iter().map(|r| roots.label(r)).collect();
+    let mut rows: Vec<(String, String)> = offered
+        .iter()
+        .zip(&names)
+        .map(|(root, name)| {
+            let alone = names.iter().filter(|n| *n == name).count() == 1;
+            (
+                if alone {
+                    name.clone()
+                } else {
+                    named_with_place(root, name)
+                },
+                row_path(root),
+            )
+        })
+        .collect();
+    let to = st.import.destination.as_ref();
+    let mut folders: Vec<&PathBuf> = st
+        .import
+        .folders
+        .iter()
+        .chain(to.filter(|to| !st.import.folders.contains(to)))
+        .filter(|f| !offered.contains(f))
+        .collect();
+    // As they are shown, whatever the case, and folder by folder, so
+    // what is in a folder comes right after it.
+    folders.sort_by_cached_key(|f| (PathBuf::from(tilde(f).to_lowercase()), f.to_path_buf()));
+    rows.extend(folders.iter().map(|f| (tilde(f), row_path(f))));
+    let chosen = to.and_then(|to| {
+        offered
+            .iter()
+            .chain(folders.iter().copied())
+            .position(|f| f == to)
+    });
+    let (root_icon, folder_icon) = (app.get_import_root_icon(), app.get_import_folder_icon());
+    let icons: Vec<slint::Image> = std::iter::repeat_n(root_icon, offered.len())
+        .chain(std::iter::repeat_n(folder_icon, folders.len()))
+        .collect();
+    rows.push((tr!("Choose..."), String::new()));
+    let (names, paths): (Vec<slint::SharedString>, Vec<slint::SharedString>) = rows
+        .into_iter()
+        .map(|(name, path)| (name.into(), path.into()))
+        .unzip();
+    // Only when changed: `show` runs often, and a new list would be
+    // drawn again under an open picker. All together, so each name
+    // drawn has its own path and picture beside it.
+    if !app.get_import_to_names().iter().eq(names.iter().cloned())
+        || !app.get_import_to_paths().iter().eq(paths.iter().cloned())
+        || !app.get_import_to_icons().iter().eq(icons.iter().cloned())
+    {
+        app.set_import_to_names(ModelRc::new(VecModel::from(names)));
+        app.set_import_to_paths(ModelRc::new(VecModel::from(paths)));
+        app.set_import_to_icons(ModelRc::new(VecModel::from(icons)));
+    }
+    app.set_import_to_index(chosen.map_or(-1, |i| i as i32));
+    app.set_import_to_tip(to.map(|to| tilde(to)).unwrap_or_default().into());
+}
+
+/// A root whose name another has too, with where it is: the folder it
+/// is in, as "Library (~/Pictures)", or its whole path when the name
+/// was given to it and is not its folder's, which the folder it is in
+/// would leave unsaid.
+fn named_with_place(root: &Path, name: &str) -> String {
+    let own = root
+        .file_name()
+        .is_some_and(|f| f.to_string_lossy() == name);
+    let place = root.parent().filter(|_| own).unwrap_or(root);
+    format!("{name} ({})", tilde(place))
+}
+
+/// A folder as a row of To's list says it.
+fn row_path(folder: &Path) -> String {
+    folder.to_string_lossy().into_owned()
+}
+
+/// A row of To's list picked, by its path.
+fn pick_destination(st: &mut State, app: &App, path: &str) {
+    // A folder chosen before is taken as it was: a path that is not
+    // text would not come back from the row whole. The row it is on
+    // is looked at again too, its drive perhaps connected since.
+    let before = st.import.folders.iter().find(|f| row_path(f) == path);
+    st.import.destination = Some(before.cloned().unwrap_or_else(|| PathBuf::from(path)));
+    look_at_folders(st, app);
+}
+
+/// The preset called `old` is called `new` now: the one the sheet
+/// remembers, here and in the settings, when it is that one.
+pub(crate) fn preset_renamed(st: &State, app: &App, old: &str, new: &str) {
+    let was = |name: &str| !name.is_empty() && preset::same_name(name, old);
+    if was(&app.get_import_preset()) {
+        app.set_import_preset(new.into());
+    }
+    let Some(file) = st
+        .window
+        .settings_file
+        .as_ref()
+        .filter(|_| !st.window.batch)
+    else {
+        return;
+    };
+    settings::Settings::change_at(file, |kept| {
+        if was(&kept.import.preset) {
+            kept.import.preset = new.to_string();
+        }
+    });
+}
+
 /// The options the sheet makes, when it makes any.
 fn options(st: &State, app: &App) -> Option<Options> {
     let preset_name = app.get_import_preset();
@@ -386,7 +507,7 @@ pub(crate) fn chose(st: &mut State, app: &App) {
         let weak = app.as_weak();
         std::thread::spawn(move || {
             let fields = Fields {
-                folder: import::folder_under(&source, &file),
+                folder: crate::naming::folder_under(&source, &file),
                 ..import::fields_of(&file, 1)
             };
             let _ = weak.upgrade_in_event_loop(move |app| {
@@ -544,7 +665,7 @@ pub(crate) fn show(st: &State, app: &App) {
     // Said on a line of its own: the end of a long path is elided.
     let missing = |p: &Option<PathBuf>, there: Option<bool>| p.is_some() && there == Some(false);
     app.set_import_source(path_text(&st.import.source));
-    app.set_import_destination(path_text(&st.import.destination));
+    show_destinations(st, app);
     app.set_import_backup(path_text(&st.import.backup));
     let note = if missing(&st.import.destination, st.import.destination_there) {
         tr!("Destination missing; is the drive connected?")
@@ -600,6 +721,13 @@ pub(crate) fn show(st: &State, app: &App) {
 /// Look at whether the destination and the backup are there, and on
 /// which drive, on a thread; the answer is heard by [`folders_looked`].
 pub(crate) fn look_at_folders(st: &mut State, app: &App) {
+    // Every new destination comes by here.
+    if let Some(to) = &st.import.destination
+        && !st.import.folders.contains(to)
+        && !st.views.library.roots.locals().contains(to)
+    {
+        st.import.folders.push(to.clone());
+    }
     st.import.folders_generation += 1;
     let generation = st.import.folders_generation;
     st.import.destination_there = None;
@@ -610,12 +738,28 @@ pub(crate) fn look_at_folders(st: &mut State, app: &App) {
     let weak = app.as_weak();
     std::thread::spawn(move || {
         let looked = look(dest.as_deref(), backup.as_deref());
+        let leads = dest.and_then(|d| dunce::canonicalize(d).ok());
         let _ = weak.upgrade_in_event_loop(move |app| {
             if let Some(state) = STATE.with(|s| s.borrow().clone()) {
-                folders_looked(&mut state.borrow_mut(), &app, generation, looked);
+                let mut st = state.borrow_mut();
+                on_its_root(&mut st, generation, leads);
+                folders_looked(&mut st, &app, generation, looked);
             }
         });
     });
+}
+
+/// A destination that leads to a root offered, by a link, is that
+/// root: the same folder, so what was looked at stands, and the list
+/// has it once, by the root's name.
+fn on_its_root(st: &mut State, generation: u64, leads: Option<PathBuf>) {
+    if generation == st.import.folders_generation
+        && let Some(leads) = leads
+        && st.views.library.roots.locals().contains(&leads)
+    {
+        let link = st.import.destination.replace(leads);
+        st.import.folders.retain(|f| Some(f) != link.as_ref());
+    }
 }
 
 /// What [`look_at_folders`] finds: the destination there, the backup
@@ -675,7 +819,7 @@ fn read_source(st: &mut State, app: &App, source: PathBuf) {
             let first = taken.items.first().map(|item| {
                 let read = import::read_frame(&item.file);
                 let fields = Fields {
-                    folder: import::folder_under(&source, &item.file),
+                    folder: crate::naming::folder_under(&source, &item.file),
                     ..read.0.clone()
                 };
                 (item.file.clone(), fields, read)
@@ -835,17 +979,18 @@ pub(crate) fn ask(st: &mut State, app: &App) {
             .unwrap_or_default()
             .import;
         let path = |s: &str| (!s.is_empty()).then(|| PathBuf::from(s));
-        // Where the last import went, else the desktop's pictures.
+        // Where the last import went, else the first root, else the
+        // desktop's pictures.
         if st.import.destination.is_none() {
-            st.import.destination =
-                path(&kept.destination)
-                    .or_else(dirs::picture_dir)
-                    .or_else(|| {
-                        // A desktop with no user-dirs file still has one.
-                        dirs::home_dir()
-                            .map(|h| h.join("Pictures"))
-                            .filter(|p| p.is_dir())
-                    });
+            st.import.destination = path(&kept.destination)
+                .or_else(|| st.views.library.roots.locals().into_iter().next())
+                .or_else(dirs::picture_dir)
+                .or_else(|| {
+                    // A desktop with no user-dirs file still has one.
+                    dirs::home_dir()
+                        .map(|h| h.join("Pictures"))
+                        .filter(|p| p.is_dir())
+                });
         }
         if st.import.backup.is_none() {
             st.import.backup = path(&kept.backup);
@@ -863,16 +1008,23 @@ pub(crate) fn ask(st: &mut State, app: &App) {
                 .into()
         });
     }
-    let names = st
+    let names: Vec<slint::SharedString> = st
         .develop
         .presets
         .iter()
-        .map(|e| slint::SharedString::from(e.preset.name.as_str()));
-    let keys: Vec<slint::SharedString> = std::iter::once(slint::SharedString::new())
-        .chain(names.clone())
+        .map(|e| slint::SharedString::from(e.preset.name.as_str()))
         .collect();
-    let labels: Vec<slint::SharedString> =
-        std::iter::once(no_preset().into()).chain(names).collect();
+    let keys: Vec<slint::SharedString> = std::iter::once(slint::SharedString::new())
+        .chain(names.iter().cloned())
+        .collect();
+    let labels: Vec<slint::SharedString> = std::iter::once(no_preset().into())
+        .chain(
+            st.develop
+                .presets
+                .iter()
+                .map(|e| slint::SharedString::from(preset_shown(&e.preset.name))),
+        )
+        .collect();
     let index = keys
         .iter()
         .position(|k| *k == app.get_import_preset())
@@ -882,6 +1034,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     app.set_import_preset_labels(ModelRc::new(VecModel::from(labels)));
     app.set_import_preset_index(index as i32);
     app.set_import_open(true);
+    st.import.folders.clear();
     look_at_folders(st, app);
     match st.import.source.clone() {
         Some(source) => read_source(st, app, source),
@@ -1347,9 +1500,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     {
         let state = state.clone();
         let weak = app.as_weak();
+        app.on_import_to_picked(move |path| {
+            pick_destination(&mut state.borrow_mut(), &weak.unwrap(), &path);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = app.as_weak();
         app.on_import_choose(move |which| {
             let app = weak.unwrap();
             let st = state.borrow();
+            // To's Choose... is a row of its list, and the pick put the
+            // list on it: back on the folder To has, which a chooser
+            // canceled leaves it.
+            show(&st, &app);
             let (title, now) = match which.as_str() {
                 // The folder chooser's title for the import sheet's row
                 "source" => (tr!("Import from"), &st.import.source),
@@ -1409,7 +1573,7 @@ pub(crate) fn headless(opts: Options, preset: Option<&str>) -> Result<std::proce
         Some(name) => Some(
             preset::Store::user()
                 .and_then(|s| {
-                    // The film presets, as the window's first run
+                    // The shipped presets, as the window's first run
                     // puts them there.
                     s.seed();
                     s.find(name)
@@ -2715,7 +2879,8 @@ mod tests {
         app.set_import_note(
             "582 frames; 9 left on the card (videos, and files the editor does not open)".into(),
         );
-        app.set_import_destination("~/Pictures".into());
+        app.set_import_to_names(["~/Pictures".into(), "Choose...".into()].into());
+        app.set_import_to_index(0);
         app.set_import_preview("5M0A7819.CR3 becomes ~/Pictures/2026-10-25/5M0A7819.CR3".into());
         app.set_import_renamed(crate::Renamed {
             from: "5M0A7819.CR3".into(),
@@ -2886,6 +3051,381 @@ mod tests {
         assert!(named(&st, "Warm\u{1b} One").is_some());
         drop(st);
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A new folder with a root in it for each of `names`.
+    fn rooted(state: &Rc<Shared>, tag: &str, names: &[&str]) -> crate::testing::Scratch {
+        let dir = crate::testing::scratch_dir(tag);
+        for name in names {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            let mut st = state.borrow_mut();
+            st.views.library.roots.add(&dir.join(name)).unwrap();
+        }
+        dir
+    }
+
+    /// The sheet opened on To's list, with `destination` chosen.
+    fn asked_with(state: &Rc<Shared>, app: &App, destination: Option<PathBuf>) {
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        {
+            let mut st = state.borrow_mut();
+            st.import.filled = true;
+            st.import.source = Some(PathBuf::from("/nowhere/card"));
+            st.import.destination = destination;
+            ask(&mut st, app);
+        }
+        crate::testing::settle(app);
+    }
+
+    /// The rows of To's list.
+    fn to_names(app: &App) -> Vec<String> {
+        app.get_import_to_names().iter().map(Into::into).collect()
+    }
+
+    /// What To's closed list says.
+    fn to_said(app: &App) -> String {
+        i_slint_backend_testing::ElementHandle::find_by_element_id(app, "ImportSheet::to-choice")
+            .next()
+            .and_then(|e| e.accessible_value())
+            .expect("the picker")
+            .into()
+    }
+
+    /// To's list opened, `keys` pressed in it, and the row they reach
+    /// taken.
+    fn pick_to(app: &App, keys: &[slint::platform::Key]) {
+        use crate::testing::{by_id, click, press, settle};
+        let (at, size) = by_id(app, "ImportSheet::to-choice");
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        for key in keys {
+            press(app, *key);
+        }
+        press(app, slint::platform::Key::Return);
+        settle(app);
+    }
+
+    /// To lists the roots without the archives, a folder that is none
+    /// of them by its path, and Choose... last; a root picked is the
+    /// destination and the folder stays listed, and Choose... changes
+    /// nothing until a folder is chosen.
+    #[test]
+    fn to_lists_the_roots_then_choose() {
+        use slint::platform::Key;
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-list", &["Library", "Archive", "Inbox"]);
+        let elsewhere = dir.join("elsewhere");
+        assert!(
+            state
+                .borrow_mut()
+                .views
+                .library
+                .roots
+                .set_archive(&dir.join("Archive"), true)
+        );
+        asked_with(&state, &app, Some(elsewhere.clone()));
+        let into = || {
+            options(&state.borrow(), &app)
+                .expect("the sheet makes options")
+                .destination
+        };
+        assert_eq!(
+            to_names(&app),
+            ["Library", "Inbox", &tilde(&elsewhere), "Choose..."]
+        );
+        assert_eq!(to_said(&app), tilde(&elsewhere));
+        assert_eq!(into(), elsewhere);
+
+        pick_to(&app, &[Key::UpArrow]);
+        assert_eq!(into(), dir.join("Inbox"));
+        assert_eq!(to_said(&app), "Inbox");
+        assert_eq!(
+            to_names(&app),
+            ["Library", "Inbox", &tilde(&elsewhere), "Choose..."]
+        );
+
+        // A test's chooser is canceled.
+        pick_to(&app, &[Key::End]);
+        assert_eq!(into(), dir.join("Inbox"));
+        assert_eq!(to_said(&app), "Inbox");
+    }
+
+    /// To has the roots in the order the left pane has them, which is
+    /// not the names', and every one before a folder that is none.
+    #[test]
+    fn to_has_the_roots_in_the_order_of_the_left_pane() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(
+            &state,
+            "import-to-order",
+            &["Samples", "Backup", "Library", "Inbox"],
+        );
+        state
+            .borrow_mut()
+            .views
+            .library
+            .roots
+            .set_archive(&dir.join("Backup"), true);
+        crate::roots::show(&state.borrow(), &app);
+        let mut pane: Vec<String> = state
+            .borrow()
+            .views
+            .library
+            .rows
+            .iter()
+            .filter(|r| !r.archive)
+            .map(|r| r.name.into())
+            .collect();
+        assert_eq!(pane, ["Samples", "Library", "Inbox"]);
+        let folder = dir.join("A");
+        asked_with(&state, &app, Some(folder.clone()));
+        pane.extend([tilde(&folder), "Choose...".into()]);
+        assert_eq!(to_names(&app), pane);
+    }
+
+    /// A folder in the home folder is shown from `~`, with the
+    /// platform's own separators, and picked by its whole path.
+    #[test]
+    fn to_shows_a_folder_from_home() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let folder = dirs::home_dir()
+            .expect("a home folder")
+            .join("Pictures")
+            .join("Workspace")
+            .join("Temp");
+        asked_with(&state, &app, Some(folder.clone()));
+        let shown = ["~", "Pictures", "Workspace", "Temp"].join(std::path::MAIN_SEPARATOR_STR);
+        assert_eq!(to_names(&app), [&shown, "Choose..."]);
+        assert_eq!(app.get_import_to_tip(), shown.as_str());
+        let path = app.get_import_to_paths().row_data(0).unwrap();
+        assert_eq!(PathBuf::from(path.as_str()), folder);
+    }
+
+    /// The folders chosen stay in To's list while the sheet is open,
+    /// each once and in the order of their paths, and can be picked
+    /// again; opened again, it lists the one it is on alone. A root
+    /// has a root's picture, a folder a folder's, Choose... none.
+    #[test]
+    fn to_keeps_the_folders_chosen_until_it_opens_again() {
+        use slint::platform::Key;
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-folders", &["Library"]);
+        let (one, two) = (dir.join("One"), dir.join("two"));
+        let (inside, beside) = (one.join("late"), dir.join("one-more"));
+        // As the chooser's answer is taken.
+        let choose = |folder: &Path| {
+            let mut st = state.borrow_mut();
+            st.import.destination = Some(folder.to_path_buf());
+            look_at_folders(&mut st, &app);
+        };
+        asked_with(&state, &app, Some(two.clone()));
+        choose(&beside);
+        choose(&dir.join("Library"));
+        choose(&inside);
+        choose(&one);
+        choose(&two);
+        assert_eq!(
+            to_names(&app),
+            [
+                "Library",
+                &tilde(&one),
+                &tilde(&inside),
+                &tilde(&beside),
+                &tilde(&two),
+                "Choose..."
+            ]
+        );
+        assert_eq!(app.get_import_to_index(), 4);
+        let (root, folder) = (app.get_import_root_icon(), app.get_import_folder_icon());
+        assert!(root != folder);
+        let icons: Vec<slint::Image> = app.get_import_to_icons().iter().collect();
+        assert!(icons[0] == root);
+        assert!(icons.len() == 5 && icons[1..].iter().all(|i| *i == folder));
+
+        crate::testing::settle(&app);
+        pick_to(&app, &[Key::Home]);
+        assert_eq!(to_said(&app), "Library");
+        pick_to(&app, &[Key::DownArrow]);
+        assert_eq!(state.borrow().import.destination, Some(one.clone()));
+        assert_eq!(app.get_import_to_index(), 1);
+
+        ask(&mut state.borrow_mut(), &app);
+        assert_eq!(to_names(&app), ["Library", &tilde(&one), "Choose..."]);
+        assert_eq!(app.get_import_to_index(), 1);
+    }
+
+    /// With no root and no folder, To says so and still offers
+    /// Choose....
+    #[test]
+    fn to_with_nothing_to_list() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        asked_with(&state, &app, None);
+        assert_eq!(to_names(&app), ["Choose..."]);
+        assert_eq!(to_said(&app), "No folder chosen");
+        assert!(!app.get_import_ready());
+    }
+
+    /// Roots of one name are told apart by the folder each is in, or by
+    /// the whole path of one that was given the name; a root whose name
+    /// is its own, an archive's aside, goes by the name alone.
+    #[test]
+    fn roots_of_one_name_are_listed_with_where_they_are() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(
+            &state,
+            "import-to-names",
+            &["a/Shoots", "b/Shoots", "b/2024", "Inbox", "nas/Inbox"],
+        );
+        let (a, b) = (dir.join("a").join("Shoots"), dir.join("b").join("Shoots"));
+        let given = dir.join("b").join("2024");
+        {
+            let roots = &mut state.borrow_mut().views.library.roots;
+            assert!(roots.set_name(&given, "Shoots"));
+            assert!(roots.set_archive(&dir.join("nas").join("Inbox"), true));
+        }
+        asked_with(&state, &app, Some(b.clone()));
+        assert_eq!(
+            to_names(&app),
+            [
+                &format!("Shoots ({})", tilde(&dir.join("a"))),
+                &format!("Shoots ({})", tilde(&dir.join("b"))),
+                &format!("Shoots ({})", tilde(&given)),
+                "Inbox",
+                "Choose..."
+            ]
+        );
+        assert_eq!(to_said(&app), format!("Shoots ({})", tilde(&dir.join("b"))));
+        pick_to(&app, &[slint::platform::Key::UpArrow]);
+        assert_eq!(state.borrow().import.destination, Some(a));
+    }
+
+    /// The pointer at rest on To's picker has the whole path of the
+    /// folder chosen, a root's too, drawn over the sheet; none while
+    /// the list is open, and none left behind when the sheet closes.
+    #[test]
+    fn to_says_the_whole_path_at_the_pointer() {
+        use crate::testing::{click, press, rest_on_id, settle};
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-tip", &["Library", "Inbox"]);
+        asked_with(&state, &app, Some(dir.join("Library")));
+        let rest = || rest_on_id(&app, "ImportSheet::to-choice");
+        // The window keeps the words of what a sheet covers undrawn,
+        // so the text alone does not say they show.
+        let drawn = || {
+            i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "App::tip-box").count()
+        };
+        assert_eq!((app.get_tip_text().as_str(), drawn()), ("", 0));
+        let (x, y) = rest();
+        assert_eq!(app.get_tip_text(), tilde(&dir.join("Library")));
+        assert_eq!(drawn(), 1);
+        click(&app, x, y);
+        rest();
+        assert_eq!(app.get_tip_text(), "", "the list is open");
+        press(&app, slint::platform::Key::DownArrow);
+        press(&app, slint::platform::Key::Return);
+        settle(&app);
+        rest();
+        assert_eq!(app.get_tip_text(), tilde(&dir.join("Inbox")));
+        app.set_import_open(false);
+        slint::platform::update_timers_and_animations();
+        assert_eq!((app.get_tip_text().as_str(), drawn()), ("", 0));
+    }
+
+    /// A pick takes the folder of the row drawn, though the roots have
+    /// changed under the open sheet since: a root added over Library
+    /// takes its place, and the rows after it move up one.
+    #[test]
+    fn a_pick_takes_the_root_drawn_after_the_roots_change() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(
+            &state,
+            "import-to-change",
+            &["Photos/Library", "Inbox", "Shoots"],
+        );
+        asked_with(&state, &app, Some(dir.join("Photos").join("Library")));
+        assert_eq!(to_names(&app), ["Library", "Inbox", "Shoots", "Choose..."]);
+        // Behind the sheet, as a root whose folder was still being
+        // checked when the sheet opened is added.
+        state
+            .borrow_mut()
+            .views
+            .library
+            .roots
+            .add(&dir.join("Photos"))
+            .unwrap();
+        pick_to(&app, &[slint::platform::Key::DownArrow]);
+        assert_eq!(state.borrow().import.destination, Some(dir.join("Inbox")));
+        assert_eq!(to_names(&app), ["Inbox", "Shoots", "Photos", "Choose..."]);
+        assert_eq!(to_said(&app), "Inbox");
+    }
+
+    /// The first time To is the first root that is no archive; after
+    /// that the folder last imported into, though it is a root no more.
+    #[test]
+    fn to_opens_on_the_folder_kept_else_the_first_root() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-kept", &["Archive", "Library", "Inbox"]);
+        let file = dir.join("settings.json");
+        {
+            let mut st = state.borrow_mut();
+            st.views
+                .library
+                .roots
+                .set_archive(&dir.join("Archive"), true);
+            st.window.settings_file = Some(file.clone());
+        }
+        let reopen = || {
+            let mut st = state.borrow_mut();
+            st.import = Sheet {
+                source: Some(PathBuf::from("/nowhere/card")),
+                ..Default::default()
+            };
+            ask(&mut st, &app);
+            st.import.destination.clone()
+        };
+        assert_eq!(reopen(), Some(dir.join("Library")));
+
+        let removed = dir.join("removed");
+        settings::Settings::change_at(&file, |kept| {
+            kept.import.destination = removed.to_string_lossy().into_owned();
+        });
+        assert_eq!(reopen(), Some(removed.clone()));
+        assert_eq!(
+            to_names(&app),
+            ["Library", "Inbox", &tilde(&removed), "Choose..."]
+        );
+        assert_eq!(app.get_import_to_index(), 2);
+    }
+
+    /// A folder found to lead to a root offered becomes that root, and
+    /// one found so for an older look, or leading elsewhere, does not.
+    #[test]
+    fn a_link_to_a_root_is_the_root() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-link", &["Inbox"]);
+        let (link, inbox) = (dir.join("link"), dir.join("Inbox"));
+        asked_with(&state, &app, Some(link.clone()));
+        let mut st = state.borrow_mut();
+        let now = st.import.folders_generation;
+        on_its_root(&mut st, now - 1, Some(inbox.clone()));
+        assert_eq!(st.import.destination, Some(link.clone()));
+        on_its_root(&mut st, now, Some(inbox.join("trip")));
+        assert_eq!(st.import.destination, Some(link));
+        on_its_root(&mut st, now, Some(inbox.clone()));
+        folders_looked(&mut st, &app, now, (Some(true), None, false));
+        assert_eq!(st.import.destination, Some(inbox));
+        assert_eq!(to_names(&app), ["Inbox", "Choose..."]);
+        assert_eq!(app.get_import_to_index(), 0);
     }
 
     /// In French the Preset picker says no preset in French while its

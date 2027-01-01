@@ -148,9 +148,8 @@ pub(crate) fn tool_dots(
         || edit.grain != plain.grain
         || edit.effects != plain.effects
         || edit.lens_blur != plain.lens_blur;
-    let film = edit.film.enabled != plain.film.enabled
-        || (edit.film.enabled && edit.film != plain.film)
-        || edit.negative != plain.negative;
+    let film =
+        !crate::panel::film::stands_as(&edit.film, &plain.film) || edit.negative != plain.negative;
     let rest = || {
         let mut rest = edit.clone();
         rest.geometry = Default::default();

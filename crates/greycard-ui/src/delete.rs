@@ -441,133 +441,361 @@ pub fn shared_xmp(raw: &Path, companions: &[PathBuf], folders: &mut Folders) -> 
     (!others).then_some(short)
 }
 
+/// The most that goes to the trash in one call; one frame always does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Batch {
+    pub frames: usize,
+    /// Of paths, each with [`PATH_OVERHEAD`].
+    pub bytes: usize,
+}
+
+/// The bound for the Finder. A call is one `osascript`, which waits for
+/// it: a call a frame made twenty frames take minutes. The Finder is
+/// given two minutes to answer an Apple event, so a call is not let
+/// grow without end either. The whole list is one argument of the
+/// `osascript`, and macOS allows 1 MiB of arguments and environment
+/// together; escaping can at worst triple a path, which still leaves
+/// most of it.
+pub const FINDER: Batch = Batch {
+    frames: 32,
+    bytes: 64 * 1024,
+};
+
+/// A call a frame, where a call costs next to nothing: a refusal then
+/// stops before any other frame is asked for.
+pub const ONE_FRAME: Batch = Batch {
+    frames: 1,
+    bytes: usize::MAX,
+};
+
+/// This platform's.
+pub const BATCH: Batch = if cfg!(target_os = "macos") {
+    FINDER
+} else {
+    ONE_FRAME
+};
+
+/// What the script puts around each path: `POSIX file "", `.
+const PATH_OVERHEAD: usize = 16;
+
+/// A frame checked at the moment it goes, and what of it is there.
+struct Ready {
+    frame: PathBuf,
+    /// Whether the frame itself is; its sidecars go without it too.
+    there: bool,
+    companions: Vec<PathBuf>,
+    sidecars: Vec<PathBuf>,
+}
+
+impl Ready {
+    /// Each of `d`'s files checked again, or why the frame is refused.
+    fn check(d: &Doomed, allowed: &[PathBuf]) -> Result<Self, String> {
+        let present = |paths: &[PathBuf]| -> Result<Vec<PathBuf>, String> {
+            let (mut out, mut refused) = (Vec::new(), None);
+            for p in paths {
+                match deletable(p, allowed) {
+                    Ok(true) => out.push(p.clone()),
+                    Ok(false) => {}
+                    Err(why) => refused = Some(why),
+                }
+            }
+            refused.map_or(Ok(out), Err)
+        };
+        Ok(Self {
+            there: deletable(&d.frame, allowed)?,
+            sidecars: present(&d.sidecars)?,
+            companions: present(&d.companions)?,
+            frame: d.frame.clone(),
+        })
+    }
+
+    /// Its files that are there, the frame first.
+    fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.there
+            .then_some(&self.frame)
+            .into_iter()
+            .chain(&self.companions)
+            .chain(&self.sidecars)
+    }
+
+    /// Count it as deleted whole.
+    fn went(self, done: &mut Deleted) {
+        done.sidecars += self.sidecars.len();
+        done.companions.extend(self.companions);
+        done.vanished += usize::from(!self.there);
+        done.frames.push(self.frame);
+    }
+
+    /// Count what of it the disk says went, when the trash stopped: a
+    /// frame whose raw went is gone though a sidecar stayed. Its files
+    /// still there are given back, and how many sidecars went.
+    fn went_in_part(self, done: &mut Deleted) -> (Vec<PathBuf>, usize) {
+        let left: Vec<PathBuf> = self
+            .companions
+            .iter()
+            .chain(&self.sidecars)
+            .filter(|p| still(p))
+            .cloned()
+            .collect();
+        let sidecars_gone = self.sidecars.iter().filter(|s| !still(s)).count();
+        if !still(&self.frame) {
+            done.sidecars += sidecars_gone;
+            done.companions
+                .extend(self.companions.into_iter().filter(|c| !still(c)));
+            done.vanished += usize::from(!self.there);
+            done.frames.push(self.frame);
+        }
+        (left, sidecars_gone)
+    }
+
+    /// The trash refused it, `why`: what went is counted, and the
+    /// refusal said from what is on disk.
+    fn refused(self, why: String, done: &mut Deleted) {
+        let (frame, was_gone) = (self.frame.clone(), !self.there);
+        let frame_gone = !still(&frame);
+        let (left, sidecars_gone) = self.went_in_part(done);
+        done.trash_refused = Some(Refusal {
+            frame,
+            why,
+            frame_gone,
+            was_gone,
+            left,
+            sidecars_gone,
+        });
+    }
+}
+
+/// Whether anything is at `p`, a link itself included, or may be: a file
+/// is known gone only where its folder is still there without it. A
+/// drive pulled out or a share dropped while the trash had a batch
+/// would else have every frame of it counted deleted.
+fn still(p: &Path) -> bool {
+    match std::fs::symlink_metadata(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let folder = p.parent().filter(|d| !d.as_os_str().is_empty());
+            !folder.unwrap_or(Path::new(".")).is_dir()
+        }
+        _ => true,
+    }
+}
+
 /// Delete what `plan` names, `how`. `trash` is the system trash for
 /// [`How::Trash`] (the window's `panel::delete::system_trash`, or a
 /// stand-in under test) and is never called for [`How::Permanent`].
 ///
-/// Each frame is checked again at the moment it goes: one gone since
+/// Each frame is checked again just before it goes: one gone since
 /// the sheet counts as gone and its sidecars still go; one that has
-/// become a link, or whose folder has, is refused. The trash takes a
-/// frame's files in one call, the frame first. It stops at its first
-/// error, so after a refusal what went is read back from the disk: a
-/// frame whose raw went is counted gone even when a sidecar stayed.
-/// The first refusal stops the delete, the frames after it untried,
-/// and the permanent path is never taken in its place.
+/// become a link, or whose folder has, is refused. The trash takes the
+/// files of up to [`BATCH`]'s frames in one call, each frame's
+/// together and the frame first; what a call that failed left is read
+/// back from the disk and tried a frame at a time, so what is said is
+/// what a call a frame would have said. A frame whose raw went is
+/// counted gone even when a sidecar stayed. The first frame refused
+/// stops the delete, the frames after it untried, and the permanent
+/// path is never taken in its place.
 pub fn delete(
     plan: &Plan,
     how: How,
     allowed: &[PathBuf],
     trash: impl Fn(&[PathBuf]) -> Result<(), String>,
 ) -> Deleted {
+    delete_in(plan, how, allowed, BATCH, trash)
+}
+
+/// [`delete`] with the most a call may take given, so the batches are
+/// tested on every platform.
+fn delete_in(
+    plan: &Plan,
+    how: How,
+    allowed: &[PathBuf],
+    most: Batch,
+    trash: impl Fn(&[PathBuf]) -> Result<(), String>,
+) -> Deleted {
     let mut done = Deleted::default();
-    for (n, d) in plan.frames.iter().enumerate() {
-        let there = match deletable(&d.frame, allowed) {
-            Ok(there) => there,
+    match how {
+        How::Trash => {
+            let mut rest = &plan.frames[..];
+            while !rest.is_empty() && done.trash_refused.is_none() {
+                let batch = next_batch(rest, allowed, most);
+                let (now, after) = rest.split_at(batch.len());
+                trash_batch(now, batch, allowed, &trash, &mut done);
+                rest = after;
+            }
+            done.untried += rest.len();
+        }
+        How::Permanent => {
+            for d in &plan.frames {
+                match Ready::check(d, allowed) {
+                    Ok(ready) => remove(ready, &mut done),
+                    Err(why) => done.failed.push((d.frame.clone(), why)),
+                }
+            }
+        }
+    }
+    done
+}
+
+/// The first of `frames` that go to the trash in one call, each checked:
+/// as many as `most` lets, and always one. A frame naming a file the
+/// batch already has waits for the next, where it is found gone.
+fn next_batch(frames: &[Doomed], allowed: &[PathBuf], most: Batch) -> Vec<Result<Ready, String>> {
+    let mut batch = Vec::new();
+    let mut held: HashSet<PathBuf> = HashSet::new();
+    let mut bytes = 0;
+    for d in frames.iter().take(most.frames) {
+        let checked = Ready::check(d, allowed);
+        if let Ok(ready) = &checked {
+            bytes += ready
+                .files()
+                .map(|p| p.as_os_str().len() + PATH_OVERHEAD)
+                .sum::<usize>();
+            if !held.is_empty() && (bytes > most.bytes || ready.files().any(|p| held.contains(p))) {
+                break;
+            }
+            held.extend(ready.files().cloned());
+        }
+        batch.push(checked);
+    }
+    batch
+}
+
+/// Put `batch`, the frames `doomed` as checked, in the trash: in one
+/// call, then a call a frame for those the disk says it left. A frame
+/// it took part of before it failed is the one it refused.
+fn trash_batch(
+    doomed: &[Doomed],
+    batch: Vec<Result<Ready, String>>,
+    allowed: &[PathBuf],
+    trash: &impl Fn(&[PathBuf]) -> Result<(), String>,
+    done: &mut Deleted,
+) {
+    let files: Vec<PathBuf> = batch
+        .iter()
+        .flatten()
+        .flat_map(Ready::files)
+        .cloned()
+        .collect();
+    let failed = if files.is_empty() {
+        None
+    } else {
+        trash(&files).err()
+    };
+    let asked: Vec<usize> = (0..batch.len())
+        .filter(|&n| batch[n].as_ref().is_ok_and(|r| r.files().next().is_some()))
+        .collect();
+    // A frame alone in its call: the call's answer is the frame's.
+    let alone = asked.len() == 1;
+    if let Some(why) = &failed
+        && !alone
+    {
+        tracing::warn!(
+            "the trash failed on {} frames in one call: {why}",
+            asked.len()
+        );
+    }
+    // Failed, with no frame left to ask it again about: it stopped at
+    // the last.
+    let stopped_at = asked
+        .last()
+        .copied()
+        .filter(|_| alone || !files.iter().any(|p| still(p)));
+    for (n, (d, checked)) in doomed.iter().zip(batch).enumerate() {
+        if done.trash_refused.is_some() {
+            after_refusal(checked, failed.as_deref(), done);
+            continue;
+        }
+        let ready = match checked {
+            Ok(ready) => ready,
             Err(why) => {
                 done.failed.push((d.frame.clone(), why));
                 continue;
             }
         };
-        let mut sidecars = Vec::new();
-        let mut refused = None;
-        for s in &d.sidecars {
-            match deletable(s, allowed) {
-                Ok(true) => sidecars.push(s.clone()),
-                Ok(false) => {}
-                Err(why) => refused = Some(why),
+        let all = ready.files().count();
+        let left = ready.files().filter(|p| still(p)).count();
+        match &failed {
+            Some(why) if stopped_at == Some(n) || (0 < left && left < all) => {
+                ready.refused(why.clone(), done);
             }
-        }
-        if let Some(why) = refused {
-            done.failed.push((d.frame.clone(), why));
-            continue;
-        }
-        let mut companions = Vec::new();
-        for c in &d.companions {
-            match deletable(c, allowed) {
-                Ok(true) => companions.push(c.clone()),
-                Ok(false) => {}
-                Err(why) => refused = Some(why),
-            }
-        }
-        if let Some(why) = refused {
-            done.failed.push((d.frame.clone(), why));
-            continue;
-        }
-        match how {
-            How::Trash => {
-                let all: Vec<PathBuf> = there
-                    .then(|| d.frame.clone())
-                    .into_iter()
-                    .chain(companions.iter().cloned())
-                    .chain(sidecars.iter().cloned())
-                    .collect();
-                if !all.is_empty()
-                    && let Err(why) = trash(&all)
-                {
-                    let still = |p: &PathBuf| std::fs::symlink_metadata(p).is_ok();
-                    let left_sidecars = sidecars.iter().filter(|s| still(s)).count();
-                    let sidecars_gone = sidecars.len() - left_sidecars;
-                    let companions_gone: Vec<PathBuf> =
-                        companions.iter().filter(|c| !still(c)).cloned().collect();
-                    let left: Vec<PathBuf> = companions
-                        .iter()
-                        .chain(&sidecars)
-                        .filter(|s| still(s))
-                        .cloned()
-                        .collect();
-                    let frame_gone = !still(&d.frame);
-                    if frame_gone {
-                        done.frames.push(d.frame.clone());
-                        done.sidecars += sidecars_gone;
-                        done.companions.extend(companions_gone);
-                        if !there {
-                            done.vanished += 1;
-                        }
+            _ if alone || left == 0 => ready.went(done),
+            _ => {
+                // Checked again, as it goes now and not with the batch.
+                let again: Vec<PathBuf> = match Ready::check(d, allowed) {
+                    Ok(now) => now.files().cloned().collect(),
+                    Err(why) => {
+                        done.failed.push((d.frame.clone(), why));
+                        continue;
                     }
-                    done.trash_refused = Some(Refusal {
-                        frame: d.frame.clone(),
-                        why,
-                        frame_gone,
-                        was_gone: !there,
-                        left,
-                        sidecars_gone,
-                    });
-                    done.untried = plan.frames.len() - n - 1;
-                    break;
-                }
-                done.sidecars += sidecars.len();
-                done.companions.extend(companions);
-            }
-            How::Permanent => {
-                if there && let Err(e) = std::fs::remove_file(&d.frame) {
-                    done.failed.push((d.frame.clone(), e.to_string()));
-                    continue;
-                }
-                for c in companions {
-                    match std::fs::remove_file(&c) {
-                        Ok(()) => done.companions.push(c),
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(e) => {
-                            tracing::warn!("{}: not deleted with its raw: {e}", c.display());
-                            done.companions_left.push((c, e.to_string()));
-                        }
-                    }
-                }
-                for s in &sidecars {
-                    match std::fs::remove_file(s) {
-                        Ok(()) => done.sidecars += 1,
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(e) => tracing::warn!("{}: not deleted: {e}", s.display()),
-                    }
+                };
+                let answer = if again.is_empty() {
+                    Ok(())
+                } else {
+                    trash(&again)
+                };
+                match answer {
+                    Ok(()) => ready.went(done),
+                    Err(why) => ready.refused(why, done),
                 }
             }
         }
-        if !there {
-            done.vanished += 1;
-        }
-        done.frames.push(d.frame.clone());
     }
-    done
+}
+
+/// A frame of a batch after the one refused: not tried on its own, but
+/// the call may have taken it, or part of it, all the same. `failed` is
+/// the call's error, said of a JPEG it left when it took the raw.
+fn after_refusal(checked: Result<Ready, String>, failed: Option<&str>, done: &mut Deleted) {
+    let Ok(ready) = checked else {
+        done.untried += 1;
+        return;
+    };
+    if ready.files().all(|p| still(p)) {
+        done.untried += 1;
+        return;
+    }
+    let frame = ready.frame.clone();
+    if still(&frame) {
+        done.untried += 1;
+    } else if let Some(why) = failed {
+        let left = ready.companions.iter().filter(|c| still(c));
+        done.companions_left
+            .extend(left.map(|c| (c.clone(), why.to_string())));
+    }
+    let (left, _) = ready.went_in_part(done);
+    if !left.is_empty() {
+        tracing::warn!("{}: the trash left {left:?} of it", frame.display());
+    }
+}
+
+/// Remove a frame and what goes with it for good. A sidecar or a JPEG
+/// that will not go stays, said; the frame itself that will not go
+/// keeps them all.
+fn remove(ready: Ready, done: &mut Deleted) {
+    if ready.there
+        && let Err(e) = std::fs::remove_file(&ready.frame)
+    {
+        done.failed.push((ready.frame, e.to_string()));
+        return;
+    }
+    for c in ready.companions {
+        match std::fs::remove_file(&c) {
+            Ok(()) => done.companions.push(c),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                tracing::warn!("{}: not deleted with its raw: {e}", c.display());
+                done.companions_left.push((c, e.to_string()));
+            }
+        }
+    }
+    for s in &ready.sidecars {
+        match std::fs::remove_file(s) {
+            Ok(()) => done.sidecars += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("{}: not deleted: {e}", s.display()),
+        }
+    }
+    done.vanished += usize::from(!ready.there);
+    done.frames.push(ready.frame);
 }
 
 /// The camera's JPEGs that go with the frames, as a list's middle
@@ -1818,52 +2046,55 @@ mod tests {
         assert_eq!(done.failed.len(), 2);
     }
 
-    /// The trash's side, with a stand-in for the trash: a frame and its
-    /// sidecars go in one call, and a refusal stops there with the
+    /// The trash's side, with a stand-in for the trash: the frames and
+    /// their sidecars go in one call, that refused a call a frame, or a
+    /// call a frame from the start, and a refusal stops there with the
     /// rest where they were and nothing deleted for good in its place.
     #[test]
     fn a_trash_that_refuses_stops_the_delete_and_deletes_nothing_for_good() {
-        let dir = scratch("trash");
-        let bin = dir.join("bin");
-        let shoot_dir = dir.join("shoot");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::create_dir_all(&shoot_dir).unwrap();
-        let files = shoot(&shoot_dir);
-        let ok = allowed(std::slice::from_ref(&shoot_dir));
-        let calls = std::cell::RefCell::new(Vec::new());
-        // Takes A's, refuses B's.
-        let stand_in = |paths: &[PathBuf]| {
-            calls.borrow_mut().push(paths.len());
-            if paths.iter().any(|p| p.ends_with("B.CR3")) {
-                return Err("no trash on this disk".to_string());
-            }
-            for p in paths {
-                greycard_core::testing::rename_retry(p, bin.join(p.file_name().unwrap()));
-            }
-            Ok(())
-        };
-        let chosen = [files[0].clone(), files[1].clone(), files[2].clone()];
-        let p = plan(&chosen, &[], &ok, false);
-        let done = delete(&p, How::Trash, &ok, stand_in);
-        assert_eq!(*calls.borrow(), [4, 2]);
-        assert_eq!(done.frames, [files[0].clone()]);
-        assert_eq!(done.sidecars, 3);
-        let r = done.trash_refused.clone().unwrap();
-        assert_eq!(r.frame, files[1]);
-        assert_eq!(r.why, "no trash on this disk");
-        assert!(!r.frame_gone && r.sidecars_gone == 0);
-        assert_eq!(done.untried, 1);
-        assert!(files[1].exists() && files[2].exists());
-        assert!(Sidecar::path_in(&files[1], Placement::Folder).exists());
-        assert_eq!(all(&bin), ["A.CR3", "A.CR3.gcd", "A.CR3.xmp", "A.xmp"]);
-        let said = summary(&done, How::Trash, &[]);
-        assert_eq!(
-            said,
-            "moved to the trash: 1 frame and 3 sidecars; the trash refused B.CR3 \
+        for (most, expected) in [(FINDER, &[7, 4, 2][..]), (ONE_FRAME, &[4, 2])] {
+            let dir = scratch("trash");
+            let bin = dir.join("bin");
+            let shoot_dir = dir.join("shoot");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(&shoot_dir).unwrap();
+            let files = shoot(&shoot_dir);
+            let ok = allowed(std::slice::from_ref(&shoot_dir));
+            let calls = std::cell::RefCell::new(Vec::new());
+            // Takes A's, refuses B's.
+            let stand_in = |paths: &[PathBuf]| {
+                calls.borrow_mut().push(paths.len());
+                if paths.iter().any(|p| p.ends_with("B.CR3")) {
+                    return Err("no trash on this disk".to_string());
+                }
+                for p in paths {
+                    greycard_core::testing::rename_retry(p, bin.join(p.file_name().unwrap()));
+                }
+                Ok(())
+            };
+            let chosen = [files[0].clone(), files[1].clone(), files[2].clone()];
+            let p = plan(&chosen, &[], &ok, false);
+            let done = delete_in(&p, How::Trash, &ok, most, stand_in);
+            assert_eq!(*calls.borrow(), expected);
+            assert_eq!(done.frames, [files[0].clone()]);
+            assert_eq!(done.sidecars, 3);
+            let r = done.trash_refused.clone().unwrap();
+            assert_eq!(r.frame, files[1]);
+            assert_eq!(r.why, "no trash on this disk");
+            assert!(!r.frame_gone && r.sidecars_gone == 0);
+            assert_eq!(done.untried, 1);
+            assert!(files[1].exists() && files[2].exists());
+            assert!(Sidecar::path_in(&files[1], Placement::Folder).exists());
+            assert_eq!(all(&bin), ["A.CR3", "A.CR3.gcd", "A.CR3.xmp", "A.xmp"]);
+            let said = summary(&done, How::Trash, &[]);
+            assert_eq!(
+                said,
+                "moved to the trash: 1 frame and 3 sidecars; the trash refused B.CR3 \
              (no trash on this disk); 2 frames still where they were: ask again to \
              delete permanently"
-        );
-        greycard_render::testing::remove_dir_retry(&dir);
+            );
+            greycard_render::testing::remove_dir_retry(&dir);
+        }
     }
 
     /// The trash stops at its first error: here it takes the raw and
@@ -1888,7 +2119,7 @@ mod tests {
         };
         // B, whose one sidecar is under the hidden folder, then C.
         let p = plan(&[files[1].clone(), files[2].clone()], &[], &ok, false);
-        let done = delete(&p, How::Trash, &ok, stand_in);
+        let done = delete_in(&p, How::Trash, &ok, FINDER, stand_in);
         assert_eq!(done.frames, [files[1].clone()]);
         assert_eq!(done.sidecars, 0);
         assert_eq!(done.untried, 1);
@@ -1903,6 +2134,384 @@ mod tests {
              refused B.CR3.gcd (left in .greycard): the sidecar would not go; 1 frame \
              still where it was: ask again to delete permanently"
         );
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// A shoot of `n` raws, each with its JPEG, its `.gcd`, and an XMP,
+    /// planned, and an empty folder beside it for the trash.
+    fn many(what: &str, n: usize) -> (PathBuf, PathBuf, Vec<PathBuf>, Plan, Vec<PathBuf>) {
+        let dir = scratch(what);
+        let bin = dir.join("bin");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let frames: Vec<PathBuf> = (0..n)
+            .map(|i| shoot_dir.join(format!("F{i:03}.CR3")))
+            .collect();
+        let doomed = frames.iter().map(|f| Doomed {
+            frame: f.clone(),
+            companions: vec![f.with_extension("JPG")],
+            sidecars: vec![Sidecar::path_for(f), f.with_extension("xmp")],
+        });
+        let plan = Plan {
+            frames: doomed.collect(),
+            refused: Vec::new(),
+        };
+        for d in &plan.frames {
+            for p in std::iter::once(&d.frame)
+                .chain(&d.companions)
+                .chain(&d.sidecars)
+            {
+                std::fs::write(p, b"file").unwrap();
+            }
+        }
+        let ok = allowed(std::slice::from_ref(&shoot_dir));
+        (dir, bin, frames, plan, ok)
+    }
+
+    fn take(p: &Path, bin: &Path) {
+        greycard_core::testing::rename_retry(p, bin.join(p.file_name().unwrap()));
+    }
+
+    /// `plan` deleted a frame to a call, as it was before the batches:
+    /// what a delete in batches has to come out as.
+    fn a_call_a_frame(
+        plan: &Plan,
+        ok: &[PathBuf],
+        trash: impl Fn(&[PathBuf]) -> Result<(), String>,
+    ) -> Deleted {
+        let mut out = Deleted::default();
+        for (n, d) in plan.frames.iter().enumerate() {
+            let one = Plan {
+                frames: vec![d.clone()],
+                refused: Vec::new(),
+            };
+            let done = delete_in(&one, How::Trash, ok, ONE_FRAME, &trash);
+            out.frames.extend(done.frames);
+            out.vanished += done.vanished;
+            out.sidecars += done.sidecars;
+            out.companions.extend(done.companions);
+            out.failed.extend(done.failed);
+            if done.trash_refused.is_some() {
+                out.trash_refused = done.trash_refused;
+                out.untried = plan.frames.len() - n - 1;
+                break;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn many_frames_go_in_few_calls_each_whole_in_one() {
+        for n in [
+            0,
+            1,
+            FINDER.frames,
+            FINDER.frames + 1,
+            3 * FINDER.frames + 5,
+        ] {
+            let (dir, bin, frames, p, ok) = many("many", n);
+            let calls = std::cell::RefCell::new(Vec::new());
+            let done = delete_in(&p, How::Trash, &ok, FINDER, |paths: &[PathBuf]| {
+                calls.borrow_mut().push(paths.to_vec());
+                paths.iter().for_each(|p| take(p, &bin));
+                Ok(())
+            });
+            let calls = calls.into_inner();
+            assert_eq!(calls.len(), n.div_ceil(FINDER.frames));
+            // Each frame's four files side by side, the frame first.
+            for call in &calls {
+                assert!(call.len() <= 4 * FINDER.frames);
+                for four in call.chunks(4) {
+                    let stem = four[0].file_stem().unwrap().to_str().unwrap();
+                    assert!(four[0].ends_with(format!("{stem}.CR3")));
+                    assert!(four.iter().all(|p| {
+                        let name = p.file_name().unwrap().to_str().unwrap();
+                        name.starts_with(stem)
+                    }));
+                }
+            }
+            assert_eq!(done.frames, frames);
+            assert_eq!((done.sidecars, done.companions.len()), (2 * n, n));
+            assert_eq!((done.vanished, done.untried), (0, 0));
+            assert!(done.trash_refused.is_none() && done.failed.is_empty());
+            assert_eq!(all(&bin).len(), 4 * n);
+            greycard_render::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// Only the Finder is asked for many frames at once: elsewhere each
+    /// frame has a call of its own, and none after the one refused.
+    #[test]
+    fn only_the_finder_is_given_more_than_a_frame_a_call() {
+        let mac = cfg!(target_os = "macos");
+        assert_eq!(BATCH, if mac { FINDER } else { ONE_FRAME });
+        assert_eq!(ONE_FRAME.frames, 1);
+        let (dir, bin, frames, p, ok) = many("bound", 5);
+        let calls = std::cell::RefCell::new(Vec::new());
+        // Goes on past what it refuses, as the Recycle Bin does.
+        let done = delete(&p, How::Trash, &ok, |paths: &[PathBuf]| {
+            calls.borrow_mut().push(paths.len());
+            let (stay, go): (Vec<_>, Vec<_>) = paths.iter().partition(|p| **p == frames[2]);
+            go.into_iter().for_each(|p| take(p, &bin));
+            if stay.is_empty() {
+                Ok(())
+            } else {
+                Err("in use".to_string())
+            }
+        });
+        assert_eq!(done.trash_refused.as_ref().unwrap().frame, frames[2]);
+        if mac {
+            assert_eq!(*calls.borrow(), [20]);
+        } else {
+            assert_eq!(*calls.borrow(), [4, 4, 4]);
+            assert_eq!((done.frames.len(), done.untried), (2, 2));
+            assert_eq!(all(&bin).len(), 11);
+        }
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// The paths of one call stay under the bytes a command line may
+    /// have, whole frames to a call, and a frame over them goes alone.
+    #[test]
+    fn long_paths_make_a_batch_shorter() {
+        let dir = scratch("long");
+        let mut deep = dir.clone();
+        // Short of the 260 of Windows with a file's name after it.
+        while deep.as_os_str().len() < 150 {
+            deep.push("a folder's name");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        let ok = allowed(std::slice::from_ref(&deep));
+        let doomed = |n: usize, sidecars: usize| {
+            let frame = deep.join(format!("F{n}.CR3"));
+            std::fs::write(&frame, b"raw").unwrap();
+            let sidecars = (0..sidecars)
+                .map(|s| {
+                    let p = deep.join(format!("F{n}.{s}.xmp"));
+                    std::fs::write(&p, b"xmp").unwrap();
+                    p
+                })
+                .collect();
+            Doomed {
+                frame,
+                companions: Vec::new(),
+                sidecars,
+            }
+        };
+        let bytes = |call: &[PathBuf]| -> usize {
+            call.iter()
+                .map(|p| p.as_os_str().len() + PATH_OVERHEAD)
+                .sum()
+        };
+        let p = Plan {
+            frames: vec![doomed(0, 150), doomed(1, 150), doomed(2, 500), doomed(3, 0)],
+            refused: Vec::new(),
+        };
+        let calls = std::cell::RefCell::new(Vec::new());
+        let done = delete_in(&p, How::Trash, &ok, FINDER, |paths: &[PathBuf]| {
+            calls.borrow_mut().push(paths.to_vec());
+            for p in paths {
+                std::fs::remove_file(p).unwrap();
+            }
+            Ok(())
+        });
+        assert_eq!(done.frames.len(), 4);
+        let calls = calls.into_inner();
+        for call in &calls {
+            let frames = call
+                .iter()
+                .filter(|p| p.extension().is_some_and(|e| e == "CR3"))
+                .count();
+            assert!(bytes(call) <= FINDER.bytes || frames == 1);
+        }
+        assert!(bytes(&calls[calls.len() - 2]) > FINDER.bytes);
+        assert_eq!(calls.last().unwrap().len(), 1);
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// One file refused in a batch, whichever of a frame's it is, by a
+    /// trash that stops at its first error, one that refuses a call
+    /// whole, and one that is asked with a frame gone already: what
+    /// went, what stayed, and what is said are a call a frame's.
+    #[test]
+    fn a_file_refused_in_a_batch_comes_out_as_a_call_a_frame() {
+        for whole in [false, true] {
+            for bad in ["F003.CR3", "F003.JPG", "F003.xmp", "F000.CR3", "F005.xmp"] {
+                let run = |most: Option<Batch>| {
+                    let (dir, bin, frames, p, ok) = many("refused", 6);
+                    std::fs::remove_file(&frames[1]).unwrap();
+                    let trash = |paths: &[PathBuf]| {
+                        let refused = |p: &PathBuf| p.ends_with(bad);
+                        if whole && paths.iter().any(refused) {
+                            return Err("refused".to_string());
+                        }
+                        for p in paths {
+                            if refused(p) {
+                                return Err("refused".to_string());
+                            }
+                            take(p, &bin);
+                        }
+                        Ok(())
+                    };
+                    let done = match most {
+                        Some(most) => delete_in(&p, How::Trash, &ok, most, trash),
+                        None => a_call_a_frame(&p, &ok, trash),
+                    };
+                    let said = summary(&done, How::Trash, &[]);
+                    let r = done.trash_refused.clone().unwrap();
+                    let left = (r.left.len(), r.sidecars_gone, r.frame_gone, r.was_gone);
+                    let counts = (done.frames.len(), done.vanished, done.sidecars);
+                    let jpegs = (done.companions.len(), done.untried);
+                    let disk = (all(&bin), all(&dir.join("shoot")));
+                    greycard_render::testing::remove_dir_retry(&dir);
+                    (said, left, counts, jpegs, disk)
+                };
+                let each = run(None);
+                assert_eq!(run(Some(FINDER)), each, "{bad}, whole: {whole}");
+                assert_eq!(run(Some(ONE_FRAME)), each, "{bad}, whole: {whole}");
+            }
+        }
+    }
+
+    /// A trash that takes what it can and fails for the rest, as the
+    /// Recycle Bin does: the frames after the one refused that went are
+    /// counted gone, and the rest are where they were.
+    #[test]
+    fn frames_gone_after_the_one_refused_are_counted_gone() {
+        let (dir, bin, frames, p, ok) = many("skips", 7);
+        let calls = std::cell::Cell::new(0);
+        let done = delete_in(&p, How::Trash, &ok, FINDER, |paths: &[PathBuf]| {
+            calls.set(calls.get() + 1);
+            // Of F001 nothing goes, F003 leaves its XMP, F004 is left
+            // whole, and F006 leaves its JPEG.
+            let stays = |p: &PathBuf| {
+                let name = p.file_name().unwrap().to_str().unwrap();
+                name.starts_with("F001")
+                    || name == "F003.xmp"
+                    || name.starts_with("F004")
+                    || name == "F006.JPG"
+            };
+            for p in paths.iter().filter(|p| !stays(p)) {
+                take(p, &bin);
+            }
+            if paths.iter().any(stays) {
+                return Err("some would not go".to_string());
+            }
+            Ok(())
+        });
+        assert_eq!(calls.get(), 2);
+        let gone = [0, 2, 3, 5, 6].map(|n: usize| frames[n].clone());
+        assert_eq!(done.frames, gone);
+        assert_eq!((done.sidecars, done.companions.len()), (9, 4));
+        // The JPEG left without its raw is said, as a permanent delete
+        // says it.
+        let jpeg = frames[6].with_extension("JPG");
+        assert_eq!(
+            done.companions_left,
+            [(jpeg, "some would not go".to_string())]
+        );
+        let r = done.trash_refused.as_ref().unwrap();
+        assert_eq!(r.frame, frames[1]);
+        assert!(!r.frame_gone && r.left.len() == 3);
+        assert_eq!(done.untried, 1);
+        assert!(frames[1].exists() && frames[4].exists());
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// A call that fails after some of its files went, where each frame
+    /// goes on its own: every frame goes, and nothing is refused.
+    #[test]
+    fn a_call_that_fails_part_way_is_made_again_a_frame_at_a_time() {
+        let (dir, bin, frames, p, ok) = many("part-way", FINDER.frames + 3);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let done = delete_in(&p, How::Trash, &ok, FINDER, |paths: &[PathBuf]| {
+            calls.borrow_mut().push(paths.len());
+            // Two whole frames, then no more in this call.
+            let most = if paths.len() > 4 * 10 { 8 } else { paths.len() };
+            paths[..most].iter().for_each(|p| take(p, &bin));
+            if most < paths.len() {
+                return Err("too many".to_string());
+            }
+            Ok(())
+        });
+        let mut expected = vec![4 * FINDER.frames];
+        expected.extend([4].repeat(FINDER.frames - 2));
+        expected.push(12);
+        assert_eq!(calls.into_inner(), expected);
+        assert_eq!(done.frames, frames);
+        assert_eq!(done.sidecars, 2 * frames.len());
+        assert!(done.trash_refused.is_none() && done.untried == 0);
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// A call that takes every file and fails all the same stops the
+    /// delete there; one that says it took them all and did not is not
+    /// believed of the frames it left.
+    #[test]
+    fn a_calls_answer_is_held_against_the_disk() {
+        let (dir, bin, frames, p, ok) = many("all-gone", FINDER.frames + 2);
+        let done = delete_in(&p, How::Trash, &ok, FINDER, |paths: &[PathBuf]| {
+            paths.iter().for_each(|p| take(p, &bin));
+            Err("no answer".to_string())
+        });
+        assert_eq!(done.frames, frames[..FINDER.frames]);
+        let r = done.trash_refused.as_ref().unwrap();
+        assert_eq!(r.frame, frames[FINDER.frames - 1]);
+        assert!(r.frame_gone && r.left.is_empty());
+        assert_eq!(done.untried, 2);
+        greycard_render::testing::remove_dir_retry(&dir);
+
+        let (dir, bin, frames, p, ok) = many("not-gone", 3);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let done = delete_in(&p, How::Trash, &ok, FINDER, |paths: &[PathBuf]| {
+            calls.borrow_mut().push(paths.len());
+            // The first five alone: F001's raw with F000.
+            paths.iter().take(5).for_each(|p| take(p, &bin));
+            Ok(())
+        });
+        assert_eq!(calls.into_inner(), [12, 3, 4]);
+        assert_eq!(done.frames, frames);
+        assert_eq!((done.vanished, done.sidecars), (0, 6));
+        assert_eq!(all(&bin).len(), 12);
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// A drive pulled out while the trash has a batch: nothing is at any
+    /// path then, and no frame of it is counted deleted.
+    #[test]
+    fn a_folder_that_goes_away_under_the_trash_counts_nothing_deleted() {
+        for n in [1, 5] {
+            let (dir, _, frames, p, ok) = many("pulled", n);
+            let (shoot_dir, away) = (dir.join("shoot"), dir.join("away"));
+            let done = delete_in(&p, How::Trash, &ok, FINDER, |_: &[PathBuf]| {
+                greycard_core::testing::rename_retry(&shoot_dir, &away);
+                Err("the disk is gone".to_string())
+            });
+            assert!(done.frames.is_empty() && done.companions.is_empty());
+            assert_eq!(done.sidecars, 0);
+            let refused = usize::from(done.trash_refused.is_some());
+            assert_eq!(refused + done.failed.len() + done.untried, frames.len());
+            assert!(summary(&done, How::Trash, &[]).starts_with("nothing was deleted"));
+            assert_eq!(all(&away).len(), 4 * n);
+            greycard_render::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// A frame named twice is in no call twice: the second time it is
+    /// found gone, as it was with a call a frame.
+    #[test]
+    fn a_frame_named_twice_is_gone_already_the_second_time() {
+        let (dir, bin, frames, mut p, ok) = many("twice", 2);
+        p.frames.push(p.frames[0].clone());
+        let done = delete_in(&p, How::Trash, &ok, FINDER, |paths: &[PathBuf]| {
+            assert_eq!(paths.len(), 8);
+            paths.iter().for_each(|p| take(p, &bin));
+            Ok(())
+        });
+        assert_eq!(done.frames.len(), 3);
+        assert_eq!(done.frames[2], frames[0]);
+        assert_eq!((done.vanished, done.sidecars), (1, 4));
         greycard_render::testing::remove_dir_retry(&dir);
     }
 

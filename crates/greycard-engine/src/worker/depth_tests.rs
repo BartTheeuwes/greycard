@@ -608,7 +608,7 @@ fn pasted_depth_masks_short_of_the_card_are_made_on_the_cpu() {
     for path in &paths {
         super::tests::write_sidecar(path, masked.clone(), 0);
         let frame = Frame::file(path);
-        assert_eq!(masks_for(&frame, &mut ai, None, &|| false), MasksMade::All);
+        assert_eq!(masks_for(&frame, &mut ai, None, &|_| false), MasksMade::All);
         ai.free_memory_by_test = Some(1 << 28);
     }
     assert_eq!(da3::take_loads_by_test(), card_then_cpu());
@@ -641,9 +641,15 @@ fn the_reduced_develop_reads_the_depth_from_the_cache_alone() {
     else {
         panic!("cached");
     };
-    let with =
-        crate::reduced::develop_reading(path, &edit(true), 0, None, (None, Some(&depth)), &NoHold)
-            .unwrap();
+    let with = crate::reduced::develop_reading(
+        path,
+        &edit(true),
+        0,
+        None,
+        (None, Some(&depth), None),
+        &NoHold,
+    )
+    .unwrap();
     let plain = crate::reduced::develop(path, &edit(false), 0, None).unwrap();
     assert!(with.image.data == plain.image.data);
     crate::testing::remove_dir_retry(&dir);
@@ -919,7 +925,8 @@ fn the_reduced_develop_draws_the_lens_blur_only_with_the_map_cached() {
     let depth = crate::reduced::depth_ready(&mut ai, path, &on, 0);
     assert!(depth.without());
     let without =
-        crate::reduced::develop_reading(path, &on, 0, None, (None, depth.map()), &NoHold).unwrap();
+        crate::reduced::develop_reading(path, &on, 0, None, (None, depth.map(), None), &NoHold)
+            .unwrap();
     let plain = crate::reduced::develop(path, &edit(false), 0, None).unwrap();
     assert!(without.image.data == plain.image.data);
     ai.develop_depth(path, &on, 0).unwrap();
@@ -927,7 +934,8 @@ fn the_reduced_develop_draws_the_lens_blur_only_with_the_map_cached() {
         panic!("cached");
     };
     let with =
-        crate::reduced::develop_reading(path, &on, 0, None, (None, Some(&map)), &NoHold).unwrap();
+        crate::reduced::develop_reading(path, &on, 0, None, (None, Some(&map), None), &NoHold)
+            .unwrap();
     assert!(with.image.data != plain.image.data, "blurred");
     crate::testing::remove_dir_retry(&dir);
 }

@@ -223,6 +223,49 @@ fn a_stop_that_finds_the_worker_in_a_job_keeps_it_until_it_ends() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A test's worker dropped in a job has ended by the time the drop
+/// returns, so none is left in the GPU's driver as the process goes
+/// through the C library's exit. The job is an open of junk, whose
+/// failure the deliver takes its time over.
+#[test]
+fn a_worker_dropped_in_a_test_has_ended() {
+    let dir = thumb_scratch("busydrop");
+    let junk = dir.join("junk.CR3");
+    std::fs::write(&junk, vec![0x33u8; 4096]).unwrap();
+    let (entered, in_job) = std::sync::mpsc::channel();
+    let entered = Mutex::new(entered);
+    let out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker = Worker::new({
+        let out = out.clone();
+        move |o| {
+            if let Outcome::Failed { .. } = o {
+                entered.lock().unwrap().send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                out.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    });
+    worker.send(Job::Open {
+        path: junk,
+        version: None,
+        edit: Edit::default(),
+        generation: 1,
+        seed_blend: false,
+        turn: 0,
+        stance_known: false,
+        learned: Vec::new(),
+    });
+    in_job
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the worker takes the open");
+    drop(worker);
+    assert!(
+        out.load(std::sync::atomic::Ordering::SeqCst),
+        "the worker is out of its job"
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A stop that finds the worker between jobs joins it at once.
 #[test]
 fn a_stop_between_jobs_joins_the_worker() {
@@ -2978,6 +3021,50 @@ fn without_a_cache_a_thumbnail_is_made_every_time() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A sky and a water the models looked for and did not find are
+/// answers: an export holds their empty masks, and says nothing was
+/// left out, so a run over many frames goes on and exits as done.
+#[test]
+fn an_export_of_a_frame_without_the_sky_leaves_nothing_out() {
+    use greycard_edit::mask::{Component, Mask};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-scratch")
+        .join(format!("no-sky-{}", std::process::id()));
+    let mut ai = Ai::for_test(greycard_ai::Store::at(dir.join("models")), Vec::new());
+    let base = crate::ai::Base::stamped(1);
+    let water = Shape::Landscape {
+        group: greycard_edit::mask::LandscapeGroup::Water,
+    };
+    let none = Arc::new(greycard_edit::brush::Raster::new(0.75));
+    let mut edit = Edit::default();
+    for (id, shape) in [(1, Shape::Sky { picks: Vec::new() }), (2, water)] {
+        ai.made_by_test((id, 0), 0, &shape, base.print, none.clone());
+        edit.adjustments.push(greycard_edit::Adjustment {
+            id,
+            mask: Mask {
+                components: vec![Component {
+                    shape,
+                    ..Component::default()
+                }],
+                ..Default::default()
+            },
+            ..greycard_edit::Adjustment::default()
+        });
+    }
+    let on = super::masks::On {
+        base,
+        image: &WorkingImage::new(4, 3),
+        retouched: None,
+        edit: &edit,
+        source: greycard_render::finish::Source::SCENE,
+        turn: 0,
+    };
+    let (rasters, left_out) = super::masks::learned_rasters(&edit, &mut ai, &on);
+    assert!(left_out.is_empty(), "{left_out:?}");
+    assert_eq!(rasters.len(), 2);
+    assert!(rasters.values().all(|r| r.data().iter().all(|&v| v == 0)));
+}
+
 /// A learned mask the edit asks for whose model is not in the
 /// store is left out of the picture, as the window draws it, and
 /// said: the export does not pass over it in silence. An Object
@@ -3186,7 +3273,7 @@ fn a_kept_stand_in_base_still_says_its_denoiser_was_missing() {
 
 /// The viewport's half-float texture read back as a working image,
 /// its alpha dropped.
-pub(super) fn read_viewport(
+pub(crate) fn read_viewport(
     ctx: &greycard_gpu::Context,
     texture: &greycard_gpu::wgpu::Texture,
 ) -> WorkingImage {
@@ -7039,6 +7126,220 @@ fn a_develop_shows_its_picture_and_then_makes_its_fills_one_a_round() {
     assert!(fills.pending.is_empty() && fills.made.is_empty());
 }
 
+/// [`three_fills`] under two masks: Texture at its lowest over the whole
+/// frame, and a refined luminance window that takes in the fills alone.
+fn three_fills_under_masks() -> (Input, Edit, Ai) {
+    use greycard_edit::mask::Component;
+    let (input, mut edit, ai) = three_fills();
+    let mask = |low: f32, refine: f32| greycard_edit::mask::Mask {
+        components: vec![Component {
+            shape: Shape::Luminance {
+                low,
+                high: 1.0,
+                low_feather: 0.05,
+                high_feather: 0.0,
+            },
+            ..Component::default()
+        }],
+        refine,
+        ..Default::default()
+    };
+    let mut texture = greycard_edit::Adjustment {
+        id: 1,
+        mask: mask(0.0, 0.0),
+        ..Default::default()
+    };
+    texture.look.detail.texture = -1.0;
+    let mut refined = greycard_edit::Adjustment {
+        id: 2,
+        mask: mask(0.85, 0.01),
+        ..Default::default()
+    };
+    refined.look.light.exposure = -1.0;
+    edit.adjustments = vec![texture, refined];
+    (input, edit, ai)
+}
+
+/// The window's `round` of `edit`: the masks' bands and the refined
+/// masks' picture it hands on, and how many fills it left to make.
+fn masks_of_round(
+    (input, edit, ai): (&Input, &Edit, &mut Ai),
+    base: &mut Option<FrameKept>,
+    gpu: &mut Option<greycard_gpu::Context>,
+    round: &mut Round,
+) -> (
+    Arc<greycard_render::detail::DetailPlanes>,
+    Option<Arc<greycard_render::refine::MaskPicture>>,
+    usize,
+) {
+    let deliver: Deliver = Arc::new(|_| {});
+    let (outcome, _) = develop_round(
+        input,
+        edit,
+        0,
+        1,
+        base,
+        ai,
+        (None, None),
+        gpu,
+        &deliver,
+        round,
+        &crate::walk::NoHold,
+    );
+    let Outcome::Developed {
+        planes,
+        guide,
+        fills,
+        ..
+    } = outcome
+    else {
+        panic!("developed");
+    };
+    (
+        planes.expect("the bands"),
+        guide.picture.clone(),
+        fills.pending.len(),
+    )
+}
+
+/// What the open frame's export writes from what `base` keeps is what
+/// an export from nothing kept writes.
+fn exports_as_from_nothing(
+    (input, edit, ai): (&Input, &Edit, &mut Ai),
+    base: &Option<FrameKept>,
+    gpu: &mut Option<greycard_gpu::Context>,
+) {
+    let settings = greycard_render::export::Settings {
+        format: greycard_render::export::Format::Tiff,
+        ..Default::default()
+    };
+    let deliver: Deliver = Arc::new(|_| {});
+    let (open, left_out) = super::export::render_open(
+        edit,
+        0,
+        input,
+        base.as_ref(),
+        &mut WorkerModels::new(ai, None, &deliver, 0),
+        None,
+        gpu,
+        &settings,
+    )
+    .unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let (fresh, _) = super::export::walk_export(
+        input.clone(),
+        edit,
+        0,
+        &mut WorkerModels::new(ai, None, &deliver, 0),
+        None,
+        gpu,
+        &settings,
+    )
+    .unwrap();
+    same_pixels(&open, &fresh);
+}
+
+/// Each round that makes a fill makes the masks' bands again from the
+/// picture with the fill in it: a develop from nothing kept has the same.
+#[test]
+fn a_fill_made_after_the_picture_reaches_the_masks_bands() {
+    let (input, edit, mut ai) = three_fills_under_masks();
+    let (mut base, mut round) = (None, Round::first());
+    loop {
+        let (planes, _, left) =
+            masks_of_round((&input, &edit, &mut ai), &mut base, &mut None, &mut round);
+        let (fresh, ..) = masks_of_round(
+            (&input, &edit, &mut ai),
+            &mut None,
+            &mut None,
+            &mut Round::first(),
+        );
+        assert!(planes.data == fresh.data, "{left} left: the bands differ");
+        if left == 0 {
+            assert!(planes.data.iter().any(|v| v.to_f32() != 0.0));
+            break;
+        }
+        round = Round::next(round.ahead);
+    }
+}
+
+/// As the bands, the picture the refined masks are made against.
+#[test]
+fn a_fill_made_after_the_picture_reaches_the_refined_masks_picture() {
+    let (input, edit, mut ai) = three_fills_under_masks();
+    let (mut base, mut round) = (None, Round::first());
+    loop {
+        let (_, picture, left) =
+            masks_of_round((&input, &edit, &mut ai), &mut base, &mut None, &mut round);
+        let patched = base.as_ref().unwrap().patched_picture();
+        assert!(
+            *picture.expect("made") == greycard_render::refine::mask_picture(&patched),
+            "{left} left: the pictures differ"
+        );
+        if left == 0 {
+            break;
+        }
+        round = Round::next(round.ahead);
+    }
+}
+
+/// The open frame exported once its fills are made.
+#[test]
+fn an_export_after_the_fills_has_them_in_its_masks() {
+    let (input, edit, mut ai) = three_fills_under_masks();
+    let (mut base, mut round) = (None, Round::first());
+    while masks_of_round((&input, &edit, &mut ai), &mut base, &mut None, &mut round).2 > 0 {
+        round = Round::next(round.ahead);
+    }
+    exports_as_from_nothing((&input, &edit, &mut ai), &base, &mut None);
+}
+
+/// The open frame exported while its fills are still to make: the
+/// export makes them.
+#[test]
+fn an_export_before_the_fills_has_them_in_its_masks() {
+    let (input, edit, mut ai) = three_fills_under_masks();
+    let mut base = None;
+    masks_of_round(
+        (&input, &edit, &mut ai),
+        &mut base,
+        &mut None,
+        &mut Round::first(),
+    );
+    exports_as_from_nothing((&input, &edit, &mut ai), &base, &mut None);
+}
+
+/// The open frame exported while its fills are still to make, with a
+/// device, where the window keeps its picture before the sharpen too:
+/// made without the fills, it is not the export's start.
+#[test]
+fn an_export_before_the_fills_on_a_device_makes_them() {
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the export before the fills");
+        return;
+    };
+    let (input, mut edit, mut ai) = three_fills();
+    // A stage on the device before the sharpen, so the keep is there.
+    edit.detail.clarity = 0.3;
+    let (mut base, mut gpu) = (None, Some(ctx));
+    let deliver: Deliver = Arc::new(|_| {});
+    develop_round(
+        &input,
+        &edit,
+        0,
+        1,
+        &mut base,
+        &mut ai,
+        (None, None),
+        &mut gpu,
+        &deliver,
+        &mut Round::first(),
+        &crate::walk::NoHold,
+    );
+    assert!(base.as_ref().unwrap().kept.on_device(Keep::PreSharpen));
+    exports_as_from_nothing((&input, &edit, &mut ai), &base, &mut gpu);
+}
+
 /// A crop that changes what a Fill's window sees has the fill made
 /// again, and the fill made under the crop before stands in until the
 /// new one lands: the develop the crop asks for shows the old fill,
@@ -7989,6 +8290,84 @@ fn on_unified_memory_the_removals_are_let_go_only_when_needed() {
         assert_eq!(worker.unified_gave_by_test(), left, "{ram:?} {available}");
         // Not the card's give-back: there is no card's figure.
         assert_eq!(worker.gave_back_by_test(), 0);
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+    }
+}
+
+/// On unified memory the open frame's develops and its learned masks are
+/// lent the room beside it for the models they run, as a round of fills
+/// is, and the shelf with it; a mask no model finds is lent none, nor is
+/// anything on a card.
+#[test]
+fn on_unified_memory_develops_and_masks_are_lent_the_room() {
+    use super::unified::Here;
+    const GIB: u64 = 1 << 30;
+    let linear = Shape::Linear {
+        from: [0.2, 0.5],
+        to: [0.8, 0.5],
+        curvature: 0.0,
+    };
+    for (unified, lent) in [(true, [1, 1, 2, 3, 4, 5, 6, 7]), (false, [0; 8])] {
+        let (dir, paths) = dngs("unified-lent", &["lent.dng"], 128, 96);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let worker = Worker::new(move |o| {
+            let _ = tx.lock().unwrap().send(match o {
+                Outcome::Developed { .. } => "developed",
+                Outcome::Mask { .. } | Outcome::MaskFailed { .. } => "mask",
+                Outcome::People { .. } | Outcome::Landscape { .. } => "mask",
+                _ => "",
+            });
+        });
+        worker.models_by_test(greycard_ai::Store::at(dir.join("models")));
+        worker.machine_by_test(Here {
+            ram: Some(24 * GIB),
+            unified: Some(unified),
+        });
+        let until = |what: &str| {
+            while rx
+                .recv_timeout(std::time::Duration::from_secs(60))
+                .expect("the worker says")
+                != what
+            {}
+        };
+        worker.send(open_under(&paths[0], Edit::default(), 1));
+        until("developed");
+        let mask = |shape: &Shape| Job::Mask {
+            key: (1, 0),
+            shape: shape.clone(),
+            model: None,
+        };
+        let mut seen = Vec::new();
+        let mut count = |job: Option<Job>| {
+            for job in job.into_iter().chain([mask(&linear)]) {
+                worker.send(job);
+                until("mask");
+            }
+            // The linear's job began after the one before it ended.
+            seen.push(worker.rooms_lent_by_test().len());
+        };
+        count(None);
+        count(Some(mask(&linear)));
+        count(Some(mask(&Shape::Subject { fine: false })));
+        count(Some(mask(&Shape::Background { fine: false })));
+        count(Some(mask(&Shape::DEPTH)));
+        count(Some(Job::People));
+        count(Some(Job::Landscape));
+        worker.send(Job::Develop {
+            edit: Edit::default(),
+            generation: 2,
+            turn: 0,
+            of: None,
+        });
+        until("developed");
+        count(None);
+        assert_eq!(seen, lent, "unified {unified}");
+        // The allowance less the small frame's own bytes.
+        for r in worker.rooms_lent_by_test() {
+            assert!(r.room > 13 * GIB && r.room < 14 * GIB, "{r:?}");
+        }
         worker.stop();
         crate::testing::remove_dir_retry(&dir);
     }
@@ -9838,8 +10217,12 @@ fn a_develop_aside_leaves_the_frames_own_develop() {
         (None, None),
         &mut gpu,
         &deliver,
+        &crate::walk::NoHold,
     );
-    assert!(matches!(outcome, Outcome::Developed { generation: 2, .. }));
+    assert!(matches!(
+        outcome,
+        Some(Outcome::Developed { generation: 2, .. })
+    ));
     let after = seen(&base);
     assert_eq!(after.0, before.0, "the stamp");
     assert_eq!(after.1, before.1, "the edit the masks see");

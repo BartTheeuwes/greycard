@@ -150,7 +150,7 @@ pub fn languages() -> Vec<(&'static str, &'static str)> {
 /// A language's name in itself, for the Settings sheet's list; the tag
 /// for one not in the table.
 pub fn own_name(tag: &'static str) -> &'static str {
-    const NAMES: [(&str, &str); 26] = [
+    const NAMES: [(&str, &str); 27] = [
         ("ca", "Català"),
         ("cs", "Čeština"),
         ("da", "Dansk"),
@@ -176,7 +176,8 @@ pub fn own_name(tag: &'static str) -> &'static str {
         ("uk", "Українська"),
         ("vi", "Tiếng Việt"),
         ("zh_CN", "简体中文"),
-        ("zh_TW", "繁體中文"),
+        ("zh_HK", "繁體中文（香港）"),
+        ("zh_TW", "繁體中文（台灣）"),
     ];
     NAMES
         .iter()
@@ -194,9 +195,11 @@ pub fn pick(wanted: &str) -> &'static str {
 }
 
 fn pick_among<'a>(tags: &[&'a str], wanted: &str) -> Option<&'a str> {
-    // Chinese's two written forms are two catalogs: a region with no
-    // catalog of its own (`zh_HK`, `zh_SG`) takes its form's, not
-    // whichever of the language's sorts first.
+    // Chinese has three catalogs: the mainland's (simplified), Taiwan's,
+    // and Hong Kong's. A script chooses the written form before a region
+    // chooses among that form's catalogs (`zh-Hans-HK` is the mainland's,
+    // `zh-Hant-HK` is Hong Kong's); a region with no catalog of its own
+    // takes the nearest catalog of its form.
     let form = face::Region::of(wanted);
     // The encoding and the modifier are no part of the language.
     let wanted = wanted
@@ -209,23 +212,22 @@ fn pick_among<'a>(tags: &[&'a str], wanted: &str) -> Option<&'a str> {
         return None;
     }
     // A script (`zh_Hant`, `sr_Latn_RS`) is no catalog's: dropped, and
-    // Chinese's two written forms taken as their usual regions when no
-    // region is given.
+    // Chinese's catalogs chosen by script and region below.
+    let mut script = None;
     if let Some(at) = parts
         .iter()
         .skip(1)
         .position(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_alphabetic()))
     {
-        let script = parts.remove(at + 1).to_ascii_lowercase();
-        if parts.len() == 1 && parts[0].eq_ignore_ascii_case("zh") {
-            match script.as_str() {
-                "hant" => parts.push("TW"),
-                "hans" => parts.push("CN"),
-                _ => {}
-            }
+        script = Some(parts.remove(at + 1).to_ascii_lowercase());
+    }
+    let mut wanted = parts.join("_");
+    if parts[0].eq_ignore_ascii_case("zh") {
+        let region = parts.get(1).map(|r| r.to_ascii_lowercase());
+        if let Some(tag) = chinese_catalog(script.as_deref(), region.as_deref()) {
+            wanted = tag.to_string();
         }
     }
-    let wanted = parts.join("_");
     let base = |t: &str| t.split('_').next().unwrap_or("").to_ascii_lowercase();
     tags.iter()
         .find(|t| t.replace('-', "_").eq_ignore_ascii_case(&wanted))
@@ -235,6 +237,21 @@ fn pick_among<'a>(tags: &[&'a str], wanted: &str) -> Option<&'a str> {
         })
         .or_else(|| tags.iter().find(|t| base(t) == base(&wanted)))
         .copied()
+}
+
+/// The Chinese catalog a script and region prefer: the script chooses
+/// the written form, the region a catalog of that form, and a region
+/// with no catalog of its own falls back to its form's nearest one.
+fn chinese_catalog(script: Option<&str>, region: Option<&str>) -> Option<&'static str> {
+    match (script, region) {
+        (Some("hans"), _) => Some("zh_CN"),
+        (Some("hant"), Some("hk" | "mo")) => Some("zh_HK"),
+        (Some("hant"), _) => Some("zh_TW"),
+        (_, Some("tw")) => Some("zh_TW"),
+        (_, Some("hk" | "mo")) => Some("zh_HK"),
+        (_, Some("cn" | "sg")) => Some("zh_CN"),
+        _ => None,
+    }
 }
 
 /// The catalog for the system's languages, most preferred first: the
@@ -729,27 +746,44 @@ msgstr "\a\b\f\v\101\x42\t"
         assert_eq!(pick_among(&tags, "en-US"), None);
         assert_eq!(pick_among(&tags, ""), None);
         assert_eq!(pick_among(&tags, "C"), None);
-        // A script is dropped; Chinese's written forms take their regions.
-        let chinese = ["zh_CN", "zh_TW", "sr"];
+        // A script picks Chinese's written form before its region picks a
+        // catalog; a region with no catalog takes its form's.
+        let chinese = ["zh_CN", "zh_HK", "zh_TW", "sr"];
         assert_eq!(pick_among(&chinese, "zh-Hant"), Some("zh_TW"));
         assert_eq!(pick_among(&chinese, "zh-Hans"), Some("zh_CN"));
         assert_eq!(pick_among(&chinese, "zh-Hant-TW"), Some("zh_TW"));
+        assert_eq!(pick_among(&chinese, "zh-Hant-MO"), Some("zh_HK"));
         assert_eq!(pick_among(&chinese, "zh_TW"), Some("zh_TW"));
+        assert_eq!(pick_among(&chinese, "zh-HK"), Some("zh_HK"));
         assert_eq!(pick_among(&chinese, "sr-Latn-RS"), Some("sr"));
-        // A region with no catalog takes its written form's.
-        assert_eq!(pick_among(&chinese, "zh_HK.UTF-8"), Some("zh_TW"));
-        assert_eq!(pick_among(&chinese, "zh-MO"), Some("zh_TW"));
-        assert_eq!(pick_among(&chinese, "zh-Hant-HK"), Some("zh_TW"));
+        assert_eq!(pick_among(&chinese, "zh_HK.UTF-8"), Some("zh_HK"));
+        assert_eq!(pick_among(&chinese, "zh-MO"), Some("zh_HK"));
+        assert_eq!(pick_among(&chinese, "zh-Hant-HK"), Some("zh_HK"));
         assert_eq!(pick_among(&chinese, "zh_SG"), Some("zh_CN"));
         assert_eq!(pick_among(&chinese, "zh-Hans-HK"), Some("zh_CN"));
         assert_eq!(pick_among(&chinese, "zh"), Some("zh_CN"));
+        // Without a Hong Kong catalog, its region falls back to Taiwan.
+        let taiwan_only = ["zh_CN", "zh_TW"];
+        assert_eq!(pick_among(&taiwan_only, "zh_HK"), Some("zh_TW"));
+        assert_eq!(pick_among(&taiwan_only, "zh-MO"), Some("zh_TW"));
+        assert_eq!(pick_among(&taiwan_only, "zh-Hant-HK"), Some("zh_TW"));
+        assert_eq!(pick_among(&taiwan_only, "zh-Hant-MO"), Some("zh_TW"));
         // Either form alone serves the whole language.
         assert_eq!(pick_among(&["zh_TW"], "zh_CN"), Some("zh_TW"));
         assert_eq!(pick_among(&["zh_CN"], "zh_HK"), Some("zh_CN"));
-        // The build carries French, and nothing selected is English.
+        assert_eq!(pick_among(&["zh_HK"], "zh-Hans"), Some("zh_HK"));
+        // The build carries French, Chinese, and nothing selected is English.
         assert_eq!(pick("fr-BE"), "fr");
+        assert_eq!(pick("zh-HK"), "zh_HK");
+        assert_eq!(pick("zh-Hant-HK"), "zh_HK");
+        assert_eq!(pick("zh-MO"), "zh_HK");
+        assert_eq!(pick("zh-Hant"), "zh_TW");
+        assert_eq!(pick("zh-Hans-HK"), "zh_CN");
         assert_eq!(pick("xx"), "");
         assert!(languages().contains(&("fr", "Français")));
+        assert!(languages().contains(&("zh_HK", "繁體中文（香港）")));
+        assert_eq!(own_name("zh-HK"), "繁體中文（香港）");
+        assert_eq!(own_name("zh_TW"), "繁體中文（台灣）");
         assert_eq!(own_name("zz"), "zz");
     }
 

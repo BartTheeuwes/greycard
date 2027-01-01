@@ -345,7 +345,7 @@ fn the_sheet_says_the_platforms_modifier() {
     let delete = "Delete the selected frames, after a confirmation";
     assert_eq!(find(false, delete).as_deref(), Some("Delete"));
     assert_eq!(find(true, delete).as_deref(), Some("Delete, ⌫"));
-    let shape = "On the Masks tab, remove the selected shape, or a mask with no shapes";
+    let shape = "On the Masks tab, remove the selected shape or mask";
     assert_eq!(find(false, shape).as_deref(), Some("Delete"));
     let pointer = "Add a frame to the selection, or remove it";
     assert_eq!(find(true, pointer).as_deref(), Some("Cmd+click"));
@@ -634,7 +634,7 @@ fn m_opens_the_masks_panel_and_shift_m_starts_a_radial() {
 /// With the brush in hand, Shift and a bracket take its feather a
 /// twentieth down or up and Ctrl and one its flow, held to the
 /// sliders' range; with no brush they do neither. O is the chosen
-/// mask's Show mask, as a click on it.
+/// mask's Show overlay, as a click on it.
 #[test]
 fn the_brush_keys_feather_and_flow_and_o_shows_the_mask() {
     let (app, _state, _worker) = develop_window();
@@ -666,7 +666,7 @@ fn the_brush_keys_feather_and_flow_and_o_shows_the_mask() {
         ctrl("]");
     }
     assert_eq!(app.get_brush_flow(), 1.0, "held at the top");
-    // Show mask, on and off.
+    // Show overlay, on and off.
     let shown = app.get_show_mask();
     press(&app, "o");
     assert_eq!(app.get_show_mask(), !shown);
@@ -951,6 +951,355 @@ fn the_loupes_step_rebound_leaves_the_grids_arrows() {
     press(&app, "g");
     press(&app, Key::LeftArrow);
     assert_eq!(grid.borrow().len(), 3);
+}
+
+/// Pick and reject swapped: each press lands once, its Shift form
+/// follows, and the grid and the lightbox go by it as the Loupe does.
+#[test]
+fn the_flags_swapped_land_once_with_their_shift_forms() {
+    let mut map = Keymap::default();
+    assert!(map.set("pick", "X"));
+    assert!(map.set("reject", "P"));
+    for view in [LOUPE, GRID] {
+        assert_eq!(map.resolve("X", false, view), "P");
+        assert_eq!(map.resolve("P", false, view), "X");
+        assert_eq!(map.resolve("Shift+X", false, view), "Shift+P");
+        assert_eq!(map.resolve("Shift+P", false, view), "Shift+X");
+        assert_eq!(map.resolve("U", false, view), "U");
+        assert_eq!(map.resolve("Shift+U", false, view), "Shift+U");
+    }
+    assert!(
+        map.conflicts(false).is_empty(),
+        "{:?}",
+        map.conflicts(false)
+    );
+    // Moved off its letter, the old Shift form is nobody's.
+    assert!(map.set("unflag", "K"));
+    for view in [LOUPE, GRID] {
+        assert_eq!(map.resolve("Shift+K", false, view), "Shift+U");
+        assert_eq!(map.resolve("U", false, view), "");
+        assert_eq!(map.resolve("Shift+U", false, view), "");
+    }
+    let sheet = rows_in(&map, "", false);
+    let keys = |does: &str| {
+        sheet
+            .iter()
+            .filter(|r| r.does == crate::i18n::text(does))
+            .map(|r| r.keys.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys("Pick"), ["X"]);
+    assert_eq!(keys("Reject"), ["P"]);
+    assert_eq!(keys("Unflag"), ["K"]);
+    assert_eq!(keys("Pick, reject, unflag"), ["Shift+X, Shift+P, Shift+K"]);
+    let rows = binding_rows(&map, false);
+    let chip = |id: &str| rows.iter().find(|r| r.id == id).unwrap().keys.to_string();
+    assert_eq!(
+        (chip("pick"), chip("reject"), chip("unflag")),
+        ("X".into(), "P".into(), "K".into())
+    );
+}
+
+/// An action the user had already put on P keeps it, as it did when
+/// the flags' keys were fixed; Shift+P still picks, and both rows
+/// warn. One put on Shift+X has it in every view.
+#[test]
+fn an_action_already_on_a_flags_key_keeps_it() {
+    let map = Keymap::from_saved(&BTreeMap::from([
+        ("proof".to_string(), "P".to_string()),
+        ("crop".to_string(), "Shift+X".to_string()),
+    ]));
+    for view in [LOUPE, GRID] {
+        assert_eq!(map.resolve("P", false, view), "S");
+        assert_eq!(map.resolve("Shift+P", false, view), "Shift+P");
+        assert_eq!(map.resolve("Shift+X", false, view), "C");
+        assert_eq!(map.resolve("X", false, view), "X");
+    }
+    let rows = binding_rows(&map, false);
+    for id in ["pick", "proof", "reject", "crop"] {
+        assert!(rows.iter().find(|r| r.id == id).unwrap().warn, "{id}");
+    }
+    assert!(!rows.iter().find(|r| r.id == "unflag").unwrap().warn);
+    // A flag put on a step's key has its Shift form too, in every view.
+    let mut map = Keymap::default();
+    assert!(map.set("pick", "Right"));
+    for view in [LOUPE, GRID] {
+        assert_eq!(map.resolve("Right", false, view), "P");
+        assert_eq!(map.resolve("Shift+Right", false, view), "Shift+P");
+        assert_eq!(map.resolve("Shift+Left", false, view), "Shift+Left");
+    }
+}
+
+/// Through the window: a flag on another key sends the flag, not the
+/// key's own text, in the Loupe, the grid, and the lightbox, and the
+/// menu bar shows a chord it can.
+#[test]
+fn a_rebound_flag_key_flags_in_every_view() {
+    let app = window(11);
+    let flags = Rc::new(RefCell::new(Vec::new()));
+    let seen = flags.clone();
+    app.on_meta_key(move |key| {
+        seen.borrow_mut().push(key.to_string());
+        true
+    });
+    KEYMAP.with(|m| m.borrow_mut().set("pick", "K"));
+    press(&app, "k");
+    shifted(&app, "K");
+    press(&app, "p");
+    press(&app, "g");
+    press(&app, "k");
+    press(&app, "l");
+    assert!(app.get_lightbox());
+    shifted(&app, "K");
+    assert_eq!(*flags.borrow(), ["P", "Shift+P", "P", "Shift+P"]);
+    KEYMAP.with(|m| m.borrow_mut().set("pick", "Ctrl+K"));
+    assert_eq!(
+        menu_keys("P", true),
+        slint::Keys::from_parts(["Control", "K"]).unwrap()
+    );
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    // The items ask for those shortcuts.
+    for key in ["P", "X", "U"] {
+        let asked = format!("root.menu-key(\"{key}\"");
+        assert!(greycard_slint::APP_SLINT.contains(&asked), "{asked}");
+    }
+}
+
+/// Shift with a flag's key flags the frame: the handler sends the
+/// chord, Shift and all, and the browser takes the Shift off.
+#[test]
+fn shift_with_a_flags_key_flags_the_frame() {
+    let app = window(0);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    shifted(&app, "X");
+    assert_eq!(
+        app.get_frame_flag(),
+        greycard_edit::meta::Flag::Reject.code()
+    );
+}
+
+/// The ratings and the labels are a key each, the digits by default;
+/// one moved frees its digit and has no Shift form, in every view, and
+/// both sheets show the key in force.
+#[test]
+fn each_rating_and_label_has_a_key_of_its_own() {
+    let digits = [
+        ("rating-0", "0"),
+        ("rating-1", "1"),
+        ("rating-2", "2"),
+        ("rating-3", "3"),
+        ("rating-4", "4"),
+        ("rating-5", "5"),
+        ("label-red", "6"),
+        ("label-yellow", "7"),
+        ("label-green", "8"),
+        ("label-blue", "9"),
+    ];
+    let mut map = Keymap::default();
+    for (id, digit) in digits {
+        assert_eq!(map.chord_of_id(id), digit);
+        assert_eq!(map.resolve(digit, false, GRID), digit);
+    }
+    assert!(map.set("rating-3", "K"));
+    assert!(map.set("label-red", "0"));
+    assert!(map.set("rating-0", "6"));
+    for view in [LOUPE, GRID, IN_HAND] {
+        assert_eq!(map.resolve("K", false, view), "3");
+        assert_eq!(map.resolve("Shift+K", false, view), "");
+        assert_eq!(map.resolve("3", false, view), "");
+        assert_eq!(map.resolve("0", false, view), "6");
+        assert_eq!(map.resolve("6", false, view), "0");
+        assert_eq!(map.resolve("4", false, view), "4");
+    }
+    assert!(
+        map.conflicts(false).is_empty(),
+        "{:?}",
+        map.conflicts(false)
+    );
+    let sheet = rows_in(&map, "", false);
+    let rows = binding_rows(&map, false);
+    for (id, does, key) in [
+        ("rating-3", "3 stars", "K"),
+        ("rating-0", "No stars", "6"),
+        ("label-red", "Red label (again to clear)", "0"),
+        ("label-blue", "Blue label (again to clear)", "9"),
+    ] {
+        let does = crate::i18n::text(does);
+        let row = sheet.iter().find(|r| r.does == does.as_str()).unwrap();
+        assert_eq!(row.keys, key, "{id} on the keys sheet");
+        let row = rows.iter().find(|r| r.id == id).unwrap();
+        assert_eq!((row.keys.as_str(), row.warn), (key, false), "{id}");
+    }
+}
+
+/// An action already on a digit in settings.json keeps it, as when the
+/// digits were fixed, and both rows warn; the other digits are as
+/// shipped.
+#[test]
+fn an_action_already_on_a_digit_keeps_it() {
+    let map = Keymap::from_saved(&BTreeMap::from([
+        ("crop".to_string(), "1".to_string()),
+        ("proof".to_string(), "6".to_string()),
+    ]));
+    for view in [LOUPE, GRID] {
+        assert_eq!(map.resolve("1", false, view), "C");
+        assert_eq!(map.resolve("6", false, view), "S");
+        assert_eq!(map.resolve("2", false, view), "2");
+        assert_eq!(map.resolve("7", false, view), "7");
+    }
+    let rows = binding_rows(&map, false);
+    let warned: Vec<_> = rows
+        .iter()
+        .filter(|r| r.warn)
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(warned.len(), 4, "{warned:?}");
+    for id in ["crop", "rating-1", "proof", "label-red"] {
+        assert!(warned.contains(&id), "{id}");
+    }
+    let also = &rows.iter().find(|r| r.id == "crop").unwrap().also;
+    assert_eq!(also, "Also: 1 star");
+}
+
+/// Through the window: a rating or a label on another key sends its
+/// digit in the Loupe, the grid, the lightbox, and Compare. A French
+/// board's bare number row can be bound, its digits with Shift still
+/// the others.
+#[test]
+fn a_rebound_rating_key_rates_in_every_view() {
+    let app = window(11);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let seen = sent.clone();
+    app.on_meta_key(move |key| {
+        seen.borrow_mut().push(key.to_string());
+        true
+    });
+    bind_only(&[("rating-3", "K"), ("rating-1", "&"), ("label-red", "J")]);
+    press(&app, "k");
+    shifted(&app, "K");
+    press(&app, "3");
+    press(&app, "&");
+    shifted(&app, "2");
+    press(&app, "g");
+    press(&app, "k");
+    press(&app, "l");
+    assert!(app.get_lightbox());
+    press(&app, "j");
+    press(&app, Key::Escape);
+    app.set_grid_open(false);
+    app.set_culling(true);
+    app.set_compare(2);
+    press(&app, "k");
+    assert_eq!(*sent.borrow(), ["3", "1", "2", "3", "6", "3"]);
+    bind_only(&[]);
+}
+
+/// The menu bar's Rating and Label items ask for their keys' chords,
+/// and show one with a modifier.
+#[test]
+fn the_menu_shows_a_ratings_chord() {
+    let keys = |parts: &[&str]| slint::Keys::from_parts(parts.iter().copied()).unwrap();
+    bind_only(&[("rating-3", "Ctrl+K"), ("label-red", "Alt+J")]);
+    assert_eq!(menu_keys("3", true), keys(&["Control", "K"]));
+    assert_eq!(menu_keys("6", true), keys(&["Alt", "J"]));
+    // The digits left, and the labels with no key, show none.
+    for none in ["0", "4", "9", ""] {
+        assert_eq!(menu_keys(none, true), slint::Keys::default(), "{none}");
+    }
+    bind_only(&[]);
+    for asked in [
+        r#"root.menu-key("0""#,
+        r#"root.menu-key(root.rating-key-clears ? "" : "" + n"#,
+        r#"root.menu-key(n >= 1 && n <= 4 ? "" + (n + 5) : """#,
+    ] {
+        assert!(greycard_slint::APP_SLINT.contains(asked), "{asked}");
+    }
+}
+
+/// A label's chord held labels once: the menu, which hears it before
+/// the window, would else turn the label on and off with each repeat.
+#[test]
+fn a_held_label_chord_labels_once() {
+    let (app, state, _worker) = develop_window();
+    let label = || state.borrow().sidecars[0].meta.label;
+    load(
+        &app,
+        &BTreeMap::from([("label-red".to_string(), "Ctrl+K".to_string())]),
+    );
+    slint::platform::update_timers_and_animations();
+    let ctrl = SharedString::from(Key::Control);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
+    menu_repeat::key_pressed(false);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: "k".into() });
+    assert_eq!(label(), greycard_edit::meta::Label::Red);
+    for n in 0..3 {
+        menu_repeat::key_pressed(true);
+        repeated(&app, "k");
+        assert_eq!(label(), greycard_edit::meta::Label::Red, "repeat {n}");
+    }
+    menu_repeat::key_released(false);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: "k".into() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: ctrl });
+    bind_only(&[]);
+}
+
+/// A rating's chord with a modifier, which the menu hears first: held,
+/// it rates one frame with Move on, and with the setting that lets a
+/// rating key clear, the second press clears.
+#[test]
+fn a_ratings_chord_does_what_its_digit_does() {
+    let (app, state, _worker) = develop_window();
+    let ratings = || -> Vec<u8> {
+        let st = state.borrow();
+        st.sidecars.iter().map(|s| s.meta.rating).collect()
+    };
+    load(
+        &app,
+        &BTreeMap::from([("rating-3".to_string(), "Ctrl+K".to_string())]),
+    );
+    slint::platform::update_timers_and_animations();
+    let ctrl = SharedString::from(Key::Control);
+    let press_held = |repeats: usize| {
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
+        menu_repeat::key_pressed(false);
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: "k".into() });
+        for _ in 0..repeats {
+            menu_repeat::key_pressed(true);
+            repeated(&app, "k");
+        }
+        menu_repeat::key_released(false);
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: "k".into() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: ctrl.clone() });
+    };
+    // Where Move on moves on.
+    app.set_grid_open(true);
+    slint::platform::update_timers_and_animations();
+    app.set_cull_move_on(true);
+    app.invoke_cull_move_on_changed();
+    press_held(3);
+    assert_eq!(ratings(), [3, 0, 0], "held: one frame");
+    app.set_cull_move_on(false);
+    app.invoke_cull_move_on_changed();
+    app.invoke_select(0);
+    press_held(0);
+    assert_eq!(ratings(), [3, 0, 0], "off: it stays");
+    app.set_rating_key_clears(true);
+    app.invoke_rating_key_clears_changed();
+    slint::platform::update_timers_and_animations();
+    press_held(3);
+    assert_eq!(ratings(), [0, 0, 0], "on: it clears, once");
+    press_held(0);
+    assert_eq!(ratings(), [3, 0, 0], "and sets again");
+    bind_only(&[]);
 }
 
 /// No key for an action: its rows say None, nothing conflicts
@@ -1316,16 +1665,20 @@ fn a_shared_chord_is_reported() {
     assert_eq!(also("undo"), "Also: Crop, and Done");
     assert_eq!(also("library"), "");
     // On a fixed key the action has it, and says so.
-    assert!(map.set("crop", "1"));
-    assert_eq!(map.resolve("1", false, LOUPE), "C");
+    assert!(map.set("crop", "F6"));
+    assert_eq!(map.resolve("F6", false, LOUPE), "C");
     let found = map.conflicts(false);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].1, vec!["Set a rating, or clear it"]);
+    assert_eq!(found[0].0.id, "crop");
+    assert_eq!(
+        found[0].1,
+        vec!["The filmstrip, the left panel, or the develop panel alone"]
+    );
     // Reset to defaults: no conflict, every press as shipped.
     map.reset();
     assert!(map.conflicts(false).is_empty());
     assert_eq!(map.resolve("R", false, LOUPE), "C");
-    assert_eq!(map.resolve("1", false, LOUPE), "1");
+    assert_eq!(map.resolve("F6", false, LOUPE), "F6");
 }
 
 /// Redo's row and its line on the keys sheet, by its words.
@@ -2166,7 +2519,8 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
     shifted(&app, "M");
     press(&app, Key::Escape);
     assert_eq!(app.get_placing(), "");
-    click_on(&app, "AdjustmentsSection::name-field");
+    crate::testing::mask_menu_pick(&app, "Rename");
+    click_on(&app, "AdjustmentsList::name-field");
     over_the_picture(&app);
     type_text(&app, "5");
     assert!(app.get_adjustment_name().ends_with('5'));
@@ -3169,6 +3523,83 @@ fn the_menu_shows_a_chord_with_a_modifier_as_bound_now() {
     assert_eq!(menu_chord_keys("Ctrl++"), Some(keys(&["Control", "+"])));
     assert_eq!(menu_chord_keys("Shift+A"), None);
     assert_eq!(menu_chord_keys("Ctrl+"), None);
+}
+
+/// Every action moved to its chord and the rest at their defaults,
+/// for the menu's shortcuts.
+fn bind_only(moved: &[(&str, &str)]) {
+    KEYMAP.with(|m| {
+        let mut m = m.borrow_mut();
+        m.reset();
+        for (id, chord) in moved {
+            assert!(m.set(id, chord), "{id} {chord}");
+        }
+    });
+}
+
+/// The menu hears a chord before the window does, so an item gives up
+/// a shortcut the window reads as another's: where a moved action's
+/// Shift form lands on it, where an action higher in the table was
+/// moved onto it too, and where an action was put on a fixed key that
+/// is the item's.
+#[test]
+fn the_menu_gives_up_a_chord_the_window_reads_as_anothers() {
+    let keys = |parts: &[&str]| slint::Keys::from_parts(parts.iter().copied()).unwrap();
+    let none = slint::Keys::default();
+    // The step on Ctrl+I: Ctrl+Shift+I is its Shift form, not Import's.
+    bind_only(&[("previous-frame", "Ctrl+I")]);
+    assert_eq!(menu_keys("Ctrl+Shift+I", true), none);
+    // Two moved onto one chord: the proof is higher than Undo.
+    bind_only(&[("proof", "Ctrl+K"), ("undo", "Ctrl+K")]);
+    assert_eq!(menu_keys("Ctrl+Z", true), none);
+    // And the one the window reads keeps it.
+    bind_only(&[("undo", "Ctrl+K"), ("redo", "Ctrl+K")]);
+    assert_eq!(menu_keys("Ctrl+Z", true), keys(&["Control", "K"]));
+    assert_eq!(menu_keys("Ctrl+Shift+Z", true), none);
+    // An action on a fixed key: the filter's Ctrl+F.
+    bind_only(&[("crop", "Ctrl+F")]);
+    assert_eq!(menu_keys("Ctrl+F", true), none);
+    bind_only(&[]);
+}
+
+/// The same for a flag's items: Pick on Ctrl+I leaves Import's
+/// Ctrl+Shift+I to Shift and Pick, and Info and Pick both on Ctrl+K
+/// leave it to Info.
+#[test]
+fn a_flags_menu_shortcut_follows_the_window_too() {
+    let keys = |parts: &[&str]| slint::Keys::from_parts(parts.iter().copied()).unwrap();
+    let none = slint::Keys::default();
+    bind_only(&[("pick", "Ctrl+I")]);
+    assert_eq!(menu_keys("Ctrl+Shift+I", true), none);
+    assert_eq!(menu_keys("P", true), keys(&["Control", "I"]));
+    bind_only(&[("info", "Ctrl+K"), ("pick", "Ctrl+K")]);
+    assert_eq!(menu_keys("P", true), none);
+    bind_only(&[]);
+}
+
+/// On the keys as shipped every menu item, an action's or a fixed
+/// key's, has the shortcut its chord can be shown as.
+#[test]
+fn the_default_keys_cost_the_menu_no_shortcut() {
+    bind_only(&[]);
+    let chords: Vec<&str> = greycard_slint::APP_SLINT
+        .split("root.menu-key(\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert!(chords.len() > 20, "{chords:?}");
+    for mac in [false, true] {
+        for &c in &chords {
+            let shows = menu_chord_keys(c)
+                .filter(|_| !(mac && (NOT_MAC.contains(&c) || is_menu_bare_key(c))))
+                .unwrap_or_default();
+            assert_eq!(
+                menu_keys_but(c, true, mac, |_| false),
+                shows,
+                "{c}, mac {mac}"
+            );
+        }
+    }
 }
 
 /// On a Russian layout, which has no Latin letter and no apostrophe,

@@ -767,9 +767,10 @@ white.rs: profile: Box<CameraProfile>,
 ";
 
 /// The files of the crate a state is not made from.
-const NOT_STATE: [&str; 20] = [
+const NOT_STATE: [&str; 21] = [
     "auto.rs",
     "baseline.rs",
+    "film_light.rs",
     "frames.rs",
     "history.rs",
     "kept.rs",

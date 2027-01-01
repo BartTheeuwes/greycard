@@ -1,0 +1,18 @@
+// Which fields the METADATA section shows, one choice for every place the
+// section is in, and what the read-only ones say. Filled in and answered
+// by `panel/fields.rs`, and read by `MetaSection` itself.
+
+import { ExifRow } from "../structs.slint";
+
+export global MetaFields {
+    /// The choice: "default", "exif", "iptc", or "exif-iptc".
+    in property <string> shown: "default";
+    callback picked(string);
+    /// What the selection's own files say of how they were taken; a row
+    /// for each thing said, and none while the choice does not show them.
+    in property <[ExifRow]> exif: [];
+    /// The selection's copyright status: "unknown", "copyrighted", or
+    /// "public-domain"; empty where two frames differ.
+    in property <string> status: "unknown";
+    callback status-picked(string);
+}

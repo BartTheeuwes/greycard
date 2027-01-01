@@ -107,7 +107,7 @@ pub struct Store {
     bases: std::collections::HashMap<String, HashSet<(String, Option<String>)>>,
     /// The writer of the copies carried beside the frames; none for a
     /// session that carries nothing.
-    pub carrier: Option<std::rc::Rc<crate::carried::Carrier>>,
+    pub carrier: Option<std::sync::Arc<crate::carried::Carrier>>,
 }
 
 impl Store {

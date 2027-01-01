@@ -105,6 +105,8 @@ export struct PresetRow {
     key: string,
     /// The preset sits under a header, and is set in from it.
     under: bool,
+    /// One greycard ships, which has no Rename.
+    shipped: bool,
 }
 
 /// A root of a Lightroom catalog on the import sheet: its folder's
@@ -458,6 +460,12 @@ export struct FrameTexts {
     city: string,
     state: string,
     country: string,
+    author: string,
+    copyright: string,
+    usage-terms: string,
+    rights-url: string,
+    email: string,
+    website: string,
 }
 
 /// One mark for each of the METADATA section's text fields, as
@@ -469,6 +477,19 @@ export struct FrameMarks {
     city: bool,
     state: bool,
     country: bool,
+    author: bool,
+    copyright: bool,
+    usage-terms: bool,
+    rights-url: bool,
+    email: bool,
+    website: bool,
+}
+
+/// One line of the METADATA section's EXIF: what it is, and what the
+/// selection's files say, `Mixed` where they differ.
+export struct ExifRow {
+    name: string,
+    value: string,
 }
 
 /// One chip of an EXIF facet: what it shows, the value it hands
@@ -733,6 +754,8 @@ export struct JobRow {
     waiting: bool,
     /// Ended failed: it stays until its × takes it off.
     can-dismiss: bool,
+    /// The frames that did not go and why, a line each.
+    failures: string,
 }
 
 /// One set of the export queue as the export sheet lists it: the

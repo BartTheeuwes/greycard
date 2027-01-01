@@ -25,8 +25,7 @@ use crate::maker::Maker;
 use crate::props::Property;
 use crate::sony::{self, Protocol};
 use crate::transport::{Command, Data, Event, Response, Transport};
-use crate::wire::Reader;
-use crate::{Result, fuji, nikon};
+use crate::{Result, fuji, layout, nikon};
 
 /// Whether what is the owner's is taken out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,10 +189,17 @@ fn shown(maker: Option<Maker>, command: &Command, way: Way, data: &[u8]) -> Vec<
         0
     };
     match (maker, command.operation) {
-        (_, op::GET_DEVICE_INFO) => first(before_serial(data)),
+        (_, op::GET_DEVICE_INFO) => vec![Part {
+            show: layout::before_serial(data),
+            at: all,
+        }],
         (_, op::GET_STORAGE_IDS | op::GET_OBJECT_HANDLES) => first(data.len()),
-        // The names and the dates are after the numbers.
-        (_, op::GET_OBJECT_INFO) => first(52),
+        // The names and the dates are after the numbers. In a layout we
+        // do not know they may come sooner, but not before the size.
+        (_, op::GET_OBJECT_INFO) => first(match layout::of_object_info(data) {
+            Some(_) => layout::OBJECT_NUMBERS,
+            None => 12,
+        }),
         (_, op::GET_DEVICE_PROP_DESC) => match Property::read_with_hidden(data) {
             Ok((p, hidden)) if is_known(maker, p.code.into()) => vec![Part::but(all, &hidden)],
             _ => first(5),
@@ -234,30 +240,6 @@ fn shown(maker: Option<Maker>, command: &Command, way: Way, data: &[u8]) -> Vec<
 fn word(data: &[u8], at: usize) -> Option<u32> {
     let bytes = data.get(at..)?.first_chunk()?;
     Some(u32::from_le_bytes(*bytes))
-}
-
-/// How much of the device information is before the serial number, its
-/// last text.
-fn before_serial(data: &[u8]) -> usize {
-    let mut r = Reader::new(data, "device info");
-    let mut end = 0;
-    let mut read = || -> Result<()> {
-        r.bytes(8)?;
-        r.string()?;
-        r.bytes(2)?;
-        for _ in 0..5 {
-            r.u16s()?;
-        }
-        end = data.len() - r.left();
-        for _ in 0..3 {
-            r.string()?;
-            end = data.len() - r.left();
-        }
-        Ok(())
-    };
-    // Cut short, it is shown as far as it was understood.
-    let _ = read();
-    end
 }
 
 /// Whether a property's number is one we know the meaning of, and it is
@@ -497,6 +479,15 @@ impl<T: Transport> Transport for Traced<T> {
 
     fn manages_session(&self) -> bool {
         self.inner.manages_session()
+    }
+
+    fn listed_operations(&mut self) -> Vec<u16> {
+        let listed = self.inner.listed_operations();
+        if !listed.is_empty() {
+            self.out
+                .exchange(vec![format!("the system lists {listed:04x?}")]);
+        }
+        listed
     }
 }
 

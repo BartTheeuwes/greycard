@@ -33,6 +33,7 @@ use greycard_core::develop::noise::NoiseModel;
 use greycard_core::raw::CfaPattern;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
+use rayon::prelude::*;
 
 use crate::registry::Model;
 use crate::runtime::{self, Error, Loaded, Provider, Result};
@@ -233,6 +234,13 @@ const SILENT_B: f32 = 1e-8;
 /// and margins are cut to it ([`Tiling::xtrans`]).
 pub const XTRANS_STEP: usize = 48;
 
+/// The smallest tile a Bayer frame is cut at ([`Tiling::even`]).
+const SMALLEST_TILE: usize = 32;
+
+/// A Bayer tile made smaller ([`Tiling::fitted`]) loses a whole number of
+/// these: the network's 16, as in [`XTRANS_STEP`].
+const BAYER_STEP: usize = 16;
+
 /// Which mosaic a network takes, told by its input's name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Takes {
@@ -244,7 +252,7 @@ pub enum Takes {
 
 impl Takes {
     /// The name of the network's input.
-    fn input(self) -> &'static str {
+    pub(crate) fn input(self) -> &'static str {
         match self {
             Takes::Bayer => "packed",
             Takes::XTrans => "mosaic",
@@ -299,7 +307,7 @@ pub const FIXED_SIDE: usize = (DEFAULT_TILE + 2 * DEFAULT_MARGIN) / 2;
 impl Tiling {
     /// The tile and margin `run` uses: even, and not below 32 and 2.
     fn even(self) -> (usize, usize) {
-        (self.tile.max(32) & !1, self.margin.max(2) & !1)
+        (self.tile.max(SMALLEST_TILE) & !1, self.margin.max(2) & !1)
     }
 
     /// The packed side of every tile this tiling cuts.
@@ -321,6 +329,37 @@ impl Tiling {
             tile.max(1) * XTRANS_STEP,
             self.margin.max(1).div_ceil(half) * half,
         )
+    }
+
+    /// This tiling with its tile made smaller, down to half, where
+    /// that covers a frame of `width` by `height` (as far as its tiles
+    /// reach, from the first one's start) with less for the network to
+    /// do: every tile is run whole, the last row and column too, and a
+    /// frame a little over so many tiles pays for a row that is mostly
+    /// mirrored. At 1008, 7728 by 5152 is 48 tiles, the last row 112
+    /// samples of picture; at 864 it is 54 with 13 percent less in them.
+    /// The margin stays, so the answer does. Never a larger tile, which
+    /// the card may not have the memory for, and the tile is left as it
+    /// is for less than a twentieth of the work: a card runs some sizes
+    /// quicker than others by more than that.
+    fn fitted(self, takes: Takes, width: usize, height: usize) -> Self {
+        let ((tile, margin), step) = match takes {
+            Takes::Bayer => (self.even(), BAYER_STEP),
+            Takes::XTrans => (self.xtrans(), XTRANS_STEP),
+        };
+        let work = |tile: usize| {
+            let side = tile + 2 * margin;
+            width.div_ceil(tile) * height.div_ceil(tile) * side * side
+        };
+        let best = (1..)
+            .map_while(|n| tile.checked_sub(n * step))
+            .take_while(|&t| t >= step.max(SMALLEST_TILE) && 2 * t >= tile)
+            .fold(tile, |best, t| if work(t) < work(best) { t } else { best });
+        let worth = 20 * work(best) <= 19 * work(tile);
+        Self {
+            tile: if worth { best } else { tile },
+            margin,
+        }
     }
 
     /// The side of every tile this tiling cuts, as a network that
@@ -1366,6 +1405,11 @@ impl Denoiser {
         if width < 4 || height < 4 {
             return Err(Error::Shape(format!("{width}x{height} is too small")));
         }
+        let tiling = if self.fixed.is_none() {
+            tiling.fitted(Takes::Bayer, width + 2 * offset.0, height + 2 * offset.1)
+        } else {
+            tiling
+        };
         let (tile, margin) = tiling.even();
         let half = (tile + 2 * margin) / 2;
         if let Some(fixed) = self.fixed.filter(|&f| f != half) {
@@ -1374,8 +1418,9 @@ impl Denoiser {
                 self.loaded.provider.name()
             )));
         }
-        // The tile it runs at, which the card's free memory may have
-        // made smaller than the one chosen at the load.
+        // The tile it runs at, which the card's free memory or the
+        // frame's size may have made smaller than the one chosen at the
+        // load.
         log::info!(
             "denoiser runs {width}x{height} at a tile of {tile} on {}",
             self.label()
@@ -1417,6 +1462,16 @@ impl Denoiser {
         if width < 6 || height < 6 {
             return Err(Error::Shape(format!("{width}x{height} is too small")));
         }
+        let tiling = if self.fixed.is_none() {
+            let reach = |n: usize, d: usize| if d == 0 { n } else { n + 6 - d };
+            tiling.fitted(
+                Takes::XTrans,
+                reach(width, offset.0),
+                reach(height, offset.1),
+            )
+        } else {
+            tiling
+        };
         let (tile, margin) = tiling.xtrans();
         let side = tile + 2 * margin;
         if let Some(fixed) = self.fixed.filter(|&f| f != side) {
@@ -1653,24 +1708,23 @@ fn bayer_tiles(
             // The tile's input window, in sample coordinates.
             let y_in = ty + dy as isize - margin as isize;
             let x_in = tx + dx as isize - margin as isize;
-            for yy in 0..side {
-                let sy = mirror.y(y_in + yy as isize);
-                for xx in 0..side {
-                    let sx = mirror.x(x_in + xx as isize);
-                    // The training data is what `normalize_levels`
-                    // makes: nothing below black. A consumer that puts
-                    // on noise of its own must not hand the network
-                    // what it never saw.
-                    let v = samples[sy * width + sx].max(0.0);
-                    let (c, plane) = match (yy & 1, xx & 1) {
-                        (0, 0) => (0, 0),
-                        (0, _) => (1, 1),
-                        (_, 0) => (1, 2),
-                        _ => (2, 3),
-                    };
-                    packed[plane * half * half + (yy / 2) * half + xx / 2] = vst[c].forward(v);
-                }
-            }
+            // Four planes, R, G, G and B, a row of one at a time.
+            packed
+                .par_chunks_exact_mut(half)
+                .enumerate()
+                .for_each(|(i, row)| {
+                    let (plane, y) = (i / half, i % half);
+                    let vst = &vst[[0, 1, 1, 2][plane]];
+                    let sy = mirror.y(y_in + (2 * y + plane / 2) as isize);
+                    for (x, to) in row.iter_mut().enumerate() {
+                        let sx = mirror.x(x_in + (2 * x + plane % 2) as isize);
+                        // The training data is what `normalize_levels`
+                        // makes: nothing below black. A consumer that puts
+                        // on noise of its own must not hand the network
+                        // what it never saw.
+                        *to = vst.forward(samples[sy * width + sx].max(0.0));
+                    }
+                });
             let at = (x_in + margin as isize, y_in + margin as isize);
             let rgb = guard.answer(
                 net,
@@ -1681,22 +1735,7 @@ fn bayer_tiles(
                 |rgb| assess(&packed, rgb, side, margin),
             )?;
             // Write the tile's core: samples the margin does not cover.
-            for yy in margin..side - margin {
-                let sy = y_in + yy as isize;
-                if sy < 0 || sy >= height as isize {
-                    continue;
-                }
-                for xx in margin..side - margin {
-                    let sx = x_in + xx as isize;
-                    if sx < 0 || sx >= width as isize {
-                        continue;
-                    }
-                    let o = (sy as usize * width + sx as usize) * 3;
-                    for c in 0..3 {
-                        out[o + c] = vst[c].inverse_clean(rgb[c * side * side + yy * side + xx]);
-                    }
-                }
-            }
+            write_core(&mut out, width, &rgb, (side, margin), (x_in, y_in), vst);
             tx += tile as isize;
         }
         ty += tile as isize;
@@ -1740,16 +1779,19 @@ fn xtrans_tiles(
             // (0, 0) reads as the canonical pattern's.
             let y_in = oy - margin as isize;
             let x_in = ox - margin as isize;
-            for yy in 0..side {
-                let sy = mirror_y.at(y_in + yy as isize);
-                let row = &colors[yy % 6];
-                for xx in 0..side {
-                    let sx = mirror_x.at(x_in + xx as isize);
-                    // Nothing below black, as the Bayer side.
-                    let v = samples[sy * width + sx].max(0.0);
-                    mosaic[yy * side + xx] = vst[row[xx % 6]].forward(v);
-                }
-            }
+            mosaic
+                .par_chunks_exact_mut(side)
+                .enumerate()
+                .for_each(|(yy, to)| {
+                    let sy = mirror_y.at(y_in + yy as isize);
+                    let row = &colors[yy % 6];
+                    for (xx, to) in to.iter_mut().enumerate() {
+                        let sx = mirror_x.at(x_in + xx as isize);
+                        // Nothing below black, as the Bayer side.
+                        let v = samples[sy * width + sx].max(0.0);
+                        *to = vst[row[xx % 6]].forward(v);
+                    }
+                });
             let input_at = |xx: usize, yy: usize| (mosaic[yy * side + xx], colors[yy % 6][xx % 6]);
             let ranges = ranges_by(side, input_at);
             let rgb = guard.answer(
@@ -1760,27 +1802,50 @@ fn xtrans_tiles(
                 (ox, oy),
                 |rgb| assess_by(rgb, side, margin, ranges, input_at),
             )?;
-            for yy in margin..side - margin {
-                let sy = y_in + yy as isize;
-                if sy < 0 || sy >= height as isize {
-                    continue;
-                }
-                for xx in margin..side - margin {
-                    let sx = x_in + xx as isize;
-                    if sx < 0 || sx >= width as isize {
-                        continue;
-                    }
-                    let o = (sy as usize * width + sx as usize) * 3;
-                    for c in 0..3 {
-                        out[o + c] = vst[c].inverse_clean(rgb[c * side * side + yy * side + xx]);
-                    }
-                }
-            }
+            write_core(&mut out, width, &rgb, (side, margin), (x_in, y_in), vst);
             ox += tile as isize;
         }
         oy += tile as isize;
     }
     Ok(out)
+}
+
+/// Write a tile's core, the samples its margin does not cover, into the
+/// frame `out` of `width`, back from the stabilized space. `rgb` is the
+/// tile's answer, whose first sample is the frame's at `(x_in, y_in)`;
+/// what falls outside the frame is dropped.
+fn write_core(
+    out: &mut [f32],
+    width: usize,
+    rgb: &[f32],
+    (side, margin): (usize, usize),
+    (x_in, y_in): (isize, isize),
+    vst: &[Vst; 3],
+) {
+    let height = out.len() / (3 * width);
+    // The core within the frame, along one axis, in the frame's samples.
+    let within = |start: isize, n: usize| {
+        let clamp = |i: isize| i.clamp(0, n as isize) as usize;
+        clamp(start + margin as isize)..clamp(start + (side - margin) as isize)
+    };
+    let (xs, ys) = (within(x_in, width), within(y_in, height));
+    out[ys.start * width * 3..ys.end * width * 3]
+        .par_chunks_exact_mut(width * 3)
+        .zip(ys)
+        .for_each(|(row, sy)| {
+            let yy = (sy as isize - y_in) as usize;
+            let from = yy * side + (xs.start as isize - x_in) as usize;
+            for (i, to) in row[xs.start * 3..xs.end * 3]
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                for c in 0..3 {
+                    to[c] = vst[c].inverse_clean(rgb[c * side * side + from + i]);
+                }
+            }
+        });
 }
 
 /// Warm a denoiser's session `s` up on zeros: a whole tile of `side`
@@ -2684,6 +2749,43 @@ mod tests {
                 let (t, m) = Tiling { tile, margin }.xtrans();
                 assert!(t >= XTRANS_STEP && t % XTRANS_STEP == 0, "{tile}");
                 assert!(m >= margin && (t + 2 * m) % XTRANS_STEP == 0, "{margin}");
+            }
+        }
+    }
+
+    /// A frame's tiles are made smaller where they then hold less, never
+    /// larger, never under half, and always of whole steps.
+    #[test]
+    fn tiles_are_fitted_to_the_frame() {
+        let fit = |takes, w, h| Tiling::default().fitted(takes, w, h);
+        assert_eq!(fit(Takes::XTrans, 7728, 5152).tile, 864);
+        // As many tiles at 1008, and under 3 percent less in them.
+        assert_eq!(fit(Takes::Bayer, 6048, 4032).tile, 1024);
+        assert_eq!(fit(Takes::Bayer, 7008, 4672).tile, 1024);
+        // Seven by five tiles still, a fifth less in them.
+        assert_eq!(fit(Takes::Bayer, 6240, 4160).tile, 896);
+        // Whole tiles already.
+        assert_eq!(fit(Takes::XTrans, 4032, 3024).tile, 1008);
+        for takes in [Takes::Bayer, Takes::XTrans] {
+            for tile in [1, 32, 100, 384, 512, 1024, 1536] {
+                let tiling = Tiling {
+                    tile,
+                    ..Default::default()
+                };
+                let cut = |t: Tiling| match takes {
+                    Takes::Bayer => t.even(),
+                    Takes::XTrans => t.xtrans(),
+                };
+                let (whole, margin) = cut(tiling);
+                for (w, h) in [(6, 6), (200, 3000), (6048, 4032), (11662, 8746)] {
+                    let fitted = tiling.fitted(takes, w, h);
+                    let (t, m) = cut(fitted);
+                    assert_eq!((t, m), (fitted.tile, margin), "cut as chosen");
+                    assert!(t <= whole && 2 * t >= whole, "{t} of {whole}");
+                    assert_eq!((whole - t) % 16, 0);
+                    let work = |t: usize| w.div_ceil(t) * h.div_ceil(t) * (t + 2 * m) * (t + 2 * m);
+                    assert!(work(t) <= work(whole));
+                }
             }
         }
     }

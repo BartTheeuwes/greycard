@@ -17,8 +17,11 @@ use std::time::SystemTime;
 
 use greycard_core::Dcp;
 use greycard_core::color::Profile;
-use greycard_core::dcp::DcpInfo;
+use greycard_core::dcp::{DcpInfo, HueSatMap};
 use greycard_edit::camera::{EXTENSION, Entry};
+
+use crate::disk::touched;
+use crate::kept::Files;
 
 /// Where the profiles live: `$XDG_DATA_HOME/greycard/profiles` when
 /// that is set, else `greycard/profiles` under the platform's data
@@ -102,6 +105,7 @@ use greycard_core::profile_folder::{BOUNDS, Bounds, Kind};
 /// every file.
 fn walk(root: &Path, bounds: Bounds, folders: &mut Vec<Folder>) -> Vec<(String, PathBuf)> {
     WALKS.with(|w| w.set(w.get() + 1));
+    touched();
     let kind = Kind {
         extensions: &[EXTENSION],
         what: "camera profiles",
@@ -436,83 +440,54 @@ fn pair_up(entries: &mut [Entry]) {
     }
 }
 
-/// What a path read to last time.
-enum Cached {
-    /// There was no file to read, and it has been said once.
-    Missing,
-    /// A file of this age and size read to this, or to nothing.
-    Read {
-        stamp: Option<std::time::SystemTime>,
-        len: u64,
-        profile: Option<Arc<Profile>>,
-    },
+/// How much of the profiles read is kept, in bytes of their tables: one
+/// of Adobe's is a few hundred KB. The newest is kept whatever its size.
+const ROOM: usize = 32 * 1024 * 1024;
+
+fn size(p: &Profile) -> usize {
+    let table = |t: &HueSatMap| std::mem::size_of_val(t.data.as_slice());
+    let maps = p
+        .maps
+        .iter()
+        .flat_map(|m| std::iter::once(&m.primary).chain(&m.secondary));
+    std::mem::size_of::<Profile>()
+        + maps.map(table).sum::<usize>()
+        + p.look.as_deref().map_or(0, table)
 }
 
-/// How many profiles are kept at once. One edit names one, and a
-/// filmstrip of files naming different ones is the only way to reach
-/// even a handful; past this the lot is dropped rather than grown.
-const KEEP: usize = 8;
-
-static CACHE: LazyLock<Mutex<HashMap<PathBuf, Cached>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static READ: LazyLock<Files<(PathBuf, String), Profile>> =
+    LazyLock::new(|| Files::new("camera profile", ROOM, size));
 
 /// The profile in a file, read once and kept until the file changes.
 ///
 /// A file that is missing, or that will not read, is remembered as
 /// such, so the warning is said once rather than on every develop.
 pub fn load(path: &Path) -> Option<Arc<Profile>> {
-    let stamped = match std::fs::metadata(path) {
-        Ok(m) => Some((m.modified().ok(), m.len())),
-        Err(_) => None,
-    };
-    let mut cache = CACHE.lock().ok()?;
-    match (cache.get(path), &stamped) {
-        // Missing, and already said so.
-        (Some(Cached::Missing), None) => return None,
-        // Read before, from a file that has not been touched since.
-        (
-            Some(Cached::Read {
-                stamp,
-                len,
-                profile,
-            }),
-            Some((now, size)),
-        ) if stamp == now && len == size => {
-            return profile.clone();
-        }
-        _ => {}
-    }
-    if cache.len() >= KEEP {
-        cache.clear();
-    }
-    let Some((stamp, len)) = stamped else {
-        log::warn!("camera profile {}: it is not there", path.display());
-        cache.insert(path.to_path_buf(), Cached::Missing);
-        return None;
-    };
-    let profile = match Dcp::load(path).and_then(|dcp| dcp.profile()) {
-        Ok(profile) => Some(Arc::new(profile)),
-        Err(e) => {
-            log::warn!("camera profile {}: {e}", path.display());
-            None
-        }
-    };
-    cache.insert(
-        path.to_path_buf(),
-        Cached::Read {
-            stamp,
-            len,
-            profile: profile.clone(),
-        },
+    READ.load(path, |p| Dcp::load(p).and_then(|dcp| dcp.profile()))
+}
+
+/// The profile `name` in the directory `dir`, read and kept by [`load`].
+pub fn named_in(dir: &Path, name: &str) -> Option<Arc<Profile>> {
+    let path = path_in(Some(dir), name)?;
+    let profile = load(&path);
+    READ.named(
+        (dir.to_path_buf(), name.to_string()),
+        profile.is_some().then_some(path),
     );
     profile
 }
 
+/// What [`named_in`] last came to, with nothing looked at on disk: for
+/// the window's thread. The outer `None` when it has not been read, or is
+/// no longer kept; what is kept may be from before the file changed, so
+/// the caller asks [`named_in`] on a thread as well.
+pub fn kept_in(dir: &Path, name: &str) -> Option<Option<Arc<Profile>>> {
+    READ.peek(&(dir.to_path_buf(), name.to_string()))
+}
+
 /// Forget what has been read, so the next develop reads it again.
 pub fn forget() {
-    if let Ok(mut cache) = CACHE.lock() {
-        cache.clear();
-    }
+    READ.forget();
 }
 
 /// Let go of each profile read whose file has changed since, or gone,
@@ -521,52 +496,8 @@ pub fn forget() {
 /// it was keeps its `Arc`, so a develop that holds it reads nothing.
 /// [`load`] reads a changed file again whether or not this ran; this
 /// is the memory's side, done at each walk of the directory.
-///
-/// The files are looked at with the cache let go of, so a share that
-/// hangs holds this walk, not a develop's [`load`]; an entry read again
-/// meanwhile is not the one looked at, and is kept.
 fn let_go_of_changed() {
-    // A file's clock and length as read, `None` for one missing.
-    type Stamp = Option<(Option<SystemTime>, u64)>;
-    // What each entry was read under: `None` for missing.
-    let held: Vec<(PathBuf, Stamp)> = match CACHE.lock() {
-        Ok(cache) => cache
-            .iter()
-            .map(|(path, cached)| {
-                let was = match cached {
-                    Cached::Missing => None,
-                    Cached::Read { stamp, len, .. } => Some((*stamp, *len)),
-                };
-                (path.clone(), was)
-            })
-            .collect(),
-        Err(_) => return,
-    };
-    let changed: Vec<(PathBuf, Stamp)> = held
-        .into_iter()
-        .filter(|(path, was)| {
-            let now = std::fs::metadata(path)
-                .ok()
-                .map(|m| (m.modified().ok(), m.len()));
-            now != *was
-        })
-        .collect();
-    if changed.is_empty() {
-        return;
-    }
-    let Ok(mut cache) = CACHE.lock() else {
-        return;
-    };
-    for (path, was) in changed {
-        let same = match (cache.get(&path), was) {
-            (Some(Cached::Missing), None) => true,
-            (Some(Cached::Read { stamp, len, .. }), Some((s, l))) => *stamp == s && *len == l,
-            _ => false,
-        };
-        if same {
-            cache.remove(&path);
-        }
-    }
+    READ.let_go_of_changed();
 }
 
 #[cfg(test)]
@@ -697,10 +628,7 @@ mod tests {
         let dir = scratch("missing");
         let path = dir.join("Not Here Yet.dcp");
         assert!(load(&path).is_none());
-        assert!(matches!(
-            CACHE.lock().unwrap().get(&path),
-            Some(Cached::Missing)
-        ));
+        assert_eq!(READ.has(&path), Some(false));
         assert!(load(&path).is_none());
 
         // Put it there and it is read, missing marker and all.
@@ -720,10 +648,7 @@ mod tests {
         let info = Dcp::info(&path).unwrap();
         assert_eq!(info.name.as_deref(), Some("Test Camera Neutral"));
         assert_eq!(info.unique_camera_model.as_deref(), Some("Test Cam"));
-        assert!(
-            !CACHE.lock().unwrap().contains_key(&path),
-            "a header read keeps nothing"
-        );
+        assert!(READ.has(&path).is_none(), "a header read keeps nothing");
     }
 
     fn labels<'a>(entries: &'a [Entry], chosen: &str) -> Vec<&'a str> {
@@ -1250,7 +1175,7 @@ mod tests {
         a_profile(&replaced, "Replaced", "Cam", 8);
         refresh_in(&dir, true, &[]);
         assert!(
-            !CACHE.lock().unwrap().contains_key(&replaced),
+            READ.has(&replaced).is_none(),
             "the replaced profile's tables are let go"
         );
         assert!(Arc::ptr_eq(&k, &load(&kept).unwrap()));

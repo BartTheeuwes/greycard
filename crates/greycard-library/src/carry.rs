@@ -600,7 +600,8 @@ pub fn to_text(item: &Item, home: &Path) -> String {
 pub enum Parsed {
     Item(Item),
     Gone(Gone),
-    /// A later build's shape, or a file never read ([`never_read`]): left alone.
+    /// A later build's shape, a smart collection on a facet this build
+    /// does not know, or a file never read ([`never_read`]): left alone.
     Later,
 }
 
@@ -676,6 +677,9 @@ pub fn parse_reading(
         }
         Some(Kind::Smart) => {
             let f: SmartFile = serde_json::from_slice(bytes).map_err(err)?;
+            if f.left_alone(up_to).is_some() {
+                return Ok(Parsed::Later);
+            }
             Item::Smart(Smart {
                 id,
                 name: f.name,
@@ -744,9 +748,13 @@ pub fn list(sets: &Path) -> std::io::Result<Vec<String>> {
 /// A copy's file as a listing sees it: its size and its time.
 pub type Seen = (u64, Option<std::time::SystemTime>);
 
-/// The copy or deletion a part file was to become, by the part's name:
-/// `<name>.<process>-<count>.part`, as the writes name them.
+/// The copy or deletion a part file was to become, by the part's name,
+/// as the writes name them ([`greycard_edit::staged_for`]), or as builds
+/// before 0.16 did: `<name>.<process>-<count>.part`.
 fn part_of(name: &str) -> Option<&str> {
+    if let Some(target) = greycard_edit::staged_for(name) {
+        return name_kind(target).is_some().then_some(target);
+    }
     let (target, tag) = name.strip_suffix(PART_END)?.rsplit_once('.')?;
     let (process, count) = tag.split_once('-')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -1610,6 +1618,27 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A copy of a smart collection on a facet this build does not know
+    /// is not taken, and not written over with what is held of its id.
+    #[test]
+    fn a_copy_on_an_unknown_facet_is_left_alone() {
+        let dir = scratch("unknown-facet");
+        let mut s = Smart::new("Mine", Saved::default(), Some(dir.clone()));
+        s.stamp(10, "laptop");
+        let name = file_name(&s.id, Kind::Smart);
+        let text = format!(
+            r#"{{"version": {}, "name": "Theirs", "filter": {{"facets": {{"later": ["yes"]}}}}, "root": "."}}"#,
+            collections::VERSION
+        );
+        std::fs::create_dir_all(sets_dir(&dir)).unwrap();
+        let file = sets_dir(&dir).join(&name);
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(parse(&dir, &name, text.as_bytes()).unwrap(), Parsed::Later);
+        assert_eq!(put(&dir, &Item::Smart(s)).unwrap(), Wrote::Later);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn a_file_beside_the_library_reads_in_a_build_that_keeps_no_lineage() {
         // The shape a build before the carry reads: the same fields, no
@@ -1809,8 +1838,8 @@ mod tests {
         let sets = sets_dir(&shoot);
         let names = [
             format!("{}.json.77-0.part", s.id),
-            format!("{}.json.77-1.part", s.id),
-            format!("{}.gone.json.77-2.part", old.id),
+            format!(".~{}.json.77-1.tmp", s.id),
+            format!(".~{}.gone.json.77-2.tmp", old.id),
             "notes.txt.77-3.part".to_string(),
             format!("{}.json.part", s.id),
         ];

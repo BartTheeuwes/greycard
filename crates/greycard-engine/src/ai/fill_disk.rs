@@ -184,7 +184,9 @@ impl Ai {
 /// Not raised for the fills at a frame's edge, past white, and in
 /// texture mended on 2026-12-24: most fills come out as they were, and
 /// one kept from before keeps its look until its patch or the picture
-/// under it changes, or it is remade.
+/// under it changes, or it is remade. Nor, for the same reason, when the
+/// remove's fill of a window past its size was given the detail it lacks
+/// ([`greycard_ai::borrow::Own::Kept`]).
 pub(super) const FILL_VERSION: u8 = 9;
 
 /// The version before the print was kept in the file, whose file holds
@@ -743,8 +745,9 @@ fn fill_slot(
 ) -> PathBuf {
     // A file that may decode with light over its white: the headroom's
     // version, so its fills are made again when the table changes and
-    // no other file's are; a DNG the DNG decode's, and an ARW the Sony
-    // decode's, likewise. The three are of different files, so one slot
+    // no other file's are; a DNG the DNG decode's, an ARW the Sony
+    // decode's, and a picture file the picture decode's, likewise. The
+    // four are of different files, so one slot
     // part holds any.
     fill_slot_under(
         root,
@@ -759,7 +762,8 @@ fn fill_slot(
 
 /// The version of the decode a fill of `file` is keyed with: the
 /// headroom's for a file that may have headroom, the DNG decode's for
-/// a DNG, the Sony decode's for an ARW, else none.
+/// a DNG, the Sony decode's for an ARW, the picture decode's for a
+/// picture file, else none.
 fn decode_version(file: &Path) -> Option<&'static str> {
     use greycard_core::decode::{
         DNG_DECODE, HEADROOM, SONY_DECODE, may_be_arw, may_be_dng, may_have_headroom,
@@ -770,13 +774,15 @@ fn decode_version(file: &Path) -> Option<&'static str> {
         Some(DNG_DECODE)
     } else if may_be_arw(file) {
         Some(SONY_DECODE)
+    } else if greycard_core::picture::is_picture_path(file) {
+        Some(greycard_core::picture::PICTURE_DECODE)
     } else {
         None
     }
 }
 
 /// The slots the fill of a file that may decode with headroom, or of a
-/// DNG or an ARW, lived in under each earlier version of
+/// DNG, an ARW, or a picture file, lived in under each earlier version of
 /// that ([`decode_version`]), none first: what
 /// [`let_go_of_earlier_slots`] removes. Empty for any other file.
 fn earlier_fill_slots(
@@ -790,7 +796,8 @@ fn earlier_fill_slots(
     let earlier = match decode_version(file) {
         Some(greycard_core::decode::HEADROOM) => earlier_headrooms(),
         Some(greycard_core::decode::DNG_DECODE) => earlier_dng_decodes(),
-        Some(_) => earlier_sony_decodes(),
+        Some(greycard_core::decode::SONY_DECODE) => earlier_sony_decodes(),
+        Some(_) => earlier_picture_decodes(),
         None => return Vec::new(),
     };
     earlier
@@ -828,6 +835,26 @@ fn earlier_dng_decodes() -> Vec<Option<String>> {
     );
     std::iter::once(None)
         .chain(EARLIER_DNG_DECODES.iter().map(|k| Some(k.to_string())))
+        .collect()
+}
+
+/// The picture decode's versions before
+/// [`greycard_core::picture::PICTURE_DECODE`], `picture-decode-N`: none
+/// (before there was one), then 1 to N - 1 by the names they had
+/// ([`greycard_core::picture::EARLIER_PICTURE_DECODES`]).
+fn earlier_picture_decodes() -> Vec<Option<String>> {
+    use greycard_core::picture::{EARLIER_PICTURE_DECODES, PICTURE_DECODE};
+    let now: usize = PICTURE_DECODE
+        .strip_prefix("picture-decode-")
+        .and_then(|n| n.parse().ok())
+        .expect("PICTURE_DECODE is picture-decode-N");
+    assert_eq!(
+        EARLIER_PICTURE_DECODES.len(),
+        now - 1,
+        "EARLIER_PICTURE_DECODES names every version before PICTURE_DECODE"
+    );
+    std::iter::once(None)
+        .chain(EARLIER_PICTURE_DECODES.iter().map(|k| Some(k.to_string())))
         .collect()
 }
 

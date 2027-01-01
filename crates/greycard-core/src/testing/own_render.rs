@@ -20,6 +20,7 @@ use ::rawler::rawimage::{
 };
 use ::rawler::tags::DngTag;
 
+use crate::dcp::{Encoding, HueSatMap};
 use crate::gain_table::{GainTableMap, map_bytes};
 
 /// Where the map is kept.
@@ -144,6 +145,11 @@ pub struct Linear {
 /// at zero and white at 65535, written through rawler's writer with
 /// what `l` names: a Galaxy's Expert RAW file in small.
 pub fn linear_dng(l: Linear) -> Vec<u8> {
+    linear_dng_with(l, Vec::new())
+}
+
+/// [`linear_dng`] with `tags` on IFD 0 as well.
+pub fn linear_dng_with(l: Linear, tags: Vec<(DngTag, Value)>) -> Vec<u8> {
     let raw = linear_raw(l.level);
     let mut file = std::io::Cursor::new(Vec::new());
     let mut dng = DngWriter::new(&mut file, DNG_VERSION_V1_4).expect("a writer");
@@ -181,8 +187,66 @@ pub fn linear_dng(l: Linear) -> Vec<u8> {
             Value::Undefined(map2_bytes(&map)),
         );
     }
+    for (tag, value) in tags {
+        root.add_tag(tag, value);
+    }
     dng.close().expect("the DNG closed");
     file.into_inner()
+}
+
+/// The tags of a camera profile's own tables, as a Pixel's DNG has them
+/// on IFD 0: a hue map per illuminant, each with its illuminant's code
+/// (the first beside `ColorMatrix1`, the second with a `ColorMatrix2`
+/// like it), and a look table. Every table's encoding is written.
+pub fn table_tags(maps: &[(u16, HueSatMap)], look: Option<&HueSatMap>) -> Vec<(DngTag, Value)> {
+    use ::rawler::formats::tiff::SRational;
+    let dims = |m: &HueSatMap| {
+        Value::Long(vec![
+            m.hue_divisions as u32,
+            m.sat_divisions as u32,
+            m.val_divisions as u32,
+        ])
+    };
+    let data = |m: &HueSatMap| Value::Float(m.data.iter().flatten().copied().collect());
+    let encoding = |m: &HueSatMap| Value::Long(vec![u32::from(m.encoding == Encoding::Srgb)]);
+    let mut tags = Vec::new();
+    let numbered = [
+        (
+            DngTag::CalibrationIlluminant1,
+            DngTag::ColorMatrix1,
+            DngTag::ProfileHueSatMapData1,
+        ),
+        (
+            DngTag::CalibrationIlluminant2,
+            DngTag::ColorMatrix2,
+            DngTag::ProfileHueSatMapData2,
+        ),
+    ];
+    let matrix = crate::color::WORKING_SPACE
+        .from_xyz_matrix()
+        .expect("the working space has a matrix");
+    for ((code, map), (illuminant, color, table)) in maps.iter().zip(numbered) {
+        tags.push((illuminant, Value::Short(vec![*code])));
+        let rows = matrix.rows.iter().flatten();
+        tags.push((
+            color,
+            Value::SRational(
+                rows.map(|v| SRational::new((v * 10_000.0).round() as i32, 10_000))
+                    .collect(),
+            ),
+        ));
+        tags.push((table, data(map)));
+    }
+    if let Some((_, map)) = maps.first() {
+        tags.push((DngTag::ProfileHueSatMapDims, dims(map)));
+        tags.push((DngTag::ProfileHueSatMapEncoding, encoding(map)));
+    }
+    if let Some(look) = look {
+        tags.push((DngTag::ProfileLookTableDims, dims(look)));
+        tags.push((DngTag::ProfileLookTableData, data(look)));
+        tags.push((DngTag::ProfileLookTableEncoding, encoding(look)));
+    }
+    tags
 }
 
 /// A Galaxy's Expert RAW file's layout in small: the linear raw image
@@ -193,6 +257,13 @@ pub fn linear_dng(l: Linear) -> Vec<u8> {
 /// maker's; and a JPEG preview of the
 /// same size, YCbCr, `NewSubFileType` 1, as its SubIFD.
 pub fn galaxy_dng(level: u16, gain: f32, baseline: f32) -> Vec<u8> {
+    galaxy_dng_with_gain_map(level, gain, baseline, 1.0)
+}
+
+/// [`galaxy_dng`] with the last of its `GainMap`s, the one over all
+/// three planes, of gain `last`: the frame is `last` times as bright
+/// once the maps are applied.
+pub fn galaxy_dng_with_gain_map(level: u16, gain: f32, baseline: f32, last: f32) -> Vec<u8> {
     let raw = linear_raw(level);
     let (w, h) = (raw.width as u32, raw.height as u32);
     let mut file = std::io::Cursor::new(Vec::new());
@@ -231,10 +302,10 @@ pub fn galaxy_dng(level: u16, gain: f32, baseline: f32) -> Vec<u8> {
         DngTag::ProfileGainTableMap,
         Value::Undefined(map_bytes(&map, false)),
     );
-    let lists: Vec<(u32, u32)> = vec![(0, 1), (1, 1), (2, 1), (0, 3)];
+    let lists: Vec<(u32, u32, f32)> = vec![(0, 1, 1.0), (1, 1, 1.0), (2, 1, 1.0), (0, 3, last)];
     let mut list = (lists.len() as u32).to_be_bytes().to_vec();
-    for (plane, planes) in lists {
-        let params = gain_map_bytes(w, h, plane, planes);
+    for (plane, planes, gain) in lists {
+        let params = gain_map_bytes(w, h, plane, planes, gain);
         list.extend(9u32.to_be_bytes());
         list.extend([1, 3, 0, 0]);
         list.extend(0u32.to_be_bytes());
@@ -252,9 +323,9 @@ pub fn galaxy_dng(level: u16, gain: f32, baseline: f32) -> Vec<u8> {
 }
 
 /// A `GainMap` opcode's parameters (DNG 1.7, opcode 9) over a whole
-/// `w` by `h` image: two by two points of gain one, on `planes` planes
-/// from `plane`.
-fn gain_map_bytes(w: u32, h: u32, plane: u32, planes: u32) -> Vec<u8> {
+/// `w` by `h` image: two by two points of gain `gain`, on `planes`
+/// planes from `plane`.
+fn gain_map_bytes(w: u32, h: u32, plane: u32, planes: u32, gain: f32) -> Vec<u8> {
     let mut out = Vec::new();
     for v in [0, 0, h, w, plane, planes, 1, 1, 2, 2] {
         out.extend(v.to_be_bytes());
@@ -264,7 +335,7 @@ fn gain_map_bytes(w: u32, h: u32, plane: u32, planes: u32) -> Vec<u8> {
     }
     out.extend(1u32.to_be_bytes());
     for _ in 0..4 {
-        out.extend(1.0f32.to_be_bytes());
+        out.extend(gain.to_be_bytes());
     }
     out
 }

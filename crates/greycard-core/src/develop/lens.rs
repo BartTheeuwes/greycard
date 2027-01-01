@@ -556,8 +556,26 @@ fn weights(t: f32) -> [f32; 4] {
     ]
 }
 
+/// Four taps by their weights, held to the range of the middle two, which
+/// the position is between.
+#[inline]
+fn held(w: [f32; 4], v: [f32; 4]) -> f32 {
+    let sum = w[0] * v[0] + w[1] * v[1] + w[2] * v[2] + w[3] * v[3];
+    sum.max(v[1].min(v[2])).min(v[1].max(v[2]))
+}
+
 /// One channel of the image at a position, pixel centers at halves,
-/// edges clamped, Catmull-Rom.
+/// edges clamped, Catmull-Rom along the rows and then between them, each
+/// sum held to the two samples the position is between.
+///
+/// The kernel's outer taps weigh under zero, so beside a light many
+/// times brighter than what is round it (a star on a night sky) the sum
+/// alone goes under every pixel there, and under zero: a channel at
+/// nothing beside the star's white, a black or a colored dot once the
+/// exposure is up. Held, a sample is never darker or brighter than the
+/// four pixels round it. An axis at a time, not the whole sum to the
+/// four: those change as the position crosses a pixel's row or column,
+/// and the whole sum would jump there.
 #[inline]
 pub fn sample_cubic(image: &WorkingImage, channel: usize, x: f32, y: f32) -> f32 {
     let (w, h) = (image.width as i64, image.height as i64);
@@ -565,15 +583,15 @@ pub fn sample_cubic(image: &WorkingImage, channel: usize, x: f32, y: f32) -> f32
     let fy = (y - 0.5).floor();
     let wx = weights(x - 0.5 - fx);
     let wy = weights(y - 0.5 - fy);
-    let mut out = 0f32;
-    for (j, wyj) in wy.iter().enumerate() {
+    let rows = std::array::from_fn(|j| {
         let sy = (fy as i64 + j as i64 - 1).clamp(0, h - 1) as usize;
-        for (i, wxi) in wx.iter().enumerate() {
+        let taps = std::array::from_fn(|i| {
             let sx = (fx as i64 + i as i64 - 1).clamp(0, w - 1) as usize;
-            out += wxi * wyj * image.data[(sy * image.width + sx) * 3 + channel];
-        }
-    }
-    out
+            image.data[(sy * image.width + sx) * 3 + channel]
+        });
+        held(wx, taps)
+    });
+    held(wy, rows)
 }
 
 #[cfg(test)]
@@ -1065,5 +1083,49 @@ mod tests {
         let s = sample_cubic(&image, 0, 10.25, 20.75);
         assert!((s - 9.75).abs() < 1e-4);
         assert!((sample_cubic(&image, 1, 10.25, 20.75) - 20.25).abs() < 1e-4);
+    }
+
+    /// A star of two by two pixels, five hundred times its sky, read all
+    /// round at every eighth of a pixel: never darker than the sky nor
+    /// brighter than the star, where the bare kernel goes far under zero.
+    #[test]
+    fn a_star_leaves_no_dark_ring_round_it() {
+        let (sky, star) = (0.002f32, 1.0f32);
+        let mut image = WorkingImage::new(16, 16);
+        image.data.fill(sky);
+        for (y, x) in [(7, 7), (7, 8), (8, 7), (8, 8)] {
+            image.data[(y * 16 + x) * 3..][..3].fill(star);
+        }
+        for j in 0..64 {
+            for i in 0..64 {
+                let (x, y) = (4.0 + i as f32 / 8.0, 4.0 + j as f32 / 8.0);
+                for c in 0..3 {
+                    let v = sample_cubic(&image, c, x, y);
+                    assert!((sky..=star).contains(&v), "{v} at {x}, {y}");
+                }
+            }
+        }
+        // Beside the star but between sky pixels alone, it is the sky.
+        assert_eq!(sample_cubic(&image, 0, 6.0, 8.0), sky);
+    }
+
+    /// Crossing a pixel's row or column, where the four pixels round the
+    /// position change, the sample does not jump: a hair either side
+    /// reads the same, on a picture of steps in every direction.
+    #[test]
+    fn the_hold_does_not_jump_between_pixels() {
+        let mut image = WorkingImage::new(24, 24);
+        for (k, v) in image.data.iter_mut().enumerate() {
+            *v = ((k * 7919) % 101) as f32 / 100.0;
+        }
+        let hair = 1e-4f32;
+        for at in 4..20 {
+            for along in 32..160 {
+                let (a, b) = (at as f32 + 0.5, along as f32 / 8.0);
+                let x = sample_cubic(&image, 0, a - hair, b) - sample_cubic(&image, 0, a + hair, b);
+                let y = sample_cubic(&image, 0, b, a - hair) - sample_cubic(&image, 0, b, a + hair);
+                assert!(x.abs() < 1e-3 && y.abs() < 1e-3, "{x} {y} at {a}, {b}");
+            }
+        }
     }
 }

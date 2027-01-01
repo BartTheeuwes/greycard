@@ -1007,24 +1007,53 @@ mod tests {
     #[test]
     fn the_params_are_laid_out_as_the_shader_reads_them() {
         use super::{Params, TileResample};
-        use std::mem::offset_of;
-        assert_eq!(offset_of!(Params, size), 0);
-        assert_eq!(offset_of!(Params, half), 8);
-        assert_eq!(offset_of!(Params, tiles), 16);
-        assert_eq!(offset_of!(Params, radius), 24);
-        assert_eq!(offset_of!(Params, norm), 28);
-        assert_eq!(offset_of!(Params, colors), 32);
-        assert_eq!(offset_of!(Params, axis), 48);
-        assert_eq!(std::mem::size_of::<Params>(), 64);
-        assert_eq!(offset_of!(TileResample, vfloor), 0);
-        assert_eq!(offset_of!(TileResample, vceil), 8);
-        assert_eq!(offset_of!(TileResample, hfloor), 16);
-        assert_eq!(offset_of!(TileResample, hceil), 24);
-        assert_eq!(offset_of!(TileResample, vfrac), 32);
-        assert_eq!(offset_of!(TileResample, hfrac), 40);
-        assert_eq!(offset_of!(TileResample, dir_v), 48);
-        assert_eq!(offset_of!(TileResample, dir_h), 56);
-        assert_eq!(std::mem::size_of::<TileResample>(), 64);
+        use std::mem::{offset_of, size_of};
+        let module = naga::front::wgsl::parse_str(&super::source()).unwrap();
+        let laid_out = |name: &str, size: usize, fields: &[(&str, usize)]| {
+            let (_, ty) = module
+                .types
+                .iter()
+                .find(|(_, t)| t.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("ca.wgsl has no {name}"));
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("{name} is not a struct");
+            };
+            assert_eq!(*span as usize, size, "{name}");
+            for &(field, offset) in fields {
+                let member = members
+                    .iter()
+                    .find(|m| m.name.as_deref() == Some(field))
+                    .unwrap_or_else(|| panic!("{name}.{field}"));
+                assert_eq!(member.offset as usize, offset, "{name}.{field}");
+            }
+        };
+        laid_out(
+            "Params",
+            size_of::<Params>(),
+            &[
+                ("size", offset_of!(Params, size)),
+                ("half", offset_of!(Params, half)),
+                ("tiles", offset_of!(Params, tiles)),
+                ("radius", offset_of!(Params, radius)),
+                ("norm", offset_of!(Params, norm)),
+                ("colors", offset_of!(Params, colors)),
+                ("axis", offset_of!(Params, axis)),
+            ],
+        );
+        laid_out(
+            "TileResample",
+            size_of::<TileResample>(),
+            &[
+                ("vfloor", offset_of!(TileResample, vfloor)),
+                ("vceil", offset_of!(TileResample, vceil)),
+                ("hfloor", offset_of!(TileResample, hfloor)),
+                ("hceil", offset_of!(TileResample, hceil)),
+                ("vfrac", offset_of!(TileResample, vfrac)),
+                ("hfrac", offset_of!(TileResample, hfrac)),
+                ("dir_v", offset_of!(TileResample, dir_v)),
+                ("dir_h", offset_of!(TileResample, dir_h)),
+            ],
+        );
     }
 
     /// The sums come back in the shader's order.

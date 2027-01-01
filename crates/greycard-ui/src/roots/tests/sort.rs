@@ -510,7 +510,7 @@ fn a_time_shift_reorders_a_list_by_capture_time_once_the_index_has_it() {
     assert!(!indexed(&state, &app, &worker));
 
     // Culling's undo: the shift off both, and the list back.
-    let _ = crate::panel::browser::step_tags(&mut state.borrow_mut(), &app, true);
+    let _ = crate::panel::browser::step_tags(&mut state.borrow_mut(), &app, &worker, true);
     for name in ["_DSC0001.tif", "_DSC0002.tif"] {
         let on_disk = greycard_edit::Sidecar::load_as_file(&b.join(name))
             .unwrap()

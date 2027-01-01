@@ -177,12 +177,13 @@ pub struct Profile {
     /// of a stop brighter is saying something about Adobe's rendering,
     /// not about the sensor.
     pub baseline_exposure_offset: Option<f32>,
-    /// The hue/saturation/value map per illuminant, when a DCP brought
-    /// one.
+    /// The hue/saturation/value map per illuminant, when a DCP or the
+    /// file's own profile brought one.
     pub maps: Option<Arc<HueSatMaps>>,
-    /// The look table, when a DCP brought one: one table, whatever the
-    /// illuminant. Applied after the map unless the develop says not
-    /// to ([`crate::develop::DevelopSettings::profile_look`]).
+    /// The look table, when a DCP or the file's own profile brought
+    /// one: one table, whatever the illuminant. Applied after the map;
+    /// a DCP's unless the develop says not to
+    /// ([`crate::develop::DevelopSettings::profile_look`]).
     pub look: Option<Arc<LookTable>>,
     /// The tone curve, when a DCP brought one Adobe would render with.
     /// Applied by nothing here: a consumer may render with it in place
@@ -191,15 +192,19 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// The profile the file itself carries: its calibrations, no map,
-    /// and a DNG's `ProfileToneCurve` when it has one, which the file's
-    /// own render takes ([`RawFrame::own_render`]). Its
-    /// `ProfileHueSatMap` and `ProfileLookTable` are not read, so a
-    /// phone's own color (a Pixel's look table) is not applied.
+    /// The profile the file itself carries: its calibrations, and a
+    /// DNG's `ProfileHueSatMap`, `ProfileLookTable`, and
+    /// `ProfileToneCurve` where it has them. The three are the file's
+    /// own render's ([`RawFrame::own_render`]): a develop without it
+    /// takes the calibrations alone ([`profile_from_frame`]).
     pub fn from_frame(frame: &RawFrame) -> Result<Self> {
+        let camera = profile_from_frame(frame)?;
+        let tables = frame.dng.tables.as_deref();
         Ok(Profile {
+            maps: tables.and_then(|t| t.maps_for(&camera)).map(Arc::new),
+            look: tables.and_then(|t| t.look.clone()),
             tone_curve: frame.dng.tone_curve.clone(),
-            ..Self::embedded(profile_from_frame(frame)?)
+            ..Self::embedded(camera)
         })
     }
 
@@ -380,6 +385,41 @@ pub fn temp_tint_of_gains(profile: &CameraProfile, gains: [f64; 3]) -> Result<Te
         CAT,
     )?
     .temp_tint)
+}
+
+/// The temperatures [`gains_of_red`] looks between: a light a camera
+/// writes a white for.
+const RED_ALONE_KELVIN: (f64, f64) = (2500.0, 10_000.0);
+
+/// The gains of the white on the Planckian locus (no tint) whose red
+/// gain through `profile` is `red`: what a camera's white is when only
+/// its red can be believed. `None` when `red` is not between the gains
+/// of [`RED_ALONE_KELVIN`]'s two ends, or the profile makes no white.
+pub(crate) fn gains_of_red(profile: &CameraProfile, red: f64) -> Option<[f64; 3]> {
+    let at = |mired: f64| {
+        let light = TempTint {
+            cct: 1e6 / mired,
+            duv: 0.0,
+        };
+        let gains = white_balance_at(profile, light).ok()?.coefficients.0;
+        let usable = gains.iter().all(|g| g.is_finite() && *g > 0.0);
+        usable.then_some(gains)
+    };
+    // Red's gain rises as the light cools. Halved in mired, where the
+    // matrices are mixed, well past what a gain's own rounding tells.
+    let (mut cool, mut warm) = (1e6 / RED_ALONE_KELVIN.1, 1e6 / RED_ALONE_KELVIN.0);
+    if !(at(warm)?[0]..=at(cool)?[0]).contains(&red) {
+        return None;
+    }
+    for _ in 0..40 {
+        let mid = 0.5 * (cool + warm);
+        if at(mid)?[0] > red {
+            cool = mid;
+        } else {
+            warm = mid;
+        }
+    }
+    at(0.5 * (cool + warm)).map(|[_, green, blue]| [red, green, blue])
 }
 
 /// Reshape a flat row-major matrix into an invertible 3x3.

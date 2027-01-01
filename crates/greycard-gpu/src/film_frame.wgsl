@@ -66,6 +66,8 @@ const RENORM: u32 = 8u;
 @group(0) @binding(16) var o0: texture_storage_2d<r32float, write>;
 @group(0) @binding(17) var o1: texture_storage_2d<r32float, write>;
 @group(0) @binding(18) var o2: texture_storage_2d<r32float, write>;
+// The viewport's texture.
+@group(0) @binding(20) var view: texture_storage_2d<rgba16float, write>;
 // The kernels' taps, the grain's axes and sublayer curves.
 @group(0) @binding(19) var<storage, read> data: array<f32>;
 
@@ -185,7 +187,9 @@ fn coarse_rows(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c = q.ints.x + at.x;
     let fw = i32(q.size.z);
     var acc = 0.0;
-    for (var p = (c - 1) * d; p < (c + 2) * d; p++) {
+    let lo = (c - 1) * d;
+    let hi = (c + 2) * d;
+    for (var p = lo; p < hi; p++) {
         acc += tent(p, c, d) * ld(a0, mirror(p, fw), at.y);
     }
     put0(at, acc * (1.0 / f32(d)));
@@ -202,7 +206,9 @@ fn coarse_cols(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c = q.ints.y + at.y;
     let fh = i32(q.size.w);
     var acc = 0.0;
-    for (var p = (c - 1) * d; p < (c + 2) * d; p++) {
+    let lo = (c - 1) * d;
+    let hi = (c + 2) * d;
+    for (var p = lo; p < hi; p++) {
         acc += tent(p, c, d) * ld(a0, at.x, mirror(p, fh));
     }
     put0(at, acc * (1.0 / f32(d)));
@@ -278,6 +284,69 @@ fn pack_out(@builtin(global_invocation_id) gid: vec3<u32>) {
     textureStore(out, at, 0, vec4<f32>(ld(a0, at.x, at.y), 0.0, 0.0, 0.0));
     textureStore(out, at, 1, vec4<f32>(ld(a1, at.x, at.y), 0.0, 0.0, 0.0));
     textureStore(out, at, 2, vec4<f32>(ld(a2, at.x, at.y), 0.0, 0.0, 0.0));
+}
+
+// The picture as the viewport draws it: half floats rounded to nearest
+// (half.wgsl), each let in as `greycard_core::image::admit` lets it, so
+// no NaN or infinity reaches the texture filter. No mask in the alpha.
+@compute @workgroup_size(16, 16)
+fn view_out(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let at = place(gid);
+    if at.x < 0 {
+        return;
+    }
+    let v = vec3<f32>(
+        admitted(ld(a0, at.x, at.y)),
+        admitted(ld(a1, at.x, at.y)),
+        admitted(ld(a2, at.x, at.y)),
+    );
+    textureStore(view, at, halves_nearest(vec4<f32>(v, 0.0)));
+}
+
+// `greycard_core::image::admit`: a NaN as zero, the rest held to the
+// largest half float.
+fn admitted(v: f32) -> f32 {
+    if (bitcast<u32>(v) & 0x7fffffffu) > 0x7f800000u {
+        return 0.0;
+    }
+    return clamp(v, -65504.0, 65504.0);
+}
+
+// A guide cell's mean log luminance and its variance about it, over the
+// pixels of a picture `ints.xy` large, of which the planes are the
+// reduced one by `offs.x` (greycard-render's `GuideCells::of_reduced`):
+// `offs.y` pixels to a cell each way, the luminance's weights in `f`,
+// mid grey in `f.w`, and the floor in `g.x`.
+@compute @workgroup_size(16, 16)
+fn guide_cells(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let at = place(gid);
+    if at.x < 0 {
+        return;
+    }
+    let k = i32(q.offs.x);
+    let s = i32(q.offs.y);
+    let first = at * s;
+    let end = min(first + vec2<i32>(s, s), q.ints.xy);
+    let last = vec2<i32>(q.size.zw) - vec2<i32>(1, 1);
+    var sum = 0.0;
+    var squares = 0.0;
+    for (var y = first.y / k; y <= (end.y - 1) / k; y += 1) {
+        let wy = min((y + 1) * k, end.y) - max(y * k, first.y);
+        for (var x = first.x / k; x <= (end.x - 1) / k; x += 1) {
+            let wx = min((x + 1) * k, end.x) - max(x * k, first.x);
+            let p = min(vec2<i32>(x, y), last);
+            let rgb = vec3<f32>(ld(a0, p.x, p.y), ld(a1, p.x, p.y), ld(a2, p.x, p.y));
+            let v = max(log2(max(dot(q.f.xyz, rgb), 1e-6) / q.f.w), q.g.x);
+            let w = f32(wx * wy);
+            sum += w * v;
+            squares += w * v * v;
+        }
+    }
+    let n = f32((end.x - first.x) * (end.y - first.y));
+    let mean = sum / n;
+    textureStore(out, at, 0, vec4<f32>(mean, 0.0, 0.0, 0.0));
+    textureStore(out, at, 1, vec4<f32>(max(squares / n - mean * mean, 0.0), 0.0, 0.0, 0.0));
+    textureStore(out, at, 2, vec4<f32>(0.0, 0.0, 0.0, 0.0));
 }
 
 // Every pixel `f.x`: a mixture whose every weight is zero.

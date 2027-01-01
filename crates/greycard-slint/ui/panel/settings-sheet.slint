@@ -30,7 +30,9 @@
 // greycard keeps its files.
 import { Theme } from "../theme.slint";
 import { BindRow, CacheLine, ModelLine } from "../structs.slint";
-import { StripLook, StripRatings, StripTiling } from "../stores/strip-look.slint";
+import { StripLook, StripTiling } from "../stores/strip-look.slint";
+import { GridLook } from "../stores/grid-look.slint";
+import { RatingsAndFlagsDisplay } from "../stores/thumb-look.slint";
 import { ChoiceRow, MenuOption } from "../kit/mod.slint";
 import { Toggle, PanelButton, Segmented, ScrollPane, Meter, Heading, Rule, IconChoice, TextField } from "../controls.slint";
 
@@ -77,6 +79,84 @@ component BindChip inherits Rectangle {
     chip := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.listen(); }
+    }
+}
+
+/// Settings rows for what a thumbnail shows: file names, where ratings and
+/// flags go, and edit badges. The Filmstrip page and the Library page's grid
+/// both use them, each bound to its own look store.
+component ThumbLookRows inherits VerticalLayout {
+    in-out property <bool> names;
+    in-out property <RatingsAndFlagsDisplay> ratings;
+    in-out property <bool> marks;
+    /// Why the thumbnails have no room for lines around the picture, or empty
+    /// when they do. With a reason, File names and Below the frame are
+    /// disabled, a choice of Below shows as On the frame, and the reason is
+    /// said under the choice.
+    in property <string> no-lines;
+    /// The rows' shared label column.
+    in property <length> column;
+    out property <length> label-preferred: max(names-toggle.label-preferred,
+        ratings-row.label-preferred, marks-toggle.label-preferred);
+    /// Emitted after a choice changes, for the host to persist it.
+    callback chosen();
+
+    property <bool> lines: root.no-lines == "";
+    property <RatingsAndFlagsDisplay> ratings-at: !root.lines && root.ratings == RatingsAndFlagsDisplay.below
+        ? RatingsAndFlagsDisplay.photo : root.ratings;
+    property <[MenuOption]> places: [
+        // Settings: where each frame shows its rating and flag
+        { key: "below", label: @tr("Below the frame") },
+        { key: "photo", label: @tr("On the frame") },
+        { key: "hidden", label: @tr("Hidden") },
+    ];
+    spacing: Theme.space-3;
+
+    names-toggle := Toggle {
+        label: @tr("File names");
+        column: root.column;
+        enabled: root.lines;
+        follows: true;
+        checked: root.lines && root.names;
+        toggled => { root.names = !root.names; root.chosen(); }
+    }
+    VerticalLayout {
+        spacing: Theme.space-1;
+        ratings-row := ChoiceRow {
+            label: @tr("Ratings and flags");
+            column: root.column;
+            options: root.places;
+            why-not: [root.no-lines, "", ""];
+            current: root.ratings-at == RatingsAndFlagsDisplay.below ? "below"
+                : root.ratings-at == RatingsAndFlagsDisplay.photo ? "photo" : "hidden";
+            value: root.places[root.ratings-at == RatingsAndFlagsDisplay.below ? 0
+                : root.ratings-at == RatingsAndFlagsDisplay.photo ? 1 : 2].label;
+            selected(c) => {
+                root.ratings = c == "below" ? RatingsAndFlagsDisplay.below : c == "photo" ? RatingsAndFlagsDisplay.photo : RatingsAndFlagsDisplay.hidden;
+                root.chosen();
+            }
+        }
+        if !root.lines: Text {
+            text: root.no-lines;
+            font-size: Theme.font-xs;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        spacing: Theme.space-1;
+        marks-toggle := Toggle {
+            label: @tr("Edit badges");
+            column: root.column;
+            checked <=> root.marks;
+            toggled => { root.chosen(); }
+        }
+        Text {
+            text: @tr("Icons for edits, crops, denoising, and collections.");
+            font-size: Theme.font-xs;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
     }
 }
 
@@ -132,11 +212,11 @@ export component SettingsSheet inherits Rectangle {
     // return rows: one label width, the longest, so their controls line
     // up.
     property <length> grid-label-w: max(root.label-w, filter-bar-toggle.label-preferred, wheel-resizes-toggle.label-preferred,
-        double-click-measure.preferred-width, library-return-measure.preferred-width);
+        double-click-measure.preferred-width, library-return-measure.preferred-width, grid-thumbs.label-preferred,
+        grid-dividers-toggle.label-preferred);
     // The filmstrip's rows, sharing one label column.
     property <length> strip-label-w: max(root.label-w, strip-layout-row.label-preferred,
-        strip-dividers-toggle.label-preferred, strip-names-toggle.label-preferred,
-        strip-ratings-row.label-preferred, strip-marks-toggle.label-preferred);
+        strip-dividers-toggle.label-preferred, strip-thumbs.label-preferred);
     // Settings, Filmstrip: why a rating can't show below the frame
     property <string> no-room-below: @tr("Edge-to-edge has no space below the thumbnail.");
     // The Filmstrip page's choices, by key.
@@ -145,12 +225,6 @@ export component SettingsSheet inherits Rectangle {
         { key: "even", label: @tr("Fixed-width tiles") },
         { key: "shaped", label: @tr("Flexible-width tiles") },
         { key: "fitted", label: @tr("Edge-to-edge") },
-    ];
-    property <[MenuOption]> strip-rating-places: [
-        // Settings, Filmstrip: where each frame shows its rating and flag
-        { key: "below", label: @tr("Below the frame") },
-        { key: "photo", label: @tr("On the frame") },
-        { key: "hidden", label: @tr("Hidden") },
     ];
     // Settings: where a double-click on a photo in Library opens it
     property <string> double-click-label: @tr("Double-click opens");
@@ -207,6 +281,9 @@ export component SettingsSheet inherits Rectangle {
     /// Culling's Move on: the next frame after a rating, flag or label.
     in-out property <bool> move-on;
     callback move-on-changed();
+    /// A rating key pressed again clears the rating, as a label's does.
+    in-out property <bool> rating-key-clears;
+    callback rating-key-clears-changed();
     /// "Beside the raw" or "Hidden folder", as the row spells it.
     in-out property <string> sidecar-placement;
     in-out property <bool> xmp-sidecars;
@@ -261,6 +338,7 @@ export component SettingsSheet inherits Rectangle {
     /// The monitor's profile: as the panel's MONITOR section has it.
     in-out property <string> display-profile;
     in-out property <string> display-monitor;
+    in-out property <bool> monitor-follows;
     in property <string> display-file;
     in property <[string]> monitors;
     callback display-changed();
@@ -855,7 +933,18 @@ export component SettingsSheet inherits Rectangle {
                                         name: monitor-words.text;
                                         options: root.monitors;
                                         current <=> root.display-monitor;
-                                        selected(m) => { root.display-changed(); }
+                                        selected(m) => {
+                                            root.monitor-follows = false;
+                                            root.display-changed();
+                                        }
+                                    }
+                                }
+                                if root.display-profile == "System" && root.monitors.length > 1: HorizontalLayout {
+                                    padding-left: root.label-w + Theme.space-2;
+                                    Toggle {
+                                        label: @tr("Follow the window");
+                                        checked <=> root.monitor-follows;
+                                        toggled => { root.display-changed(); }
                                     }
                                 }
                                 if root.display-profile == "File": HorizontalLayout {
@@ -985,6 +1074,28 @@ export component SettingsSheet inherits Rectangle {
                                     checked <=> root.wheel-resizes;
                                     toggled => { root.wheel-resizes-changed(); }
                                 }
+                                grid-thumbs := ThumbLookRows {
+                                    column: root.grid-label-w + Theme.space-2;
+                                    names <=> GridLook.names;
+                                    ratings <=> GridLook.ratings;
+                                    marks <=> GridLook.marks;
+                                    chosen => { GridLook.chosen(); }
+                                }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    grid-dividers-toggle := Toggle {
+                                        label: @tr("Divider lines");
+                                        column: root.grid-label-w + Theme.space-2;
+                                        checked <=> GridLook.dividers;
+                                        toggled => { GridLook.chosen(); }
+                                    }
+                                    Text {
+                                        text: @tr("Shows a divider between thumbnails.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
                                 HorizontalLayout {
                                     spacing: Theme.space-2;
                                     double-click-words := Text { accessible-role: none; text: root.double-click-label; width: root.grid-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
@@ -1024,6 +1135,11 @@ export component SettingsSheet inherits Rectangle {
                                     label: @tr("Move on after a rating, flag, or label");
                                     checked <=> root.move-on;
                                     toggled => { root.move-on-changed(); }
+                                }
+                                rating-key-toggle := Toggle {
+                                    label: @tr("Clear a rating by pressing its key again");
+                                    checked <=> root.rating-key-clears;
+                                    toggled => { root.rating-key-clears-changed(); }
                                 }
                             }
                             Rule { }
@@ -1373,51 +1489,13 @@ export component SettingsSheet inherits Rectangle {
                                 spacing: root.row-gap;
                                 // File names and Below-the-frame ratings are disabled in
                                 // Edge-to-edge mode and restored when switching back to tiles.
-                                strip-names-toggle := Toggle {
-                                    label: @tr("File names");
+                                strip-thumbs := ThumbLookRows {
                                     column: root.strip-label-w + Theme.space-2;
-                                    enabled: !StripLook.fitted;
-                                    follows: true;
-                                    checked: StripLook.names-on;
-                                    toggled => { StripLook.names = !StripLook.names; StripLook.chosen(); }
-                                }
-                                VerticalLayout {
-                                    spacing: Theme.space-1;
-                                    strip-ratings-row := ChoiceRow {
-                                        label: @tr("Ratings and flags");
-                                        column: root.strip-label-w + Theme.space-2;
-                                        options: root.strip-rating-places;
-                                        why-not: [StripLook.fitted ? root.no-room-below : "", "", ""];
-                                        current: StripLook.ratings-at == StripRatings.below ? "below"
-                                            : StripLook.ratings-at == StripRatings.photo ? "photo" : "hidden";
-                                        value: root.strip-rating-places[StripLook.ratings-at == StripRatings.below ? 0
-                                            : StripLook.ratings-at == StripRatings.photo ? 1 : 2].label;
-                                        selected(c) => {
-                                            StripLook.ratings = c == "below" ? StripRatings.below : c == "photo" ? StripRatings.photo : StripRatings.hidden;
-                                            StripLook.chosen();
-                                        }
-                                    }
-                                    if StripLook.fitted: Text {
-                                        text: root.no-room-below;
-                                        font-size: Theme.font-xs;
-                                        color: Theme.text-muted;
-                                        wrap: word-wrap;
-                                    }
-                                }
-                                VerticalLayout {
-                                    spacing: Theme.space-1;
-                                    strip-marks-toggle := Toggle {
-                                        label: @tr("Edit badges");
-                                        column: root.strip-label-w + Theme.space-2;
-                                        checked <=> StripLook.marks;
-                                        toggled => { StripLook.chosen(); }
-                                    }
-                                    Text {
-                                        text: @tr("Icons for edits, crops, denoising, and collections.");
-                                        font-size: Theme.font-xs;
-                                        color: Theme.text-muted;
-                                        wrap: word-wrap;
-                                    }
+                                    names <=> StripLook.names;
+                                    ratings <=> StripLook.ratings;
+                                    marks <=> StripLook.marks;
+                                    no-lines: StripLook.fitted ? root.no-room-below : "";
+                                    chosen => { StripLook.chosen(); }
                                 }
                             }
                         }

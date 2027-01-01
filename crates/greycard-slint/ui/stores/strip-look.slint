@@ -4,13 +4,12 @@
 // View > Filmstrip, and Settings > Filmstrip. Rust computes row geometry from
 // these same choices (`strip::Look`) and persists them in settings.json.
 
+import { RatingsAndFlagsDisplay } from "thumb-look.slint";
+
 /// Filmstrip layout modes matching Rust's `strip::Tiling`: uniform-width tiles,
 /// aspect-adapted tiles, or frameless edge-to-edge thumbnails.
 export enum StripTiling { even, shaped, fitted }
 
-/// Placement for ratings and flags matching Rust's `strip::Ratings`: on the
-/// bottom tile row, overlaid on the thumbnail corner, or hidden.
-export enum StripRatings { below, photo, hidden }
 
 export global StripLook {
     in-out property <StripTiling> tiling: StripTiling.shaped;
@@ -19,7 +18,7 @@ export global StripLook {
     /// Saved tile display preferences. Edge-to-edge hides text rows but
     /// preserves these values for when the user switches back to tiles.
     in-out property <bool> names: true;
-    in-out property <StripRatings> ratings: StripRatings.below;
+    in-out property <RatingsAndFlagsDisplay> ratings: RatingsAndFlagsDisplay.below;
     /// Whether status badges (edits, crops, denoising, etc.) appear on the
     /// top-right corner of each thumbnail.
     in-out property <bool> marks: true;
@@ -30,11 +29,11 @@ export global StripLook {
 
     /// Effective visibility of the top and bottom tile text rows.
     out property <bool> names-on: !self.fitted && self.names;
-    out property <bool> ratings-on: !self.fitted && self.ratings == StripRatings.below;
+    out property <bool> ratings-on: !self.fitted && self.ratings == RatingsAndFlagsDisplay.below;
     /// Effective ratings placement: `below` falls back to `photo` in
     /// edge-to-edge mode because there is no bottom row.
-    out property <StripRatings> ratings-at: self.fitted && self.ratings == StripRatings.below
-        ? StripRatings.photo : self.ratings;
+    out property <RatingsAndFlagsDisplay> ratings-at: self.fitted && self.ratings == RatingsAndFlagsDisplay.below
+        ? RatingsAndFlagsDisplay.photo : self.ratings;
     /// True when the cell has at least one text row and therefore a full tile
     /// plate for color labels. Without a plate, color labels draw as a 3 px
     /// band below the thumbnail.
@@ -68,7 +67,7 @@ export global StripLook {
     /// checkmarks synchronized without string allocations.
     out property <int> state-key: (self.tiling == StripTiling.even ? 0 : self.fitted ? 1 : 2)
         + (self.names ? 4 : 0)
-        + (self.ratings == StripRatings.below ? 0 : self.ratings == StripRatings.photo ? 8 : 16)
+        + (self.ratings == RatingsAndFlagsDisplay.below ? 0 : self.ratings == RatingsAndFlagsDisplay.photo ? 8 : 16)
         + (self.marks ? 32 : 0)
         + (self.dividers ? 64 : 0);
 }

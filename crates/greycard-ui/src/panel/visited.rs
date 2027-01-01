@@ -292,6 +292,23 @@ enum Answer {
 }
 
 impl Visited {
+    /// The stacks compared, by the ids they were put back under.
+    pub(crate) fn renamed(&mut self, ids: &std::collections::HashMap<String, String>) {
+        let stops = self.back.iter_mut().chain(&mut self.forward);
+        let stops = stops.map(|s| &mut s.compared);
+        let after = match &mut self.sync {
+            ScreenSync::ApplyAfterLand { compared, .. } => Some(compared),
+            _ => None,
+        };
+        for compared in stops.chain([&mut self.compared]).chain(after) {
+            if let Compared::Stack(id) = compared
+                && let Some(new) = ids.get(id)
+            {
+                *id = new.clone();
+            }
+        }
+    }
+
     /// The browser lists `place` now, `left` the frame current on the
     /// list before it. The place here (a list read again) and no place
     /// (the export queue) move nothing; a place on the way a press

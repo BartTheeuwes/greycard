@@ -332,7 +332,7 @@ pub(crate) fn chosen_shape(st: &State, app: &App, edit: &Edit) -> Option<Compone
         .target
         .filter(|_| !app.get_crop_mode() && placing.is_none_or(Placing::is_drawing_gradient))
         .and_then(|i| edit.adjustments.get(i))
-        .and_then(|a| a.mask.components.get(app.get_component().max(0) as usize))
+        .and_then(|a| a.mask.components.get(chosen_row(app, &a.mask)?))
         .filter(|c| placing.is_none() || has_size(&c.shape))
         .cloned()
 }
@@ -386,6 +386,21 @@ impl Placing {
     /// A Linear or a Radial pressed and not yet let go.
     fn is_drawing_gradient(&self) -> bool {
         self.component.is_some() && matches!(self.kind, Shape::Linear { .. } | Shape::Radial { .. })
+    }
+
+    /// A `kind` tool for mask `index`, before its first press. It adds to
+    /// shape `component`, or starts a new shape for `None`.
+    fn new(kind: &str, mode: Mode, index: usize, component: Option<usize>) -> Self {
+        Self {
+            kind: Shape::of_kind(kind),
+            mode,
+            from: (0.0, 0.0),
+            index,
+            component,
+            boxed: false,
+            held: false,
+            drawn: Vec::new(),
+        }
     }
 }
 
@@ -559,12 +574,23 @@ pub(crate) fn component_invert(mask: &Mask) -> ModelRc<bool> {
     ))
 }
 
-/// Put the chosen shape's own controls on the panel.
+/// Index of the shape whose settings and handles are shown: the selected
+/// shape, or shape 0 of a single-shape mask when the mask itself is selected.
+pub(crate) fn chosen_row(app: &App, mask: &Mask) -> Option<usize> {
+    let n = mask.components.len();
+    match usize::try_from(app.get_component()) {
+        Ok(c) => (c < n).then_some(c),
+        Err(_) => (n == 1).then_some(0),
+    }
+}
+
+/// Populate the panel with the selected shape's controls (or shape 0 for a
+/// single-shape mask).
 pub(crate) fn show_component(mask: &Mask, app: &App) {
-    let i = (app.get_component().max(0) as usize).min(mask.components.len().saturating_sub(1));
-    app.set_component(i as i32);
-    match mask.components.get(i) {
-        Some(c) => {
+    let last = mask.components.len() as i32 - 1;
+    app.set_component(app.get_component().clamp(-1, last.max(0)));
+    match chosen_row(app, mask).map(|i| (i, &mask.components[i])) {
+        Some((i, c)) => {
             let feather = match c.shape {
                 Shape::Radial { feather, .. } => Some(feather),
                 _ => None,
@@ -583,6 +609,8 @@ pub(crate) fn show_component(mask: &Mask, app: &App) {
             ));
             show_range(&c.shape, app);
             app.set_component_kind(c.shape.name().into());
+            app.global::<crate::MasksState>()
+                .set_shape_kind(kind_said(&c.shape).into());
             app.set_component_heading(component_heading(mask, i).into());
         }
         None => {
@@ -590,6 +618,16 @@ pub(crate) fn show_component(mask: &Mask, app: &App) {
             app.set_component_kind("".into());
             app.set_component_heading("".into());
         }
+    }
+}
+
+/// A shape's kind in the window's language.
+pub(crate) fn kind_said(shape: &Shape) -> String {
+    match shape.name() {
+        // "Top" is also a place in the frame, so the catalog keeps this
+        // one under its own context.
+        "Top" => crate::i18n::text_in("clothing", "Top", &[]),
+        name => crate::i18n::text(name).to_string(),
     }
 }
 
@@ -723,7 +761,17 @@ fn models_of(kind: &str) -> &'static [&'static greycard_ai::Model] {
         "Sky" | "Landscape" => &[&greycard_ai::SKY],
         "Object" => &[&greycard_ai::SAM],
         "Part" => &[&greycard_ai::SAM3],
+        "Depth" => &[&greycard_ai::DEPTH],
         _ => &[],
+    }
+}
+
+/// The kind `shape`'s button has, as [`models_of`] takes it.
+fn kind_of(shape: &Shape) -> &'static str {
+    match shape {
+        Shape::Landscape { .. } => "Landscape",
+        Shape::Part { .. } => "Part",
+        shape => shape.name(),
     }
 }
 
@@ -851,6 +899,31 @@ pub(crate) fn offer_again(st: &mut State, kind: &str) {
         st.sheets
             .declined
             .retain(|d| !models.iter().any(|m| m.id == *d));
+    }
+}
+
+/// A preset pressed whose masks a model makes: asking for those shapes
+/// as their buttons do ([`offer_again`]), a "Not now" from earlier this
+/// session forgotten for each whose model is not here. The draw then
+/// offers the download; asked for even when the edit has the preset on
+/// already and nothing else would draw it.
+pub(crate) fn offer_for_preset(st: &mut State, app: &App, preset: &greycard_edit::Preset) {
+    if !preset
+        .sections
+        .contains(&greycard_edit::Section::Adjustments)
+    {
+        return;
+    }
+    let mut missing = false;
+    for a in preset.edit.adjustments.iter().filter(|a| a.enabled) {
+        for (_, c) in a.mask.live() {
+            let kind = kind_of(&c.shape);
+            missing |= model_missing(st, kind);
+            offer_again(st, kind);
+        }
+    }
+    if missing {
+        app.window().request_redraw();
     }
 }
 
@@ -1138,6 +1211,9 @@ pub(crate) fn bake_drawn(
         let (mut locals, _) =
             bake_locals(edit, &mut held.rasters, &mut held.learned, aspect, white);
         depth_locals(edit, &mut locals, held.depth.as_ref());
+        for local in &mut locals {
+            local.hold_back(|_, _| false);
+        }
         return (locals, Vec::new());
     }
     // Nothing held: nor are its masks, however the hold went.
@@ -1147,7 +1223,36 @@ pub(crate) fn bake_drawn(
     let (mut locals, mut wants) = bake_locals(edit, &mut d.rasters, &mut d.learned, aspect, white);
     so_far_locals(edit, &mut locals, &mut d.so_far, &wants);
     wants.extend(depth_locals(edit, &mut locals, depth.as_ref()));
+    // A shape with no model to make it, or whose model failed, leaves
+    // the picture alone where it would have decided, as in an export.
+    if !wants.is_empty() {
+        for (a, local) in edit.adjustments.iter().zip(&mut locals) {
+            local.hold_back(|i, shape| coming(st, (a.id, i), shape));
+        }
+    }
     (locals, wants)
+}
+
+/// Whether the mask of `shape` at `key`, not made yet, is on its way:
+/// asked of the worker and not failed, or about to be asked, its model
+/// and the runtime here. Not while either is still to be downloaded.
+fn coming(st: &State, key: Key, shape: &Shape) -> bool {
+    let d = &st.develop;
+    let asked = asked_as(shape);
+    let failed = |key: &Key| d.masks_failed.get(key).is_some_and(|(s, _)| *s == asked);
+    // One map serves every Depth shape, asked for under the first's key.
+    if shape.is_depth() {
+        let mut out = d.asked.iter().filter(|(_, s)| s.is_depth()).peekable();
+        if out.peek().is_some() {
+            return out.any(|(k, _)| !failed(k));
+        }
+    }
+    if failed(&key) {
+        return false;
+    }
+    d.asked.get(&key) == Some(&asked)
+        || (matches!(step_now(st, shape), Some(Step::Ask(_)))
+            && crate::panel::assets::runtime().is_ok())
 }
 
 /// Whether the Depth shape is offered, read again (the Masks tab shown,
@@ -1385,8 +1490,15 @@ pub(crate) fn learned_for(st: &mut State, file: &Path) {
 /// go. A mask made of a shape added or changed since was the user's to
 /// ask for, and is said on the status line once made.
 pub(crate) fn opened_with(st: &mut State, edit: &Edit) {
-    st.develop.opened_shapes = edit
-        .adjustments
+    st.develop.opened_shapes = learned_rows(edit);
+    st.develop.preset_shapes.clear();
+    st.develop.none_found.clear();
+    st.develop.sought.clear();
+}
+
+/// The shapes of `edit` a model makes, each as it is asked for.
+pub(crate) fn learned_rows(edit: &Edit) -> std::collections::HashMap<Key, Shape> {
+    edit.adjustments
         .iter()
         .flat_map(|a| {
             a.mask
@@ -1396,8 +1508,16 @@ pub(crate) fn opened_with(st: &mut State, edit: &Edit) {
                 .filter(|(_, c)| c.shape.is_learned() || c.shape.is_depth())
                 .map(move |(i, c)| ((a.id, i), asked_as(&c.shape)))
         })
-        .collect();
-    st.develop.sought.clear();
+        .collect()
+}
+
+/// A preset was laid over the open edit, which held `before`: the
+/// shapes it put there are its own.
+pub(crate) fn laid(st: &mut State, before: &std::collections::HashMap<Key, Shape>) {
+    st.develop.none_found.clear();
+    let now = learned_rows(&st.develop.edit);
+    let new = now.into_iter().filter(|(k, s)| before.get(k) != Some(s));
+    st.develop.preset_shapes.extend(new);
 }
 
 /// The shape a component's mask is asked of the worker as: its own, or
@@ -1742,6 +1862,9 @@ pub(crate) fn retract(st: &mut State, app: &App, key: Key, shape: &Shape) -> boo
         }
     }
     shown_as_one_step(st, app);
+    // Bump the row epoch so any open mask menu closes if this shape removal
+    // affected its mask.
+    app.set_mask_rows_epoch(app.get_mask_rows_epoch().wrapping_add(1));
     true
 }
 
@@ -1774,6 +1897,15 @@ fn tools_follow(st: &mut State, app: &App, key: Key, index: usize) {
     {
         row(&mut c.component);
     }
+}
+
+/// Where the chosen mask is once the edit is `now`: the place of that
+/// mask itself, which an Undo that brings back one above it moves, and
+/// none when it is gone, not the mask that took its place. Asked with the
+/// edit moved from still in place, as [`tools_after`] is.
+pub(crate) fn target_after(st: &State, now: &Edit) -> Option<usize> {
+    let id = st.develop.edit.adjustments.get(st.develop.target?)?.id;
+    now.adjustments.iter().position(|a| a.id == id)
 }
 
 /// The edit is about to be `now`, by an Undo, a Redo, or anything else that
@@ -1924,6 +2056,7 @@ pub(crate) fn shapes_renumbered(st: &mut State, id: u64, to: impl Fn(usize) -> O
     shift(&mut d.retries, row);
     shift(&mut d.part_asks, row);
     shift(&mut d.opened_shapes, row);
+    shift(&mut d.preset_shapes, row);
     shift(&mut d.tried, row);
     d.quiet = d.quiet.drain().filter_map(row).collect();
     d.part_dismissed = d.part_dismissed.drain().filter_map(row).collect();
@@ -2279,7 +2412,8 @@ fn take_back(st: &mut State, app: &App, index: usize, which: usize) {
 /// others). The crop's tools are the Crop tab's alone, and a tab
 /// change puts the rest down. Whether a develop is due: the
 /// defringe's dropper had its pass off so it could see the fringes,
-/// and putting it down puts the pass back.
+/// Neutral and a Color mask's had Film off, and putting them down puts
+/// those back.
 #[must_use]
 pub(crate) fn put_down(st: &mut State, app: &App) -> bool {
     settle_brush_row(st, app);
@@ -2318,8 +2452,22 @@ fn dropper_retargeted(st: &mut State, app: &App, was: Option<usize>) -> bool {
     }
 }
 
+/// The edit or the chosen shape changed under the dropper in hand, by a
+/// delete, an Undo, or a click in the list, the panel already showing
+/// it: a dropper whose button went with its mask or its Color shape goes
+/// down, or it would keep Film off with nothing on the panel to say so.
+/// Whether a develop is due ([`crate::panel::viewport::dropper_down`]).
+#[must_use]
+pub(crate) fn dropper_unshaped(st: &mut State, app: &App) -> bool {
+    if app.get_picking() == "Range" && app.get_component_kind() != "Color" {
+        crate::panel::viewport::dropper_down(st, app)
+    } else {
+        crate::panel::viewport::dropper_off_panel(st, app)
+    }
+}
+
 /// A panel control has changed with a mask chosen: a look slider moved
-/// turns Show mask off, so the edit is seen, and nothing the look does
+/// turns Show overlay off, so the edit is seen, and nothing the look does
 /// turns it on again. A slider back at its default is a mask with no
 /// edit, but one dragged from one side of zero to the other passes
 /// there too, and the red would flash. Off, it stays off until the
@@ -2360,8 +2508,18 @@ pub(crate) fn look_edited(st: &mut State, app: &App) {
 /// A plane already asked for and on its way counts as there, so a
 /// slider dragged on while that develop runs asks for no second one;
 /// the asking is recorded here.
+///
+/// Over a film's print the bands are the film's, which takes a mask's
+/// Detail before it prints: its next print is asked for with them
+/// (`edit::film_light_when_due`), and the finish needs none.
 pub(crate) fn detail_asks(st: &mut State, app: &App) -> bool {
-    let wants = read_edit(app, &st.develop.edit, st.develop.target).detail_wants();
+    let mut wants = read_edit(app, &st.develop.edit, st.develop.target).detail_wants();
+    if st.develop.drawn_kind.is_film() {
+        wants = greycard_edit::DetailWants {
+            sample: wants.sample,
+            ..Default::default()
+        };
+    }
     let (has, asked) = (st.develop.planes_wants, st.develop.planes_asked);
     let coming = greycard_edit::DetailWants {
         texture: has.texture || asked.texture,
@@ -2440,8 +2598,8 @@ fn arm_range_pick(app: &App, state: &Shared, kind: &str) {
 }
 
 /// The mask painted over the picture: the one whose row is under the
-/// pointer, whatever Show mask says, else the chosen one while Show
-/// mask is on and the mask is switched on, so turning a mask off shows
+/// pointer, whatever Show overlay says, else the chosen one while Show
+/// overlay is on and the mask is switched on, so turning a mask off shows
 /// at once. Its weight is the one the view already computes for every
 /// mask, so a hover asks for no develop.
 pub(crate) fn shown_mask(app: &App, target: Option<usize>) -> Option<usize> {
@@ -2491,7 +2649,7 @@ fn touched(raster: RasterRef) -> RasterRef {
 /// The shape whose row is under the pointer in the chosen mask's list,
 /// for the view to paint alone: a mask of that one shape, added, with
 /// no look and a whole Opacity, put after `locals`, and its place
-/// there. It shows whether Show mask is on or off, as a hovered mask's
+/// there. It shows whether Show overlay is on or off, as a hovered mask's
 /// row does ([`shown_mask`]). A brush shows all it touched
 /// ([`touched`]). None with no shape's row under the pointer, outside
 /// the Masks tab, or with `locals` already full.
@@ -2530,15 +2688,19 @@ pub(crate) fn lit_shape(
 }
 
 /// Keep the brush tool armed while a brush component is selected on the Masks
-/// tab, and disarm it when switching away to another shape or mask.
+/// tab, and disarm a brush or a picker when switching away to another shape
+/// or mask.
 fn brush_follows_choice(state: &Shared, app: &App) {
     let mut st = state.borrow_mut();
-    let chosen = usize::try_from(app.get_component()).ok();
+    let mask = st
+        .develop
+        .target
+        .and_then(|i| st.develop.edit.adjustments.get(i));
+    let chosen = mask.and_then(|a| chosen_row(app, &a.mask));
     let on_brush = app.get_panel_tab() == "Masks"
-        && st
-            .develop
-            .target
-            .and_then(|i| st.develop.edit.adjustments.get(i))
+        // Selecting the mask itself does not take up its only shape's brush.
+        && app.get_component() >= 0
+        && mask
             .zip(chosen)
             .and_then(|(a, c)| a.mask.components.get(c))
             .is_some_and(|c| c.shape.is_brush());
@@ -2549,17 +2711,98 @@ fn brush_follows_choice(state: &Shared, app: &App) {
         .map(|p| (p.kind.is_brush(), p.component));
     match (on_brush, held) {
         (true, Some((true, Some(c)))) if Some(c) == chosen => {}
-        (true, None | Some((true, _))) if st.develop.choosing.is_none() => {
+        (true, None | Some((true, _) | (false, Some(_)))) if st.develop.choosing.is_none() => {
             settle_brush_row(&mut st, app);
             put_tool_down(&mut st, app);
             drop(st);
-            app.invoke_add_shape("Brush".into(), Mode::Add.name().into());
+            continue_shape(state, app);
         }
         (false, Some((true, _))) => {
             settle_brush_row(&mut st, app);
             put_tool_down(&mut st, app);
         }
+        // Disarm an Object or Sky picker when switching away so clicks do
+        // not go to the unselected shape.
+        (_, Some((false, Some(c)))) if Some(c) != chosen => put_tool_down(&mut st, app),
         _ => {}
+    }
+}
+
+/// After an empty model result removes a shape and shifts selection, arm the
+/// brush if the newly selected row is a Brush. Leaves any active tool
+/// untouched.
+pub(crate) fn brush_after_retract(state: &Shared, app: &App) {
+    let st = state.borrow();
+    let free = st.develop.placing.is_none() && st.develop.choosing.is_none();
+    drop(st);
+    if free {
+        brush_follows_choice(state, app);
+    }
+}
+
+/// Put `placing` in hand with `hint` on the status line. Put anything else
+/// down first (`put_down`).
+fn take_tool(st: &mut State, app: &App, placing: Placing, hint: &str) {
+    app.global::<crate::MasksState>()
+        .set_tool_continues(placing.component.is_some());
+    let kind = placing.kind.name();
+    st.develop.placing = Some(placing);
+    tool_in_hand(st, app);
+    app.set_placing_into(true);
+    app.set_placing(kind.into());
+    crate::panel::deliver::show_hint(app, st, hint);
+}
+
+/// Take the selected Brush, Object, or Sky in hand again, so strokes or
+/// clicks go into it instead of a new shape. Does nothing for other shapes.
+fn continue_shape(state: &Shared, app: &App) {
+    let mut st = state.borrow_mut();
+    let Some(index) = st.develop.target else {
+        return;
+    };
+    let Some((id, c, kind, mode)) = st.develop.edit.adjustments.get(index).and_then(|a| {
+        let c = chosen_row(app, &a.mask)?;
+        let part = a.mask.components.get(c)?;
+        Some((a.id, c, part.shape.name(), part.mode))
+    }) else {
+        return;
+    };
+    let hint = match kind {
+        "Brush" | "Object" => placing_hint(kind),
+        // No clicks on a frame with no sky found, and only right-clicks
+        // without SAM. The status line says which.
+        "Sky" => {
+            let no_sky = st
+                .develop
+                .learned
+                .get(&(id, c))
+                .is_some_and(|(_, r)| r.data().iter().all(|&v| v == 0));
+            let have_sam = st
+                .develop
+                .store
+                .as_ref()
+                .is_some_and(|s| s.have(&greycard_ai::SAM));
+            match sky_pick(no_sky, have_sam) {
+                Ok(hint) => hint,
+                Err(why) => {
+                    crate::panel::plate::say_not_found(&mut st, app, why);
+                    return;
+                }
+            }
+        }
+        _ => return,
+    };
+    offer_again(&mut st, kind);
+    let develop = put_down(&mut st, app);
+    take_tool(
+        &mut st,
+        app,
+        Placing::new(kind, mode, index, Some(c)),
+        &hint,
+    );
+    drop(st);
+    if develop {
+        app.invoke_develop_changed();
     }
 }
 
@@ -2645,6 +2888,20 @@ fn activate_quick_brush(app: &App, state: &Shared, id: &str) {
     };
     if let Some(i) = existing {
         app.invoke_target_changed(i as i32 + 1);
+        // Select its brush shape, which takes the brush up.
+        let row = {
+            let st = state.borrow();
+            st.develop
+                .target
+                .and_then(|t| st.develop.edit.adjustments.get(t))
+                .and_then(|a| a.mask.components.iter().position(|c| c.shape.is_brush()))
+        };
+        if let Some(c) = row {
+            app.invoke_component_changed(c as i32);
+        } else if app.get_placing() != "Brush" {
+            // Its mask has other shapes and no brush: start one there.
+            app.invoke_add_shape("Brush".into(), "Add".into());
+        }
         // Asked for by name, it starts with the overlay off, though its
         // mask was the chosen one.
         app.set_show_mask(false);
@@ -2682,12 +2939,218 @@ fn activate_quick_brush(app: &App, state: &Shared, id: &str) {
     app.invoke_view_changed();
 }
 
+/// Read the panel's current state into `st.develop.edit` and save it so the
+/// mutation that follows records as its own history step.
+fn taken_in(st: &mut State, app: &App) {
+    let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    st.develop.edit = edit.clone();
+    crate::panel::edit::save_edit(st, edit);
+}
+
 /// Refresh the panel from `st.develop.edit` and record it as one history step.
 fn shown_as_one_step(st: &mut State, app: &App) {
     show_edit(st, &st.develop.edit, app, st.develop.target);
     let edit = st.develop.edit.clone();
     crate::panel::edit::save_edit(st, edit);
     crate::panel::history::show_history(st, app);
+}
+
+/// Duplicate mask `i` below itself, select the copy, and carry over its
+/// learned rasters so models do not re-run. Returns the copy's index, or
+/// `None` if the mask limit is reached.
+fn duplicate_at(st: &mut State, app: &App, i: usize) -> Option<usize> {
+    // An unused Quick Brush mask does not count toward the limit because
+    // it is removed below.
+    let unused =
+        st.develop.edit.adjustments.iter().any(|a| {
+            a.quick_brush.as_ref().is_some_and(|b| b.fresh) && a.mask.components.is_empty()
+        });
+    if st.develop.edit.adjustments.len() - usize::from(unused) >= MAX_LOCALS {
+        app.set_status(
+            tr!("at most {n} adjustment" | "at most {n} adjustments" % MAX_LOCALS).into(),
+        );
+        return None;
+    }
+    // As a delete: a tool in hand keeps the index it was armed for,
+    // which the insert below shifts.
+    put_tool_down(st, app);
+    taken_in(st, app);
+    let at = st.develop.edit.duplicate_mask(i)?;
+    let (from, to) = (
+        st.develop.edit.adjustments[at - 1].id,
+        st.develop.edit.adjustments[at].id,
+    );
+    let carried: Vec<_> = st
+        .develop
+        .learned
+        .iter()
+        .filter(|((id, _), _)| *id == from)
+        .map(|(&(_, c), v)| ((to, c), v.clone()))
+        .collect();
+    st.develop.learned.extend(carried);
+    st.develop.fresh_mask = None;
+    // Selecting the copy leaves an unused Quick Brush mask, so remove it.
+    let at = match discard_empty_brush(&mut st.develop.edit) {
+        Some(gone) if gone < at => at - 1,
+        _ => at,
+    };
+    st.develop.target = Some(at);
+    app.set_component(-1);
+    Some(at)
+}
+
+/// Sync `MasksState.invert_key` with the current `invert-mask` binding.
+pub(crate) fn show_invert_key(app: &App) {
+    let key = crate::keys::bound_now("invert-mask");
+    let key = crate::keys::platform(&key, cfg!(target_os = "macos"));
+    app.global::<crate::MasksState>().set_invert_key(key.into());
+}
+
+/// Handle a mask row context menu or shortcut action on mask `i`.
+/// Returns `true` if the edit changed and the viewport needs a redraw.
+fn mask_action(st: &mut State, app: &App, action: crate::MaskAction, i: usize) -> bool {
+    use crate::MaskAction;
+    match action {
+        // Refresh the menu's state for mask `i` before the popup opens.
+        MaskAction::Menu => {
+            let edit = read_edit(app, &st.develop.edit, st.develop.target);
+            let mask = edit.adjustments.get(i).map(|a| &a.mask);
+            app.set_menu_inverted(mask.is_some_and(|m| m.invert));
+            app.set_menu_has_shapes(mask.is_some_and(|m| !m.components.is_empty()));
+            let empty = edit
+                .adjustments
+                .iter()
+                .filter(|a| a.mask.components.is_empty());
+            app.set_empty_masks(empty.count() as i32);
+            false
+        }
+        MaskAction::Invert => {
+            taken_in(st, app);
+            let Some(a) = st.develop.edit.adjustments.get_mut(i) else {
+                return false;
+            };
+            a.mask.invert = !a.mask.invert;
+            shown_as_one_step(st, app);
+            true
+        }
+        MaskAction::DuplicateInvert => {
+            let Some(at) = duplicate_at(st, app, i) else {
+                return false;
+            };
+            let a = &mut st.develop.edit.adjustments[at];
+            a.mask.invert = !a.mask.invert;
+            shown_as_one_step(st, app);
+            true
+        }
+        MaskAction::Delete | MaskAction::DeleteEmpty | MaskAction::DeleteAll => {
+            // Disarm any active tool before removing masks, since `placing.index`
+            // would otherwise shift onto a different mask.
+            put_tool_down(st, app);
+            taken_in(st, app);
+            let kept_id = st
+                .develop
+                .target
+                .and_then(|t| st.develop.edit.adjustments.get(t))
+                .map(|a| a.id);
+            let before: Vec<u64> = st.develop.edit.adjustments.iter().map(|a| a.id).collect();
+            let masks = &mut st.develop.edit.adjustments;
+            match action {
+                MaskAction::Delete if i < masks.len() => {
+                    masks.remove(i);
+                }
+                MaskAction::DeleteEmpty => masks.retain(|a| !a.mask.components.is_empty()),
+                MaskAction::DeleteAll => masks.clear(),
+                _ => return false,
+            }
+            if masks.len() == before.len() {
+                return false;
+            }
+            masks_removed(st, &before);
+            // Keep the selected mask if it survived. Otherwise clear target
+            // so the Masks tab selects a neighbor.
+            st.develop.target =
+                kept_id.and_then(|id| st.develop.edit.adjustments.iter().position(|a| a.id == id));
+            shown_as_one_step(st, app);
+            true
+        }
+    }
+}
+
+/// Select mask `i`, counted from 1, or Global at 0, and show its settings.
+/// Any brush in hand goes down, and is taken up again by selecting its shape.
+/// `by_user` is false when the Masks tab selects a mask on its own, which
+/// leaves Show overlay as it was.
+fn select_mask(state: &Shared, app: &App, i: i32, by_user: bool) {
+    let mut st = state.borrow_mut();
+    // A brush, an object, or a sky left in hand keeps taking
+    // strokes and picks into the mask it was armed for
+    // (`placing.index`), not whichever this switches to: put
+    // it down first, as leaving the Masks tab already does.
+    if st.develop.placing.take().is_some() || st.develop.choosing.take().is_some() {
+        app.set_placing("".into());
+        crate::panel::deliver::drop_hint(app, &mut st);
+    }
+    // Reset a brush row left on Subtract first, so a Quick Brush's
+    // own Subtract setting is not mistaken for it.
+    settle_brush_row(&mut st, app);
+    st.develop.part_pending = None;
+    crate::panel::landscape::stopped(&mut st);
+    let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    st.develop.edit = edit;
+    let was = st.develop.target;
+    let red = (app.get_show_mask(), st.develop.show_mask_kept);
+    app.set_shape_lit(-1);
+    let mut target = (i > 0).then(|| i as usize - 1);
+    let mut discarded = false;
+    if target != was
+        && let Some(removed) = discard_empty_brush(&mut st.develop.edit)
+    {
+        discarded = true;
+        st.develop.fresh_mask = None;
+        target = target.map(|t| if t > removed { t - 1 } else { t });
+    }
+    st.develop.target = target.filter(|&t| t < st.develop.edit.adjustments.len());
+    let mut develop = dropper_retargeted(&mut st, app, was);
+    // Select the mask itself with no shape selected.
+    app.set_component(-1);
+    show_edit(&st, &st.develop.edit, app, st.develop.target);
+    // The chosen mask's own row leaves its Color shape's dropper no button.
+    develop |= dropper_unshaped(&mut st, app);
+    let brush = st.develop.target.and_then(|t| {
+        let a = &st.develop.edit.adjustments[t];
+        Some((a.quick_brush.clone()?, a.mask.components.is_empty()))
+    });
+    // An unused brush's mask gone from before the chosen one
+    // leaves another mask at the old place.
+    let chosen = discarded || st.develop.target != was;
+    if chosen && by_user {
+        shape_landed(&mut st, app);
+    }
+    crate::panel::parts::rearm(&mut st, app);
+    drop(st);
+    if develop {
+        app.invoke_develop_changed();
+    }
+    if let Some((brush, _)) = &brush {
+        show_brush(app, brush);
+    }
+    if !by_user {
+        app.window().request_redraw();
+        return;
+    }
+    if let Some((_, true)) = brush {
+        // With no shape to select yet, the mask stands for its brush.
+        app.invoke_add_shape("Brush".into(), "Add".into());
+        app.set_show_mask(false);
+        app.invoke_show_mask_toggled();
+    }
+    app.window().request_redraw();
+    // The chosen mask's own row clicked again chooses nothing:
+    // Show overlay is left as it was.
+    if !chosen {
+        app.set_show_mask(red.0);
+        state.borrow_mut().develop.show_mask_kept = red.1;
+    }
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
@@ -2736,6 +3199,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
+    shapes::install(app);
     // A mask's or a patch's row under the pointer or left: the view
     // drawn again with it lit or not.
     {
@@ -2760,72 +3224,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_target_changed(move |i| {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            let mut st = state.borrow_mut();
-            // A brush, an object or a sky left in hand keeps taking
-            // strokes and picks into the mask it was armed for
-            // (`placing.index`), not whichever this switches to: put
-            // it down first, as leaving the Masks tab already does.
-            if st.develop.placing.take().is_some() || st.develop.choosing.take().is_some() {
-                app.set_placing("".into());
-                crate::panel::deliver::drop_hint(&app, &mut st);
+            if let Some(app) = app_weak.upgrade() {
+                select_mask(&state, &app, i, true);
             }
-            st.develop.part_pending = None;
-            crate::panel::landscape::stopped(&mut st);
-            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            st.develop.edit = edit;
-            let was = st.develop.target;
-            let red = (app.get_show_mask(), st.develop.show_mask_kept);
-            app.set_shape_lit(-1);
-            let mut target = (i > 0).then(|| i as usize - 1);
-            let mut discarded = false;
-            if target != was
-                && let Some(removed) = discard_empty_brush(&mut st.develop.edit)
-            {
-                discarded = true;
-                st.develop.fresh_mask = None;
-                target = target.map(|t| if t > removed { t - 1 } else { t });
-            }
-            st.develop.target = target.filter(|&t| t < st.develop.edit.adjustments.len());
-            let develop = dropper_retargeted(&mut st, &app, was);
-            app.set_component(0);
-            show_edit(&st, &st.develop.edit, &app, st.develop.target);
-            let brush = st.develop.target.and_then(|t| {
-                let a = &st.develop.edit.adjustments[t];
-                a.quick_brush.clone().map(|brush| {
-                    let component = a.mask.components.iter().position(|c| c.shape.is_brush());
-                    (brush, component)
-                })
-            });
-            // An unused brush's mask gone from before the chosen one
-            // leaves another mask at the old place.
-            let chosen = discarded || st.develop.target != was;
-            if chosen {
-                shape_landed(&mut st, &app);
-            }
-            crate::panel::parts::rearm(&mut st, &app);
-            drop(st);
-            if develop {
-                app.invoke_develop_changed();
-            }
-            if let Some((brush, component)) = brush {
-                show_brush(&app, &brush);
-                app.set_component(component.unwrap_or(0) as i32);
-                app.invoke_add_shape("Brush".into(), "Add".into());
-                app.set_show_mask(false);
-                app.invoke_show_mask_toggled();
-            } else {
-                brush_follows_choice(&state, &app);
-            }
-            app.window().request_redraw();
-            // The chosen mask's own row clicked again chooses nothing:
-            // Show mask is left as it was, though a brush there was
-            // taken up again.
-            if !chosen {
-                app.set_show_mask(red.0);
-                state.borrow_mut().develop.show_mask_kept = red.1;
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_mask_reselected(move |i| {
+            if let Some(app) = app_weak.upgrade() {
+                select_mask(&state, &app, i, false);
             }
         });
     }
@@ -2894,14 +3302,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.window().request_redraw();
         });
     }
-    // A mask on its own, with no shape yet: the single way to start
-    // one now that a shape is chosen afterward, from the one "Add a
-    // shape" row the chosen mask always shows.
+    // Create an empty mask, used by the menu bar's New mask and as the
+    // first step when creating a mask with a chosen shape.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_new_mask(move || {
             let Some(app) = app_weak.upgrade() else {
-                return;
+                return false;
             };
             let mut st = state.borrow_mut();
             let mut without_empty = st.develop.edit.clone();
@@ -2910,7 +3317,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_status(
                     tr!("at most {n} adjustment" | "at most {n} adjustments" % MAX_LOCALS).into(),
                 );
-                return;
+                return false;
             }
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
             st.develop.edit = edit;
@@ -2945,6 +3352,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.invoke_develop_changed();
             }
             app.invoke_view_changed();
+            true
         });
     }
     // A shape added to the chosen adjustment's mask, joined by the
@@ -2961,25 +3369,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             offer_again(&mut st, kind.as_str());
-            if app.get_placing() == kind && app.get_placing_into() {
-                st.develop.placing = None;
-                app.set_placing("".into());
-                crate::panel::deliver::drop_hint(&app, &mut st);
-                return;
-            }
-            let chosen = app.get_component().max(0) as usize;
-            let sky_chosen = kind == "Sky"
-                && st
-                    .develop
-                    .edit
-                    .adjustments
-                    .get(index)
-                    .and_then(|a| a.mask.components.get(chosen))
-                    .is_some_and(|c| matches!(c.shape, Shape::Sky { .. }));
-            // A mask's first shape is always Add: there is nothing
-            // before it to join, take from or intersect with, and the
-            // Add/Subtract/Intersect row is left over from a shape
-            // added to some other mask earlier.
+            // A mask's first shape always adds, since there is nothing
+            // before it to subtract from or intersect with.
             let first_shape = st
                 .develop
                 .edit
@@ -2991,7 +3382,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             } else {
                 Mode::from_name(mode.as_str()).unwrap_or_default()
             };
-            if made_at_once(kind.as_str()) && !sky_chosen {
+            if made_at_once(kind.as_str()) {
                 let starts_fine = st.develop.subject_fine;
                 let edit = read_edit(&app, &st.develop.edit, st.develop.target);
                 st.develop.edit = edit;
@@ -3026,51 +3417,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 st.develop.fresh_mask = None;
                 st.develop.placing = None;
                 app.set_placing("".into());
+                crate::panel::deliver::drop_hint(&app, &mut st);
                 app.set_component(which as i32);
                 show_edit(&st, &st.develop.edit, &app, st.develop.target);
+                let develop = dropper_unshaped(&mut st, &app);
                 shape_landed(&mut st, &app);
                 drop(st);
                 app.invoke_view_changed();
+                if develop {
+                    app.invoke_develop_changed();
+                }
                 arm_range_pick(&app, &state, kind.as_str());
                 return;
-            }
-            // A brush chosen in the list takes more strokes rather
-            // than a new brush beside it; an object or a sky more picks.
-            let component = st
-                .develop
-                .edit
-                .adjustments
-                .get(index)
-                .and_then(|a| a.mask.components.get(chosen))
-                .filter(|c| {
-                    (kind == "Brush" && c.shape.is_brush())
-                        || (kind == "Object" && matches!(c.shape, Shape::Object { .. }))
-                        || (kind == "Sky" && matches!(c.shape, Shape::Sky { .. }))
-                })
-                .map(|_| chosen);
-            // Picks on a sky: none on a frame the gate found no sky in,
-            // and only negative ones without SAM; the status line says
-            // which rather than leaving clicks to do nothing.
-            let mut hint = placing_hint(kind.as_str());
-            if let Some(c) = component
-                && kind == "Sky"
-            {
-                let id = st.develop.edit.adjustments.get(index).map(|a| a.id);
-                let no_sky = id
-                    .and_then(|id| st.develop.learned.get(&(id, c)))
-                    .is_some_and(|(_, r)| r.data().iter().all(|&v| v == 0));
-                let have_sam = st
-                    .develop
-                    .store
-                    .as_ref()
-                    .is_some_and(|s| s.have(&greycard_ai::SAM));
-                match sky_pick(no_sky, have_sam) {
-                    Ok(h) => hint = h,
-                    Err(why) => {
-                        crate::panel::plate::say_not_found(&mut st, &app, why);
-                        return;
-                    }
-                }
             }
             // The shape taken up: whatever else was in hand (a
             // dropper above all, which the viewport would give the
@@ -3082,30 +3440,47 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // shape asked for, or the brush put down, puts the row back
             // (`settle_brush_row`), so the next brush asked for under
             // Add adds.
-            let joined = if kind == "Brush" && component.is_none() && joined == Mode::Subtract {
+            let joined = if kind == "Brush" && joined == Mode::Subtract {
                 app.set_brush_op(Op::Subtract.name().into());
                 st.develop.brush_row_cuts = true;
                 Mode::Add
             } else {
                 joined
             };
-            st.develop.placing = Some(Placing {
-                kind: Shape::of_kind(kind.as_str()),
-                mode: joined,
-                from: (0.0, 0.0),
-                index,
-                component,
-                boxed: false,
-                held: false,
-                drawn: Vec::new(),
-            });
-            tool_in_hand(&mut st, &app);
-            app.set_placing_into(true);
-            app.set_placing(kind.clone());
-            crate::panel::deliver::show_hint(&app, &mut st, &hint);
+            take_tool(
+                &mut st,
+                &app,
+                Placing::new(kind.as_str(), joined, index, None),
+                &placing_hint(kind.as_str()),
+            );
             drop(st);
             if develop {
                 app.invoke_develop_changed();
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.global::<crate::MasksState>().on_pick_toggled(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let held = {
+                let st = state.borrow();
+                let d = &st.develop;
+                d.placing.as_ref().is_some_and(|p| {
+                    p.component.is_some()
+                        && p.component
+                            == d.edit
+                                .adjustments
+                                .get(p.index)
+                                .and_then(|a| chosen_row(&app, &a.mask))
+                })
+            };
+            if held {
+                app.invoke_stop_placing();
+            } else {
+                continue_shape(&state, &app);
             }
         });
     }
@@ -3146,13 +3521,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(i) = st.develop.target else {
                 return;
             };
-            // A brush, an object or a sky in hand has its
+            // A brush, an object, or a sky in hand has its
             // `placing.component` shifted by the remove below: put it
             // down first, as deleting a mask does, rather than let a
             // later stroke land in the shape that slid into its place.
             put_tool_down(&mut st, &app);
-            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            st.develop.edit = edit;
+            taken_in(&mut st, &app);
             let c = c.max(0) as usize;
             if let Some(a) = st.develop.edit.adjustments.get_mut(i)
                 && c < a.mask.components.len()
@@ -3163,9 +3537,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 shape_removed(&mut st, id, c);
             }
             app.set_component(c.saturating_sub(1) as i32);
-            show_edit(&st, &st.develop.edit, &app, st.develop.target);
+            shown_as_one_step(&mut st, &app);
+            let develop = dropper_unshaped(&mut st, &app);
             drop(st);
+            // Arm the brush if the selected row is a Brush.
+            brush_follows_choice(&state, &app);
             app.invoke_view_changed();
+            if develop {
+                app.invoke_develop_changed();
+            }
         });
     }
     {
@@ -3236,8 +3616,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.window().request_redraw();
         });
     }
-    // A shape's own invert, beside it in its row rather than only in
-    // the card of whichever shape happens to be chosen.
+    // Invert one shape, from its menu, its key, or its settings.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_invert_shape_toggled(move |c| {
@@ -3280,10 +3659,27 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let mut st = state.borrow_mut();
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
             st.develop.edit = edit;
-            if let Some(a) = st.develop.edit.adjustments.get_mut(i.max(0) as usize) {
+            let idx = i.max(0) as usize;
+            let toggled = st.develop.edit.adjustments.get_mut(idx).map(|a| {
                 a.enabled = !a.enabled;
+                a.enabled
+            });
+            if let Some(enabled) = toggled
+                && st.develop.target == Some(idx)
+            {
+                app.set_adjustment_enabled(enabled);
             }
-            show_edit(&st, &st.develop.edit, &app, st.develop.target);
+            // Update only `adjustment_on` rather than calling `show_edit`:
+            // rebuilding `adjustment_names` recreates the row under the pointer,
+            // resetting `on-switch` and re-lighting the hover overlay.
+            app.set_adjustment_on(ModelRc::new(VecModel::from(
+                st.develop
+                    .edit
+                    .adjustments
+                    .iter()
+                    .map(|a| a.enabled)
+                    .collect::<Vec<_>>(),
+            )));
             drop(st);
             app.invoke_view_changed();
         });
@@ -3306,8 +3702,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             {
                 show_component(&a.mask, &app);
             }
+            let develop = dropper_unshaped(&mut st, &app);
             crate::panel::parts::rearm(&mut st, &app);
             drop(st);
+            if develop {
+                app.invoke_develop_changed();
+            }
             brush_follows_choice(&state, &app);
         });
     }
@@ -3319,7 +3719,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             let st = state.borrow();
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            show_names(&edit, &app);
+            // Update the existing model in place so Slint does not rebuild
+            // the rows and destroy the active inline name field.
+            let names = app.get_adjustment_names();
+            if names.row_count() == edit.adjustments.len() + 1 {
+                for (i, a) in edit.adjustments.iter().enumerate() {
+                    if names.row_data(i + 1).is_some_and(|n| n != a.name.as_str()) {
+                        names.set_row_data(i + 1, a.name.as_str().into());
+                    }
+                }
+            } else {
+                show_names(&edit, &app);
+            }
             if let Some((i, a)) = st
                 .develop
                 .target
@@ -3331,81 +3742,65 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.invoke_view_changed();
         });
     }
-    {
-        let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_delete_adjustment(move || {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            let mut st = state.borrow_mut();
-            let Some(i) = st.develop.target else {
-                return;
-            };
-            // A brush, an object or a sky left in hand has its
-            // `placing.index` shifted out from under it by the
-            // remove below — put it down first rather than let a
-            // later stroke or pick land in whatever mask slid into
-            // its place.
-            put_tool_down(&mut st, &app);
-            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            st.develop.edit = edit;
-            if i < st.develop.edit.adjustments.len() {
-                let id = st.develop.edit.adjustments.remove(i).id;
-                masks_removed(&mut st, &[id]);
-            }
-            st.develop.target = None;
-            show_edit(&st, &st.develop.edit, &app, None);
-            drop(st);
-            app.invoke_view_changed();
-        });
-    }
     // The mask list's menu. Duplicate mask: the mask copied just below
     // itself and chosen, one step of the history on its own, the
-    // panel's state before it recorded first. Its learned rasters go
-    // with it, so a model is not run again for what it has.
+    // panel's state before it recorded first.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_mask_duplicated(move |i| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let mut st = state.borrow_mut();
-            if st.develop.edit.adjustments.len() >= MAX_LOCALS {
-                app.set_status(
-                    tr!("at most {n} adjustment" | "at most {n} adjustments" % MAX_LOCALS).into(),
-                );
-                return;
-            }
-            // As a delete: a tool in hand keeps the index it was armed
-            // for, which the insert below shifts.
-            put_tool_down(&mut st, &app);
-            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            st.develop.edit = edit.clone();
-            crate::panel::edit::save_edit(&mut st, edit);
-            let Some(at) = st.develop.edit.duplicate_mask(i.max(0) as usize) else {
+            // No mask is selected at -1.
+            let Ok(i) = usize::try_from(i) else {
                 return;
             };
-            let (from, to) = (
-                st.develop.edit.adjustments[at - 1].id,
-                st.develop.edit.adjustments[at].id,
-            );
-            let carried: Vec<_> = st
-                .develop
-                .learned
-                .iter()
-                .filter(|((id, _), _)| *id == from)
-                .map(|(&(_, c), v)| ((to, c), v.clone()))
-                .collect();
-            st.develop.learned.extend(carried);
-            st.develop.fresh_mask = None;
-            st.develop.target = Some(at);
-            app.set_component(0);
-            show_edit(&st, &st.develop.edit, &app, st.develop.target);
-            let edit = st.develop.edit.clone();
-            crate::panel::edit::save_edit(&mut st, edit);
-            crate::panel::history::show_history(&st, &app);
+            let mut st = state.borrow_mut();
+            if duplicate_at(&mut st, &app, i).is_none() {
+                return;
+            }
+            shown_as_one_step(&mut st, &app);
+            // The copy is the chosen mask now: a dropper was the other's.
+            let develop = crate::panel::viewport::dropper_down(&mut st, &app);
             drop(st);
             app.invoke_view_changed();
+            if develop {
+                app.invoke_develop_changed();
+            }
+        });
+    }
+    // Mask row context menu and shortcut actions.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_mask_action(move |action, i| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            // No mask is selected at -1.
+            let Ok(i) = usize::try_from(i) else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let changed = mask_action(&mut st, &app, action, i);
+            let develop = changed
+                && if action == crate::MaskAction::DuplicateInvert {
+                    // The copy is the chosen mask now.
+                    crate::panel::viewport::dropper_down(&mut st, &app)
+                } else {
+                    dropper_unshaped(&mut st, &app)
+                };
+            drop(st);
+            if changed {
+                // Inverting does not change selection, so keep an unpainted
+                // brush armed.
+                if action != crate::MaskAction::Invert {
+                    brush_follows_choice(&state, &app);
+                }
+                app.invoke_view_changed();
+            }
+            if develop {
+                app.invoke_develop_changed();
+            }
         });
     }
     // Copy mask: that mask alone onto the mask clipboard, as the panel
@@ -3561,6 +3956,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 name,
             });
             placing.component = Some(which);
+            app.global::<crate::MasksState>().set_tool_continues(true);
             placing.from = at;
             placing.boxed = false;
             placing.held = app.get_place_shift();
@@ -3818,7 +4214,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 .develop
                 .target
                 .and_then(|i| st.develop.edit.adjustments.get(i))
-                .and_then(|a| a.mask.components.get(app.get_component().max(0) as usize))
+                .and_then(|a| a.mask.components.get(chosen_row(&app, &a.mask)?))
                 .map(|c| c.shape.clone())
             else {
                 return;
@@ -3876,12 +4272,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             } else {
                 shape.dragged(handle, p)
             };
-            let which = app.get_component().max(0) as usize;
             if let Some(c) = st
                 .develop
                 .target
                 .and_then(|i| st.develop.edit.adjustments.get_mut(i))
-                .and_then(|a| a.mask.components.get_mut(which))
+                .and_then(|a| {
+                    let which = chosen_row(&app, &a.mask)?;
+                    a.mask.components.get_mut(which)
+                })
             {
                 // Keep the Feather slider synced with feather handle drags so
                 // `read_edit` on the next frame does not revert the drag.
@@ -3914,7 +4312,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 .develop
                 .target
                 .and_then(|i| st.develop.edit.adjustments.get(i))
-                .and_then(|a| a.mask.components.get(app.get_component().max(0) as usize))
+                .and_then(|a| a.mask.components.get(chosen_row(&app, &a.mask)?))
                 .map(|c| &c.shape)
             else {
                 return false;
@@ -3937,6 +4335,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
 }
 
 pub(crate) mod pins;
+mod shapes;
 
 #[cfg(test)]
 mod tests;

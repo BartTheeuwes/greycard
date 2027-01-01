@@ -44,7 +44,8 @@ fn number(text: &str) -> Option<(f32, &str)> {
 
 /// The shown text as a field starts it: the number alone, without
 /// the + sign or the unit. "+0.40 EV" edits as "0.40", "-12%" as
-/// "-12", "1.50x" as "1.50"; a text with no number starts empty.
+/// "-12", "1.50x" as "1.50"; a text with no number starts empty. Slint
+/// writes the language's decimal mark, so a comma before a digit is one.
 pub(crate) fn editable(shown: &str) -> String {
     // Past a word before the number ("auto 0.75"), to its first digit
     // or the sign in front of it.
@@ -60,7 +61,10 @@ pub(crate) fn editable(shown: &str) -> String {
     let from = &shown[start..];
     let end = from
         .char_indices()
-        .find(|&(_, c)| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '\u{2212}'))
+        .find(|&(i, c)| {
+            let mark = c == ',' && from[i + 1..].starts_with(|n: char| n.is_ascii_digit());
+            !(c.is_ascii_digit() || mark || c == '.' || c == '-' || c == '\u{2212}')
+        })
         .map_or(from.len(), |(i, _)| i);
     from[..end].replace('\u{2212}', "-")
 }

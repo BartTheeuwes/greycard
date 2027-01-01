@@ -2,14 +2,14 @@
 //! their own; the presets in no group, under none; then each group,
 //! under its name. A preset's star makes it a favorite, and a favorite
 //! stays in its own section too. A header folds its section. A preset
-//! moves into a group, a new one or one there, and out of any; a group
-//! is renamed from its header.
+//! moves into a group, a new one or one there, and out of any, and is
+//! renamed; a group is renamed from its header.
 //!
 //! A group is a folder of the preset store (`preset::Store`). The
 //! favorites and the folds are the settings', written as they change:
 //! a favorite by its file's path under the store (`Store::key_of`),
-//! which a move or a group renamed here carries along, and a fold by
-//! its section's key ([`FAVORITES`], [`group_key`]).
+//! which a move or a rename here carries along, and a fold by its
+//! section's key ([`FAVORITES`], [`group_key`]).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -18,7 +18,7 @@ use greycard_edit::Error;
 use greycard_edit::preset::{self, Entry, Store};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use crate::panel::assets::refresh_presets;
+use crate::panel::assets::{off_thread, preset_shown, refresh_presets};
 use crate::{App, PresetRow, Shared, State, settings, tr};
 
 /// The Favorites section's fold key.
@@ -36,6 +36,8 @@ pub(crate) enum GroupAsked {
     New(PathBuf),
     /// A group's new name.
     Rename(String),
+    /// A new name for the preset whose file this is.
+    Preset(PathBuf),
 }
 
 /// The list's rows: the Favorites header and the favorites by name
@@ -58,13 +60,14 @@ pub(crate) fn rows(
     let folded = |key: &str| folds.iter().any(|f| f == key);
     let preset = |i: usize, e: &Entry, under: bool| PresetRow {
         header: false,
-        text: e.preset.name.as_str().into(),
+        text: preset_shown(&e.preset.name).into(),
         index: i as i32,
         group: group_of(e).unwrap_or_default().into(),
         favorite: favorite(e),
         folded: false,
         key: SharedString::new(),
         under,
+        shipped: e.preset.is_shipped(),
     };
     let header = |group: &str, key: &str| PresetRow {
         header: true,
@@ -75,6 +78,7 @@ pub(crate) fn rows(
         folded: folded(key),
         key: key.into(),
         under: false,
+        shipped: false,
     };
     let mut out = Vec::new();
     let mut favs: Vec<(usize, &Entry)> = presets
@@ -234,7 +238,7 @@ pub(crate) fn toggle_fold(st: &mut State, app: &App, key: &str) {
     show(st, app);
 }
 
-/// The default preset's key carried along a move or a group's rename:
+/// The default preset's key carried along a move or a rename:
 /// `new` gives the key its file has now, none for one that did not move.
 /// Before the list is read again, which reads the default's file.
 fn default_follows(st: &mut State, new: impl FnOnce(&str) -> Option<String>) {
@@ -329,27 +333,137 @@ fn rename_group(st: &mut State, app: &App, old: &str, new: &str) -> Result<(), S
     Ok(())
 }
 
+/// The words for a name a preset of the list has, in any group and any
+/// case, but for the one whose file is `but`; none for a free name.
+pub(crate) fn taken(st: &State, name: &str, but: Option<&std::path::Path>) -> Option<String> {
+    let has = |e: &&Entry| Some(e.path.as_path()) != but && preset::same_name(&e.preset.name, name);
+    let entry = st.develop.presets.iter().find(has)?;
+    Some(there_is(&entry.preset.name))
+}
+
+/// The words for a preset called `name` in the way.
+pub(crate) fn there_is(name: &str) -> String {
+    tr!("Another preset is already named \"{name}\".", name = name)
+}
+
+/// Rename the preset whose file is `path`, off the window's thread, the
+/// sheet up and taking nothing until it lands ([`renamed`]).
+fn rename_preset(st: &mut State, app: &App, path: PathBuf, new: &str) {
+    if let Some(why) = taken(st, new, Some(&path)) {
+        app.set_preset_group_sheet_error(why.into());
+        return;
+    }
+    let Some(store) = st.develop.preset_store.clone() else {
+        let why = tr!("no configuration folder to keep presets in");
+        app.set_preset_group_sheet_note(why.into());
+        return;
+    };
+    let Some(entry) = st.develop.presets.iter().find(|e| e.path == path) else {
+        let why = tr!("{} is no longer in the list", preset::stem_name(&path));
+        app.set_preset_group_sheet_note(why.into());
+        return;
+    };
+    let old = entry.preset.name.clone();
+    let key = store.key_of(&path);
+    // Read now: a list read again meanwhile finds no file of the old
+    // key and drops its star ([`prune`]).
+    let starred = key
+        .as_ref()
+        .is_some_and(|k| st.develop.preset_favorites.contains(k));
+    app.set_preset_group_sheet_note("".into());
+    app.set_preset_group_sheet_working(true);
+    let new = new.to_string();
+    let spawned = off_thread(
+        st,
+        app,
+        "greycard preset rename",
+        {
+            let (store, new) = (store.clone(), new.clone());
+            move || store.rename(&path, &new)
+        },
+        move |st, app, done| {
+            app.set_preset_group_sheet_working(false);
+            match done {
+                Ok(to) => {
+                    tracing::info!("preset {old} renamed {new}, {}", to.display());
+                    renamed(st, app, &old, &new, (key, store.key_of(&to)), starred);
+                    st.develop.preset_group_asked = None;
+                    app.set_preset_group_sheet_open(false);
+                }
+                Err(e) => {
+                    tracing::warn!("preset {old}: not renamed: {e}");
+                    app.set_preset_group_sheet_note(why(&e).into());
+                }
+            }
+        },
+    );
+    if let Err(e) = spawned {
+        tracing::warn!("preset rename: {e}");
+        app.set_preset_group_sheet_working(false);
+        app.set_preset_group_sheet_note(e.to_string().into());
+    }
+}
+
+/// A preset renamed on the disk: what this editor remembers it by goes
+/// along, its star and the default preset by its file's key, the
+/// import's preset by its name. The history's steps keep the name they
+/// were laid under, being a record of what was done.
+fn renamed(
+    st: &mut State,
+    app: &App,
+    old: &str,
+    new: &str,
+    keys: (Option<String>, Option<String>),
+    starred: bool,
+) {
+    if let (Some(from), Some(to)) = keys {
+        default_follows(st, |key| (key == from).then(|| to.clone()));
+        if starred && from != to {
+            st.develop.preset_favorites.retain(|f| *f != from);
+            st.develop.preset_favorites.push(to);
+            keep(st);
+        }
+    }
+    crate::panel::import::preset_renamed(st, app, old, new);
+    refresh_presets(st, app);
+}
+
 /// Put the group sheet up for `asked`, unless another sheet is up.
 fn ask(st: &mut State, app: &App, asked: GroupAsked) {
     if app.invoke_sheet_open() {
         return;
     }
-    let (name, verb) = match &asked {
-        GroupAsked::New(_) => (String::new(), tr!("Create")),
-        GroupAsked::Rename(group) => (group.clone(), tr!("Rename")),
+    let (title, name, verb) = match &asked {
+        GroupAsked::New(_) => (String::new(), String::new(), tr!("Create")),
+        GroupAsked::Rename(group) => (String::new(), group.clone(), tr!("Rename")),
+        GroupAsked::Preset(path) => {
+            let entry = st.develop.presets.iter().find(|e| e.path == *path);
+            let Some(entry) = entry.filter(|e| !e.preset.is_shipped()) else {
+                return;
+            };
+            (
+                tr!("Rename preset"),
+                entry.preset.name.clone(),
+                tr!("Rename"),
+            )
+        }
     };
+    app.set_preset_group_sheet_title(title.into());
     app.set_preset_group_sheet_name(name.into());
     app.set_preset_group_sheet_verb(verb.into());
     app.set_preset_group_sheet_note("".into());
+    app.set_preset_group_sheet_error("".into());
+    app.set_preset_group_sheet_working(false);
     st.develop.preset_group_asked = Some(asked);
     app.set_preset_group_sheet_open(true);
 }
 
 /// The group sheet answered: the preset moved into the group named,
-/// or the group renamed. A name that is nothing as a folder's keeps
-/// the sheet up, and so does a refusal, which it then says.
+/// the group renamed, or the preset. A name that is nothing as a
+/// folder's keeps the sheet up, and so does a refusal, which it then
+/// says.
 fn sheet_done(st: &mut State, app: &App) {
-    if !app.get_preset_group_sheet_open() {
+    if !app.get_preset_group_sheet_open() || app.get_preset_group_sheet_working() {
         return;
     }
     let typed = app.get_preset_group_sheet_name().trim().to_string();
@@ -357,6 +471,14 @@ fn sheet_done(st: &mut State, app: &App) {
         app.set_preset_group_sheet_open(false);
         return;
     };
+    if let GroupAsked::Preset(path) = &asked {
+        let path = path.clone();
+        st.develop.preset_group_asked = Some(asked);
+        if !typed.is_empty() {
+            rename_preset(st, app, path, &typed);
+        }
+        return;
+    }
     if preset::group_folder(&typed).is_none() {
         if !typed.is_empty() {
             app.set_preset_group_sheet_note(tr!("a group needs a name").into());
@@ -367,6 +489,7 @@ fn sheet_done(st: &mut State, app: &App) {
     let done = match &asked {
         GroupAsked::New(path) => move_preset(st, app, path, Some(&typed)),
         GroupAsked::Rename(old) => rename_group(st, app, old, &typed),
+        GroupAsked::Preset(_) => return,
     };
     match done {
         Ok(()) => app.set_preset_group_sheet_open(false),
@@ -444,6 +567,36 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_preset_rename(move |i| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let path = usize::try_from(i)
+                .ok()
+                .and_then(|i| st.develop.presets.get(i))
+                .map(|e| e.path.clone());
+            if let Some(path) = path {
+                ask(&mut st, &app, GroupAsked::Preset(path));
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_preset_group_sheet_edited(move |typed| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let st = state.borrow();
+            let error = match &st.develop.preset_group_asked {
+                Some(GroupAsked::Preset(path)) => taken(&st, &typed, Some(path)),
+                _ => None,
+            };
+            app.set_preset_group_sheet_error(error.unwrap_or_default().into());
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_preset_group_rename(move |group| {
             let Some(app) = app_weak.upgrade() else {
                 return;
@@ -465,6 +618,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
         });
     }
 }
+
+#[cfg(test)]
+mod rename_tests;
 
 #[cfg(test)]
 mod tests {

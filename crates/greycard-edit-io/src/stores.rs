@@ -31,7 +31,7 @@ impl Stores {
 
 impl Loader for Stores {
     fn profile(&self, name: &str) -> Option<Arc<Profile>> {
-        profiles::load(&profiles::path_in(self.profiles.as_deref(), name)?)
+        profiles::named_in(self.profiles.as_deref()?, name)
     }
 
     fn look(&self, name: &str, strength: f32, curve: DisplayCurve) -> Option<lut::Look> {

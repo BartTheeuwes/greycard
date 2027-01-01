@@ -631,6 +631,41 @@ pub fn auto_points(
     (black, white, measured)
 }
 
+/// The cells of the measuring grid that are the picture: inside the
+/// crop, or with none inside the picture area found in a holder, and
+/// never the holder's own ([`auto_points`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PictureCells {
+    width: usize,
+    height: usize,
+    read: Vec<bool>,
+}
+
+impl PictureCells {
+    /// Whether the point (`u`, `v`), in fractions of the frame, is in
+    /// one of them.
+    pub fn holds(&self, u: f32, v: f32) -> bool {
+        let at = |f: f32, n: usize| ((f * n as f32) as usize).min(n - 1);
+        self.read[at(v, self.height) * self.width + at(u, self.width)]
+    }
+}
+
+/// The cells of the scan `image`, not yet converted, that are the
+/// picture, as [`auto_points`] reads them with the crop's outline
+/// `measure`; none when that is the whole frame or nothing.
+pub fn picture_cells(image: &WorkingImage, measure: Option<[[f32; 2]; 4]>) -> Option<PictureCells> {
+    if image.width == 0 || image.height == 0 {
+        return None;
+    }
+    let grid = Grid::of(image);
+    let (read, measured) = read_cells(&grid, measure);
+    (measured.cells > 0 && measured.cells < read.len()).then_some(PictureCells {
+        width: grid.width,
+        height: grid.height,
+        read,
+    })
+}
+
 /// [`auto_points`], and the densities of the cells read, each after
 /// the base and the shift, for the neutral axis ([`neutral_axis`]).
 fn measure_cells(
@@ -648,8 +683,42 @@ fn measure_cells(
         );
     }
     let grid = Grid::of(image);
+    let (read, measured) = read_cells(&grid, measure);
+    let mut histogram = [[0u32; HISTOGRAM_BINS]; 3];
+    let mut densities = Vec::new();
+    for (t, _) in grid.cells.iter().zip(&read).filter(|(_, read)| **read) {
+        let d = [0, 1, 2].map(|c| relative_density(t[c], base[c]) + shift[c]);
+        for c in 0..3 {
+            let bin = ((d[c] - HISTOGRAM_LOW) / HISTOGRAM_STEP).max(0.0) as usize;
+            histogram[c][bin.min(HISTOGRAM_BINS - 1)] += 1;
+        }
+        densities.push(d);
+    }
+    let n = measured.cells;
+    if n == 0 {
+        return ([DEFAULT_BLACK; 3], [DEFAULT_WHITE; 3], measured, densities);
+    }
+    let at = |channel: usize, percentile: f32| -> f32 {
+        let want = (percentile * n as f32).ceil().max(1.0) as u32;
+        let mut seen = 0u32;
+        for (bin, count) in histogram[channel].iter().enumerate() {
+            seen += count;
+            if seen >= want {
+                return HISTOGRAM_LOW + (bin as f32 + 0.5) * HISTOGRAM_STEP;
+            }
+        }
+        HISTOGRAM_HIGH
+    };
+    let black = [0, 1, 2].map(|c| at(c, AUTO_BLACK_PERCENTILE));
+    let white = [0, 1, 2].map(|c| at(c, AUTO_WHITE_PERCENTILE));
+    (black, white, measured, densities)
+}
+
+/// Which of the grid's cells [`auto_points`] reads, row by row, and
+/// how they were found.
+fn read_cells(grid: &Grid, measure: Option<[[f32; 2]; 4]>) -> (Vec<bool>, Measured) {
     let (gw, gh) = (grid.width, grid.height);
-    let first = classify(&grid, |_| true);
+    let first = classify(grid, |_| true);
     let holders = first.iter().filter(|k| **k == Cell::Holder).count();
     let in_holder = holders as f32 >= HOLDER_PRESENT * first.len() as f32 && holders > 0;
     // In a holder with no crop, the clearest film is read again inside
@@ -670,7 +739,7 @@ fn measure_cells(
                     && (y0 + my..y1.saturating_sub(my)).contains(&y)
                     && first[i] != Cell::Holder
             };
-            classify(&grid, inside_rect)
+            classify(grid, inside_rect)
                 .into_iter()
                 .zip(&first)
                 .map(|(k, &f)| if f == Cell::Holder { f } else { k })
@@ -702,7 +771,7 @@ fn measure_cells(
     let any = |whole: bool| (0..gh).any(|gy| (0..gw).any(|gx| within(gx, gy, whole)));
     let whole = any(true);
     if measure.is_some() && !whole && !any(false) {
-        return measure_cells(image, base, shift, None);
+        return read_cells(grid, None);
     }
     let in_crop = |gx: usize, gy: usize| within(gx, gy, whole);
     let area = rect
@@ -722,8 +791,7 @@ fn measure_cells(
     // out, so the edge's mixed cells do not set the white.
     let near = (measure.is_none() && in_holder && area.is_none())
         .then(|| near_holder(&kinds, gw, gh, margin(gw), margin(gh)));
-    let mut histogram = [[0u32; HISTOGRAM_BINS]; 3];
-    let mut densities = Vec::new();
+    let mut read = vec![false; gw * gh];
     for gy in 0..gh {
         for gx in 0..gw {
             let i = gy * gw + gx;
@@ -753,33 +821,10 @@ fn measure_cells(
                 continue;
             }
             measured.cells += 1;
-            let t = grid.cells[i];
-            let d = [0, 1, 2].map(|c| relative_density(t[c], base[c]) + shift[c]);
-            for c in 0..3 {
-                let bin = ((d[c] - HISTOGRAM_LOW) / HISTOGRAM_STEP).max(0.0) as usize;
-                histogram[c][bin.min(HISTOGRAM_BINS - 1)] += 1;
-            }
-            densities.push(d);
+            read[i] = true;
         }
     }
-    let n = measured.cells;
-    if n == 0 {
-        return ([DEFAULT_BLACK; 3], [DEFAULT_WHITE; 3], measured, densities);
-    }
-    let at = |channel: usize, percentile: f32| -> f32 {
-        let want = (percentile * n as f32).ceil().max(1.0) as u32;
-        let mut seen = 0u32;
-        for (bin, count) in histogram[channel].iter().enumerate() {
-            seen += count;
-            if seen >= want {
-                return HISTOGRAM_LOW + (bin as f32 + 0.5) * HISTOGRAM_STEP;
-            }
-        }
-        HISTOGRAM_HIGH
-    };
-    let black = [0, 1, 2].map(|c| at(c, AUTO_BLACK_PERCENTILE));
-    let white = [0, 1, 2].map(|c| at(c, AUTO_WHITE_PERCENTILE));
-    (black, white, measured, densities)
+    (read, measured)
 }
 
 /// How near a cell must sit to a channel's line, in density, to be
@@ -2186,6 +2231,16 @@ mod tests {
         let (black, white, measured) = auto_points(&frame, SCAN_BASE, [0.0; 3], Some(crop));
         assert_points_near((black, white), alone, 0.03, "the frame cropped");
         assert_eq!(measured.area, None, "a crop is the picture area");
+        // The cells themselves, for what else reads the picture alone:
+        // its middle, and neither the holder nor the clear border.
+        for (how, measure) in [("whole", None), ("cropped", Some(crop))] {
+            let cells = picture_cells(&frame, measure).expect("part of the frame");
+            assert!(cells.holds(0.6, 0.5), "{how}");
+            for (u, v) in [(0.0, 0.0), (0.1, 0.5), (0.6, 0.94), (1.0, 1.0)] {
+                assert!(!cells.holds(u, v), "{how}: ({u}, {v})");
+            }
+        }
+        assert_eq!(picture_cells(&picture, None), None, "all of it");
     }
 
     #[test]

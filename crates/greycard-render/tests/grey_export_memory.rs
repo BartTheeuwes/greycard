@@ -35,9 +35,6 @@ fn peak_memory_of_a_100_mp_grey_export() {
     }
     let mut edit = Edit::default();
     edit.grain.amount = 0.3;
-    // The mixer's hue mean is planes of the frame's own, made before the
-    // output and larger than it, which would hide the output's share.
-    edit.mixer.enabled = false;
     let how = std::env::var("GREYCARD_GREY_EXPORT").unwrap_or_default();
     let space = match how.as_str() {
         "grey" => Space::GreyGamma22,

@@ -128,6 +128,10 @@ impl ExportArgs {
 /// names that this machine has not got or some of a folder's frames
 /// left out without the version named, an error (1) for a frame not
 /// written or a run that could not begin.
+///
+/// A run that began ends the process here, as the editor's `--export`
+/// does: its worker, stopped, may still be in a job, and the C library's
+/// exit would take the GPU's driver down under it.
 pub(crate) fn export(args: ExportArgs) -> Result<u8> {
     let presets = preset::Store::user();
     let cpu = args.cpu;
@@ -140,7 +144,7 @@ pub(crate) fn export(args: ExportArgs) -> Result<u8> {
     let finished = run(plan, lent(cpu));
     // The line a script wants, whichever way it went.
     eprintln!("{}", finished.line);
-    Ok(finished.code())
+    greycard_ai::runtime::end(finished.code())
 }
 
 /// The context the run's device stages go on: none under
@@ -159,6 +163,11 @@ fn lent(cpu: bool) -> greycard_engine::headless::Lent {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    /// Set in the process [`an_export_ends_its_own_process`] is run in, to
+    /// the folder it writes in.
+    #[cfg(unix)]
+    const EXPORT_IN: &str = "GREYCARD_TEST_EXPORT_IN";
 
     #[derive(Parser)]
     struct Line {
@@ -226,5 +235,65 @@ mod tests {
             crate::common::on_exists_named("overwrite").ok(),
             Some(OnExists::Overwrite)
         );
+    }
+
+    /// Not a test of its own: an export of one small frame to `to`, in
+    /// the process [`an_export_runs_no_exit_handler`] starts. An exit
+    /// handler, as the GPU's driver has, says it ran.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "ends its process; run by the test beside it"]
+    fn an_export_ends_its_own_process() {
+        unsafe extern "C" {
+            fn atexit(handler: extern "C" fn()) -> std::ffi::c_int;
+        }
+        extern "C" fn at_the_exit() {
+            eprintln!("EXPORT exit handlers ran");
+        }
+        let Some(dir) = std::env::var_os(EXPORT_IN).map(std::path::PathBuf::from) else {
+            return;
+        };
+        let frame = dir.join("frame.dng");
+        greycard_engine::testing::linear_dng(&frame, 64, 48, "Test", "Cam");
+        // SAFETY: the C library's own, given a plain function.
+        assert_eq!(unsafe { atexit(at_the_exit) }, 0);
+        let line = Line::try_parse_from([
+            "export".as_ref(),
+            frame.as_os_str(),
+            dir.join("out.jpg").as_os_str(),
+            "--cpu".as_ref(),
+            "--no-sidecars".as_ref(),
+        ])
+        .unwrap();
+        let code = super::export(line.args);
+        println!("EXPORT returned {code:?}");
+        std::process::exit(0);
+    }
+
+    /// An export's process ends with no exit handler run, its file and
+    /// its line written: the C library's exit would take the GPU's driver
+    /// down under a worker still in a job.
+    #[cfg(unix)]
+    #[test]
+    fn an_export_runs_no_exit_handler() {
+        let dir = greycard_engine::testing::scratch_dir("cli-export-end");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "export::tests::an_export_ends_its_own_process",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(EXPORT_IN, dir.as_os_str())
+            .output()
+            .expect("the export runs");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{said}\n{err}");
+        assert!(dir.join("out.jpg").is_file(), "{said}\n{err}");
+        assert!(err.contains("exported "), "its line: {err}");
+        assert!(!said.contains("EXPORT returned"), "{said}");
+        assert!(!err.contains("EXPORT exit handlers ran"), "{err}");
     }
 }

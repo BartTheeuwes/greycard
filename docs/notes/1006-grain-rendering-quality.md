@@ -356,7 +356,7 @@ the rebuild, implement `Model` for it and add it to the report's list.
 ```sh
 C=~/.cache/greycard/film
 GREYCARD_FILM_DATA=$C/spektrafilm-3bb2c2d \
-GREYCARD_FILM_EXTRA=$C/darktable-spektrafilm-b15cfe1 \
+GREYCARD_FILM_EXTRA=$C/darktable-spektrafilm-b15cfe1:$C/negs-bw-slides-980849c \
 cargo test --release -p greycard-film --test grain_tone \
     -- --ignored --nocapture
 ```
@@ -367,7 +367,7 @@ change. About a minute in a release build.
 
 It reads film profiles, which are not in the repository. The simplest
 way to get them is greycard's own download (Settings, Film,
-Download), which keeps both folders above in the cache folder
+Download), which keeps the three folders above in the cache folder
 (`~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on
 Windows, or `$XDG_CACHE_HOME`):
 
@@ -378,10 +378,9 @@ Windows, or `$XDG_CACHE_HOME`):
   list (`:` between them, `;` on Windows). darktable-spektrafilm's
   black and white profiles (Double-X, and the 2302 print film) come
   with the download; also its `packs/0.3.3/profiles` at commit
-  b15cfe1. Without them, the test measures color film alone. Negs'
-  black and white profiles (`data/profiles` at d3d6a6e) want the
-  reader pull request 786 brings; until it lands they are skipped,
-  and said so.
+  b15cfe1. So do Negs' black and white stocks, Multigrade paper, and
+  slides; also its `data/profiles` at commit 980849c. Without them,
+  the test measures color film alone.
 
 It prints three parts:
 
@@ -491,7 +490,7 @@ and white ones:
 | Color negatives, the model's grain (16 stocks) | 0.30 to 0.55 | 0.19 to 0.49 | 0.22 to 0.41 |
 | Black and white on 2302 (7 stocks) | 0.42 to 0.60 | 0.19 to 0.38 | 0.36 to 0.47 |
 | Black and white on Multigrade grade 2 (7 stocks) | 0.31 to 0.66, two humps | 0.05 to 0.10 | 0.55 to 0.63 |
-| Slides, scanned (5 stocks) | 0.50 to 0.67 | 0.44 to 0.51 | 0.54 to 0.70 |
+| Slides, scanned (19 stocks) | 0.50 to 0.67 | 0.21 to 0.51 | 0.44 to 0.70 |
 
 The peak is along the curve, the shares are of the peak at the
 harness's greys. The darkest output a print reaches, its paper's black
@@ -510,16 +509,14 @@ on the 0.1 patch. Nor does it hold slides, scanned, whose grain is a
 negative's with no print to narrow it, as the Boolean model's is. The
 roadmap's scans' 0.2 to 0.4 at the ends falls inside the band.
 
-The stocks are spektrafilm's color negatives, slides, and papers, and
-darktable-spektrafilm's Double-X and 2302. Negs' black and white
-stocks (Tri-X, HP5 Plus, FP4 Plus, Delta 3200, T-MAX 100, Acros II) and
-Multigrade paper, CC BY-SA from Fotufilm and spektrafilm's method,
-were read with the reader pull request 786 brings, which takes their
-one-channel rows (`greycard-film` on master does not yet); the black
-and white figures above are theirs, and Double-X's on 2302 is the one
-master's reader reproduces. Two things the pack lacks were stood in for: the
-tungsten films' taking light (a 3200 K black body), and the cine
-print films' projector lamp (2383 and 2393 are left out).
+The stocks are spektrafilm's color negatives, slides, and papers;
+darktable-spektrafilm's Double-X and 2302; and Negs' black and white
+stocks (Tri-X, HP5 Plus, FP4 Plus, Delta 3200, T-MAX 100, Acros II),
+Multigrade paper, and slides, CC BY-SA from Fotufilm and spektrafilm's
+method, all of them in greycard's download. Two things the pack
+lacks were stood in for: the tungsten films' taking light (a 3200 K
+black body), and the cine print films' projector lamp (2383 and 2393
+are left out).
 
 ## Limits
 

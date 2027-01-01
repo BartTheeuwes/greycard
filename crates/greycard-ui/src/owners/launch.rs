@@ -72,9 +72,13 @@ pub(crate) struct Launch {
     /// A capture waits for those to be chosen.
     pub(crate) awaiting_index: bool,
     /// The last folder, kept while the launch waits for the start
-    /// folder's view in the library: opened instead should the index
-    /// fail to open.
+    /// folder's view in the library, or the one restored: opened instead
+    /// should the index fail to open, or hold nothing of the one
+    /// restored.
     pub(crate) last_folder: Option<PathBuf>,
+    /// The view of the folder the last run had open, with those under
+    /// it, until its list lands: empty, it gives way to `last_folder`.
+    pub(crate) restored: Option<crate::roots::View>,
     /// The file to open once the window has its device: the first
     /// develop then runs where every later one does, so a screenshot
     /// or an export shows the same path a session would.

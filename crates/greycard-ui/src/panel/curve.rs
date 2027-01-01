@@ -300,7 +300,7 @@ pub(crate) fn backdrop<'a>(app: &App, develop: &'a crate::owners::Develop) -> Op
 }
 
 /// The mask the editor's histogram is weighed by, as the frame loop
-/// weighs the analyses: the one chosen, when the Selection toggle asks
+/// weighs the analyses: the one chosen, when the Mask toggle asks
 /// and its mask has something live in it.
 fn weighed_by(app: &App, develop: &crate::owners::Develop) -> Option<usize> {
     develop

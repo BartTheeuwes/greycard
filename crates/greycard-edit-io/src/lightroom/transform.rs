@@ -1426,7 +1426,7 @@ pub(crate) mod tests {
         let k = tilted.perspective(w, h).map(f64::from);
         let skew = skew_of(g);
         (
-            quarters.matrix().map(|r| r.map(f64::from)),
+            quarters.matrix(w, h).map(|r| r.map(f64::from)),
             Map {
                 turn: f64::from(g.angle).to_radians(),
                 skew,

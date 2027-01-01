@@ -1,5 +1,7 @@
 // The preset sheet: a name and what the preset carries (sections,
-// parts of them, masks), until saved or left.
+// parts of them, masks), until saved or left. Under a name a preset
+// has already Save is Replace, a line says why, and Enter goes to that
+// button rather than answering it.
 
 
 import { Theme } from "../theme.slint";
@@ -10,12 +12,23 @@ import { CarryRow } from "../structs.slint";
 export component PresetSheet inherits Rectangle {
     in-out property <bool> preset-open;
     in-out property <string> preset-name;
+    /// A preset of this name is there; empty when none is.
+    in property <string> preset-taken;
+    callback preset-name-edited(string);
     in property <[CarryRow]> preset-rows;
     in property <int> preset-lines;
     callback preset-row-toggled(int);
     callback preset-all(bool);
     callback preset-join-chosen(bool);
     callback preset-saved();
+    // Enter, from the field or a check.
+    function entered() {
+        if (root.preset-taken != "") {
+            save.focus();
+        } else {
+            root.preset-saved();
+        }
+    }
 
     background: #000000a0;
     TouchArea { clicked => { root.preset-open = false; } }
@@ -43,7 +56,7 @@ export component PresetSheet inherits Rectangle {
                 // Enter on a check: Save, as in the field, once there
                 // is a name to save under.
                 if (e.text == Key.Return) {
-                    if (!e.repeat && root.preset-name != "") { root.preset-saved(); }
+                    if (!e.repeat && root.preset-name != "") { root.entered(); }
                     return accept;
                 }
                 return reject;
@@ -62,8 +75,15 @@ export component PresetSheet inherits Rectangle {
                     placeholder-text: @tr("Name");
                     // Named as its hint says.
                     name: self.placeholder-text;
-                    accepted(t) => { root.preset-saved(); }
+                    edited(t) => { root.preset-name-edited(t); }
+                    accepted(t) => { root.entered(); }
                     init => { self.focus(); }
+                }
+                if root.preset-taken != "": taken := Text {
+                    text: root.preset-taken;
+                    font-size: Theme.font-sm;
+                    color: Theme.warn-yellow;
+                    wrap: word-wrap;
                 }
                 Text {
                     text: @tr("Checked: only what differs from the defaults.");
@@ -88,7 +108,7 @@ export component PresetSheet inherits Rectangle {
                         clicked => { root.preset-open = false; }
                     }
                     save := PanelButton {
-                        text: @tr("Save");
+                        text: root.preset-taken != "" ? @tr("Replace") : @tr("Save");
                         icon: @image-url("../icons/save.svg");
                         primary: true;
                         enabled: root.preset-name != "";

@@ -117,8 +117,9 @@ export component CropSection inherits Section {
                 primary: root.crop-mode;
                 clicked => { root.crop-clicked(); }
             }
-            // A drag outside the crop turns the picture and one inside
-            // moves the crop: this one shot makes the next drag draw
+            // A drag from the photo outside the crop draws a new one,
+            // one inside moves the crop, and one from off the photo
+            // turns the picture: this one shot makes the next drag draw
             // wherever it starts, as Alt does for a drag. As the Level
             // does, it brings crop mode with it.
             draw-button := PanelButton {
@@ -459,6 +460,29 @@ export component PerspectiveSection inherits Section {
     in-out property <float> geo-stretch;
     in-out property <float> geo-shear;
     in-out property <float> geo-strength: 100;
+    /// The anamorphic lens's squeeze, by its name in the list: Off, a
+    /// lens's, or Custom, whose number is `desqueeze-custom`.
+    in-out property <string> desqueeze-name: "Off";
+    in-out property <string> desqueeze-custom;
+    /// One picked, the name set first; or the number typed and
+    /// accepted or left.
+    callback desqueeze-picked();
+    callback desqueeze-typed();
+    // The Custom box has the keys, and holds typing not yet taken.
+    property <bool> squeeze-focused: false;
+    property <bool> squeeze-typing: false;
+    // The box goes with a pick, a paste, or an undo that is not Custom:
+    // the keys it had go back to the window, its typing dropped.
+    property <bool> squeeze-custom: root.desqueeze-name == "Custom";
+    changed squeeze-custom => {
+        if (!root.squeeze-custom) {
+            root.squeeze-typing = false;
+            if (root.squeeze-focused) {
+                root.squeeze-focused = false;
+                Typing.close-all();
+            }
+        }
+    }
     /// One of the section's sliders being set, as the Angle slider's
     /// `angle-moving`: the viewport lays its grid on.
     in-out property <bool> perspective-moving;
@@ -664,6 +688,58 @@ export component PerspectiveSection inherits Section {
                 changed moving => {
                     root.moved();
                     if (!root.perspective-moving) { root.geometry-settled(); }
+                }
+            }
+        }
+        // An anamorphic lens's squeeze undone: the long side made that
+        // many times as long, exactly. Its own row and not the Stretch,
+        // which is by eye and goes with the tilts.
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            // Perspective section: undoes the squeeze of an anamorphic lens
+            desqueeze-words := Text { accessible-role: none; text: @tr("Desqueeze"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+            desqueeze-box := IconChoice {
+                // The panel's Tab is the window's: no stop here.
+                tab-stop: false;
+                name: desqueeze-words.text;
+                // greycard_edit::geometry::SQUEEZES, between Off and Custom.
+                options: ["Off", "1.33", "1.5", "1.8", "2", "Custom"];
+                labels: [@tr("Off"), "1.33×", "1.5×", "1.8×", "2×", @tr("Custom")];
+                current: root.desqueeze-name;
+                selected(v) => {
+                    if (v != root.desqueeze-name) {
+                        root.desqueeze-name = v;
+                        root.desqueeze-picked();
+                    }
+                }
+            }
+        }
+        if root.desqueeze-name == "Custom": HorizontalLayout {
+            spacing: Theme.space-2;
+            Text { text: @tr("Custom"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+            custom-desqueeze-field := TextField {
+                text <=> root.desqueeze-custom;
+                placeholder-text: "1.33";
+                // Perspective section: the box for a squeeze not in the list
+                name: @tr("Custom desqueeze");
+                // Enter or Escape gives the keys back to the window.
+                accepted(t) => {
+                    root.squeeze-typing = false;
+                    root.desqueeze-typed();
+                    Typing.done += 1;
+                }
+                edited(t) => { root.squeeze-typing = true; }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) { Typing.done += 1; return accept; }
+                    return reject;
+                }
+                changed has-focus => {
+                    root.squeeze-focused = self.has-focus;
+                    Typing.box-focus(self.has-focus);
+                    if (!self.has-focus && root.squeeze-typing) {
+                        root.squeeze-typing = false;
+                        root.desqueeze-typed();
+                    }
                 }
             }
         }

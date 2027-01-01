@@ -1,6 +1,6 @@
 //! The straighten and crop on the CPU: the leveled plane's frame
-//! resampled from the working image, Catmull-Rom when turned, plain
-//! pixels when not. The reference the shader is held to.
+//! resampled from the working image, Catmull-Rom when turned or
+//! desqueezed, plain pixels when not. The reference the shader is held to.
 
 use crate::edges::Past;
 use greycard_core::image::WorkingImage;
@@ -56,34 +56,44 @@ fn held<const N: usize>(
     }
 }
 
+/// Four taps by their weights, a channel at a time, each held to the
+/// range of the middle two, which the position is between.
+#[inline]
+fn held_sum<const N: usize>(w: [f32; 4], v: [[f32; N]; 4]) -> [f32; N] {
+    std::array::from_fn(|c| {
+        let [a, b, d, e] = v.map(|px| px[c]);
+        let sum = w[0] * a + w[1] * b + w[2] * d + w[3] * e;
+        sum.max(b.min(d)).min(b.max(d))
+    })
+}
+
 /// The pixels `load` gives at a position, pixel centers at halves,
-/// Catmull-Rom.
+/// Catmull-Rom along the rows and then between them, each sum held to
+/// the two samples the position is between, as the lens correction's is
+/// (`greycard_core::develop::lens::sample_cubic`): the kernel's outer
+/// taps weigh under zero, and beside a star they would leave a channel
+/// at nothing, a black or a colored dot.
 #[inline]
 fn cubic_by<const N: usize>(load: impl Fn(i64, i64) -> [f32; N], x: f32, y: f32) -> [f32; N] {
     let fx = (x - 0.5).floor();
     let fy = (y - 0.5).floor();
     let wx = weights(x - 0.5 - fx);
     let wy = weights(y - 0.5 - fy);
-    let mut out = [0f32; N];
-    for (j, wyj) in wy.iter().enumerate() {
+    let rows = std::array::from_fn(|j| {
         let sy = fy as i64 + j as i64 - 1;
-        for (i, wxi) in wx.iter().enumerate() {
-            let sx = fx as i64 + i as i64 - 1;
-            let px = load(sx, sy);
-            let wgt = wxi * wyj;
-            for (o, v) in out.iter_mut().zip(px) {
-                *o += wgt * v;
-            }
-        }
-    }
-    out
+        held_sum(
+            wx,
+            std::array::from_fn(|i| load(fx as i64 + i as i64 - 1, sy)),
+        )
+    });
+    held_sum(wy, rows)
 }
 
 /// The most pixels a frame may have past its source's own: 200 MP,
-/// 2.4 GB of three f32 channels before the finish copies it. Twice a
-/// panorama's canvas cap and above any still camera's single frame
-/// (150 MP the largest), so only a crop dragged far out to a
-/// keystone's bounds, which may reach 64 times the source, meets it.
+/// 2.4 GB of three f32 channels before the finish copies it. Above any
+/// still camera's single frame (150 MP the largest), so only a crop
+/// dragged far out to a keystone's bounds, which may reach 64 times the
+/// source, meets it; a panorama past it is held to its own size.
 /// The finish frames the masks' detail bands at the same size beside
 /// the picture, so the peak is several times one frame. A frame no
 /// larger than its source is never refused: the source is already
@@ -125,6 +135,17 @@ pub fn limit_for(width: usize, height: usize) -> usize {
     MAX_FRAME_PIXELS.max(width.saturating_mul(height))
 }
 
+/// [`limit_for`] a source drawn under `geometry`: a desqueezed picture
+/// is its source at another shape, so its own size is the source's by
+/// the squeeze, and whole it is never refused.
+fn limit_under(geometry: &Geometry, width: usize, height: usize) -> usize {
+    if !geometry.desqueezed() {
+        return limit_for(width, height);
+    }
+    let (w, h) = geometry.plane_size(width as f32, height as f32);
+    limit_for(w.ceil() as usize, h.ceil() as usize)
+}
+
 /// The frame of `geometry` cut from `image`. A geometry drawn at
 /// another size than its source's comes here with its crop decided at
 /// the source's (`Geometry::decided_at`), as does a frame the camera
@@ -145,7 +166,7 @@ pub fn apply_past(
     if geometry.is_identity_on(image.width as f32, image.height as f32, None) {
         return Ok(image.clone());
     }
-    let limit = limit_for(image.width, image.height);
+    let limit = limit_under(geometry, image.width, image.height);
     let size = (image.width, image.height);
     let (data, width, height) = match past {
         Past::Held => frame_of(
@@ -178,7 +199,7 @@ pub fn apply_plane(
         held::<1>(data, width, height),
         (width, height),
         geometry,
-        limit_for(width, height),
+        limit_under(geometry, width, height),
     )
 }
 
@@ -285,7 +306,7 @@ pub fn apply_at_past(
     size: (usize, usize),
     past: Past<'_>,
 ) -> Result<WorkingImage, TooLarge> {
-    let limit = limit_for(image.width, image.height);
+    let limit = limit_under(geometry, image.width, image.height);
     let source = (image.width, image.height);
     let (data, width, height) = match past {
         Past::Held => frame_at_of(
@@ -317,7 +338,7 @@ pub fn apply_plane_at(
         (width, height),
         geometry,
         size,
-        limit_for(width, height),
+        limit_under(geometry, width, height),
     )
 }
 
@@ -538,6 +559,35 @@ mod tests {
         }
     }
 
+    /// Stars on a night sky, turned: no pixel of the frame darker than
+    /// the sky or brighter than the stars, in the picture and in a
+    /// plane, where the bare kernel goes far under both.
+    #[test]
+    fn a_turned_star_leaves_no_dark_ring_round_it() {
+        let (w, h) = (96, 64);
+        let (sky, star) = (0.002f32, 1.0f32);
+        let mut image = WorkingImage::new(w, h);
+        image.data.fill(sky);
+        for y in (5..h - 5).step_by(9) {
+            for x in (5..w - 5).step_by(11) {
+                for (dy, dx) in [(0, 0), (0, 1), (1, 0)] {
+                    image.data[((y + dy) * w + x + dx) * 3..][..3].fill(star);
+                }
+            }
+        }
+        let turned = Geometry {
+            angle: 7.0,
+            aspect: Aspect::Original,
+            ..Default::default()
+        };
+        let out = apply(&image, &turned).unwrap();
+        let plane: Vec<f32> = image.data.iter().step_by(3).copied().collect();
+        let (plane, ..) = apply_plane(&plane, w, h, &turned).unwrap();
+        for v in out.data.iter().chain(&plane) {
+            assert!((sky..=star).contains(v), "{v}");
+        }
+    }
+
     #[test]
     fn a_crop_takes_exact_pixels_and_a_turn_keeps_a_ramp() {
         let image = ramp(64, 48);
@@ -648,6 +698,88 @@ mod keystone {
         );
     }
 
+    /// A desqueeze is one resample of one side, on a frame lying and one
+    /// on end: the export is the source's size at the factor, a row or a
+    /// column of a slow picture is the source's read that much finer,
+    /// and nothing moves along the other side.
+    #[test]
+    fn a_desqueeze_resamples_the_long_side_alone() {
+        let f = 1.5f32;
+        let g = Geometry {
+            desqueeze: f,
+            ..Default::default()
+        };
+        for (w, h) in [(96usize, 64usize), (64, 96)] {
+            let mut image = WorkingImage::new(w, h);
+            for y in 0..h {
+                for x in 0..w {
+                    let k = (y * w + x) * 3;
+                    image.data[k] = x as f32;
+                    image.data[k + 1] = y as f32;
+                }
+            }
+            let (fx, fy) = if w > h { (f, 1.0) } else { (1.0, f) };
+            let out = apply(&image, &g).unwrap();
+            assert_eq!(
+                (out.width, out.height),
+                ((w as f32 * fx) as usize, (h as f32 * fy) as usize)
+            );
+            for oy in 6..out.height - 6 {
+                for ox in 6..out.width - 6 {
+                    let k = (oy * out.width + ox) * 3;
+                    let want = ((ox as f32 + 0.5) / fx - 0.5, (oy as f32 + 0.5) / fy - 0.5);
+                    assert!(
+                        (out.data[k] - want.0).abs() < 1e-2
+                            && (out.data[k + 1] - want.1).abs() < 1e-2,
+                        "{ox},{oy}: {:?} vs {want:?}",
+                        &out.data[k..k + 2]
+                    );
+                }
+            }
+        }
+        // The largest sources whole at the strongest squeeze, past the
+        // frame limit by their own size alone.
+        let most = Geometry {
+            desqueeze: 2.0,
+            ..Default::default()
+        };
+        assert!(limit_under(&most, 14_204, 10_652) >= 2 * 14_204 * 10_652);
+        assert_eq!(
+            limit_under(&Geometry::default(), 100, 100),
+            MAX_FRAME_PIXELS
+        );
+    }
+
+    /// A cropped desqueeze reads between pixels along the stretched side
+    /// alone: the other side is the source's rows, to the bit, wherever
+    /// the crop starts, and no edge of an odd-sided picture comes out
+    /// black.
+    #[test]
+    fn a_cropped_desqueeze_leaves_the_short_side_its_own_pixels() {
+        use greycard_edit::geometry::Crop;
+        // Noise from row to row, the same along each.
+        let level = |y: usize| 0.2 + ((y * 7919) % 97) as f32 / 97.0;
+        let (w, h) = (95usize, 63usize);
+        let mut image = WorkingImage::new(w, h);
+        for (i, v) in image.data.iter_mut().enumerate() {
+            *v = level(i / (w * 3));
+        }
+        for crop in [None, Some(Crop::of([0.13, 0.217, 0.87, 0.783]))] {
+            let g = Geometry {
+                desqueeze: 1.5,
+                crop,
+                ..Default::default()
+            };
+            let out = apply(&image, &g).unwrap();
+            let top = g.frame(w as f32, h as f32, None).origin.1;
+            assert_eq!(top.fract(), 0.0);
+            for (i, px) in out.data.iter().enumerate() {
+                let want = level(top as usize + i / (out.width * 3));
+                assert!((px - want).abs() < 1e-5, "{i}: {px} for {want}, {crop:?}");
+            }
+        }
+    }
+
     /// A stretch and a shear resample as the keystone does, each frame
     /// pixel from where `to_source` puts it, and so does a keystone at
     /// less than its full strength; a stretch alone keeps the frame's
@@ -695,6 +827,19 @@ mod keystone {
                 stretch: -30.0,
                 shear: 6.0,
                 strength: 35.0,
+                ..Default::default()
+            },
+            Geometry {
+                desqueeze: 1.33,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 1,
+                flip: true,
+                angle: 4.0,
+                vertical: 12.0,
+                stretch: -30.0,
+                desqueeze: 1.8,
                 ..Default::default()
             },
         ] {

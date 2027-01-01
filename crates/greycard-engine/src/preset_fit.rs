@@ -7,7 +7,7 @@ use std::path::Path;
 
 use greycard_edit::camera::{self, ProfileChoice};
 use greycard_edit::preset::Section;
-use greycard_edit::{Preset, Sidecar};
+use greycard_edit::{Film, Preset, Sidecar};
 
 /// Whether a camera profile may go to a frame of `body` (make and
 /// model). A profile the directory has not got, or one that names no
@@ -76,11 +76,48 @@ pub fn curve_fitted(preset: &Preset, file: &Path) -> Preset {
     out
 }
 
-/// `preset` as it reaches `file`: [`curve_fitted`], and its white
-/// balance as the frame's kind takes one ([`white_fitted`]), a raw's
-/// As shot read from the file only when an offset lands on it.
-pub fn frame_fitted(preset: &Preset, file: &Path, camera: &camera::Camera) -> Preset {
-    let preset = curve_fitted(preset, file);
+/// `preset` as it reaches a raw whose film is `onto` and that develops at
+/// `size`: a film that names no format leaves the raw the format of the
+/// film it has, and on one with none yet takes the one the size picks
+/// ([`crate::film::format_for`]), 35 mm where the size is not known. Asked
+/// only where the pick is wanted.
+pub fn film_fitted(
+    preset: &Preset,
+    onto: &Film,
+    size: impl FnOnce() -> Option<(u32, u32)>,
+) -> Preset {
+    let mut out = preset.clone();
+    if preset.leaves_film_format() {
+        if onto.chosen() {
+            out.edit.film.format = onto.format;
+            return out;
+        }
+        match size() {
+            Some(size) => out.edit.film.format = crate::film::format_for(size),
+            None => tracing::info!("film: the frame's size is not known; laid at 35 mm"),
+        }
+    }
+    out
+}
+
+/// The size the raw at `file` develops at, by its header; `None` for a
+/// picture, which takes no film, or a file that will not say.
+pub fn raw_size(file: &Path) -> Option<(u32, u32)> {
+    if greycard_core::picture::is_picture_path(file) {
+        return None;
+    }
+    greycard_core::decode::foreground(|| greycard_core::decode::stance_path_unmapped(file))
+        .inspect_err(|e| tracing::warn!("{}: its size: {e}", file.display()))
+        .ok()?
+        .size
+}
+
+/// `preset` as it reaches `file`, whose film is `onto`: [`curve_fitted`],
+/// its film's format ([`film_fitted`]), and its white balance as the
+/// frame's kind takes one ([`white_fitted`]). The raw's size and its As shot are read from the
+/// file only when one of those needs them.
+pub fn frame_fitted(preset: &Preset, file: &Path, onto: &Film, camera: &camera::Camera) -> Preset {
+    let preset = film_fitted(&curve_fitted(preset, file), onto, || raw_size(file));
     white_fitted(&preset, file, || {
         greycard_core::decode::foreground(|| as_shot_at(file, camera))
     })
@@ -186,7 +223,7 @@ pub fn preset_at_start(
     } else {
         line.current().camera.clone()
     };
-    let preset = &frame_fitted(preset, file, &camera);
+    let preset = &frame_fitted(preset, file, &line.current().film, &camera);
     let applied = preset.applied(line.current());
     if applied == *line.current() {
         return false;
@@ -232,8 +269,9 @@ mod tests {
         let raw = dir.join("IMG_0001.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 44}, "current": {"version": 44, "light": {"exposure": 0.5}}}"#;
-        std::fs::write(&path, newer).unwrap();
+        let newer = r#"{"floors": {"read": 10, "write": NEWER}, "current": {"version": NEWER, "light": {"exposure": 0.5}}}"#
+            .replace("NEWER", &(greycard_edit::Floors::KNOWN + 1).to_string());
+        std::fs::write(&path, &newer).unwrap();
         let mut sidecar = Sidecar::load_as_file(&raw).unwrap().unwrap();
         let mut edit = greycard_edit::Edit::default();
         edit.grain.amount = 0.4;
@@ -248,6 +286,65 @@ mod tests {
         assert_eq!(sidecar.current_label(), None);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A preset with a film and no format takes the one the raw's size
+    /// picks as it is laid; one that names a format keeps it; and one
+    /// with no film chosen has none to give.
+    #[test]
+    fn a_film_preset_takes_the_format_the_raw_s_size_picks() {
+        use greycard_edit::{Edit, FilmFormat};
+        let dir = crate::testing::scratch_dir("film-format-by-size");
+        let write = |name: &str, w: usize| {
+            let file = dir.join(name);
+            let dng = greycard_core::testing::own_render::linear_dng_sized(w, 8);
+            std::fs::write(&file, dng).unwrap();
+            file
+        };
+        let (small, large) = (write("small.dng", 600), write("large.dng", 21_016));
+        assert_eq!(raw_size(&large), Some((21_016, 8)));
+        assert_eq!(raw_size(Path::new("/a/IMG_0001.JPG")), None);
+        let mut edit = Edit::default();
+        edit.film.enabled = true;
+        edit.film.negative = "test_film".into();
+        edit.film.paper = "test_paper".into();
+        let laid = |edit: &Edit, file: &Path| {
+            let preset = Preset::from_edit("Film", edit, &[Section::Film]);
+            let preset = Preset::from_json(&preset.to_json()).unwrap();
+            let mut sidecar = Sidecar::default();
+            assert!(preset_at_start(&mut sidecar, None, file, &preset, None) || edit.film.chosen());
+            sidecar.current().film.clone()
+        };
+        assert_eq!(laid(&edit, &small), edit.film);
+        let on_large = laid(&edit, &large);
+        assert_eq!(on_large.format, FilmFormat::SixNine);
+        // A raw that has a film keeps its format, 35 mm chosen on a large
+        // one among them, on or off; its size is not asked.
+        let preset = Preset::from_edit("Film", &edit, &[Section::Film]);
+        for format in [FilmFormat::Mm35, FilmFormat::EightTen] {
+            for enabled in [true, false] {
+                let mut had = Edit::default();
+                had.film.enabled = enabled;
+                had.film.negative = "other_film".into();
+                had.film.paper = "test_paper".into();
+                had.film.format = format;
+                let mut sidecar = Sidecar::default();
+                assert!(sidecar.record(had.clone()));
+                preset_at_start(&mut sidecar, None, &large, &preset, None);
+                let film = sidecar.current().film.clone();
+                assert_eq!(film.negative, "test_film");
+                assert_eq!((film.enabled, film.format), (true, format));
+                film_fitted(&preset, &had.film, || panic!("its size is not asked"));
+            }
+        }
+        edit.film.format = FilmFormat::FourFive;
+        assert_eq!(laid(&edit, &small), edit.film);
+        assert_eq!(laid(&edit, &large), edit.film);
+        let none = Preset::from_edit("None", &Edit::default(), &[Section::Film]);
+        assert!(!none.leaves_film_format());
+        let unasked = film_fitted(&none, &Film::default(), || panic!("its size is not asked"));
+        assert_eq!(unasked, none);
+        crate::testing::remove_dir_retry(&dir);
     }
 
     #[test]

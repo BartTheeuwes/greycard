@@ -26,6 +26,8 @@ pub struct Session<T> {
     transport: T,
     next: u32,
     info: DeviceInfo,
+    /// The operations the system knew of and the device info did not.
+    added: Vec<u16>,
 }
 
 impl<T: Transport> Session<T> {
@@ -38,6 +40,7 @@ impl<T: Transport> Session<T> {
             transport,
             next: 0,
             info: DeviceInfo::default(),
+            added: Vec::new(),
         };
         if !session.transport.manages_session() {
             match session.begin() {
@@ -53,11 +56,21 @@ impl<T: Transport> Session<T> {
         match info.and_then(|data| DeviceInfo::read(&data)) {
             Ok(info) => {
                 session.info = info;
+                session.add_listed();
                 Ok(session)
             }
             Err(e) => {
                 session.abandon();
                 Err(e)
+            }
+        }
+    }
+
+    fn add_listed(&mut self) {
+        for operation in self.transport.listed_operations() {
+            if !self.info.does(operation) {
+                self.info.operations.push(operation);
+                self.added.push(operation);
             }
         }
     }
@@ -85,6 +98,11 @@ impl<T: Transport> Session<T> {
 
     pub fn info(&self) -> &DeviceInfo {
         &self.info
+    }
+
+    /// Which of the operations came from the system's own list alone.
+    pub fn added(&self) -> &[u16] {
+        &self.added
     }
 
     pub fn transport(&self) -> &T {
@@ -364,6 +382,16 @@ mod tests {
         let mut mock = Mock::new([Step::data(op::GET_DEVICE_INFO, &[], info())]);
         mock.own_session = true;
         Session::open(mock).unwrap().close().unwrap().finished();
+    }
+
+    #[test]
+    fn operations_the_system_lists_are_added_once() {
+        let mut mock = Mock::new([Step::data(op::GET_DEVICE_INFO, &[], info())]);
+        mock.own_session = true;
+        mock.listed = vec![0x9115, op::GET_OBJECT, 0x9115];
+        let session = Session::open(mock).unwrap();
+        assert_eq!(session.info().operations, [op::GET_OBJECT, 0x9115]);
+        assert_eq!(session.added(), [0x9115]);
     }
 
     fn opened(steps: impl IntoIterator<Item = Step>) -> Session<Mock> {

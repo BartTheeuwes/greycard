@@ -77,10 +77,12 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// in [`PROCESS_BY_DNG_DECODE`], so no other file's pictures or rasters
 /// move; one that changes how a Sony ARW alone is read,
 /// [`greycard_core::decode::SONY_DECODE`] and [`PROCESS_BY_SONY_DECODE`]
-/// likewise; one that changes how the Negative section measures its
-/// points alone, [`NEGATIVE_MEASURE`] and [`PROCESS_BY_NEGATIVE_MEASURE`]
-/// likewise, so no edit but one measuring them moves; one that changes
-/// how the Negative section converts, [`NEGATIVE_CONVERT`] and
+/// likewise, and a picture file alone,
+/// [`greycard_core::picture::PICTURE_DECODE`]; one that changes how the
+/// Negative section measures its points alone, [`NEGATIVE_MEASURE`] and
+/// [`PROCESS_BY_NEGATIVE_MEASURE`] likewise, so no edit but one
+/// measuring them moves; one that changes how the Negative section
+/// converts, [`NEGATIVE_CONVERT`] and
 /// [`PROCESS_BY_NEGATIVE_CONVERT`] likewise, so no edit but a converting
 /// one moves. 2: the gamut op, by the engine's recipes (0x8005 and 0x8006).
 /// 3: the capture sharpen at a merge's exposed scale, by the engine's
@@ -113,16 +115,26 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// merge's exposed scale, by the engine's recipes (0x8019 and 0x801a),
 /// as at 8: the Detail section is past the masks' tap. 18: the Bayer
 /// CA fitted as a lens, the finish's guide at an edge, a mask's Refine
-/// edge under a Light section off, and a Heal along the slope around
-/// it, by the engine's recipes (0x8023 and 0x8024; 0x801b to 0x8022 as
-/// each came), as at 7: the CA is before the masks' tap, and the finish
-/// is past it.
+/// edge under a Light section off, a Heal along the slope around it, the
+/// lens's and the straighten's resample held to the pixels round it,
+/// and noise in clumps read at the clumps' strength, by
+/// the engine's recipes (0x8027 and 0x8028; 0x801b to 0x8026 as each
+/// came), as at 7: the CA, the lens, and the denoise are before the masks'
+/// tap, and the finish is past it; and a picture file's grey profile, by
+/// `picture-decode-1`, and its profiled denoise, by `picture-decode-2`;
+/// and a Panasonic's as-shot blue taken from red, by the engine's
+/// recipes as they stood; and a DNG's own hue map and look table, by
+/// `dng-decode-4`, none of them released.
 pub const PROCESS_KEYED: u32 = 18;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
 /// engine's recipes stay where they were for these, as its test knows.
-pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[(4, "dng-decode-2"), (10, "dng-decode-3")];
+pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[
+    (4, "dng-decode-2"),
+    (10, "dng-decode-3"),
+    (18, "dng-decode-4"),
+];
 
 /// The processes re-keyed by [`greycard_core::decode::SONY_DECODE`],
 /// as [`PROCESS_BY_DNG_DECODE`] by the DNG decode's.
@@ -328,6 +340,17 @@ pub const LENS_BLUR: &str = "lens-blur-1";
 /// 4: Shadows and Whites over the print act where the scene has its
 /// shadows and its middle (`FilmPrint` in `finish.rs`), 2026-12-21.
 pub const FILM: &str = "film-4";
+/// The light a film takes from the masks and the vignette
+/// ([`crate::FilmLight`]), and what a mask over its print reads: raised
+/// for any change to either that moves a pixel. Taken in beside [`FILM`]
+/// only by an edit with such light, or with a mask that reads the
+/// picture, so no other film's key moves.
+///
+/// 1: a mask's Exposure, white balance, and Detail and a vignette in the
+/// scene go on before the film, where they went on its print; and a
+/// Luminance, Color, or refined mask reads the scene, where it read the
+/// print.
+pub const FILM_LIGHT: &str = "film-light-1";
 /// What an acting lens blur's key takes in, in order.
 pub const LENS_BLUR_STAGES: &[&str] = &[LENS_BLUR, DEPTH_VERSION];
 
@@ -437,13 +460,32 @@ pub fn sony_decode_key(key: u64, arw: bool) -> u64 {
     u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("eight bytes"))
 }
 
-/// [`headroom_key`], [`dng_decode_key`], and [`sony_decode_key`] of
-/// `key`, each where the file at `path` may need it: the decode's part
-/// of a picture's key.
+/// The key of an edit's picture on a picture file (`picture`, by
+/// [`greycard_core::picture::is_picture_path`] of its file): `key` with
+/// [`greycard_core::picture::PICTURE_DECODE`] taken in, as
+/// [`dng_decode_key`] takes the DNG decode in, so only picture files'
+/// pictures are made again when how one is read changes. Taken before
+/// [`framed_key`].
+pub fn picture_decode_key(key: u64, picture: bool) -> u64 {
+    if !picture {
+        return key;
+    }
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"greycard picture decode\0");
+    hasher.update(&key.to_le_bytes());
+    hasher.update(greycard_core::picture::PICTURE_DECODE.as_bytes());
+    let hash = hasher.finalize();
+    u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("eight bytes"))
+}
+
+/// [`headroom_key`], [`dng_decode_key`], [`sony_decode_key`], and
+/// [`picture_decode_key`] of `key`, each where the file at `path` may
+/// need it: the decode's part of a picture's key.
 pub fn decode_key(key: u64, path: &std::path::Path) -> u64 {
     let key = headroom_key(key, greycard_core::decode::may_have_headroom(path));
     let key = dng_decode_key(key, greycard_core::decode::may_be_dng(path));
-    sony_decode_key(key, greycard_core::decode::may_be_arw(path))
+    let key = sony_decode_key(key, greycard_core::decode::may_be_arw(path));
+    picture_decode_key(key, greycard_core::picture::is_picture_path(path))
 }
 
 /// A file the develop of an edit reads outside the sidecar, as the key
@@ -623,6 +665,11 @@ impl Edit {
             hasher.update(&(FILM.len() as u64).to_le_bytes());
             hasher.update(FILM.as_bytes());
         }
+        if self.film_reads_masks() {
+            hasher.update(b"film light\0");
+            hasher.update(&(FILM_LIGHT.len() as u64).to_le_bytes());
+            hasher.update(FILM_LIGHT.as_bytes());
+        }
         for Read { name, contents } in read {
             hasher.update(&(name.len() as u64).to_le_bytes());
             hasher.update(name.as_bytes());
@@ -662,7 +709,8 @@ mod tests {
             crate::PROCESS,
             super::PROCESS_KEYED,
             "PROCESS was raised: raise DEVELOP_RECIPE (or take the process into \
-             the key, or raise DNG_DECODE, SONY_DECODE, NEGATIVE_MEASURE, or \
+             the key, or raise DNG_DECODE, SONY_DECODE, PICTURE_DECODE (with a \
+             PROCESS_BY_ list of its own), NEGATIVE_MEASURE, or \
              NEGATIVE_CONVERT and name it in PROCESS_BY_DNG_DECODE, \
              PROCESS_BY_SONY_DECODE, PROCESS_BY_NEGATIVE_MEASURE, or \
              PROCESS_BY_NEGATIVE_CONVERT) and set PROCESS_KEYED to it"
@@ -1558,12 +1606,30 @@ mod tests {
         assert_eq!(decode_key(key, Path::new("x.arw.gcd")), key);
     }
 
-    /// Every other file's decode key is the one it had before the Sony
-    /// decode was keyed: the headroom's and the DNG decode's alone, by
-    /// the same hashes, so the pictures, fills, and mask bases kept of
-    /// it are found again.
+    /// The picture decode's version is in the key of a picture file's
+    /// pictures and of no raw's.
     #[test]
-    fn the_sony_decode_leaves_every_other_files_key() {
+    fn the_picture_decode_is_keyed_only_for_a_picture_file() {
+        use std::path::Path;
+        let key = key(&Edit::default(), None);
+        assert_eq!(picture_decode_key(key, false), key);
+        let picture = picture_decode_key(key, true);
+        assert_ne!(picture, key);
+        assert_ne!(picture, dng_decode_key(key, true));
+        assert_ne!(picture, sony_decode_key(key, true));
+        assert_ne!(picture_decode_key(key ^ 1, true), picture);
+        for name in ["a/scan.tif", "b.PNG", "c.jpg", "d.jxl"] {
+            assert_eq!(decode_key(key, Path::new(name)), picture, "{name}");
+        }
+        assert_eq!(decode_key(key, Path::new("x.png.gcd")), key);
+    }
+
+    /// Every raw but an ARW has the decode key it had before the Sony
+    /// and the picture decodes were keyed: the headroom's and the DNG
+    /// decode's alone, by the same hashes, so the pictures, fills, and
+    /// mask bases kept of it are found again.
+    #[test]
+    fn the_sony_and_picture_decodes_leave_every_other_files_key() {
         use greycard_core::decode::{RAW_EXTENSIONS, may_be_dng, may_have_headroom};
         use std::path::Path;
         let before = |key: u64, path: &Path| {
@@ -1578,7 +1644,7 @@ mod tests {
             {
                 for name in [format!("a.{ext}"), format!("A.{}", ext.to_uppercase())] {
                     let path = Path::new(&name);
-                    if ext == "arw" {
+                    if ext == "arw" || greycard_core::picture::is_picture_path(path) {
                         assert_ne!(decode_key(key, path), before(key, path), "{name}");
                     } else {
                         assert_eq!(decode_key(key, path), before(key, path), "{name}");

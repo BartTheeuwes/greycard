@@ -11,17 +11,21 @@ import { Theme, ScrollBars, LabelColumn, MenuFit, Motion } from "theme.slint";
 // The theme's name, the label column, and the menus' fit are read on
 // the Rust side's tests.
 export { SectionDrag, FrameDrag } from "kit/globals.slint";
-export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
+export { Theme, Appearance, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, JobsClock, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ValueDrag, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
 import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, WheelLink, GradeHarmony, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
-export { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
-import { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
+export { StripLook, StripTiling } from "stores/strip-look.slint";
+export { GridLook } from "stores/grid-look.slint";
+export { RatingsAndFlagsDisplay } from "stores/thumb-look.slint";
+import { StripLook, StripTiling } from "stores/strip-look.slint";
+import { GridLook } from "stores/grid-look.slint";
+import { RatingsAndFlagsDisplay } from "stores/thumb-look.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { LibraryBar } from "panel/library-bar.slint";
 import { BesidePane } from "panel/beside.slint";
-import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
+import { AdjustmentsList, AdjustmentsSection, MaskEmptyPicker } from "panel/mask.slint";
 import { CameraSection, LookSection } from "panel/assets.slint";
 import { PresetsSection, PresetWords } from "panel/presets.slint";
 export { PresetWords }
@@ -30,9 +34,12 @@ import { CurvesSection } from "panel/curve.slint";
 import { LightSection, NoiseSection, DetailSection, OutputSharpenSection, SharpenSection, VignetteSection, GrainSection, BloomSection, HalationSection, DiffusionSection, LensBlurSection, FilmSection, DemosaicSection, NegativeSection } from "panel/edit.slint";
 export { DetailWords, NoiseWords } from "panel/edit.slint";
 export { StripMarks } from "stores/marks.slint";
-export { MaskHandles, MaskPin, MasksState, PinIcon } from "stores/masks.slint";
+import { MaskAction, MasksState, ShapeAction } from "stores/masks.slint";
+export { MaskAction, MaskHandles, MaskPin, MasksState, PinIcon, ShapeAction } from "stores/masks.slint";
 export { FilterPresetState, FilterState } from "stores/filters.slint";
 export { ExportMenuState } from "stores/export-menu.slint";
+export { MetaFields } from "stores/meta-fields.slint";
+import { MetaFields } from "stores/meta-fields.slint";
 export { ToastItem, ToastKind, ToastState } from "stores/toast.slint";
 import { ToastHost } from "kit/mod.slint";
 import { ExportMenuState } from "stores/export-menu.slint";
@@ -142,6 +149,9 @@ export component App inherits Window {
     /// Whether a point of the view (logical pixels) lies on the
     /// picture as placed, not on the canvas round it.
     pure callback picture-at(length, length) -> bool;
+    /// Whether a point of the view is on the photo in crop mode
+    /// (`Viewport.crop-photo-at`).
+    pure callback crop-photo-at(length, length) -> bool;
     callback wheel-pan(length, length);
     callback reset-view();
     /// Zoom to a level (0 fits) with the image pixel at the point held.
@@ -416,6 +426,8 @@ export component App inherits Window {
     in property <bool> menu-can-stack: false;
     /// How many frames the stack Stack would make holds.
     in property <int> menu-stack-holds: 0;
+    /// How many brackets the selection is; 0 for one merge as it stands.
+    in property <int> menu-brackets: 0;
     callback stack-make();
     callback stack-unmake();
     callback stack-toggle();
@@ -431,8 +443,14 @@ export component App inherits Window {
     callback stack-compare();
     /// Stack bursts: each burst of the folders listed made a stack.
     callback stack-bursts();
+    /// Stack brackets: each exposure bracket of the frames selected, or
+    /// of the folders listed, made a stack.
+    callback stack-brackets();
     /// Merge to HDR: the frames chosen merged into one linear DNG.
     callback merge-hdr();
+    /// Merge to one HDR: the same of a selection of several brackets, not
+    /// merged one by one.
+    callback merge-one-hdr();
     /// Merge to Panorama: the frames chosen stitched into one.
     callback merge-pano();
     /// Merge to Focus stack: the frames chosen merged sharp everywhere.
@@ -455,9 +473,11 @@ export component App inherits Window {
     /// Ctrl+V, or the menu's Paste settings: the sheet, over the
     /// selection.
     callback paste-asked();
-    /// A culling key over the browser: the text of it, and true when
-    /// it meant something. Rust reads the key, applies it to the
-    /// whole selection and writes the sidecars; the badges follow.
+    /// A culling key over the browser: its default chord, whatever was
+    /// pressed (a rating's 0 to 5, a label's 6 to 9, a flag's P, X, or
+    /// U, "Shift+" on it when held), and true when it meant something.
+    /// Rust reads the key, applies it to the whole selection and writes
+    /// the sidecars; the badges follow.
     callback meta-key(string) -> bool;
     /// The frame's own quarter turns, clockwise: the camera's
     /// orientation tag put right. Not an edit, so undo, the history
@@ -662,6 +682,9 @@ export component App inherits Window {
     // of the viewport, the strip and the panels. G opens it; G,
     // Escape or Return leave it on the frame the selection landed on.
     in-out property <bool> grid-open: false;
+    /// The grid opened or closed: which frame is open in the editor is
+    /// said again, whether or not the filmstrip shows.
+    callback grid-moved();
     /// A cell's side, logical pixels. Rust owns the steps it takes.
     in-out property <length> grid-cell: 176px;
     /// Whether Ctrl and the wheel size the cells (Settings, Library);
@@ -676,7 +699,16 @@ export component App inherits Window {
     /// the layout here and the arithmetic there cannot drift apart.
     in property <length> grid-gap: 4px;
     in property <length> grid-pad: 12px;
-    in property <length> grid-label: 38px;
+    /// The room a cell's two lines take when both show, which the
+    /// lightbox's tiles always fill. `grid-label` is the room the grid's
+    /// cells take for the lines `GridLook` shows.
+    in property <length> grid-label-full: 38px;
+    out property <length> grid-label: root.lightbox ? root.grid-label-full : GridLook.label;
+    // A line shown or hidden moves every row: Rust holds the sheet
+    // about the frame it showed.
+    property <length> grid-look-label: GridLook.label;
+    changed grid-look-label => { root.grid-relabeled(); }
+    callback grid-relabeled();
     /// The sheet's size, mirrored out of it so the reveal and the
     /// report read the same numbers Rust is given. Writable so a
     /// test can lay the grid out on a backend that never does.
@@ -687,9 +719,8 @@ export component App inherits Window {
     out property <length> grid-scroll: 0px;
     /// The pitch a wheel's notch is a third of: the grid's square row,
     /// or the lightbox's square tiles' row.
-    pure callback grid-common-pitch(length) -> length;
-    property <length> grid-row: root.lightbox ? root.tile-cell + root.grid-label + root.grid-gap
-        : root.grid-common-pitch(root.tile-cell);
+    pure callback grid-common-pitch(length, length) -> length;
+    property <length> grid-row: root.grid-common-pitch(root.tile-cell, root.grid-label);
     pure callback grid-columns(length, length) -> int;
     /// What is left over beside a full row, halved: the cells sit in
     /// the middle of the window rather than against its left edge.
@@ -697,8 +728,8 @@ export component App inherits Window {
     /// How far the sheet can be scrolled, and the scroll that brings
     /// the selected cell into view: asked of the same arithmetic the
     /// Rust side tests, rather than written out again here.
-    pure callback grid-max-scroll(length, length, int, int, length, [int], int) -> length;
-    pure callback grid-reveal-to(length, length, length, int, int, int, length, [int], int) -> length;
+    pure callback grid-max-scroll(length, length, int, int, length, [int], length, int) -> length;
+    pure callback grid-reveal-to(length, length, length, int, int, int, length, [int], length, int) -> length;
     /// The grid's headings (`GridSheet::grid-heads`), and where each
     /// stands, by the list's number; none in the lightbox, which lays
     /// the frames out as they come.
@@ -717,11 +748,12 @@ export component App inherits Window {
     property <int> grid-shape-at: -1;
     /// Where a frame sits: its column, its row, the headings above it,
     /// its row's top, and its picture's room; asked with the cell, the
-    /// columns, the headings, and the layout's number.
-    pure callback grid-place(int, length, int, [int], int) -> GridPlace;
+    /// columns, the headings, the room a cell's lines take, and the
+    /// layout's number.
+    pure callback grid-place(int, length, int, [int], length, int) -> GridPlace;
     /// The first frame of the row at a height of the sheet, below the
     /// padding and the tiles; asked as `grid-place` is, with the count.
-    pure callback grid-row-at(length, length, int, int, [int], int) -> int;
+    pure callback grid-row-at(length, length, int, int, [int], length, int) -> int;
     property <int> grid-cols: root.grid-columns(root.grid-w, root.tile-cell);
     /// How far the folder tiles push the cells down: none without
     /// tiles.
@@ -730,7 +762,7 @@ export component App inherits Window {
         : root.grid-tiles-top(root.grid-tiles.length, root.tile-cell, root.grid-cols);
     property <length> grid-max:
         root.grid-max-scroll(root.grid-h, root.tile-cell, root.grid-cols, root.thumbs.length,
-            root.grid-top, root.grid-head-at, root.grid-shape-at);
+            root.grid-top, root.grid-head-at, root.grid-label, root.grid-shape-at);
     /// The scroll bars' thumbs, the grid's and the strip's, their
     /// length and their place along the bar, and the scroll a drag of
     /// one comes to: the same arithmetic.
@@ -751,6 +783,7 @@ export component App inherits Window {
     /// the same queue ordering the strip's range drives.
     callback grid-range(length, length, int, length);
     changed grid-open => {
+        root.grid-moved();
         if (root.grid-open) {
             root.library-in-loupe = false;
         } else if (root.cull-mode) {
@@ -1016,7 +1049,7 @@ export component App inherits Window {
         root.grid-scroll = root.grid-reveal-to(
             root.grid-scroll, root.grid-h, root.tile-cell,
             root.grid-cols, root.thumbs.length, row, root.grid-top, root.grid-head-at,
-            root.grid-shape-at);
+            root.grid-label, root.grid-shape-at);
     }
     /// Tell Rust which frames the grid shows, as the strip does.
     function grid-report() {
@@ -1068,6 +1101,13 @@ export component App inherits Window {
     /// Library Loupe on Developed: true when the active frame's develop failed.
     in property <bool> edit-unmade: false;
     out property <bool> cull-mode: root.culling || root.cull-developed;
+    /// Whether the camera's JPEG is what the window shows, in the Loupe
+    /// or Compare. `culling` stays on under the grid and the lightbox
+    /// opened over it, and from a launch that comes back to the grid.
+    out property <bool> cull-in-view: root.culling && !root.grid-open;
+    /// Whether a version can be made of the frame chosen: what both
+    /// menus offer, and Rust refuses by the same (`versions::refused`).
+    out property <bool> can-version: root.selected >= 0 && !root.cull-in-view && !root.frozen;
     changed cull-mode => {
         if (root.cull-mode && !root.grid-open) {
             root.library-in-loupe = true;
@@ -1414,8 +1454,8 @@ export component App inherits Window {
     /// read-only line: the one every frame chosen shows, empty for
     /// none, Mixed where two differ (`panel::position`).
     in property <string> frame-position: "";
-    /// The artist and the copyright the selection's own files hold, for
-    /// the section's read-only lines, as the position is.
+    /// The selection's author and copyright, its frames' own or else
+    /// their files', for the section's read-only lines, as the position is.
     in property <string> frame-author: "";
     in property <string> frame-copyright: "";
     in property <[KeywordChip]> frame-keywords: [];
@@ -1450,6 +1490,30 @@ export component App inherits Window {
             root.texts-dirty.country = false;
             root.text-edited(5, root.texts-typed.country);
         }
+        if (root.texts-dirty.author) {
+            root.texts-dirty.author = false;
+            root.text-edited(6, root.texts-typed.author);
+        }
+        if (root.texts-dirty.copyright) {
+            root.texts-dirty.copyright = false;
+            root.text-edited(7, root.texts-typed.copyright);
+        }
+        if (root.texts-dirty.usage-terms) {
+            root.texts-dirty.usage-terms = false;
+            root.text-edited(8, root.texts-typed.usage-terms);
+        }
+        if (root.texts-dirty.rights-url) {
+            root.texts-dirty.rights-url = false;
+            root.text-edited(9, root.texts-typed.rights-url);
+        }
+        if (root.texts-dirty.email) {
+            root.texts-dirty.email = false;
+            root.text-edited(10, root.texts-typed.email);
+        }
+        if (root.texts-dirty.website) {
+            root.texts-dirty.website = false;
+            root.text-edited(11, root.texts-typed.website);
+        }
     }
     /// The Keywords field's text, the completions offered for it and
     /// the one Up and Down are on.
@@ -1468,6 +1532,10 @@ export component App inherits Window {
     /// in culling: the Settings sheet's switch, kept in the settings.
     in-out property <bool> cull-move-on: false;
     callback cull-move-on-changed();
+    /// A rating key pressed again clears the rating: the Settings
+    /// sheet's switch, kept in the settings.
+    in-out property <bool> rating-key-clears: false;
+    callback rating-key-clears-changed();
     /// The library's roots, in the left pane with the grid: each with
     /// its file count, the all-roots view, and whether the folder open
     /// can be added with a press.
@@ -1693,6 +1761,8 @@ export component App inherits Window {
     property <bool> tip-up;
     /// Its foot with no room under `tip-y`; negative for none.
     property <length> tip-over: -1px;
+    /// It names a control on the sheet that is up.
+    property <bool> tip-on-sheet;
     changed left-hidden => { root.tip-text = ""; root.check-left-panel = !root.left-hidden; }
     changed right-hidden => {
         root.tip-text = "";
@@ -1709,6 +1779,12 @@ export component App inherits Window {
         Typing.close-all();
         root.look-list-gone();
         root.turn-sliders-gone();
+        // Hiding the right panel removes rows under the pointer without
+        // firing hover-exit, so clear hover previews here.
+        root.mask-lit = -1;
+        root.shape-lit = -1;
+        root.patch-lit = -1;
+        root.lit-changed();
     }
     changed strip-hidden => {
         root.tip-text = "";
@@ -1726,6 +1802,7 @@ export component App inherits Window {
         root.tip-at(Tips.text, Tips.x, Tips.y);
         root.tip-up = Tips.up;
         root.tip-over = Tips.over;
+        root.tip-on-sheet = Tips.on-sheet;
     }
     changed panel-scroll => { root.tip-text = ""; }
     // A scroll or a re-flow moves cells without destroying the one
@@ -1744,6 +1821,7 @@ export component App inherits Window {
         root.tip-y = y;
         root.tip-up = false;
         root.tip-over = -1px;
+        root.tip-on-sheet = false;
     }
     /// The root sheet: a root's name, from its row's menu. The path
     /// is the root's, and the folder's own name is what an empty name
@@ -1968,16 +2046,32 @@ export component App inherits Window {
     // Nor where the Masks tab is not on show (a frozen frame shows none
     // of the develop tabs): the reveal is for the mask just made, whose
     // name takes the keys now, never for MASK when it next shows.
-    function mask-new() {
-        let before = root.adjustment-names.length;
+    function mask-new() -> bool {
         root.mask-reveal-wanted = true;
-        root.new-mask();
-        if (root.adjustment-names.length > before) { root.collapsed-mask = false; }
-        if (root.adjustment-names.length <= before || root.shown-tab != "Masks") {
+        let made = root.new-mask();
+        if (made) { root.collapsed-mask = false; }
+        if (!made || root.shown-tab != "Masks") {
             root.mask-reveal-wanted = false;
         }
+        return made;
     }
     property <bool> mask-reveal-wanted: false;
+    // Create a mask and immediately add a shape, People part, or Landscape
+    // from the New mask menu or empty Masks tab. If the mask limit is
+    // reached, stop so the shape is not added to the selected mask.
+    function mask-made() -> bool {
+        return root.mask-new();
+    }
+    function mask-new-with-shape(kind: string) {
+        if (root.mask-made()) { root.add-shape(kind, "Add"); }
+    }
+    function mask-new-with-part(part: string) {
+        if (root.mask-made()) { root.add-part(part, "Add"); }
+        root.menu-done();
+    }
+    function mask-new-with-landscape() {
+        if (root.mask-made()) { root.find-landscape("Add"); }
+    }
     /// Create a new mask with `kind` ("Linear" or "Radial") armed on the Masks
     /// tab. If an empty mask already has a gradient tool armed, switch its tool
     /// instead of creating a second empty mask.
@@ -1987,13 +2081,16 @@ export component App inherits Window {
         if (root.panel-tab != "Masks") { root.tab-chosen("Masks"); }
         if (root.target > 0 && root.placing-into && root.component-names.length == 0
             && (root.placing == "Linear" || root.placing == "Radial")) {
-            root.add-shape(kind, "Add");
+            // Picking the active gradient tool again disarms it.
+            if (root.placing == kind) {
+                root.stop-placing();
+            } else {
+                root.add-shape(kind, "Add");
+            }
         } else {
-            let before = root.adjustment-names.length;
-            root.mask-new();
             // At the most masks there is no new one to put the shape
             // in, and the status line says so.
-            if (root.adjustment-names.length > before) { root.add-shape(kind, "Add"); }
+            if (root.mask-new()) { root.add-shape(kind, "Add"); }
         }
     }
     // A change of what the panes show under a drag (another tab, the
@@ -2114,7 +2211,27 @@ export component App inherits Window {
         Typing.close-all();
         root.look-list-gone();
     }
-    changed target => { Typing.close-all(); root.handles-down = false; }
+    changed target => {
+        Typing.close-all();
+        root.handles-down = false;
+        if (root.target > 0) { root.last-mask = root.target; }
+    }
+    // Last selected mask index (1-based, matching `target`), restored when
+    // the Masks tab has no mask selected.
+    property <int> last-mask: 1;
+    // Keep a mask selected on the Masks tab whenever one exists. If an undo,
+    // delete, or frame change clears `target`, re-select the mask last
+    // selected (clamped to the remaining count). Its brush stays down and
+    // Show overlay stays as it was, since the user selected nothing.
+    property <bool> mask-owed: root.shown-tab == "Masks" && !root.grid-open && !root.cull-mode
+        && root.target == 0 && root.adjustment-names.length > 1;
+    Timer {
+        interval: 1ms;
+        running: root.mask-owed;
+        triggered => {
+            root.mask-reselected(clamp(root.last-mask, 1, root.adjustment-names.length - 1));
+        }
+    }
     changed curve-mode => { Typing.close-all(); }
     changed culling => { Typing.close-all(); }
     callback tab-changed(string);
@@ -2192,8 +2309,14 @@ export component App inherits Window {
     in property <bool> film-scanned: false;
     in-out property <float> film-exposure: 0;
     in-out property <float> film-halation: 1;
+    // The film's grain, its luma's alone where it is split from the
+    // chroma's, and nothing of the second on a print of one color.
     in-out property <float> film-grain: 1;
+    in-out property <bool> film-grain-split: false;
+    in-out property <float> film-grain-chroma: 1;
+    in property <bool> film-one-color: false;
     in-out property <string> film-filter: "none";
+    in-out property <string> film-format: "35mm";
     in-out property <bool> output-sharpen-enabled: true;
     in-out property <bool> retouch-enabled: true;
     // Which sections are folded away; kept between runs.
@@ -2255,14 +2378,25 @@ export component App inherits Window {
     /// a new one (-1), whose name the group sheet asks.
     callback preset-moved(int, int);
     callback preset-ungrouped(int);
+    /// A preset's rename asked, by its place in `preset-names`; the
+    /// group sheet asks the name.
+    callback preset-rename(int);
     callback preset-group-rename(string);
-    /// The group sheet: a new group's name, or a group's new name.
+    /// The group sheet: a new group's name, or a group's new name, or a
+    /// preset's.
     in-out property <bool> preset-group-sheet-open: false;
     in-out property <string> preset-group-sheet-name;
     // The preset group sheet's button when a new group is made
     in property <string> preset-group-sheet-verb: @tr("Create");
+    /// The sheet's title when it is not a group's name it asks.
+    in property <string> preset-group-sheet-title;
     /// Why the name typed was refused; empty for none.
     in property <string> preset-group-sheet-note;
+    /// Why a preset cannot have the name in the field, as it is typed.
+    in property <string> preset-group-sheet-error;
+    /// A preset's file is being renamed.
+    in property <bool> preset-group-sheet-working: false;
+    callback preset-group-sheet-edited(string);
     callback preset-group-sheet-done();
     /// The folder sheet: a new folder's name, inside the folder whose
     /// path is the note, from a row's menu in FOLDERS.
@@ -2284,6 +2418,10 @@ export component App inherits Window {
     callback preset-save-open();
     in-out property <bool> preset-open: false;
     in-out property <string> preset-name: "";
+    /// The sheet's line on a preset of the name in the field, which Save
+    /// is then Replace over; empty for a name no preset has.
+    in property <string> preset-taken: "";
+    callback preset-name-edited(string);
     in property <[CarryRow]> preset-rows: [];
     in property <int> preset-lines: 0;
     callback preset-row-toggled(int);
@@ -2507,8 +2645,9 @@ export component App inherits Window {
     in-out property <[string]> component-names: [];
     // One per shape: whether it counts towards the mask.
     in-out property <[bool]> component-on: [];
+    // Selected shape row, or -1 when the mask itself is selected.
     in-out property <int> component: 0;
-    // One per shape: whether it is inverted, beside it in its row.
+    // One per shape: whether it is inverted.
     in-out property <[bool]> shape-invert: [];
     // One per shape: whether its learned mask failed on every try of
     // this open, so it draws as nothing; a press on its warning asks
@@ -2523,7 +2662,6 @@ export component App inherits Window {
     // A model is at work for the open frame, on a mask or on a look
     // over the picture: the status line's bar runs.
     in property <bool> masks-finding: false;
-    in-out property <string> shape-mode: "Add";
     in-out property <[bool]> adjustment-on: [];
     // The shape being placed goes into the chosen mask rather than
     // making a new adjustment.
@@ -2592,9 +2730,11 @@ export component App inherits Window {
     // The chosen adjustment's name, after the sections it colors.
     in-out property <string> target-name: "";
     callback target-changed(int);
+    // The Masks tab selects a mask on its own (`mask-owed`).
+    callback mask-reselected(int);
     callback adjustment-toggled(int);
-    callback new-mask();
-    callback delete-adjustment();
+    // Returns whether a mask was made. None is made at the mask limit.
+    callback new-mask() -> bool;
     // The mask list's menu: a mask, by its index among the masks,
     // copied below itself or onto the mask clipboard; the clipboard's
     // mask added to the open frame or to every selected frame; every
@@ -2604,6 +2744,18 @@ export component App inherits Window {
     callback masks-copied();
     callback mask-pasted();
     in property <bool> mask-held: false;
+    // A mask row's menu and shortcut actions, on the mask at that index.
+    // `MaskAction.menu` refreshes the menu's state before it opens.
+    callback mask-action(MaskAction, int);
+    // How many masks have no shape, for the menu's Remove empty masks.
+    in property <int> empty-masks: 0;
+    // The mask a menu opened on: whether it is inverted, and whether
+    // it has a shape.
+    in property <bool> menu-inverted: false;
+    in property <bool> menu-has-shapes: false;
+    // Incremented when an empty model result removes a shape, closing any
+    // open menu in the masks list.
+    in property <int> mask-rows-epoch: 0;
     callback add-shape(string, string);
     // A part from the People menu by its label, and the mode it joins
     // by; everyone's, while a person is to be picked; and the menu
@@ -2654,6 +2806,9 @@ export component App inherits Window {
     // shape, mask or frame.
     in-out property <bool> handles-down: false;
     changed component => { root.handles-down = false; }
+    // Release keyboard focus if the shape settings card disappears while
+    // its Invert button is focused.
+    changed component-kind => { if (root.component-kind == "") { Typing.close-all(); } }
     changed mask-kind => { root.handles-down = false; }
     // An object's boxes and picks, the chosen one's or the one being
     // placed.
@@ -2745,6 +2900,13 @@ export component App inherits Window {
     in-out property <float> geo-stretch: 0;
     in-out property <float> geo-shear: 0;
     in-out property <float> geo-strength: 100;
+    // An anamorphic lens's squeeze undone (`Geometry.desqueeze`), and
+    // the row's words for it, which the Rust side keeps.
+    in-out property <float> geo-desqueeze: 1;
+    in-out property <string> desqueeze-name: "Off";
+    in-out property <string> desqueeze-custom;
+    callback desqueeze-picked();
+    callback desqueeze-typed();
     in-out property <int> geo-turns: 0;
     in-out property <bool> geo-flip: false;
     callback geometry-turned(int);
@@ -2817,7 +2979,7 @@ export component App inherits Window {
     callback crop-draw-pressed(length, length);
     callback crop-draw-dragged(length, length);
     callback crop-draw-released();
-    /// A drag outside the crop turning the picture
+    /// A drag from off the photo turning the picture
     /// (`Viewport.crop-turn-pressed`).
     callback crop-turn-pressed(length, length);
     callback crop-turn-dragged(length, length, bool);
@@ -3078,11 +3240,9 @@ export component App inherits Window {
     changed monochrome-open => {
         if (root.monochrome-open && root.picking == "White") { root.stop-placing(); }
     }
-    // Why the noise section rests, or "" when it does not: a picture
-    // that is not a raw.
-    in property <string> noise-unavailable: "";
     // Why the learned denoiser's tiers rest while the profiled
-    // denoise works, or "" when they do not: an X-Trans raw.
+    // denoise works, or "" when they do not: a picture that is not a
+    // raw, or a card the denoiser lost.
     in property <string> learned-unavailable: "";
     // Why the learned denoiser the edit asks for did not run in the
     // open frame's last develop (no runtime, no model, a failure), or
@@ -3546,6 +3706,11 @@ export component App inherits Window {
     // or "File" with the path; and a line on what the table does.
     in-out property <string> display-profile: "System";
     in-out property <string> display-monitor;
+    // Whether "System" takes the profile of the monitor the window is
+    // on, or of the one picked; and the window's monitor as the system
+    // names it.
+    in-out property <bool> monitor-follows: true;
+    in-out property <string> window-monitor;
     in-out property <string> display-file;
     in property <[string]> monitors;
     in property <string> display-note;
@@ -3613,6 +3778,12 @@ export component App inherits Window {
     /// until Close when a frame failed or it was stopped.
     in-out property <bool> export-ended: false;
     in property <bool> export-ended-held: false;
+    /// The export that is over wrote something, which the card's folder
+    /// button shows in the file manager; and whether it is shown with
+    /// no press, the Export menu's switch.
+    in property <bool> export-reveals: false;
+    in-out property <bool> export-reveal-done: false;
+    callback export-reveal();
     /// A set running, or a queue's run between its sets: Escape and
     /// the card's Stop both end it.
     out property <bool> export-under-way: root.export-running || root.export-queue-busy;
@@ -3670,7 +3841,7 @@ export component App inherits Window {
     // for a redraw.
     in-out property <int> mask-lit: -1;
     // The shape whose row is under the pointer in the chosen mask's
-    // list, or -1: shown alone in red, whatever Show mask says.
+    // list, or -1: shown alone in red, whatever Show overlay says.
     in-out property <int> shape-lit: -1;
     in-out property <int> patch-lit: -1;
     callback lit-changed();
@@ -3782,6 +3953,7 @@ export component App inherits Window {
     in-out property <string> export-size: "Full";
     /// The long edge typed for the Custom size, as typed.
     in-out property <string> export-custom: "1600";
+    in-out property <string> export-enlarge: "Off";
     /// The picture's size as an export writes it at Full: the frame
     /// after the crop, in pixels.
     in-out property <int> frame-width: 0;
@@ -3792,10 +3964,10 @@ export component App inherits Window {
     /// it is refused (each empty when there is nothing to say).
     pure callback export-subfolder-name(string) -> string;
     pure callback export-subfolder-problem(string) -> string;
-    /// The export sheet's Folder row for a typed subfolder, the frame
-    /// (its name and its row), the turn below and room for so many
-    /// characters.
-    pure callback export-folder-line(string, string, int, int, int) -> string;
+    /// The folder the export sheet's Output folder row shows, for
+    /// where the files go (`export-place`), the turn below and room for
+    /// so many characters; empty when they go beside each original.
+    pure callback export-folder-line(string, int, int) -> string;
     /// Counts the folders chosen, so the row reads the new one.
     in property <int> export-folder-turn;
     /// The row's Choose button.
@@ -3813,16 +3985,17 @@ export component App inherits Window {
     in-out property <string> export-sharpen: "Standard";
     /// What an export does when a file of that name is already there.
     in-out property <string> export-on-exists: "Increment";
-    /// A folder under each frame's own to export into; empty for the
-    /// folder the sheet's Folder row shows.
+    /// Where the files go: beside each original, or in the folder
+    /// chosen; and a folder to export into there, empty for none.
     in-out property <string> export-subfolder: "";
+    in-out property <string> export-place: "Beside each original";
     /// The pattern each export's file is named by, and the sheet's
     /// line under it: the first frame's file as it names it (for a
-    /// pattern, a subfolder, a format, the frame by its name and its
+    /// pattern, a subfolder and its place, a format, the frame by its name and its
     /// row, the set's size, and the folder's turn), and whether it
     /// names none.
     in-out property <string> export-name: "{name}";
-    pure callback export-name-example(string, string, string, string, string, int, int, int) -> string;
+    pure callback export-name-example(string, string, string, string, string, string, int, int, int) -> string;
     pure callback export-name-refused(string) -> bool;
     pure callback export-name-source(string, int, int) -> string;
     callback export-sheet-opened();
@@ -3867,11 +4040,13 @@ export component App inherits Window {
     changed export-quality => { root.export-sheet-changed(); }
     changed export-size => { root.export-sheet-changed(); }
     changed export-custom => { root.export-sheet-changed(); }
+    changed export-enlarge => { root.export-sheet-changed(); }
     changed export-space => { root.export-sheet-changed(); }
     changed export-embed => { root.export-sheet-changed(); }
     changed export-sharpen => { root.export-sheet-changed(); }
     changed export-on-exists => { root.export-sheet-changed(); }
     changed export-subfolder => { root.export-sheet-changed(); }
+    changed export-place => { root.export-sheet-changed(); }
     changed export-name => { root.export-sheet-changed(); }
     changed export-metadata => { root.export-sheet-changed(); }
     changed export-mark => { root.export-sheet-changed(); }
@@ -3891,7 +4066,20 @@ export component App inherits Window {
     // card and reads the source on threads of their own.
     in-out property <bool> import-open: false;
     in property <string> import-source: "";
-    in property <string> import-destination: "";
+    /// The folders To lists: each as named, the path it stands for
+    /// (none for Choose..., the last), and the place of the one chosen.
+    in property <[string]> import-to-names: [];
+    in property <[string]> import-to-paths: [];
+    /// Each one's picture, a root's or a folder's, none for Choose...;
+    /// and the two, for Rust to make the list of.
+    in property <[image]> import-to-icons: [];
+    out property <image> import-root-icon: @image-url("icons/library.svg");
+    out property <image> import-folder-icon: @image-url("icons/folder.svg");
+    in-out property <int> import-to-index: -1;
+    /// The whole path of the one chosen, from ~ where it can be: its
+    /// hover text.
+    in property <string> import-to-tip: "";
+    callback import-to-picked(string);
     in property <string> import-backup: "";
     in-out property <string> import-subfolder: "{date}";
     in-out property <string> import-name: "{name}";
@@ -4389,15 +4577,21 @@ export component App inherits Window {
             root.archive-rejects-asked(at);
         }
     }
-    property <bool> frame-menu-from-strip: false;
-    function frame-menu-at(row: int, x: length, y: length, on-view: bool, from-strip: bool) {
+    // Where the frame menu was opened: "strip", "grid", or "" for the
+    // picture, each of the first two adding its own display options.
+    property <string> frame-menu-from;
+    /// `menu-brackets` as the frame menu opened: found while it is up,
+    /// they move no row under the pointer.
+    property <int> frame-menu-brackets: 0;
+    function frame-menu-at(row: int, x: length, y: length, on-view: bool, from: string) {
         if (root.sheet-open()) { return; }
-        root.frame-menu-from-strip = from-strip;
+        root.frame-menu-from = from;
         root.menu-readout-x = x - view.absolute-position.x;
         root.menu-readout-y = y - view.absolute-position.y;
         root.menu-add-readout = on-view
             && root.readout-can-add(root.menu-readout-x, root.menu-readout-y);
         root.frame-menu-asked(row);
+        root.frame-menu-brackets = root.menu-brackets;
         frame-menu.open(x, y);
     }
     /// Whether a sheet is over everything. The sheets are declared
@@ -4626,12 +4820,7 @@ export component App inherits Window {
     /// Public so the Rust side asks the same question before it puts
     /// a sheet up of its own accord.
     public pure function sheet-open() -> bool {
-        return root.export-open || root.fetch-open || root.preset-open || root.rejects-open
-            || root.delete-open || root.look-remove-open || root.move-confirm-open || root.local-previews-open || root.look-rename-open || root.overwrite-open || root.archive-open || root.archive-rejects-open
-            || root.time-shift-open || root.geotag-open
-            || root.settings-open || root.sync-open || root.import-open || root.match-open
-            || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.folder-sheet-open || root.preset-report-open
-            || root.lr-open || root.rt-open || root.keys-open;
+        return root.sheets-up > 0;
     }
 
     /// Whether the picture is what the window shows: Library's Loupe
@@ -4803,6 +4992,8 @@ export component App inherits Window {
         if (root.rt-open || !root.sheet-open()) { keys.focus(); }
     }
     changed import-open => {
+        // A control that goes with the sheet hears no pointer leave.
+        root.tip-text = "";
         if (!root.import-open) { root.import-sheet-closed(); }
         if (root.import-open || !root.sheet-open()) { keys.focus(); }
     }
@@ -4934,6 +5125,12 @@ export component App inherits Window {
     property <bool> check-strip-hidden: false;
     property <bool> check-strip-marks: true;
     property <bool> check-strip-dividers: true;
+    property <bool> check-grid-names: true;
+    property <bool> check-grid-below: true;
+    property <bool> check-grid-photo: false;
+    property <bool> check-grid-hidden: false;
+    property <bool> check-grid-marks: true;
+    property <bool> check-grid-dividers: false;
     property <bool> check-top-bar: true;
     property <bool> picture-only: root.picture-only-active();
     property <bool> check-picture-only: false;
@@ -4967,6 +5164,24 @@ export component App inherits Window {
         root.check-clipping = root.menu-warning;
         root.check-show-mask = root.show-mask;
         root.sync-strip-checks();
+        root.sync-grid-checks();
+    }
+    // Keep View > Grid options checkmarks synchronized with `GridLook`.
+    function sync-grid-checks() {
+        root.check-grid-names = GridLook.names;
+        root.check-grid-below = GridLook.ratings == RatingsAndFlagsDisplay.below;
+        root.check-grid-photo = GridLook.ratings == RatingsAndFlagsDisplay.photo;
+        root.check-grid-hidden = GridLook.ratings == RatingsAndFlagsDisplay.hidden;
+        root.check-grid-marks = GridLook.marks;
+        root.check-grid-dividers = GridLook.dividers;
+    }
+    property <int> grid-look-seen: GridLook.state-key;
+    changed grid-look-seen => { root.sync-grid-checks(); }
+    // Persist a View > Grid options pick, as `strip-look-picked` does.
+    function grid-look-picked() {
+        GridLook.chosen();
+        root.sync-grid-checks();
+        root.menu-done();
     }
     // Keep View > Filmstrip checkmarks synchronized with `StripLook`.
     function sync-strip-checks() {
@@ -4974,9 +5189,9 @@ export component App inherits Window {
         root.check-strip-shaped = StripLook.tiling == StripTiling.shaped;
         root.check-strip-fitted = StripLook.fitted;
         root.check-strip-names = StripLook.names-on;
-        root.check-strip-below = StripLook.ratings-at == StripRatings.below;
-        root.check-strip-photo = StripLook.ratings-at == StripRatings.photo;
-        root.check-strip-hidden = StripLook.ratings-at == StripRatings.hidden;
+        root.check-strip-below = StripLook.ratings-at == RatingsAndFlagsDisplay.below;
+        root.check-strip-photo = StripLook.ratings-at == RatingsAndFlagsDisplay.photo;
+        root.check-strip-hidden = StripLook.ratings-at == RatingsAndFlagsDisplay.hidden;
         root.check-strip-marks = StripLook.marks;
         root.check-strip-dividers = StripLook.dividers;
     }
@@ -5025,7 +5240,8 @@ export component App inherits Window {
     // changes while a menu is up reaches its items through these copies,
     // held while a popup is up and caught up after (`bar-sync`): a text
     // field giving up the keys as the menu opens, a job or an import
-    // ending, the recent folders, a tool put down. A menu opened from a
+    // ending, the recent folders, a tool put down, the selection's brackets
+    // counted. A menu opened from a
     // field also shows no shortcuts, as the keys were not live.
     // True while a text input has focus, so Edit/Frame items do not act on
     // frames. A menu opened from a field keeps them off, as the field's own
@@ -5034,6 +5250,7 @@ export component App inherits Window {
     property <bool> bar-jobs: false;
     property <bool> bar-importing: false;
     property <bool> bar-hand: false;
+    property <int> bar-brackets: 0;
     /// The recent folders as the menu bar shows them: a model of
     /// Rust's own (`recent::install`), apart from `recent-folders`,
     /// which changes in place, and caught up by `bar-recent-asked`.
@@ -5044,6 +5261,7 @@ export component App inherits Window {
     property <bool> hand-now: root.tool-in-hand();
     changed typing-now => { root.bar-sync(); }
     changed hand-now => { root.bar-sync(); }
+    changed menu-brackets => { root.bar-sync(); }
     changed jobs-any => { root.bar-sync(); }
     changed import-running => { root.bar-sync(); }
     /// Whether one of Slint's popups is up (`side_buttons::popups`), a
@@ -5073,6 +5291,7 @@ export component App inherits Window {
         if (root.bar-jobs != root.jobs-any) { root.bar-jobs = root.jobs-any; }
         if (root.bar-importing != root.import-running) { root.bar-importing = root.import-running; }
         if (root.bar-hand != root.hand-now) { root.bar-hand = root.hand-now; }
+        if (root.bar-brackets != root.menu-brackets) { root.bar-brackets = root.menu-brackets; }
         root.bar-recent-asked();
     }
     property <bool> bar-frame: root.bar-free && root.selected >= 0;
@@ -5137,6 +5356,19 @@ export component App inherits Window {
         keys.on-chord(chord, chord, root.menu-chord-repeat(chord), shift);
         root.bar-refresh();
     }
+    // Frame › Rating: the stars the item names, as the frame menu's
+    // Rating sets them, never the toggle a rating key can be. The rest
+    // is what the key does: the keys handed back, the Original put away,
+    // a held shortcut's repeats let go by.
+    function menu-stars(stars: int) {
+        keys.focus();
+        if (root.menu-chord-repeat("" + stars)) { return; }
+        if (root.original-on) { root.original-off(); }
+        root.menu-meta("rating", stars);
+        root.bar-refresh();
+        // The submenu's close takes the focus once more (`menu-done`).
+        root.menu-done();
+    }
     // Dispatch a menu-bar item that has no keyboard shortcut. Restores
     // window focus unless the action opened a modal sheet.
     function menu-picked(what: string) {
@@ -5148,9 +5380,7 @@ export component App inherits Window {
     // Create a new mask from the menu bar, opening the Masks tool first.
     function bar-mask() {
         if (root.tool-lit != "masks") { root.tool-chosen("masks"); }
-        let before = root.adjustment-names.length;
-        root.mask-new();
-        if (root.adjustment-names.length > before) { root.mask-name-wanted = true; }
+        if (root.mask-new()) { root.mask-name-wanted = true; }
     }
     function menu-pick(what: string) {
         if (what == "lightroom") { root.lr-asked(); }
@@ -5173,6 +5403,7 @@ export component App inherits Window {
         else if (what == "stack-remove") { root.stack-remove(); }
         else if (what == "stack-compare") { root.stack-compare(); }
         else if (what == "stack-bursts") { root.stack-bursts(); }
+        else if (what == "stack-brackets") { root.stack-brackets(); }
         else if (what == "version-from-original") { root.version-new-asked(true, true); }
         else if (what == "delete") { root.delete-asked("selection"); }
         else if (what == "queue-remove") { root.queue-menu-remove(); }
@@ -5181,6 +5412,7 @@ export component App inherits Window {
         else if (what == "compress-history") { root.menu-compress-history(); }
         else if (what == "compare-versions") { root.version-compare-asked(); }
         else if (what == "hdr") { root.merge-hdr(); }
+        else if (what == "one-hdr") { root.merge-one-hdr(); }
         else if (what == "panorama") { root.merge-pano(); }
         else if (what == "focus") { root.merge-focus(); }
         else if (what == "time-shift") { root.time-shift-asked(); }
@@ -5394,17 +5626,21 @@ export component App inherits Window {
                     title: @tr("Stack bursts");
                     activated => { root.menu-picked("stack-bursts"); }
                 }
+                MenuItem {
+                    title: @tr("Stack brackets");
+                    activated => { root.menu-picked("stack-brackets"); }
+                }
             }
             MenuItem {
                 // Menu bar: Edit
                 title: @tr("New version");
-                enabled: root.bar-live && !root.culling;
+                enabled: root.bar-free && root.can-version;
                 shortcut: root.menu-key("Ctrl+'", root.keys-rev, root.menu-live);
                 activated => { root.menu-chord("Ctrl+'", false); }
             }
             MenuItem {
                 title: @tr("New version from the original");
-                enabled: root.bar-live && !root.culling;
+                enabled: root.bar-free && root.can-version;
                 activated => { root.menu-picked("version-from-original"); }
             }
             MenuSeparator { }
@@ -5453,12 +5689,16 @@ export component App inherits Window {
                 enabled: root.bar-frame;
                 MenuItem {
                     title: @tr("No stars");
-                    activated => { root.menu-chord("0", false); }
+                    shortcut: root.menu-key("0", root.keys-rev, root.menu-live);
+                    activated => { root.menu-stars(0); }
                 }
                 for n in [1, 2, 3, 4, 5]: MenuItem {
                     // Menu bar: Frame › Rating, a number of stars
                     title: @tr("{n} star" | "{n} stars" % n);
-                    activated => { root.menu-chord("" + n, false); }
+                    // None while the key can clear: the menu would take
+                    // the chord and only ever set the stars.
+                    shortcut: root.menu-key(root.rating-key-clears ? "" : "" + n, root.keys-rev, root.menu-live);
+                    activated => { root.menu-stars(n); }
                 }
             }
             Menu {
@@ -5468,16 +5708,19 @@ export component App inherits Window {
                 MenuItem {
                     // Menu bar: Frame › Flag
                     title: @tr("Pick");
+                    shortcut: root.menu-key("P", root.keys-rev, root.menu-live);
                     activated => { root.menu-chord("P", false); }
                 }
                 MenuItem {
                     // Menu bar: Frame › Flag
                     title: @tr("Reject");
+                    shortcut: root.menu-key("X", root.keys-rev, root.menu-live);
                     activated => { root.menu-chord("X", false); }
                 }
                 MenuItem {
                     // Menu bar: Frame › Flag
                     title: @tr("Unflag");
+                    shortcut: root.menu-key("U", root.keys-rev, root.menu-live);
                     activated => { root.menu-chord("U", false); }
                 }
             }
@@ -5487,7 +5730,13 @@ export component App inherits Window {
                 enabled: root.bar-frame;
                 for name[n] in [@tr("None"), @tr("Red"), @tr("Yellow"), @tr("Green"), @tr("Blue"), @tr("Purple")]: MenuItem {
                     title: name;
-                    activated => { root.menu-meta("label", n); keys.focus(); }
+                    // Red to blue are the keys 6 to 9, and go the key's
+                    // way: a held shortcut labels once.
+                    shortcut: root.menu-key(n >= 1 && n <= 4 ? "" + (n + 5) : "", root.keys-rev, root.menu-live);
+                    activated => {
+                        if (n >= 1 && n <= 4) { root.menu-chord("" + (n + 5), false); }
+                        else { root.menu-meta("label", n); keys.focus(); }
+                    }
                 }
             }
             MenuItem {
@@ -5577,8 +5826,15 @@ export component App inherits Window {
                 title: @tr("Merge");
                 enabled: root.bar-live && root.set-count > 1;
                 MenuItem {
-                    title: @tr("Merge to HDR");
+                    title: root.bar-brackets > 1 ? @tr("Merge {n} bracket to HDR" | "Merge {n} brackets to HDR" % root.bar-brackets)
+                        : @tr("Merge to HDR");
                     activated => { root.menu-picked("hdr"); }
+                }
+                MenuItem {
+                    // Menu bar: Frame, all the frames of several brackets merged into one picture
+                    title: @tr("Merge to one HDR");
+                    enabled: root.bar-brackets > 1;
+                    activated => { root.menu-picked("one-hdr"); }
                 }
                 MenuItem {
                     title: @tr("Merge to panorama");
@@ -5653,6 +5909,57 @@ export component App inherits Window {
                 enabled: root.bar-free;
                 shortcut: root.menu-key("Ctrl+F", root.keys-rev, root.menu-live);
                 activated => { root.menu-chord("Ctrl+F", false); }
+            }
+            Menu {
+                // Menu bar: View, what the grid's cells show
+                title: @tr("Grid options");
+                enabled: root.bar-free;
+                MenuItem {
+                    // A thumbnail menu: the line over each frame
+                    title: @tr("File names");
+                    checkable: true;
+                    checked <=> root.check-grid-names;
+                    activated => { GridLook.names = !GridLook.names; root.grid-look-picked(); }
+                }
+                Menu {
+                    // A thumbnail menu: where each frame shows its rating and flag
+                    title: @tr("Ratings and flags");
+                    MenuItem {
+                        // A thumbnail menu, Ratings and flags: in the line under each frame
+                        title: @tr("Below the frame");
+                        checkable: true;
+                        checked <=> root.check-grid-below;
+                        activated => { GridLook.ratings = RatingsAndFlagsDisplay.below; root.grid-look-picked(); }
+                    }
+                    MenuItem {
+                        // A thumbnail menu, Ratings and flags: as a badge on the frame's corner
+                        title: @tr("On the frame");
+                        checkable: true;
+                        checked <=> root.check-grid-photo;
+                        activated => { GridLook.ratings = RatingsAndFlagsDisplay.photo; root.grid-look-picked(); }
+                    }
+                    MenuItem {
+                        // A thumbnail menu, Ratings and flags: not shown
+                        title: @tr("Hidden");
+                        checkable: true;
+                        checked <=> root.check-grid-hidden;
+                        activated => { GridLook.ratings = RatingsAndFlagsDisplay.hidden; root.grid-look-picked(); }
+                    }
+                }
+                MenuItem {
+                    // A thumbnail menu: the badges on a frame's corner
+                    title: @tr("Edit badges");
+                    checkable: true;
+                    checked <=> root.check-grid-marks;
+                    activated => { GridLook.marks = !GridLook.marks; root.grid-look-picked(); }
+                }
+                MenuItem {
+                    // A thumbnail menu: the 1 px lines between the grid's cells
+                    title: @tr("Divider lines");
+                    checkable: true;
+                    checked <=> root.check-grid-dividers;
+                    activated => { GridLook.dividers = !GridLook.dividers; root.grid-look-picked(); }
+                }
             }
             MenuSeparator { }
             Menu {
@@ -5768,7 +6075,7 @@ export component App inherits Window {
                 }
                 MenuSeparator { }
                 MenuItem {
-                    // The filmstrip's menu: the line over a tile's frame
+                    // A thumbnail menu: the line over each frame
                     title: @tr("File names");
                     enabled: !StripLook.fitted;
                     checkable: true;
@@ -5776,33 +6083,33 @@ export component App inherits Window {
                     activated => { StripLook.names = !StripLook.names; root.strip-look-picked(); }
                 }
                 Menu {
-                    // The filmstrip's menu: where each frame shows its rating and flag
+                    // A thumbnail menu: where each frame shows its rating and flag
                     title: @tr("Ratings and flags");
                     MenuItem {
-                        // The filmstrip's menu, Ratings and flags: in the line under a tile's frame
+                        // A thumbnail menu, Ratings and flags: in the line under each frame
                         title: @tr("Below the frame");
                         enabled: !StripLook.fitted;
                         checkable: true;
                         checked <=> root.check-strip-below;
-                        activated => { StripLook.ratings = StripRatings.below; root.strip-look-picked(); }
+                        activated => { StripLook.ratings = RatingsAndFlagsDisplay.below; root.strip-look-picked(); }
                     }
                     MenuItem {
-                        // The filmstrip's menu, Ratings and flags: as a badge on the frame's corner
+                        // A thumbnail menu, Ratings and flags: as a badge on the frame's corner
                         title: @tr("On the frame");
                         checkable: true;
                         checked <=> root.check-strip-photo;
-                        activated => { StripLook.ratings = StripRatings.photo; root.strip-look-picked(); }
+                        activated => { StripLook.ratings = RatingsAndFlagsDisplay.photo; root.strip-look-picked(); }
                     }
                     MenuItem {
-                        // The filmstrip's menu, Ratings and flags: not shown
+                        // A thumbnail menu, Ratings and flags: not shown
                         title: @tr("Hidden");
                         checkable: true;
                         checked <=> root.check-strip-hidden;
-                        activated => { StripLook.ratings = StripRatings.hidden; root.strip-look-picked(); }
+                        activated => { StripLook.ratings = RatingsAndFlagsDisplay.hidden; root.strip-look-picked(); }
                     }
                 }
                 MenuItem {
-                    // The filmstrip's menu: the badges on a frame's corner
+                    // A thumbnail menu: the badges on a frame's corner
                     title: @tr("Edit badges");
                     checkable: true;
                     checked <=> root.check-strip-marks;
@@ -5895,7 +6202,7 @@ export component App inherits Window {
             }
             MenuItem {
                 // Menu bar: View, toggle mask overlay
-                title: @tr("Show mask");
+                title: @tr("Show overlay");
                 enabled: root.bar-develop && !root.crop-mode;
                 checkable: true;
                 checked <=> root.check-show-mask;
@@ -6070,7 +6377,10 @@ export component App inherits Window {
             if (chord == "Esc" && root.collection-picker-open) { root.collection-picker-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.choice-sheet-open) { root.choice-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.collection-sheet-open) { root.collection-sheet-open = false; return EventResult.accept; }
-            if (chord == "Esc" && root.preset-group-sheet-open) { root.preset-group-sheet-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.preset-group-sheet-open) {
+                if (!root.preset-group-sheet-working) { root.preset-group-sheet-open = false; }
+                return EventResult.accept;
+            }
             if (chord == "Esc" && root.folder-sheet-open) { root.folder-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.rejects-open) { root.rejects-answered(false); return EventResult.accept; }
             if (chord == "Esc" && root.delete-open) { root.delete-answered(0); return EventResult.accept; }
@@ -6227,18 +6537,30 @@ export component App inherits Window {
             // so Backspace there too; elsewhere the table binds no
             // Backspace and its chord is empty.
             // On the Masks tab, shown (`tool-lit`), Delete/Backspace removes
-            // the chosen mask's selected shape, or the mask itself if it has
-            // no shapes; with Global chosen it does nothing, never the
-            // frames' delete. With the panel away the tab is out of sight,
-            // so the key is the frames' delete, which asks first, as
-            // elsewhere: nothing is removed that cannot be seen.
+            // the selected shape, or the mask itself when no shape is
+            // selected. With no mask it does nothing, never the frames'
+            // delete. With the panel away the tab is out of sight, so the
+            // key is the frames' delete, which asks first, as elsewhere:
+            // nothing is removed that cannot be seen.
             if ((chord == "Delete" || chord == "Backspace") && !repeat && !root.sheet-open()
                 && root.tool-lit == "masks") {
                 if (root.target > 0) {
-                    if (root.component-names.length > 0) {
+                    if (root.component-names.length > 0 && root.component >= 0) {
                         root.delete-shape-at(root.component);
                     } else {
-                        root.delete-adjustment();
+                        root.mask-action(MaskAction.delete, root.target - 1);
+                    }
+                }
+                return EventResult.accept;
+            }
+            // Ctrl+I on the Masks tab: invert the selected shape, or the mask
+            // when no shape is selected.
+            if (chord == "Ctrl+I" && !root.sheet-open() && root.tool-lit == "masks") {
+                if (!repeat && root.target > 0) {
+                    if (root.component-names.length > 0 && root.component >= 0) {
+                        MasksState.part-action(ShapeAction.invert, root.component);
+                    } else {
+                        root.mask-action(MaskAction.invert, root.target - 1);
                     }
                 }
                 return EventResult.accept;
@@ -6438,15 +6760,15 @@ export component App inherits Window {
                 root.handles-down = true;
                 return EventResult.accept;
             }
-            // Last of Escape's: with the handles away (or a shape with
-            // none), step out of the chosen mask back to Global, staying
-            // on the Masks tab. Held, one press at a time so putting a
-            // tool or the handles down does not jump straight to Global.
+            // Last of Escape's: with the handles away (or a shape with none),
+            // switch from Masks to the Edit tab. Ignore key repeats so
+            // dismissing a tool or handles does not leave the tab in one
+            // hold.
             if (chord == "Esc" && root.target > 0 && root.panel-tab == "Masks"
                 && !root.tool-in-hand() && !root.menu-shown()
                 && !Typing.editing && Typing.boxes == 0
                 && !root.sheet-open() && !root.grid-open) {
-                if (!repeat) { root.target-changed(0); }
+                if (!repeat) { root.tab-chosen("Develop"); }
                 return EventResult.accept;
             }
             // C, Lightroom's Compare key: from the grid, the lightbox,
@@ -6585,7 +6907,7 @@ export component App inherits Window {
                     || chord == "5" || chord == "6" || chord == "7" || chord == "8" || chord == "9"
                     || chord == "P" || chord == "X" || chord == "U"
                     || chord == "Shift+P" || chord == "Shift+X" || chord == "Shift+U")
-                && root.meta-key(text)) {
+                && root.meta-key(chord)) {
                 return EventResult.accept;
             }
             // With the brush or a repair's patch in hand in Develop,
@@ -6733,7 +7055,7 @@ export component App inherits Window {
             // O and Shift+O in crop mode, Lightroom's crop keys: the
             // next guide inside the crop, and the spiral or the
             // triangles turned. Crop mode is the Crop tab's alone, so
-            // the Show mask below never wants O at the same time.
+            // the Show overlay below never wants O at the same time.
             // Held, one step.
             if ((chord == "O" || chord == "Shift+O") && root.crop-mode && !root.grid-open
                 && !root.cull-mode) {
@@ -6750,7 +7072,7 @@ export component App inherits Window {
                 }
                 return EventResult.accept;
             }
-            // O, Lightroom's overlay key: the chosen mask's Show mask,
+            // O, Lightroom's overlay key: the chosen mask's Show overlay,
             // as a click on it.
             if (chord == "O" && !root.grid-open && !root.cull-mode
                 && root.panel-tab == "Masks" && root.target > 0) {
@@ -6900,7 +7222,7 @@ export component App inherits Window {
                     // halves being one size at one zoom and pan.
                     ctrl-click-menu: root.ctrl-click-menu;
                     menu-shown => { return root.menu-shown(); }
-                    frame-menu(x, y) => { root.frame-menu-at(-1, x, y, false, false); }
+                    frame-menu(x, y) => { root.frame-menu-at(-1, x, y, false, ""); }
                     middle(e, x, y) => { view.middle-event(e, x, y, false); }
                 }
             }
@@ -6937,6 +7259,7 @@ export component App inherits Window {
                     zoom(a, b, c) => { root.zoom(a, b, c); }
                     pan(a, b) => { root.pan(a, b); }
                     picture-at(a, b) => { return root.picture-at(a, b); }
+                    crop-photo-at(a, b) => { return root.crop-photo-at(a, b); }
                     wheel-pan(a, b) => { root.wheel-pan(a, b); }
                     toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
                     toggle-zoom-200(a, b) => { root.toggle-zoom-200(a, b); }
@@ -7081,7 +7404,7 @@ export component App inherits Window {
                         root.frame-menu-at(
                             root.compare-row-at(x - view.absolute-position.x,
                                 y - view.absolute-position.y),
-                            x, y, true, false);
+                            x, y, true, "");
                     }
                     menu-shown => { return root.menu-shown(); }
             }
@@ -7168,11 +7491,11 @@ export component App inherits Window {
                     }
                 }
                 // The Masks tab's list of what the panel edits, pinned
-                // as the bar is: whatever slider is in hand, Global or
-                // another mask is one click away. The sections scroll
-                // under it, and the scroll counts from its foot, so
-                // the list's own height never moves what they show.
-                if root.shown-tab == "Masks": list-block := VerticalLayout {
+                // as the bar is: whatever slider is in hand, another
+                // mask is one click away. The sections scroll under it,
+                // and the scroll counts from its foot, so the list's own
+                // height never moves what they show.
+                if root.shown-tab == "Masks" && root.adjustment-names.length > 1: list-block := VerticalLayout {
                     padding-left: Theme.space-1;
                     padding-right: Theme.space-1;
                     padding-top: Theme.space-2;
@@ -7192,33 +7515,60 @@ export component App inherits Window {
                         adjustment-toggled(a) => { root.adjustment-toggled(a); }
                         mask-lit <=> root.mask-lit;
                         lit-changed => { root.lit-changed(); }
-                        // The button's new mask is named at once: its
-                        // name takes the keys. M's is not, as its shape
-                        // is in hand for a drag.
-                        new-mask => {
-                            let before = root.adjustment-names.length;
-                            root.mask-new();
-                            if (root.adjustment-names.length > before) {
-                                root.mask-name-wanted = true;
-                            }
-                        }
+                        shape-lit <=> root.shape-lit;
+                        shape-lit-changed => { root.lit-changed(); }
                         has-frame: root.selected >= 0;
                         quick-brush(which) => { root.select-quick-brush(which); }
-                        delete-adjustment => { root.delete-adjustment(); }
                         ctrl-click-menu: root.ctrl-click-menu;
                         mask-held: root.mask-held;
+                        menu-inverted: root.menu-inverted;
+                        menu-has-shapes: root.menu-has-shapes;
+                        rows-epoch: root.mask-rows-epoch;
+                        empty-masks: root.empty-masks;
                         duplicate-mask(i) => { root.mask-duplicated(i); }
                         copy-mask(i) => { root.mask-copied(i); }
                         copy-masks => { root.masks-copied(); }
                         paste-mask => { root.mask-pasted(); }
+                        mask-action(a, i) => { root.mask-action(a, i); }
+                        adjustment-name <=> root.adjustment-name;
+                        renamed => { root.renamed(); }
+                        name-wanted <=> root.mask-name-wanted;
                         focus-keys => { keys.focus(); }
                         menu-done => { root.menu-done(); }
                         menu-shown => { return root.menu-shown(); }
+                        depth-offered: root.depth-offered;
+                        shape-failed: root.shape-failed;
+                        shape-pending: root.shape-pending;
+                        retry-shape(c) => { root.retry-shape(c); }
+                        component-names <=> root.component-names;
+                        component-on <=> root.component-on;
+                        shape-invert <=> root.shape-invert;
+                        component <=> root.component;
+                        show-mask <=> root.show-mask;
+                        show-mask-toggled => { root.show-mask-toggled(); }
+                        view-changed => { root.view-changed(); }
+                        component-changed(c) => { root.handles-down = false; root.component-changed(c); }
+                        shape-toggled(c) => { root.shape-toggled(c); }
+                        add-shape(a, b) => { root.add-shape(a, b); }
+                        add-part(a, b) => { root.add-part(a, b); root.menu-done(); }
+                        find-landscape(m) => { root.find-landscape(m); }
+                        add-landscape(k) => { root.add-landscape(k); root.menu-done(); }
+                        landscape-offers <=> root.landscape-offers;
+                        landscape-kinds <=> root.landscape-kinds;
+                        landscape-menu-shown <=> root.landscape-menu-shown;
+                        landscape-menu-wanted => { return root.landscape-menu-wanted(); }
+                        parts-menu-shown <=> root.parts-menu-shown;
+                        create-with-shape(kind) => { root.mask-new-with-shape(kind); }
+                        create-with-part(part) => { root.mask-new-with-part(part); }
+                        create-with-landscape => { root.mask-new-with-landscape(); }
+                        // As Fit's menu: the keys before a menu opens,
+                        // and back to them after a pick.
+                        menu-opening => { keys.focus(); }
                     }
                 }
                 // The list's foot, so a section scrolled up under it
-                // reads as going under and not as round New mask.
-                if root.shown-tab == "Masks": list-foot := Rectangle { height: 1px; background: Theme.border; }
+                // reads as going under and not as round Show overlay.
+                if root.shown-tab == "Masks" && root.adjustment-names.length > 1: list-foot := Rectangle { height: 1px; background: Theme.border; }
                 // Divider under the right panel head that fades in once
                 // sections scroll beneath it.
                 // Masks draws its own divider below the mask list.
@@ -7402,6 +7752,7 @@ export component App inherits Window {
                                     collapsed-metadata <=> root.collapsed-metadata;
                                     opened-alone => { root.alone-with-cull(); }
                                     text-edited(field, t) => { root.text-edited(field, t); }
+                                    fields-picked(k) => { root.commit-texts(); keys.focus(); MetaFields.picked(k); }
                                     keyword-typed(t) => { root.keyword-typed(t); }
                                     keyword-added(t) => { root.keyword-added(t); }
                                     keyword-removed(t) => { root.keyword-removed(t); }
@@ -7415,6 +7766,22 @@ export component App inherits Window {
                         // both tabs and keep their place, their folds, and their fields'
                         // state across a switch between them. A section of one tab only
                         // holds nothing on the other and takes no room there.
+                        // Empty-state shape picker for the Masks tab: picking any
+                        // shape creates the first mask with that shape.
+                        if root.shown-tab == "Masks" && root.adjustment-names.length <= 1: MaskEmptyPicker {
+                            depth-offered: root.depth-offered;
+                            mask-held: root.mask-held;
+                            has-frame: root.selected >= 0;
+                            create-with-shape(kind) => { root.mask-new-with-shape(kind); }
+                            create-with-part(part) => { root.mask-new-with-part(part); }
+                            create-with-landscape => { root.mask-new-with-landscape(); }
+                            quick-brush(which) => {
+                                root.select-quick-brush(which);
+                                root.menu-done();
+                            }
+                            paste-mask => { root.mask-pasted(); }
+                            menu-opening => { keys.focus(); }
+                        }
                         if root.shown-tab == "Develop" || root.shown-tab == "Masks": develop-stack := SectionStack {
                             view: "develop";
                             count: root.develop-order.length;
@@ -7451,8 +7818,6 @@ export component App inherits Window {
                                     }
                                 }
                                 if section == "mask" && root.shown-tab == "Masks" && root.target > 0: mask-section := AdjustmentsSection {
-                                    shape-lit <=> root.shape-lit;
-                                    shape-lit-changed => { root.lit-changed(); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7481,55 +7846,27 @@ export component App inherits Window {
                                     depth-far <=> root.depth-far;
                                     depth-near-feather <=> root.depth-near-feather;
                                     depth-far-feather <=> root.depth-far-feather;
-                                    depth-offered: root.depth-offered;
                                     hue-circle: root.hue-circle;
                                     picking <=> root.picking;
                                     range-sample <=> root.range-sample;
                                     pick-started(a) => { root.pick-started(a); }
-                                    show-mask <=> root.show-mask;
-                                    show-mask-toggled => { root.show-mask-toggled(); }
                                     collapsed-mask <=> root.collapsed-mask;
                                     opened-alone => { root.alone-as-mask(); }
                                     placing <=> root.placing;
-                                    adjustment-name <=> root.adjustment-name;
-                                    name-wanted <=> root.mask-name-wanted;
-                                    component-names <=> root.component-names;
-                                    component-on <=> root.component-on;
-                                    shape-invert <=> root.shape-invert;
-                                    shape-failed: root.shape-failed;
-                                    shape-pending: root.shape-pending;
-                                    retry-shape(a) => { root.retry-shape(a); }
-                                    component <=> root.component;
-                                    shape-mode <=> root.shape-mode;
-                                    placing-into <=> root.placing-into;
                                     component-kind <=> root.component-kind;
                                     component-heading: root.component-heading;
+                                    // When the mask itself is selected (-1), a
+                                    // single-shape mask still shows shape 0.
+                                    shape-inverted: root.shape-invert[max(0, root.component)];
+                                    shape-invert-toggled => { root.invert-shape-toggled(max(0, root.component)); }
                                     brush-size <=> root.brush-size;
                                     brush-feather <=> root.brush-feather;
                                     brush-flow <=> root.brush-flow;
                                     brush-op <=> root.brush-op;
-                                    add-shape(a, b) => { root.add-shape(a, b); }
-                                    // As Fit's menu: the keys before People's or
-                                    // Landscape's opens, and back to them after a
-                                    // pick.
-                                    menu-opening => { keys.focus(); }
-                                    add-part(a, b) => { root.add-part(a, b); root.menu-done(); }
-                                    parts-menu-shown <=> root.parts-menu-shown;
-                                    find-landscape(a) => { root.find-landscape(a); }
-                                    add-landscape(a) => { root.add-landscape(a); root.menu-done(); }
-                                    landscape-offers <=> root.landscape-offers;
-                                    landscape-kinds <=> root.landscape-kinds;
-                                    landscape-menu-shown <=> root.landscape-menu-shown;
-                                    landscape-menu-wanted => { return root.landscape-menu-wanted(); }
                                     people-offer: root.people-offer;
                                     people-offer-mask: root.people-offer-mask;
                                     people-offer-used => { root.people-offer-used(); }
                                     people-offer-dismissed => { root.people-offer-dismissed(); }
-                                    delete-shape-at(a) => { root.delete-shape-at(a); }
-                                    shape-toggled(a) => { root.shape-toggled(a); }
-                                    invert-shape-toggled(a) => { root.invert-shape-toggled(a); }
-                                    component-changed(a) => { root.handles-down = false; root.component-changed(a); }
-                                    renamed => { root.renamed(); }
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "look" && root.shown-tab == "Develop": LookSection {
@@ -7935,7 +8272,6 @@ export component App inherits Window {
                                     denoise-tiers: root.denoise-tiers;
                                     denoise-learned-strength <=> root.denoise-learned-strength;
                                     denoise-learned-chroma-strength <=> root.denoise-learned-chroma-strength;
-                                    unavailable: root.noise-unavailable;
                                     learned-unavailable: root.learned-unavailable;
                                     learned-missed: root.learned-missed;
                                     learned-retry: root.learned-retry;
@@ -8110,6 +8446,7 @@ export component App inherits Window {
                                     collapsed-monitor <=> root.collapsed-monitor;
                                     display-profile <=> root.display-profile;
                                     display-monitor <=> root.display-monitor;
+                                    monitor-follows <=> root.monitor-follows;
                                     display-file <=> root.display-file;
                                     monitors: root.monitors;
                                     display-note: root.display-note;
@@ -8252,6 +8589,10 @@ export component App inherits Window {
                                     geo-stretch <=> root.geo-stretch;
                                     geo-shear <=> root.geo-shear;
                                     geo-strength <=> root.geo-strength;
+                                    desqueeze-name <=> root.desqueeze-name;
+                                    desqueeze-custom <=> root.desqueeze-custom;
+                                    desqueeze-picked => { root.desqueeze-picked(); }
+                                    desqueeze-typed => { root.desqueeze-typed(); }
                                     perspective-moving <=> root.perspective-moving;
                                     geometry-settled => { root.geometry-settled(); }
                                     crop-toggled => { root.crop-toggled(); }
@@ -8393,7 +8734,11 @@ export component App inherits Window {
                                     film-exposure <=> root.film-exposure;
                                     film-halation <=> root.film-halation;
                                     film-grain <=> root.film-grain;
+                                    film-grain-split <=> root.film-grain-split;
+                                    film-grain-chroma <=> root.film-grain-chroma;
+                                    film-one-color: root.film-one-color;
                                     film-filter <=> root.film-filter;
+                                    film-format <=> root.film-format;
                                     develop-changed => { root.develop-changed(); }
                                     available: root.film-available;
                                     data-line: root.film-data-line;
@@ -8457,7 +8802,9 @@ export component App inherits Window {
                                     // Its fold is a mask's Grain's too.
                                     opened-alone => { root.alone-with-masks(); }
                                     // The film's own grain stands in for it.
-                                    superseded: root.film-acting && round(root.film-grain * 100) > 0;
+                                    superseded: root.film-acting && (round(root.film-grain * 100) > 0
+                                        || (root.film-grain-split && !root.film-one-color
+                                            && round(root.film-grain-chroma * 100) > 0));
                                     grain-enabled <=> root.grain-enabled;
                                     collapsed-grain <=> root.collapsed-grain;
                                     grain-amount <=> root.grain-amount;
@@ -8581,6 +8928,7 @@ export component App inherits Window {
                                 set-count: root.set-count;
                                 collapsed-metadata <=> root.collapsed-metadata;
                                 text-edited(field, t) => { root.text-edited(field, t); }
+                                fields-picked(k) => { root.commit-texts(); keys.focus(); MetaFields.picked(k); }
                                 keyword-typed(t) => { root.keyword-typed(t); }
                                 keyword-added(t) => { root.keyword-added(t); }
                                 keyword-removed(t) => { root.keyword-removed(t); }
@@ -8634,7 +8982,7 @@ export component App inherits Window {
             frame-menu(r, x, y) => {
                 root.strip-clicked = r != root.selected ? r : -1;
                 root.strip-clicked-menu = true;
-                root.frame-menu-at(r, x, y, false, true);
+                root.frame-menu-at(r, x, y, false, "strip");
             }
             drag-count(r) => { return root.frame-drag-count(r); }
             frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
@@ -8754,7 +9102,7 @@ export component App inherits Window {
         frame-middle-clicked(r) => {
             if (!root.sheet-open()) { root.frame-sync-asked(r); }
         }
-        frame-menu(r, x, y) => { root.frame-menu-at(r, x, y, false, false); }
+        frame-menu(r, x, y) => { root.frame-menu-at(r, x, y, false, root.lightbox ? "" : "grid"); }
         stack-clicked(r) => { root.stack-badge(r, true); }
         cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
         picture-tip(r) => { return root.picture-tip(r); }
@@ -8800,8 +9148,8 @@ export component App inherits Window {
         grid-head-rows: root.grid-head-at;
         grid-head-h: root.grid-head-h;
         grid-shape: root.grid-shape-at;
-        grid-place(a, b, c, d, e) => { return root.grid-place(a, b, c, d, e); }
-        grid-row-at(a, b, c, d, e, f) => { return root.grid-row-at(a, b, c, d, e, f); }
+        grid-place(a, b, c, d, e, f) => { return root.grid-place(a, b, c, d, e, f); }
+        grid-row-at(a, b, c, d, e, f, g) => { return root.grid-row-at(a, b, c, d, e, f, g); }
         // No folder tiles in the lightbox: frames alone.
         tiles: root.lightbox ? [] : root.grid-tiles;
         tile-picked(i) => { root.commit-texts(); root.grid-tile-picked(i); }
@@ -8950,6 +9298,7 @@ export component App inherits Window {
                     set-count: root.set-count;
                     collapsed-metadata <=> root.collapsed-metadata;
                     text-edited(field, t) => { root.text-edited(field, t); }
+                    fields-picked(k) => { root.commit-texts(); keys.focus(); MetaFields.picked(k); }
                     keyword-typed(t) => { root.keyword-typed(t); }
                     keyword-added(t) => { root.keyword-added(t); }
                     keyword-removed(t) => { root.keyword-removed(t); }
@@ -9370,6 +9719,11 @@ export component App inherits Window {
                                 // back.
                                 moved(i, g) => { root.preset-moved(i, g); root.menu-done(); }
                                 ungrouped(i) => { root.preset-ungrouped(i); }
+                                // The top menu's, as Rename group....
+                                rename(i) => {
+                                    root.preset-rename(i);
+                                    if (!root.preset-group-sheet-open) { root.menu-done(); }
+                                }
                                 // Rename group... is the top menu's: its sheet takes
                                 // the focus itself, which `menu-done`'s timer would
                                 // take back.
@@ -9555,6 +9909,11 @@ export component App inherits Window {
             action: root.export-under-way ? (root.export-stopping ? @tr("Stopping...") : @tr("Stop"))
                 : @tr("Close");
             action-enabled: !root.export-under-way || !root.export-stopping;
+            // An outcome with nothing wrong in it goes by itself.
+            leaves: root.export-ended && !root.export-ended-held && !root.export-under-way;
+            rested => { root.export-ended = false; }
+            reveals: !root.export-under-way && root.export-reveals;
+            reveal-pressed => { root.export-reveal(); if (!root.sheet-open()) { keys.focus(); } }
             action-pressed => {
                 if (root.export-under-way) { root.export-stop(); } else { root.export-ended = false; }
                 if (!root.sheet-open()) { keys.focus(); }
@@ -9797,12 +10156,6 @@ export component App inherits Window {
                 clicked => { root.gpu-again(); keys.focus(); }
             }
         }
-    }
-    // An outcome with nothing wrong in it goes by itself.
-    Timer {
-        interval: 5s;
-        running: root.export-ended && !root.export-ended-held && !root.export-under-way;
-        triggered => { root.export-ended = false; }
     }
 
     // Under every sheet, over everything else: a wheel or a touchpad's
@@ -10111,6 +10464,8 @@ export component App inherits Window {
     if root.preset-open: PresetSheet {
         preset-open <=> root.preset-open;
         preset-name <=> root.preset-name;
+        preset-taken: root.preset-taken;
+        preset-name-edited(t) => { root.preset-name-edited(t); }
         preset-rows: root.preset-rows;
         preset-lines: root.preset-lines;
         preset-row-toggled(i) => { root.preset-row-toggled(i); }
@@ -10220,14 +10575,17 @@ export component App inherits Window {
         done => { root.collection-sheet-done(); }
     }
     // The group sheet: the collection sheet's card, asking a preset
-    // group's name.
+    // group's name, or a preset's.
     if root.preset-group-sheet-open: CollectionSheet {
         open <=> root.preset-group-sheet-open;
-        title: PresetWords.group-name;
+        title: root.preset-group-sheet-title != "" ? root.preset-group-sheet-title : PresetWords.group-name;
         note: root.preset-group-sheet-note;
         verb: root.preset-group-sheet-verb;
         name <=> root.preset-group-sheet-name;
         placeholder: "";
+        error: root.preset-group-sheet-error;
+        working: root.preset-group-sheet-working;
+        edited(t) => { root.preset-group-sheet-edited(t); }
         done => { root.preset-group-sheet-done(); }
     }
     // The folder sheet: the collection sheet's card, asking a new
@@ -10294,11 +10652,12 @@ export component App inherits Window {
         export-quality <=> root.export-quality;
         export-size <=> root.export-size;
         export-custom <=> root.export-custom;
+        export-enlarge <=> root.export-enlarge;
         frame-width <=> root.frame-width;
         frame-height <=> root.frame-height;
         custom-edge(a) => { return root.custom-edge(a); }
         export-subfolder-name(a) => { return root.export-subfolder-name(a); }
-        export-folder-line(a, b, c, d, e) => { return root.export-folder-line(a, b, c, d, e); }
+        export-folder-line(a, b, c) => { return root.export-folder-line(a, b, c); }
         frame-index: root.selected;
         export-folder-turn: root.export-folder-turn;
         export-folder-choose => { root.export-folder-choose(); }
@@ -10309,11 +10668,13 @@ export component App inherits Window {
         export-profile-choose => { root.export-profile-choose(); }
         export-embed <=> root.export-embed;
         export-embed-forced: root.export-embed-forced;
+        export-reveal-done <=> root.export-reveal-done;
         export-sharpen <=> root.export-sharpen;
         export-on-exists <=> root.export-on-exists;
         export-subfolder <=> root.export-subfolder;
+        export-place <=> root.export-place;
         export-name <=> root.export-name;
-        export-name-example(a, b, c, d, e, f, g, h) => { return root.export-name-example(a, b, c, d, e, f, g, h); }
+        export-name-example(a, b, c, d, e, f, g, h, i) => { return root.export-name-example(a, b, c, d, e, f, g, h, i); }
         export-name-refused(a) => { return root.export-name-refused(a); }
         export-name-source(a, b, c) => { return root.export-name-source(a, b, c); }
         sheet-opened => { root.export-sheet-opened(); }
@@ -10348,7 +10709,12 @@ export component App inherits Window {
     if root.import-open: ImportSheet {
         import-open <=> root.import-open;
         import-source: root.import-source;
-        import-destination: root.import-destination;
+        import-to-names: root.import-to-names;
+        import-to-paths: root.import-to-paths;
+        import-to-icons: root.import-to-icons;
+        import-to-index <=> root.import-to-index;
+        import-to-tip: root.import-to-tip;
+        import-to-picked(path) => { root.import-to-picked(path); }
         import-backup: root.import-backup;
         import-subfolder <=> root.import-subfolder;
         import-name <=> root.import-name;
@@ -10414,6 +10780,7 @@ export component App inherits Window {
         strip-centered-changed => { root.strip-centered-changed(); }
         display-profile <=> root.display-profile;
         display-monitor <=> root.display-monitor;
+        monitor-follows <=> root.monitor-follows;
         display-file: root.display-file;
         monitors: root.monitors;
         display-changed => { root.display-changed(); }
@@ -10475,6 +10842,8 @@ export component App inherits Window {
         start-picked(c) => { root.start-picked(c); }
         move-on <=> root.cull-move-on;
         move-on-changed => { root.cull-move-on-changed(); }
+        rating-key-clears <=> root.rating-key-clears;
+        rating-key-clears-changed => { root.rating-key-clears-changed(); }
         filter-bar <=> root.filter-bar;
         filter-bar-changed => { root.filter-bar-changed(); }
         grid-cell-typed <=> root.grid-cell-typed;
@@ -10605,8 +10974,10 @@ export component App inherits Window {
             root.readout-add(root.menu-readout-x, root.menu-readout-y);
             root.menu-done();
         }
-        from-strip: root.frame-menu-from-strip;
+        from-strip: root.frame-menu-from == "strip";
+        from-grid: root.frame-menu-from == "grid";
         strip-look-changed => { root.menu-done(); }
+        grid-look-changed => { root.menu-done(); }
         collapse-strip => { root.strip-hidden = true; root.panes-by-hand(false, false, true); root.menu-done(); }
         count: root.menu-count;
         paste-from: root.clip-from;
@@ -10710,7 +11081,7 @@ export component App inherits Window {
             root.menu-done();
         }
         version: root.menu-version;
-        can-version: root.selected >= 0 && !root.culling && !root.frozen;
+        can-version: root.can-version;
         queue: root.frozen;
         queue-remove => { root.queue-menu-remove(); }
         // A new version's name sheet takes the focus itself: no
@@ -10734,7 +11105,10 @@ export component App inherits Window {
         stack-remove => { root.stack-remove(); root.menu-done(); }
         stack-compare => { root.stack-compare(); root.menu-done(); }
         stack-bursts => { root.stack-bursts(); root.menu-done(); }
+        stack-brackets => { root.stack-brackets(); root.menu-done(); }
+        brackets: root.frame-menu-brackets;
         merge-hdr => { root.merge-hdr(); root.menu-done(); }
+        merge-one-hdr => { root.merge-one-hdr(); root.menu-done(); }
         merge-pano => { root.merge-pano(); root.menu-done(); }
         merge-focus => { root.merge-focus(); root.menu-done(); }
         // The Delete key's own path; the sheet takes the focus itself,
@@ -10748,8 +11122,8 @@ export component App inherits Window {
     // The hover text, over everything and kept inside the window (a
     // name in the strip, at the window's foot, has it over the name
     // rather than under); not over a sheet, which a key can open while
-    // the pointer rests on a name.
-    if root.tip-text != "" && !root.sheet-open(): tip-box := Rectangle {
+    // the pointer rests on a name, unless it is of a control on it.
+    if root.tip-text != "" && root.tip-on-sheet == root.sheet-open(): tip-box := Rectangle {
         property <length> lowest: root.height - self.height - Theme.space-1;
         // An icon's at the window's foot goes over the icon: pushed up
         // no further than it must, it would lie under the pointer.

@@ -14,6 +14,7 @@ pub mod border;
 pub mod detail;
 pub mod edges;
 pub mod export;
+pub mod film_light;
 pub mod finish;
 pub mod gamut;
 pub mod geometry;

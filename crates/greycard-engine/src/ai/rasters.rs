@@ -547,6 +547,84 @@ impl Ai {
         self.given.insert(key, (shape.clone(), model, print, base));
     }
 
+    /// The open frame's panel was given `made`, at `turn`: the ask
+    /// ([`Ai::given`]) and the raster, whatever came of it. A Part's
+    /// whose person is not settled is empty, and is the answer: the
+    /// panel draws it, and without it a film's light would hold the
+    /// mask back.
+    #[allow(clippy::too_many_arguments)]
+    pub fn answered(
+        &mut self,
+        key: Key,
+        turn: u8,
+        shape: &Shape,
+        model: Option<&'static Model>,
+        print: Option<u64>,
+        base: Print,
+        made: &Made,
+    ) {
+        self.given(key, shape, model, print, base);
+        self.gave_raster(key, turn, shape, &made.raster);
+    }
+
+    /// The raster [`Ai::given`] was said of, at `turn`.
+    pub fn gave_raster(&mut self, key: Key, turn: u8, shape: &Shape, raster: &Arc<Raster>) {
+        self.given_rasters
+            .insert(key, (turn, shape.clone(), raster.clone()));
+    }
+
+    /// The raster of `shape` at `key` for a film's light in the window,
+    /// with no model run, and whether it is the one an ask would answer:
+    /// that one from the cache, as [`Ai::raster_retouched`] would have
+    /// it, else the last given to the panel of the same kind of shape,
+    /// which it draws with until the ask is answered.
+    #[allow(clippy::too_many_arguments)]
+    pub fn film_raster(
+        &mut self,
+        frame: (usize, usize),
+        base: Base,
+        retouched: Option<Retouched<'_>>,
+        turn: u8,
+        key: Key,
+        shape: &Shape,
+    ) -> (Option<Arc<Raster>>, bool) {
+        let model = self
+            .given
+            .get(&key)
+            .filter(|(s, ..)| s == shape)
+            .and_then(|(_, model, ..)| *model);
+        if let Some(made) = self.raster_cached(frame, base, turn, key, shape, model) {
+            match retouched.and_then(|r| r.print_over(&made.raster)) {
+                None => return (Some(made.raster), true),
+                Some((under, _)) => {
+                    let again = self.remade_cached(frame, base, turn, key, shape, model, under);
+                    if let Some(again) = again {
+                        return (Some(again.raster), true);
+                    }
+                }
+            }
+        }
+        let last = self.given_rasters.get(&key).filter(|(t, s, _)| {
+            *t == turn && std::mem::discriminant(s) == std::mem::discriminant(shape)
+        });
+        (last.map(|(_, _, r)| r.clone()), false)
+    }
+
+    /// `raster` kept in memory as made for `shape` at `key` on a base of
+    /// `base`: for a test.
+    #[cfg(test)]
+    pub(crate) fn made_by_test(
+        &mut self,
+        key: Key,
+        turn: u8,
+        shape: &Shape,
+        base: Print,
+        raster: Arc<Raster>,
+    ) {
+        self.cache
+            .insert((key, turn), (shape.clone(), base, raster));
+    }
+
     /// The model the component at `key` was recorded as given with:
     /// for a test.
     #[cfg(test)]

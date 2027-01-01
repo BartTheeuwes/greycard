@@ -199,10 +199,8 @@ export component NoiseSection inherits Section {
     in property <[string]> denoise-tiers;
     in-out property <float> denoise-learned-strength;
     in-out property <float> denoise-learned-chroma-strength;
-    // Why the section rests, or "" when it does not.
-    in property <string> unavailable;
-    // Why the learned tiers rest (an X-Trans raw), or "" when they do
-    // not; the profiled denoise is unaffected.
+    // Why the learned tiers rest (a picture that is not a raw), or ""
+    // when they do not; the profiled denoise is unaffected.
     in property <string> learned-unavailable;
     // Why the tier the edit asks for did not run in the last develop,
     // the engine's own denoise in its place, or "".
@@ -227,8 +225,7 @@ export component NoiseSection inherits Section {
     callback merge-again();
 
     title: @tr("NOISE");
-    hint: root.unavailable != "" ? root.unavailable
-        : root.learned-unavailable != "" ? root.learned-unavailable
+    hint: root.learned-unavailable != "" ? root.learned-unavailable
         : root.denoise-learned != "off" ? root.learned-missed : "";
     collapsed <=> root.collapsed-noise;
     switchable: true;
@@ -286,7 +283,6 @@ export component NoiseSection inherits Section {
             why-not: ["", "",
                 !root.again && root.learned-unavailable != "" && root.denoise-learned == "off"
                     ? root.learned-unavailable : ""];
-            enabled: root.unavailable == "";
             equal-width: true;
             picks: false;
             current: root.mode;
@@ -296,7 +292,6 @@ export component NoiseSection inherits Section {
             padding-top: Theme.space-1;
             learned-retry-button := PanelButton {
                 text: @tr("Try again");
-                enabled: root.unavailable == "";
                 clicked => { root.retry-learned(); }
             }
         }
@@ -304,7 +299,6 @@ export component NoiseSection inherits Section {
     // Profiled: its strength alone.
     if root.mode == "profiled": strength-slider := EditSlider {
         label: @tr("Strength");
-        enabled: root.unavailable == "";
         // greycard_edit::Noise::STRENGTH_MIN and STRENGTH_MAX.
         minimum: 0.1;
         maximum: 3;
@@ -325,7 +319,7 @@ export component NoiseSection inherits Section {
             tab-stop: false;
             name: @tr("Tier");
             options: root.learned-unavailable == "" ? root.denoise-tiers : [root.denoise-learned];
-            enabled: root.unavailable == "" && root.learned-unavailable == "";
+            enabled: root.learned-unavailable == "";
             equal-width: true;
             current <=> root.denoise-learned;
             selected(v) => { root.develop-changed(); }
@@ -333,7 +327,7 @@ export component NoiseSection inherits Section {
     }
     if root.mode == "learned" && !root.again: luma-slider := EditSlider {
         label: @tr("Luma");
-        enabled: root.unavailable == "" && root.learned-unavailable == "";
+        enabled: root.learned-unavailable == "";
         minimum: 0;
         maximum: 1;
         default: 1;
@@ -348,7 +342,7 @@ export component NoiseSection inherits Section {
     // grain stays.
     if root.mode == "learned" && !root.again: chroma-slider := EditSlider {
         label: NoiseWords.chroma;
-        enabled: root.unavailable == "" && root.learned-unavailable == "";
+        enabled: root.learned-unavailable == "";
         minimum: 0;
         maximum: 1;
         default: 1;
@@ -369,13 +363,13 @@ export component NoiseSection inherits Section {
             tab-stop: false;
             name: @tr("Tier");
             options: root.denoise-tiers;
-            enabled: root.unavailable == "" && !root.merging;
+            enabled: !root.merging;
             equal-width: true;
             current <=> root.again-tier;
         }
         merge-again-button := PanelButton {
             text: @tr("Denoise the frames and merge again");
-            enabled: root.unavailable == "" && !root.merging;
+            enabled: !root.merging;
             clicked => { root.merge-again(); }
         }
     }
@@ -1214,6 +1208,13 @@ export component FilmSection inherits Section {
     // none.
     in-out property <float> film-halation: 1;
     in-out property <float> film-grain: 1;
+    // The grain's luma and chroma at an amount each: the Grain slider is
+    // then the luma's. A print of one color (black and white film or
+    // paper) has no chroma to its grain: the switch and the second
+    // slider stand down, and keep what they hold.
+    in-out property <bool> film-grain-split;
+    in-out property <float> film-grain-chroma: 1;
+    in property <bool> film-one-color;
     // The filter in front of the lens, by `greycard_edit::LensFilter`'s
     // names.
     in-out property <string> film-filter: "none";
@@ -1230,6 +1231,22 @@ export component FilmSection inherits Section {
         : root.film-filter == "red" ? 3
         : root.film-filter == "green" ? 4
         : root.film-filter == "blue" ? 5
+        : 0;
+    // The film's size, by `greycard_edit::FilmFormat`'s names.
+    in-out property <string> film-format: "35mm";
+    property <[MenuOption]> format-options: [
+        { key: "35mm", label: @tr("35 mm") },
+        { key: "6x6", label: @tr("120 (6 × 6)") },
+        { key: "6x7", label: @tr("120 (6 × 7)") },
+        { key: "6x9", label: @tr("120 (6 × 9)") },
+        { key: "4x5", label: @tr("4 × 5") },
+        { key: "8x10", label: @tr("8 × 10") },
+    ];
+    property <int> format-index: root.film-format == "6x6" ? 1
+        : root.film-format == "6x7" ? 2
+        : root.film-format == "6x9" ? 3
+        : root.film-format == "4x5" ? 4
+        : root.film-format == "8x10" ? 5
         : 0;
     callback develop-changed();
     // Whether the film data is here. Without it the section offers the
@@ -1356,6 +1373,30 @@ export component FilmSection inherits Section {
             }
         }
     }
+    if root.available: HorizontalLayout {
+        padding-bottom: Theme.space-1;
+        film-format-words := Text {
+            accessible-role: none;
+            width: LabelColumn.width;
+            // Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
+            text: @tr("film size" => "Format");
+            color: root.film-enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        film-format-menu := DropdownButton {
+            accessible-name: film-format-words.text;
+            enabled: root.film-enabled;
+            text: root.format-options[root.format-index].label;
+            current: root.film-format;
+            options: root.format-options;
+            selected(id) => {
+                root.film-format = id;
+                root.develop-changed();
+            }
+        }
+    }
     if root.available: film-exposure-slider := EditSlider {
         label: @tr("Exposure");
         enabled: root.film-enabled;
@@ -1384,7 +1425,7 @@ export component FilmSection inherits Section {
         changed(v) => { root.develop-changed(); }
     }
     if root.available: film-grain-slider := EditSlider {
-        label: @tr("Grain");
+        label: root.film-grain-split ? @tr("Luma") : @tr("Grain");
         enabled: root.film-enabled;
         // greycard_edit::film::AMOUNT.
         minimum: 0;
@@ -1395,6 +1436,34 @@ export component FilmSection inherits Section {
         value <=> root.film-grain;
         scale: 100;
         text: round(root.film-grain * 100) + "%";
+        changed(v) => { root.develop-changed(); }
+    }
+    if root.available: film-grain-split-toggle := Toggle {
+        // Film: gives the grain's brightness and its color a slider each
+        label: @tr("Split grain");
+        column: LabelColumn.width;
+        enabled: root.film-enabled && !root.film-one-color;
+        checked <=> root.film-grain-split;
+        toggled => {
+            // The chroma starts where the one slider stood, so the
+            // picture stays as it is.
+            root.film-grain-chroma = root.film-grain;
+            root.develop-changed();
+        }
+    }
+    if root.available && root.film-grain-split: film-grain-chroma-slider := EditSlider {
+        // Film: how much of the color of the film's grain
+        label: @tr("Chroma");
+        enabled: root.film-enabled && !root.film-one-color;
+        // greycard_edit::film::AMOUNT.
+        minimum: 0;
+        maximum: 2;
+        default: 1;
+        step: 0.01;
+        steps: Steps.percent;
+        value <=> root.film-grain-chroma;
+        scale: 100;
+        text: round(root.film-grain-chroma * 100) + "%";
         changed(v) => { root.develop-changed(); }
     }
 }

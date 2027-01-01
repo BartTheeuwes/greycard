@@ -576,8 +576,9 @@ fn a_copy_a_newer_build_saved_is_left_and_so_is_ours() {
     land_sent(&state, &app, &worker);
     let copy = nas.join("shoot").join("a.tif");
     let path = Sidecar::find(&copy).unwrap();
-    let newer = r#"{"floors": {"read": 10, "write": 44}, "current": {"version": 44, "light": {"exposure": -1.0}}, "saved": 99}"#;
-    std::fs::write(&path, newer).unwrap();
+    let newer = r#"{"floors": {"read": 10, "write": NEWER}, "current": {"version": NEWER, "light": {"exposure": -1.0}}, "saved": 99}"#
+        .replace("NEWER", &(greycard_edit::Floors::KNOWN + 1).to_string());
+    std::fs::write(&path, &newer).unwrap();
     save(&state, 2.0);
     land_sent(&state, &app, &worker);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);

@@ -1,14 +1,16 @@
 # Traditional Chinese (zh_TW) glossary for greycard's window
 
-This is the glossary of a draft translation that no native speaker has
-read yet. Corrections to it and to the catalog are welcome.
+This is the glossary of a translation a native speaker has read.
+Corrections to it and to the catalog are welcome.
 
 Source of the terms: the Traditional Chinese Lightroom Classic (LrC)
 and Photoshop first, the camera makers' Taiwanese menus (Canon, Sony,
 Nikon, Fujifilm) where Adobe has none, and the words Taiwanese
 photographers and Taiwan's desktop software use where neither has
-one. It is written for Taiwan; Hong Kong and Macau users get it too,
-as the nearest catalog, and a reader there may find words to change.
+one. It is written for Taiwan; Macau users get it too, as the nearest
+catalog, and a reader there may find words to change. Hong Kong has
+its own catalog, `zh_HK`, and a glossary beside it listing where the
+words differ.
 
 It is not the Simplified catalog in other characters. The column
 “zh_CN” gives the Simplified catalog's word where Taiwan's differs,
@@ -99,7 +101,7 @@ edit holds) stays 編輯, as the Simplified catalog has it.
 | Midtones | 中間調 | | LrC Color Grading |
 | Whites / Blacks | 白色 / 黑色 | 白色色阶 / 黑色色阶 | LrC |
 | Clarity / Texture / Dehaze | 清晰度 / 紋理 / 去朦朧 | | LrC |
-| Vibrance | 自然飽和度 | | Photoshop; LrC is believed to say 細節飽和度, a native reader should check |
+| Vibrance | 自然飽和度 | | Photoshop; LrC is believed to say 細節飽和度 |
 | Saturation | 飽和度 | | LrC |
 | White balance | 白平衡 | | |
 | Temperature / Tint (WB) | 色溫 / 色調 | | LrC |
@@ -233,10 +235,7 @@ edit holds) stays 編輯, as the Simplified catalog has it.
 - 色標 for Label against LrC's 色彩標籤.
 - 底片列 for Filmstrip.
 
-## Drafted terms, December 2026
-
-No native speaker has read these yet, nor the entries marked `# draft` in
-the catalog.
+## Terms added in December 2026
 
 | English | Taiwan | zh_CN | Why / alternative |
 | --- | --- | --- | --- |
@@ -269,3 +268,7 @@ the catalog.
 | Caption | 圖說 | 题注 | alt. 說明, which is already Help |
 | Forward / Back | 前進 / 返回 | 前进 / 后退 | |
 | Fill (zoom) | 填滿視窗 | 填满窗口 | |
+| Exposure bracket | 包圍曝光 | 包围曝光 | a set of exposures; counted with 組 |
+| Desqueeze | 變形還原 | 变形还原 | undoes an anamorphic lens's squeeze |
+| Film format | 片幅 | 画幅 | 35 mm, 120, 4 × 5, 8 × 10 |
+| Merge to one HDR | 合併為一張 HDR 相片 | 合并为一张 HDR 照片 | all frames of several brackets into one picture |

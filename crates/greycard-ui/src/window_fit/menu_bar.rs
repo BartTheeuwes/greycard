@@ -172,6 +172,34 @@ mod tests {
         assert!(checked_in_menu(&app, &crate::tr!("Show filmstrip")));
     }
 
+    /// Frame > Rating sets the stars its item names, though a rating
+    /// key pressed again is set to clear them.
+    #[test]
+    fn the_frame_menus_stars_never_toggle() {
+        let app = window(2);
+        let (state, _worker) = state_for(&app, folder(2));
+        app.set_menu_bar_drawn(true);
+        app.set_menu_bar_shown(true);
+        app.set_rating_key_clears(true);
+        app.invoke_rating_key_clears_changed();
+        app.invoke_select(0);
+        let pick = |item: &str| {
+            open_menu(&app, &crate::tr!("menu" => "Frame"));
+            click_text(&app, &crate::tr!("Rating"));
+            click_text(&app, item);
+            after_pick();
+            state.borrow().sidecars[0].meta.rating
+        };
+        assert_eq!(pick("3 stars"), 3);
+        assert_eq!(pick("3 stars"), 3, "set again, not cleared");
+        assert_eq!(pick("No stars"), 0);
+        // The window has the keys again, and the key does clear.
+        press(&app, "3");
+        assert_eq!(state.borrow().sidecars[0].meta.rating, 3);
+        press(&app, "3");
+        assert_eq!(state.borrow().sidecars[0].meta.rating, 0);
+    }
+
     /// View > Filmstrip updates layout and display options, persists changes,
     /// stays in sync with external changes, and disables while a modal sheet is open.
     #[test]
@@ -227,6 +255,61 @@ mod tests {
             drawn(&app, &crate::tr!("Fixed-width tiles")).is_empty(),
             "View > Filmstrip submenu should not open while a modal sheet is open"
         );
+    }
+
+    /// View > Grid options sets what the grid's cells show, persists each
+    /// pick, and stays in sync with a change made elsewhere.
+    #[test]
+    fn the_view_menu_sets_the_grids_look() {
+        use crate::{GridLook, RatingsAndFlagsDisplay};
+        let app = window(2);
+        let (_state, _worker) = state_for(&app, Vec::new());
+        let kept = std::rc::Rc::new(std::cell::Cell::new(0));
+        app.global::<GridLook>().on_chosen({
+            let kept = kept.clone();
+            move || kept.set(kept.get() + 1)
+        });
+        app.set_menu_bar_drawn(true);
+        app.set_menu_bar_shown(true);
+        let options = || {
+            open_menu(&app, &crate::tr!("menu" => "View"));
+            click_text(&app, &crate::tr!("Grid options"));
+        };
+
+        options();
+        assert!(checked_in_menu(&app, &crate::tr!("File names")));
+        assert!(checked_in_menu(&app, &crate::tr!("Edit badges")));
+        assert!(!checked_in_menu(&app, &crate::tr!("Divider lines")));
+        click_text(&app, &crate::tr!("File names"));
+        after_pick();
+        assert!(!app.global::<GridLook>().get_names());
+        assert_eq!(kept.get(), 1, "kept as it was picked");
+        // The keys are the window's again after a pick from the submenu.
+        press(&app, Key::F7);
+        assert!(app.get_left_hidden(), "F7 reaches the window");
+        press(&app, Key::F7);
+
+        options();
+        assert!(!checked_in_menu(&app, &crate::tr!("File names")));
+        click_text(&app, &crate::tr!("Ratings and flags"));
+        assert!(checked_in_menu(&app, &crate::tr!("Below the frame")));
+        click_text(&app, &crate::tr!("On the frame"));
+        after_pick();
+        assert_eq!(
+            app.global::<GridLook>().get_ratings(),
+            RatingsAndFlagsDisplay::Photo
+        );
+        assert_eq!(kept.get(), 2);
+        // The filmstrip's look is its own.
+        assert!(app.global::<crate::StripLook>().get_names());
+
+        // A change made outside the menu bar (a cell's menu or Settings)
+        // moves the checkmarks.
+        app.global::<GridLook>().set_names(true);
+        app.global::<GridLook>().set_marks(false);
+        options();
+        assert!(checked_in_menu(&app, &crate::tr!("File names")));
+        assert!(!checked_in_menu(&app, &crate::tr!("Edit badges")));
     }
 
     /// A clean Alt tap reveals a hidden drawn menu bar, a second tap or Esc
@@ -459,6 +542,19 @@ mod tests {
         let (_undos, resets) = counters(&app);
         let x = bar_open(&app, 2);
         app.set_jobs_any(true);
+        slint::platform::update_timers_and_animations();
+        bar_pick(&app, x, "Reset to original");
+        assert_eq!(resets.get(), 1);
+    }
+
+    /// The selection's brackets counted while the menu is up leaves its
+    /// rows where they are.
+    #[test]
+    fn brackets_found_under_an_open_menu_lose_no_click() {
+        let (app, _state, _worker) = drawn_bar();
+        let (_undos, resets) = counters(&app);
+        let x = bar_open(&app, 2);
+        app.set_menu_brackets(2);
         slint::platform::update_timers_and_animations();
         bar_pick(&app, x, "Reset to original");
         assert_eq!(resets.get(), 1);

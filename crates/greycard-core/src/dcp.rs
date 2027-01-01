@@ -359,6 +359,42 @@ pub struct HueSatMaps {
 /// illuminant, applied after the map (see [`crate::develop::profile`]).
 pub type LookTable = HueSatMap;
 
+/// The tables a DNG's own profile carries on IFD 0, each read and
+/// checked as a DCP's are ([`embedded_table`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DngTables {
+    /// `ProfileHueSatMapData1` and `ProfileHueSatMapData2`, in that
+    /// order, each with the EXIF code of the `CalibrationIlluminant` of
+    /// its number.
+    pub maps: Vec<(u16, HueSatMap)>,
+    /// `ProfileLookTableData`.
+    pub look: Option<Arc<LookTable>>,
+}
+
+impl DngTables {
+    /// The maps beside the calibrations `camera` is made of: each goes
+    /// with the matrix of its illuminant, whichever order the file has
+    /// them in. A lone map acts at every temperature, as does the first
+    /// where neither calibration has one of its own (an illuminant the
+    /// file does not name).
+    pub fn maps_for(&self, camera: &CameraProfile) -> Option<HueSatMaps> {
+        let of = |illuminant: CalibrationIlluminant| {
+            self.maps
+                .iter()
+                .find(|(code, _)| CalibrationIlluminant::from_exif_code(*code) == Some(illuminant))
+                .map(|(_, map)| map.clone())
+        };
+        let warm = of(camera.primary.illuminant);
+        let cool = camera.secondary.as_ref().and_then(|c| of(c.illuminant));
+        let (primary, secondary) = match (warm, cool) {
+            (Some(warm), cool) => (warm, cool),
+            (None, Some(cool)) => (cool, None),
+            (None, None) => (self.maps.first()?.1.clone(), None),
+        };
+        Some(HueSatMaps { primary, secondary })
+    }
+}
+
 /// One illuminant's worth of a DCP.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DcpCalibration {
@@ -920,6 +956,19 @@ pub const MAX_TABLE_ENTRY: f32 = 1.0e6;
 /// larger than [`MAX_TABLE_ENTRY`].
 fn usable_entry(v: f32) -> bool {
     v.abs() <= MAX_TABLE_ENTRY
+}
+
+/// A table of a DNG's own profile from its tags' values, held to what a
+/// DCP's is: three dimensions within [`MAX_DIVISIONS`], as many entries
+/// as they ask, each finite and within [`MAX_TABLE_ENTRY`]. `encoding`
+/// is the encoding tag's code, linear without one.
+pub(crate) fn embedded_table(
+    dims: &[u32],
+    data: &[f32],
+    encoding: Option<u32>,
+) -> Result<HueSatMap> {
+    let encoding = encoding.map_or(Encoding::Linear, Encoding::from_code);
+    table(dims, data.to_vec(), encoding)
 }
 
 /// A lattice from its dimensions and its data.
@@ -1570,6 +1619,36 @@ pub(crate) mod tests {
                 assert!((e[c] - want[c]).abs() < 1e-5, "{e:?} is not {want:?}");
             }
         }
+    }
+
+    /// A DNG's maps go with the matrices of their illuminants,
+    /// whichever comes first in the file: a Galaxy's first is D65. One
+    /// alone acts at every temperature, whichever it is, and so does the
+    /// first where the file names no illuminant we know.
+    #[test]
+    fn a_dngs_maps_go_with_their_illuminants() {
+        let warm = stepped_map();
+        let cool = HueSatMap::identity(4, 2, 1);
+        let camera = test_dcp(None, None).profile().unwrap().camera;
+        let maps_for = |maps: &[(u16, &HueSatMap)]| {
+            let maps = maps.iter().map(|&(code, m)| (code, m.clone())).collect();
+            DngTables { maps, look: None }.maps_for(&camera)
+        };
+        let pair = Some(HueSatMaps {
+            primary: warm.clone(),
+            secondary: Some(cool.clone()),
+        });
+        assert_eq!(maps_for(&[(STANDARD_A, &warm), (D65, &cool)]), pair);
+        assert_eq!(maps_for(&[(D65, &cool), (STANDARD_A, &warm)]), pair);
+        let alone = Some(HueSatMaps {
+            primary: warm.clone(),
+            secondary: None,
+        });
+        for code in [STANDARD_A, D65, 0] {
+            assert_eq!(maps_for(&[(code, &warm)]), alone, "{code}");
+        }
+        assert_eq!(maps_for(&[(0, &warm), (0, &cool)]), alone);
+        assert_eq!(maps_for(&[]), None);
     }
 
     #[test]

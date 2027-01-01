@@ -33,16 +33,139 @@ history, so Ctrl+Z takes it back whole. With several frames selected,
 it lands on each of them (see
 [Several frames at once](#several-frames-at-once)).
 
-greycard comes with three film presets:
+### The presets that come with greycard
 
-| Preset | What it does |
+greycard comes with 78 presets, in ten groups:
+
+| Group | What is in it |
 |---|---|
-| Muted Slide | A slide film look: less saturation, hard highlights, crushed blacks, cyan shadows |
-| Red-Filter Mono | Black and white through a red filter: dark sky, light skin, coarse grain |
-| Warm Negative | A warm color negative: soft contrast, matte blacks, fine grain |
+| Black and White | Color filters, infrared, and toned prints |
+| Cinematic | The color of films |
+| Creative | Stronger looks |
+| Diffusion | A mist filter's glow |
+| Essentials | Starting points: bright, flat, punchy, soft |
+| Film | Slides, negatives, and instant prints |
+| Landscape | Light, season, and weather |
+| Portrait | Skin, by the light it is in |
+| Urban | Streets, by day and by night |
+| Vintage | Faded and aged prints |
+
+They were made by [c-s-1](https://github.com/c-s-1), who gave them to
+the public domain (CC0 1.0). [What each preset
+does](#what-each-preset-does) has a line on each.
 
 They are built from the ordinary sliders, so you can see and change
 everything they set.
+
+Four of them carry masks that a [learned
+model](masks.md#models-download-on-first-use) makes. **Fog** and
+**Instant Flash** use Depth, a download of about 1.34 GB (669 MB more on
+a Mac). The two **Blue and Yellow Polarizer** presets use Sky and
+Landscape's Water, about 96 MB. If the model is not downloaded,
+applying one offers it, as adding the shape by hand does. Until you
+have it, those masks change nothing: Fog and Instant Flash apply the
+rest of their settings. The Polarizers do all their work in masks, so
+they only put **Color**, **Black and white**, and **Color grading**
+back to their defaults. **Not now** leaves the
+masks in the list; apply the preset again to be asked again.
+
+On a picture with no sky or no water in it, that mask is empty and
+changes nothing. The status line says so, and the mask stays in the
+list for you to remove. The Polarizers also warm or cool the
+highlights outside the sky and the water, so on such a picture they
+still tint every highlight.
+
+A preset with no masks leaves the frame's masks alone. To take Fog's
+off again, undo it, or remove its mask in **MASKS**.
+
+If you used greycard before these came with it, the three film presets
+it had, Muted Slide, Red-Filter Mono, and Warm Negative, stay in your
+list above the groups. They are now yours: greycard no longer puts one
+back once you remove it. A preset of yours with the same name as one
+of these also stays, and ours is left out.
+
+### What each preset does
+
+| Group | Preset | What it does |
+|---|---|---|
+| Black and White | Classic Silver | Balanced black and white with fine grain |
+| Black and White | Cyanotype | Blue monotone with milky highlights |
+| Black and White | Fine Grain Low Contrast | Soft curve and very fine grain |
+| Black and White | Green Filter Mono | Lighter foliage |
+| Black and White | Infrared Mono | White foliage, dark skies, and a glow |
+| Black and White | Orange Filter Mono | Darker skies and forgiving skin |
+| Black and White | Platinum Tone | Long soft scale with warm highlights |
+| Black and White | Reportage Push | Coarse grain and hard contrast |
+| Black and White | Selenium Tone | Cool violet shadows |
+| Black and White | Sepia | Warm brown tone with soft edges |
+| Cinematic | Bleach Bypass | Muted colors and harsh contrast |
+| Cinematic | Cold Thriller | Muted, green-blue, and subdued |
+| Cinematic | Day-for-Night | Turns daylight into blue moonlight |
+| Cinematic | Faded Seventies | Soft, faded print with yellow-brown warmth |
+| Cinematic | Indie Muted | Dim, lifted, and subdued |
+| Cinematic | Neon Night | Blue and magenta night mood with pink lamp glow |
+| Cinematic | Print Film Warm | Rich contrast with warm highlights |
+| Cinematic | Silver Noir | Hard black and white with deep shadows |
+| Cinematic | Split Tone Magenta-Cyan | Pink highlights and cyan shadows |
+| Cinematic | Teal and Orange | Teal shadows with warm skin and highlights |
+| Creative | Dark Fantasy | Dim, violet shadows and golden light |
+| Creative | Duotone Amber | Violet shadows and amber highlights |
+| Creative | Duotone Teal | Teal shadows fading to cream |
+| Creative | False Color Infrared | Red foliage and cyan skies |
+| Creative | High-Key Pastel | Very bright, pale, and soft |
+| Creative | Painterly Soft | Smoothed detail with a gentle glow |
+| Creative | Plastic Lens | Heavy vignette and cross-shifted color |
+| Creative | Solarized | Black and white with partly reversed tones |
+| Creative | Toy Camera | Faded, hazy, and grainy with dark corners |
+| Diffusion | Black Mist | Soft bloom and gentler contrast, with neutral colors |
+| Diffusion | Golden Mist | Warm haze with a golden glow around bright areas |
+| Essentials | Bright & Airy | Brighter, open, and cool |
+| Essentials | Flat Matte | Lifted blacks and soft highlights |
+| Essentials | High Key Clean | Bright tones with protected highlights |
+| Essentials | Low Key Moody | Dark and quiet with detail in the shadows |
+| Essentials | Punchy Standard | More contrast, clarity, and vibrance |
+| Essentials | Soft Daylight | Slightly warm, gentle contrast |
+| Film | Cross-Processed Negative | Green shadows and yellow highlights |
+| Film | Expired Negative | Magenta shadows and faded highlights |
+| Film | High-ISO Negative | Coarse grain and lifted shadows |
+| Film | Instant Classic | Cool shadows and milky blacks |
+| Film | Instant Flash | Flash light that fades with distance |
+| Film | Instant Warm | Yellowed whites and a gentle fade |
+| Film | Peel-Apart Instant | Muted, faded color |
+| Film | Slide Pushed | Hard contrast and larger grain |
+| Film | Slide Vivid | Saturated color and deep blacks |
+| Film | Slide Warm | Golden midtones and dense blues |
+| Film | Tungsten Balanced | Calms warm indoor light |
+| Landscape | Alpine Crisp | Clear, cool mountain air |
+| Landscape | Autumn Color | Stronger reds, oranges, and golds |
+| Landscape | Blue and Yellow Polarizer Blue | Imitates a blue and yellow polarizer, blue position |
+| Landscape | Blue and Yellow Polarizer Gold | Imitates a blue and yellow polarizer, gold position |
+| Landscape | Blue Hour Ambient | Deep, calm blue after sunset |
+| Landscape | Clear Day | Less haze and a deeper sky |
+| Landscape | Coastal Blue | Fresh blue and turquoise |
+| Landscape | Fog | Fog that thickens with distance |
+| Landscape | Golden Hour | Warm low-sun light |
+| Landscape | Harsh Midday | Tames hard light and deep shadows |
+| Landscape | Spring Pastel | Light, soft greens |
+| Landscape | Storm Drama | Heavy skies with strong clouds |
+| Landscape | Sunset Glow | Rich orange and magenta evening light |
+| Landscape | Winter Grey | Quiet, cold, and muted |
+| Portrait | Backlit Flare | Glow, raised shadows, and haze |
+| Portrait | Backlit Portrait | Opens a face against the light |
+| Portrait | Creamy Portrait | Soft highlights and pastel color |
+| Portrait | Direct Flash Look | Punchy contrast and cool shadows |
+| Portrait | Editorial Contrast | Deep shadows and restrained color |
+| Portrait | Low-Key Studio | Dark surround and sculpted midtones |
+| Portrait | Warm Portrait | Golden skin and a soft glow |
+| Urban | Afternoon City Warm | Gold light with teal-blue shadows |
+| Urban | Concrete Neutral | Muted color, neutral greys, and structure |
+| Urban | Gritty Street | Hard, faded, and very grainy |
+| Urban | Rainy Pavement | Cool tones and glossy contrast |
+| Urban | Subway Fluorescent | Green fluorescent cast and grimy shadows |
+| Vintage | Eighties Consumer | Cyan shadows, magenta highlights, and bold color |
+| Vintage | Nostalgia Matte | Sepia fade with a vignette |
+| Vintage | Old Postcard | Muted color, crisp detail, and paper tint |
+| Vintage | Sun-Bleached Print | Heavy fading and washed color |
 
 ### A default preset
 
@@ -67,7 +190,10 @@ To start every raw from a preset without applying it, choose it under
    check at once.
 5. Press **Save**.
 
-Saving under a name that is already in the list replaces that preset.
+Under a name a preset already has, in any group, a line says so and the
+button reads **Replace**. It writes over that preset, which keeps its
+group and its star. **Enter** in the name goes to the button; press it
+again to replace.
 
 The menu works from the keyboard too: **Tab** moves from check to
 check, **Space** or **Return** turns the one with the focus ring, and
@@ -170,11 +296,19 @@ Right-click a preset for:
 - **Add to favorites** or **Remove from favorites**, as the star does.
 - **Move to group**: one of the groups, or **New group...**, which asks
   for the new group's name.
+- **Rename...**, which asks for the new name. A name another preset
+  has, in any group, is refused as you type it. The presets that come
+  with greycard have no **Rename...**; one you have saved over does.
 - **Remove from group**, which puts it back among the presets in no
   group.
 
 Right-click a group's heading and choose **Rename group...** to give
 it another name. A group that has no presets left in it goes away.
+
+A renamed preset keeps its group and its star, and stays the default
+preset or the import's **Preset** if it was. The steps it left in a
+frame's history keep the name it had then. A script that applies it by
+name needs the new one.
 
 A preset's name is still its own across all the groups: saving or
 importing under a name the list has finds that preset wherever it is.
@@ -188,10 +322,10 @@ outside greycard, loses it.
 
 ### Removing a preset
 
-Click the bin at the end of its row, then **Remove**. To get back a
-film preset you removed, open **Settings** and press **Restore**
-under **PRESETS**. It puts back only the missing built-in presets and
-leaves yours alone.
+Click the bin at the end of its row, then **Remove**. A preset that
+came with greycard does not come back by itself. To get it back, open
+**Settings** and press **Restore** under **PRESETS**. It puts back all
+the missing ones, each in its group, and leaves yours alone.
 
 ### The preset file
 
@@ -288,8 +422,8 @@ Each step is named for what it did:
 | One grading wheel | "Color grading shadows 40°" |
 | The grading's harmony | "Color grading harmony Triad", then "Color grading harmony 60°" for a turn, by the anchor's hue |
 | Several sections | "Light, Curves off, Grain 50%" |
-| A preset | "Preset: Warm Negative" |
-| A preset on a selection | "Preset ×3: Warm Negative" |
+| A preset | "Preset: Golden Hour" |
+| A preset on a selection | "Preset ×3: Golden Hour" |
 | A sync | "Sync from IMG_0001.CR3" |
 | A paste | "Paste from IMG_0001.CR3" |
 | A snapshot | "Snapshot: Evening" |
@@ -492,7 +626,7 @@ own picture.
   correction keeps its own straighten and takes the crop alone.
   **Crop** starts unchecked every time the menu opens.
 - The turns, the flips, the perspective and the retouch are never
-  copied.
+  copied. **Desqueeze**, for an anamorphic lens, goes with **Lens**.
 - A camera profile goes only to frames from the same camera. The status
   line names any frame it skipped.
 - **Noise** brings the learned denoiser and its blends along, unlike a

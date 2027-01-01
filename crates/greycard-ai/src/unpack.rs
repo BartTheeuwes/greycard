@@ -186,7 +186,7 @@ fn from_zip(
         return Err(bad(archive, "names a central directory past its end"));
     }
     file.seek(SeekFrom::Start(u64::from(offset)))?;
-    let mut central = vec![0u8; size as usize];
+    let mut central = greycard_core::fs::zeroed(size as usize)?;
     file.read_exact(&mut central)?;
 
     let mut found = vec![false; members.len()];

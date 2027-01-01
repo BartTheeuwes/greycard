@@ -1,0 +1,35 @@
+{
+  "version": 10,
+  "name": "Black Mist",
+  "sections": [
+    "bloom",
+    "diffusion"
+  ],
+  "parts": [
+    "light.highlights",
+    "light.blacks"
+  ],
+  "edit": {
+    "version": 10,
+    "process": 17,
+    "light": {
+      "tone": {
+        "highlights": -0.13,
+        "blacks": -0.02
+      }
+    },
+    "effects": {
+      "bloom": {
+        "enabled": true,
+        "amount": 0.2,
+        "radius": 0.012,
+        "threshold": -1.0
+      },
+      "diffusion": {
+        "enabled": true,
+        "amount": 0.13,
+        "radius": 0.025
+      }
+    }
+  }
+}

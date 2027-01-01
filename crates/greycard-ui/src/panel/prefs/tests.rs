@@ -1174,6 +1174,38 @@ fn the_move_on_switch_is_in_the_settings_sheet() {
     assert!(!state.borrow().culling.cull_move_on);
 }
 
+/// The rating keys' switch is under CULLING too, off until it is
+/// clicked; what it was left at is kept, and a file from before it,
+/// or one that has it and a field no build knows, reads.
+#[test]
+fn the_rating_keys_switch_is_in_the_settings_sheet_and_kept() {
+    let app = crate::testing::window(0);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_settings_category("Library".into());
+    app.invoke_settings_asked();
+    crate::testing::settle(&app);
+    const ID: &str = "SettingsSheet::rating-key-toggle";
+    assert_eq!(crate::testing::count_id(&app, ID), 1);
+    assert!(!state.borrow().culling.rating_key_clears);
+    crate::testing::click_switch_by_id(&app, ID);
+    assert!(app.get_rating_key_clears());
+    assert!(state.borrow().culling.rating_key_clears);
+
+    let dir = scratch("rating-key");
+    let path = dir.join("settings.json");
+    std::fs::write(&path, r#"{"cull_move_on": true}"#).unwrap();
+    let old = settings::Settings::load_from(&path);
+    assert!(old.cull_move_on && !old.rating_key_clears, "absent is off");
+    let on = state.borrow().culling.rating_key_clears;
+    settings::Settings::change_at(&path, |s| s.rating_key_clears = on);
+    let read = settings::Settings::load_from(&path);
+    assert!(read.cull_move_on && read.rating_key_clears);
+
+    crate::testing::click_switch_by_id(&app, ID);
+    assert!(!state.borrow().culling.rating_key_clears);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// Move on in the right panel's VIEW, in the Loupe and in Compare, is
 /// the Settings sheet's switch: one setting, which either flips and
 /// both show, kept as it is flipped and read back at the next start.
@@ -1205,8 +1237,14 @@ fn the_move_on_switch_in_view_is_the_settings_one() {
     crate::testing::settle(&app);
     assert_eq!(on(&app, SHEET), Some(true), "the sheet shows VIEW's flip");
 
-    // Flipped in the sheet: VIEW shows it.
-    crate::testing::click_switch_by_id(&app, SHEET);
+    // Flipped in the sheet: VIEW shows it. The sheet's switch is clicked
+    // where it is: `click_switch_by_id` scrolls the panel toward its
+    // element, which would take VIEW out of the panel's view.
+    let sheet = ElementHandle::find_by_element_id(&app, SHEET)
+        .next()
+        .expect("the sheet's switch");
+    let (at, size) = crate::testing::toggle_parts(&sheet).switch;
+    crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     assert!(!state.borrow().culling.cull_move_on);
     app.set_settings_open(false);
     crate::testing::settle(&app);
@@ -1324,6 +1362,29 @@ fn the_first_themes_keep_the_blue_on_the_curve_and_the_picture() {
         assert_eq!(theme.get_accent(), blue, "{name}'s accent");
         assert_eq!(theme.get_overlay(), blue, "{name}'s overlay");
     }
+}
+
+/// Each built-in palette's appearance, as the window's `Theme` gives
+/// it once the palette is in force, and `light` with it. A name that
+/// is no palette's reads as Charcoal, a dark one.
+#[test]
+fn each_theme_says_its_appearance() {
+    let app = crate::testing::window(0);
+    let theme = app.global::<crate::Theme>();
+    for name in crate::settings::THEMES {
+        theme.set_name(name.into());
+        let light = matches!(name, "Light" | "Studio Light");
+        let want = if light {
+            crate::Appearance::Light
+        } else {
+            crate::Appearance::Dark
+        };
+        assert_eq!(theme.get_appearance(), want, "{name}'s appearance");
+        assert_eq!(theme.get_light(), light, "{name}'s light");
+    }
+    theme.set_name("No such palette".into());
+    assert_eq!(theme.get_appearance(), crate::Appearance::Dark);
+    assert!(!theme.get_light());
 }
 
 /// The theme list: a pick puts its palette in force at once, the
@@ -2196,15 +2257,15 @@ fn the_close_writes_once_a_set_aside_file_is_written_again() {
     Settings::change(|s| s.shared.xmp_sidecars = true);
     // A panel field other than shown, by hand, so only the write
     // above is this run's.
-    let shown = crate::panel::startup::remember(&app).display_monitor;
+    let shown = crate::panel::startup::remember(&app).monitor_pinned;
     let other = Settings {
-        display_monitor: format!("{shown}-other"),
+        monitor_pinned: format!("{shown}-other"),
         ..Settings::load()
     };
     std::fs::write(&file, serde_json::to_string(&other).unwrap()).unwrap();
     choices.write(&app, &state.borrow(), true);
     let kept = Settings::load();
-    assert_eq!(kept.display_monitor, shown);
+    assert_eq!(kept.monitor_pinned, shown);
     assert!(kept.shared.xmp_sidecars);
     crate::settings::use_file(None);
     crate::testing::remove_dir_retry(&dir);

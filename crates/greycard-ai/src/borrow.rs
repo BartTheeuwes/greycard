@@ -19,6 +19,10 @@
 //! picture by the hole, as beside a blurred foreground. The caller puts
 //! the frame's grain where the trust ends.
 //!
+//! The generative remove's fill is soft too, but what it draws is of the
+//! place: it keeps its own detail, and only the strength it lacks beside
+//! the source's is borrowed ([`Own`]).
+//!
 //! And nothing is borrowed where the picture round the hole is smooth
 //! but for its noise: snow, a clear sky, a plain wall, a background out
 //! of focus. The least mark shows there, and the grain is enough.
@@ -100,13 +104,42 @@ const POOL: usize = 20_000;
 const COARSE: usize = STRIDE;
 const FINE: usize = 4;
 
+/// What becomes of the detail a fill has of its own, by who made it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Own {
+    /// What is borrowed takes its place: LaMa's, which is a blur.
+    Dropped,
+    /// It stays, and what is borrowed makes up the strength it is short
+    /// of the source's: the remove's, which draws leaves and folds that
+    /// are only too soft.
+    Kept,
+}
+
+impl Own {
+    /// The blur what is finer than is borrowed, for a fill made `factor`
+    /// times smaller. The remove's is soft in coarser shapes than its
+    /// scale alone would leave it, half as strong as the picture's at
+    /// ten pixels across when made at half size; as its own stays, the
+    /// blur can be wide enough to make those up too.
+    fn radius(self, factor: f32) -> usize {
+        let by = match self {
+            Own::Dropped => 0.75,
+            Own::Kept => 1.5,
+        };
+        (factor * by).round().clamp(2.0, 8.0) as usize
+    }
+}
+
 /// A known patch: its corner, and its detail's mean power.
 type Known = (usize, usize, f32);
 
 /// `fill`, a window whose `hole` (nonzero is in it) was made up
 /// `factor` times smaller, with detail borrowed from outside the hole,
-/// and how far each pixel's is to be taken, 0 to 1. The same for the
-/// same `seed`. `noise` gives the variance of the picture's noise at a
+/// how far each pixel's is to be taken, 0 to 1, and how much of the
+/// frame's grain, put under the fill by the caller, is to stay with it,
+/// 0 to 1: what is borrowed brings the grain of where it is from, so
+/// none where it is whole, and nothing at all for [`Own::Dropped`],
+/// where it always is. The same for the same `seed`. `noise` gives the variance of the picture's noise at a
 /// color, both as `fill` is encoded: where the surround is smooth but
 /// for it, nothing is to be taken, exactly. The picture outside the hole
 /// is as it was. `stop` is asked before each patch laid: a yes ends it
@@ -115,16 +148,17 @@ pub fn borrowed(
     fill: &Rgbf,
     hole: &[f32],
     factor: f32,
+    own: Own,
     seed: u64,
     noise: &(dyn Fn([f32; 3]) -> f32 + Sync),
     stop: &dyn Fn() -> bool,
-) -> Result<(Rgbf, Vec<f32>)> {
+) -> Result<(Rgbf, Vec<f32>, Vec<f32>)> {
     let (w, h) = (fill.width, fill.height);
-    let none = || Ok((fill.clone(), vec![0.0; w * h]));
+    let none = || Ok((fill.clone(), vec![0.0; w * h], Vec::new()));
     if w < PATCH || h < PATCH || hole.len() != w * h {
         return none();
     }
-    let radius = (factor * 0.75).round().clamp(2.0, 8.0) as usize;
+    let radius = own.radius(factor);
     let low = blurred(fill, radius);
     let mut detail: Vec<f32> = fill.data.par_iter().zip(&low).map(|(a, b)| a - b).collect();
     let holes = Blocks::of(w, h, |i| f32::from(u8::from(hole[i] > 0.0)));
@@ -223,6 +257,8 @@ pub fn borrowed(
     let strength = |s: f32| if s > 0.0 { 1.0 / s.sqrt() } else { 1.0 };
     // The trust, the weight it is of, and the weight with no edges.
     let mut shares = vec![[0.0f32; 3]; w * h];
+    // The sources' power, to which the fill's own detail is made up.
+    let mut wanted = vec![0.0f32; if own == Own::Kept { w * h } else { 0 }];
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     for ((x, y, _), (textured, local)) in places.into_iter().zip(locals) {
         if stop() {
@@ -315,7 +351,7 @@ pub fn borrowed(
                 best = f;
             }
         }
-        let (_, (sx, sy, power), own) = best;
+        let (_, (sx, sy, power), middle) = best;
         let rougher = roughness(&low, w, (x, y)) - roughness(&low, w, (sx, sy));
         let t = textured
             * fall(COLORS, apart((sx, sy)).sqrt())
@@ -328,13 +364,16 @@ pub fn borrowed(
                     continue;
                 }
                 let plain = ease[i] * ease[j] + 1e-4;
-                let outline = step * slope(&low, w, h, (sx + i, sy + j)) / own;
+                let outline = step * slope(&low, w, h, (sx + i, sy + j)) / middle;
                 let v = plain * fall(OUTLINE, outline).max(1e-3);
                 let share = &mut shares[a];
                 share[0] += v * t;
                 share[1] += v;
                 share[2] += plain;
                 squares[a] += v * v;
+                if own == Own::Kept {
+                    wanted[a] += v * power;
+                }
                 laid[a] = true;
                 for k in 0..3 {
                     detail[a * 3 + k] += v * detail[b * 3 + k];
@@ -342,12 +381,29 @@ pub fn borrowed(
             }
         }
     }
+    let added = match own {
+        Own::Dropped => Vec::new(),
+        Own::Kept => {
+            for (p, [_, v, _]) in wanted.iter_mut().zip(&shares) {
+                *p /= v.max(1e-9);
+            }
+            let laid = |a: usize, c: usize| detail[a * 3 + c] * strength(squares[a]);
+            let has = |a: usize, c: usize| fill.data[a * 3 + c] - low[a * 3 + c];
+            let grain = |a: usize| noise(std::array::from_fn(|c| low[a * 3 + c]));
+            made_up((w, h), hole, &wanted, &grain, &has, &laid)
+        }
+    };
+    let block = |i: usize| i / w / STRIDE * w.div_ceil(STRIDE) + i % w / STRIDE;
     let mut data = detail;
     data.par_chunks_mut(3).enumerate().for_each(|(i, px)| {
         let k = strength(squares[i]);
         for (c, v) in px.iter_mut().enumerate() {
             *v = if hole[i] > 0.0 {
-                (low[i * 3 + c] + *v * k).clamp(0.0, 1.0)
+                match own {
+                    Own::Dropped => low[i * 3 + c] + *v * k,
+                    Own::Kept => fill.data[i * 3 + c] + *v * k * added[block(i)],
+                }
+                .clamp(0.0, 1.0)
             } else {
                 fill.data[i * 3 + c]
             };
@@ -364,7 +420,68 @@ pub fn borrowed(
             }
         })
         .collect();
-    Ok((Rgbf::new(w, h, data), share))
+    // Of two unlike grains, their powers add up.
+    let grain = match own {
+        Own::Dropped => Vec::new(),
+        Own::Kept => (0..w * h)
+            .map(|i| (1.0 - added[block(i)].powi(2)).sqrt())
+            .collect(),
+    };
+    Ok((Rgbf::new(w, h, data), share, grain))
+}
+
+/// How much of the detail `laid` is to be added to what the fill `has`
+/// for the two to have the power `wanted`, 0 to 1, for each block of
+/// [`STRIDE`]: read over a patch's width round it, in the hole alone.
+/// The two may be alike, as in a weave, and add up to more than two
+/// unlike ones would, so how alike they are counts. So does the frame's
+/// `grain`, its power at a pixel: what is laid has it, the fill has not,
+/// and what the first leaves out of it the caller puts back.
+fn made_up(
+    (w, h): (usize, usize),
+    hole: &[f32],
+    wanted: &[f32],
+    grain: &(dyn Fn(usize) -> f32 + Sync),
+    has: &(dyn Fn(usize, usize) -> f32 + Sync),
+    laid: &(dyn Fn(usize, usize) -> f32 + Sync),
+) -> Vec<f32> {
+    let of = |v: &(dyn Fn(usize) -> f32 + Sync)| {
+        Blocks::of(w, h, |a| if hole[a] > 0.0 { v(a) } else { 0.0 })
+    };
+    let mut out = Vec::new();
+    let product = |x: &(dyn Fn(usize, usize) -> f32 + Sync),
+                   y: &(dyn Fn(usize, usize) -> f32 + Sync),
+                   a: usize| (0..3).map(|c| x(a, c) * y(a, c)).sum::<f32>() / 3.0;
+    let wanted = of(&|a| wanted[a]);
+    let own = of(&|a| product(has, has, a));
+    let both = of(&|a| product(has, laid, a));
+    let new = of(&|a| product(laid, laid, a));
+    let holed = of(&|_| 1.0);
+    let round = (PATCH - STRIDE) / 2;
+    for y in (0..h).step_by(STRIDE) {
+        for x in (0..w).step_by(STRIDE) {
+            let (x0, y0) = (x.saturating_sub(round), y.saturating_sub(round));
+            let (x1, y1) = ((x + STRIDE + round).min(w), (y + STRIDE + round).min(h));
+            let at = |b: &Blocks| b.over(x0, y0, x1, y1);
+            // One color for the block, as near as the grain is known.
+            let grain = match at(&holed) {
+                n if n > 0.0 => {
+                    let middle = |v: usize, n: usize| (v + STRIDE / 2).min(n - 1);
+                    n * f64::from(grain(middle(y, h) * w + middle(x, w)))
+                }
+                _ => 0.0,
+            };
+            let (short, both) = (at(&wanted) - at(&own) - grain, at(&both));
+            let new = at(&new) - grain;
+            // own + 2 k both + k k new + (1 - k k) grain = wanted.
+            out.push(if short > 0.0 && new > 0.0 {
+                (((both * both + new * short).sqrt() - both) / new).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            });
+        }
+    }
+    out
 }
 
 /// 1 up to the first of `range`, 0 from the second.
@@ -707,8 +824,8 @@ mod tests {
         (truth, fill)
     }
 
-    fn lent(fill: &Rgbf) -> (Rgbf, Vec<f32>) {
-        borrowed(fill, &hole(), 4.0, 3, &|_| 0.0, &|| false).unwrap()
+    fn lent(fill: &Rgbf) -> (Rgbf, Vec<f32>, Vec<f32>) {
+        borrowed(fill, &hole(), 4.0, Own::Dropped, 3, &|_| 0.0, &|| false).unwrap()
     }
 
     /// The mean share taken under the hole's rows.
@@ -737,7 +854,7 @@ mod tests {
     fn a_smooth_fill_in_texture_gets_the_textures_detail() {
         let blade = |x: usize, y: usize| hash((x + y / 5) / 2 + 977 * (y / 6));
         let (truth, fill) = window(|x, y| 0.4 + 0.2 * blade(x, y));
-        let (out, share) = lent(&fill);
+        let (out, share, _) = lent(&fill);
         let ratio = spread(&out, 0..110) / spread(&truth, 130..H);
         assert!((0.7..1.3).contains(&ratio), "{ratio}");
         let taken = taken(&share, 110);
@@ -746,13 +863,80 @@ mod tests {
         assert_eq!(lent(&fill).0.data, out.data);
     }
 
+    /// The remove's fill, the picture itself but soft: what it drew
+    /// stays, and it is brought to the picture's strength. One as strong
+    /// already is left as it is, and in a smooth surround so is any.
+    #[test]
+    fn a_soft_fills_own_detail_stays_and_is_made_up() {
+        let scene = |x: usize, y: usize| 0.4 + 0.2 * blade(x, y);
+        let (truth, _) = window(scene);
+        let soft = Rgbf::new(W, H, blurred(&truth, 1));
+        let made = |from: &Rgbf| {
+            let mut fill = truth.clone();
+            fill.data[..W * 120 * 3].copy_from_slice(&from.data[..W * 120 * 3]);
+            fill
+        };
+        let kept = |fill: &Rgbf| {
+            let none = |_| 0.0;
+            borrowed(fill, &hole(), 2.0, Own::Kept, 3, &none, &|| false).unwrap()
+        };
+        let fill = made(&soft);
+        let (out, share, _) = kept(&fill);
+        assert!(taken(&share, 110) > 0.95, "{}", taken(&share, 110));
+        let want = spread(&truth, 4..110);
+        let (before, after) = (spread(&fill, 4..110) / want, spread(&out, 4..110) / want);
+        assert!(before < 0.6, "{before}");
+        assert!((0.85..1.15).contains(&after), "{after}");
+        // Its own is still there, which what replaces it has not.
+        let replaced = borrowed(&fill, &hole(), 2.0, Own::Dropped, 3, &|_| 0.0, &|| false);
+        let (alike, without) = (like(&out, scene), like(&replaced.unwrap().0, scene));
+        assert!(alike > 0.25 && alike > without + 0.15, "{alike}, {without}");
+
+        let (out, _, _) = kept(&truth);
+        let off = out
+            .data
+            .iter()
+            .zip(&truth.data)
+            .map(|(a, b)| (a - b).powi(2));
+        let off = (off.sum::<f32>() / out.data.len() as f32).sqrt();
+        assert!(off < 0.3 * want, "{off} of {want}");
+
+        for sigma in [0.002, 0.01, 0.04] {
+            for factor in [1.1, 2.0, 4.0, 7.0] {
+                let (_, sky) = window(|x, y| 0.4 + sigma * gauss(x, y));
+                let noise = move |_| sigma * sigma;
+                let out = borrowed(&sky, &hole(), factor, Own::Kept, 3, &noise, &|| false);
+                let share = out.unwrap().1;
+                assert!(share.iter().all(|&s| s == 0.0), "{sigma} at {factor}");
+            }
+        }
+    }
+
+    /// The frame's grain stays with a fill as strong as the picture,
+    /// which is lent nothing that has it, and most of its power goes
+    /// from a flat one, which is lent it with the detail: not all, as
+    /// patches laid over each other come out a little strong and are
+    /// added at less than whole.
+    #[test]
+    fn the_grain_stays_where_nothing_brings_it() {
+        let (truth, flat) = window(|x, y| 0.4 + 0.2 * blade(x, y) + 0.01 * gauss(x, y));
+        let stays = |fill: &Rgbf| {
+            let noise = |_| 0.01f32.powi(2);
+            let lent = borrowed(fill, &hole(), 2.0, Own::Kept, 3, &noise, &|| false).unwrap();
+            assert!(taken(&lent.1, 110) > 0.9, "{}", taken(&lent.1, 110));
+            taken(&lent.2, 110)
+        };
+        assert!(stays(&truth) > 0.95, "{}", stays(&truth));
+        assert!(stays(&flat).powi(2) < 0.35, "{}", stays(&flat));
+    }
+
     /// Paving: a plain ground crossed by thin joints. No piece of a
     /// joint is scattered over the fill.
     #[test]
     fn lines_are_not_borrowed() {
         let line = |x: usize, y: usize| (x + 2 * y) % 90 < 2;
         let (_, fill) = window(|x, y| if line(x, y) { 0.1 } else { 0.4 });
-        let (out, share) = lent(&fill);
+        let (out, share, _) = lent(&fill);
         for y in 0..100 {
             for x in 0..W {
                 let off = (out.at(x, y)[1] - 0.4).abs() * share[y * W + x];
@@ -818,9 +1002,15 @@ mod tests {
     #[test]
     fn an_edges_outline_is_not_borrowed() {
         let grain = |x: usize, y: usize| 0.06 * hash(y * W + x);
-        let course = |y: usize| if y / 40 % 2 == 0 { 0.36 } else { 0.44 };
+        let course = |y: usize| {
+            if (y / 40).is_multiple_of(2) {
+                0.36
+            } else {
+                0.44
+            }
+        };
         let (_, fill) = window(|x, y| course(y) + grain(x, y));
-        let (out, share) = lent(&fill);
+        let (out, share, _) = lent(&fill);
         // The mean of a row has the outline and next to no grain.
         let outline = (0..90 * W)
             .collect::<Vec<_>>()
@@ -853,7 +1043,8 @@ mod tests {
         let share = |sigma: f32, f: &dyn Fn(usize, usize) -> f32| {
             let (_, fill) = window(|x, y| 0.4 + 0.1 * (x + y) as f32 / (W + H) as f32 + f(x, y));
             let noise = move |_| sigma * sigma;
-            let (_, share) = borrowed(&fill, &hole(), 4.0, 3, &noise, &|| false).unwrap();
+            let (_, share, _) =
+                borrowed(&fill, &hole(), 4.0, Own::Dropped, 3, &noise, &|| false).unwrap();
             share
         };
         for sigma in [0.0, 0.002, 0.01, 0.04] {
@@ -887,7 +1078,8 @@ mod tests {
                 fill.data[i * 3..i * 3 + 3].fill(ground(i % W));
             }
             let noise = |_| 0.01f32.powi(2);
-            let (out, share) = borrowed(&fill, &hole(), 4.0, 3, &noise, &|| false).unwrap();
+            let (out, share, _) =
+                borrowed(&fill, &hole(), 4.0, Own::Dropped, 3, &noise, &|| false).unwrap();
             let columns: Vec<f32> = (0..W)
                 .map(|x| (0..110).map(|y| share[y * W + x]).sum::<f32>() / 110.0)
                 .collect();
@@ -931,7 +1123,8 @@ mod tests {
             });
             fill.data[..W * 120 * 3].fill(ground);
             let noise = |_| 0.004f32.powi(2);
-            let (_, share) = borrowed(&fill, &hole(), 4.0, 3, &noise, &|| false).unwrap();
+            let (_, share, _) =
+                borrowed(&fill, &hole(), 4.0, Own::Dropped, 3, &noise, &|| false).unwrap();
             taken(&share, 90)
         };
         assert!(share(0.7) < 0.01, "{}", share(0.7));
@@ -997,7 +1190,7 @@ mod tests {
     fn the_patch_as_strong_as_its_surround_is_chosen() {
         let strong = |y: usize| if y < 200 { 0.1 } else { 0.2 };
         let (truth, fill) = window(|x, y| 0.4 + strong(y) * hash(y * W + x));
-        let (out, share) = lent(&fill);
+        let (out, share, _) = lent(&fill);
         let ratio = spread(&out, 0..90) / spread(&truth, 124..196);
         assert!((0.8..1.2).contains(&ratio), "{ratio}");
         assert!(taken(&share, 90) > 0.95, "{}", taken(&share, 90));
@@ -1012,7 +1205,7 @@ mod tests {
             asked.set(asked.get() + 1);
             asked.get() > 2
         };
-        let out = borrowed(&fill, &hole(), 4.0, 3, &|_| 0.0, &stop);
+        let out = borrowed(&fill, &hole(), 4.0, Own::Dropped, 3, &|_| 0.0, &stop);
         assert!(matches!(out, Err(Error::Stopped)));
         assert_eq!(asked.get(), 3);
     }

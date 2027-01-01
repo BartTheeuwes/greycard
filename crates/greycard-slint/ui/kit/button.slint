@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { ButtonKeys } from "globals.slint";
+import { ButtonKeys, Typing } from "globals.slint";
 import { TipArea } from "tip.slint";
 
 /// A square button with a picture and no words: its `label` names it
@@ -20,6 +20,8 @@ export component IconButton inherits Rectangle {
     /// The picture in the accent: what the button opens is open, or
     /// holds something.
     in property <bool> lit: false;
+    /// Tint the icon red to indicate a failure.
+    in property <bool> alert: false;
     callback clicked();
 
     width: Theme.control-height-sm;
@@ -47,6 +49,7 @@ export component IconButton inherits Rectangle {
         accessible-role: none;
         source: root.icon;
         colorize: !root.enabled ? Theme.text-muted
+            : root.alert ? Theme.warn-red
             : root.lit ? Theme.accent
             : root.danger && ta.has-hover ? Theme.warn-red
             : ta.has-hover ? Theme.text
@@ -249,6 +252,95 @@ export component PanelButton inherits Rectangle {
             } else {
                 root.clicked();
             }
+        }
+    }
+}
+
+/// Icon-and-label toggle button. Transparent when off and accent-filled when
+/// `checked` is true. Presses emit `toggled` without mutating `checked`.
+export component ToggleButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    /// Accessible label when `text` alone is ambiguous.
+    in property <string> label;
+    /// Tooltip text shown on hover.
+    in property <string> tip;
+    in property <bool> checked;
+    callback toggled();
+    // Suppress the focus ring when focused by pointer click.
+    property <bool> clicked-in: false;
+    property <color> ink: root.checked ? Theme.on-accent : Theme.text;
+
+    width: row.preferred-width;
+    height: Theme.control-height - 8px;
+    border-radius: Theme.radius-sm;
+    background: root.checked ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : ta.pressed ? Theme.head-control-pressed
+        : ta.has-hover ? Theme.head-control : transparent;
+    animate background { duration: Theme.quick; }
+
+    accessible-role: button;
+    accessible-label: root.label != "" ? root.label : root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(); }
+
+    // Outer focus ring so it stays visible against the accent fill.
+    if fs.has-focus && !root.clicked-in: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: Theme.radius-sm + 3px;
+        border-width: 2px;
+        border-color: Theme.focus-ring;
+    }
+    row := HorizontalLayout {
+        padding-left: Theme.space-2 - 2px;
+        padding-right: Theme.space-2 - 2px;
+        spacing: Theme.space-1;
+        Image {
+            accessible-role: none;
+            source: root.icon;
+            colorize: root.ink;
+            width: 12px;
+            height: 12px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            // Hidden from screen readers since the button already has this name.
+            accessible-role: none;
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+    }
+    fs := FocusScope {
+        changed has-focus => { Typing.toggle-focus(self.has-focus); }
+        // Keep pointer-focus state across transient window or popup
+        // focus loss.
+        focus-lost(reason) => {
+            if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
+                root.clicked-in = false;
+            }
+        }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.toggled();
+                return accept;
+            }
+            return ButtonKeys.pass(e) ? accept : reject;
+        }
+    }
+    ta := TipArea {
+        words: root.tip;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked-in = true;
+            fs.focus();
+            root.toggled();
         }
     }
 }

@@ -20,6 +20,16 @@ export component JobCard inherits Rectangle {
     in property <string> action;
     in property <bool> action-enabled: true;
     callback action-pressed();
+    /// A button beside it that shows what the job wrote in the file
+    /// manager: once it is over, and wrote something.
+    in property <bool> reveals: false;
+    callback reveal-pressed();
+    /// Over with nothing wrong to say: `rested` is called after a few
+    /// seconds, but not under the pointer, which may be on its way to a
+    /// button. Off the card, the seconds start again, as the lightbox
+    /// bar's do.
+    in property <bool> leaves: false;
+    callback rested();
 
     preferred-width: 360px;
     height: 2 * Theme.space-3 + 3px + Theme.space-2 + max(Theme.control-height, line-text.height);
@@ -27,44 +37,63 @@ export component JobCard inherits Rectangle {
     // The plates over the picture are dark in every theme, and so is
     // this one: it sits over tiles and pictures alike.
     background: Theme.over-plate-dense;
-    // A click on the card is the card's, never what is under it; a
-    // wheel, which this has no handler for, goes on beneath.
-    TouchArea { }
-    track := Meter {
-        x: Theme.space-3;
-        y: Theme.space-3;
-        width: parent.width - 2 * Theme.space-3;
-        height: 3px;
-        ground: Theme.over-track;
-        fill: clamp(root.fraction, 0, 1);
-        dot: false;
+    Timer {
+        interval: 5s;
+        running: root.leaves && !card-ta.has-hover;
+        triggered => { root.rested(); }
     }
-    HorizontalLayout {
-        x: Theme.space-3;
-        y: track.y + track.height + Theme.space-2;
-        width: parent.width - 2 * Theme.space-3;
-        height: max(Theme.control-height, line-text.height);
-        spacing: Theme.space-2;
-        line-text := Text {
-            // Spelled out, so the wrap is measured at the width the
-            // words get.
-            width: root.width - 2 * Theme.space-3 - Theme.space-2 - action-button.preferred-width;
-            // At least the button's height, its words centered on it;
-            // more when they wrap.
-            height: max(Theme.control-height, self.preferred-height);
-            text: root.line;
-            color: Theme.over-text-secondary;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
-            wrap: word-wrap;
+    // A click on the card is the card's, never what is under it; a
+    // wheel, which this has no handler for, goes on beneath. Around the
+    // buttons, so the pointer on one of them is on the card still.
+    card-ta := TouchArea {
+        track := Meter {
+            x: Theme.space-3;
+            y: Theme.space-3;
+            width: parent.width - 2 * Theme.space-3;
+            height: 3px;
+            ground: Theme.over-track;
+            fill: clamp(root.fraction, 0, 1);
+            dot: false;
         }
-        VerticalLayout {
-            horizontal-stretch: 0;
-            alignment: start;
-            action-button := PanelButton {
-                text: root.action;
-                enabled: root.action-enabled;
-                clicked => { root.action-pressed(); }
+        HorizontalLayout {
+            x: Theme.space-3;
+            y: track.y + track.height + Theme.space-2;
+            width: parent.width - 2 * Theme.space-3;
+            height: max(Theme.control-height, line-text.height);
+            spacing: Theme.space-2;
+            line-text := Text {
+                // Spelled out, so the wrap is measured at the width the
+                // words get.
+                width: root.width - 2 * Theme.space-3 - Theme.space-2 - action-button.preferred-width
+                    - (root.reveals ? Theme.input-height + Theme.space-2 : 0px);
+                // At least the button's height, its words centered on it;
+                // more when they wrap.
+                height: max(Theme.control-height, self.preferred-height);
+                text: root.line;
+                color: Theme.over-text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.reveals: VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: start;
+                reveal-button := PanelButton {
+                    width: Theme.input-height;
+                    side-padding: 0px;
+                    icon: @image-url("../icons/folder-open.svg");
+                    words: @tr("Reveal in file manager");
+                    clicked => { root.reveal-pressed(); }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: start;
+                action-button := PanelButton {
+                    text: root.action;
+                    enabled: root.action-enabled;
+                    clicked => { root.action-pressed(); }
+                }
             }
         }
     }

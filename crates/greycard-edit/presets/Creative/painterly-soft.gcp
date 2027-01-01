@@ -1,0 +1,148 @@
+{
+  "version": 10,
+  "name": "Painterly Soft",
+  "sections": [
+    "color",
+    "black-and-white",
+    "curves",
+    "mixer",
+    "grading",
+    "grain",
+    "vignette",
+    "diffusion",
+    "bloom"
+  ],
+  "parts": [
+    "light.contrast",
+    "light.highlights",
+    "light.shadows",
+    "light.blacks",
+    "detail.clarity",
+    "detail.dehaze",
+    "detail.texture"
+  ],
+  "edit": {
+    "version": 10,
+    "process": 17,
+    "light": {
+      "tone": {
+        "contrast": 1.05,
+        "highlights": -0.3,
+        "shadows": 0.45,
+        "blacks": 0
+      }
+    },
+    "color": {
+      "enabled": true,
+      "saturation": 0.12,
+      "vibrance": 0.2
+    },
+    "bw": {
+      "enabled": false,
+      "weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "strength": 1.0
+    },
+    "curves": {
+      "enabled": true,
+      "rgb": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    "mixer": {
+      "enabled": true,
+      "hue": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "saturation": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "luminance": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "grading": {
+      "enabled": true,
+      "shadows": {
+        "hue": 0,
+        "saturation": 0
+      },
+      "midtones": {
+        "hue": 0,
+        "saturation": 0
+      },
+      "highlights": {
+        "hue": 70,
+        "saturation": 0.08
+      },
+      "balance": 0.0
+    },
+    "detail": {
+      "clarity": -0.5,
+      "dehaze": 0,
+      "texture": -1.0
+    },
+    "grain": {
+      "enabled": true,
+      "amount": 0,
+      "size": 0.5,
+      "roughness": 0.5,
+      "kind": "cubic"
+    },
+    "vignette": {
+      "enabled": true,
+      "amount": 0,
+      "midpoint": 0.5,
+      "feather": 0.5
+    },
+    "effects": {
+      "diffusion": {
+        "amount": 0.25,
+        "radius": 0.008,
+        "enabled": true
+      },
+      "bloom": {
+        "amount": 0.12,
+        "radius": 0.015,
+        "threshold": 0.5,
+        "enabled": true
+      }
+    }
+  }
+}

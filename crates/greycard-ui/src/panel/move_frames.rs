@@ -975,6 +975,7 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
         }
         crate::tree::loose_changed(st, app);
         let _ = rebuild_browser(st, app);
+        crate::edited::note_editing(st, app, worker);
         app.set_status(status.clone().into());
     } else {
         let gone: Vec<usize> = matched.into_iter().map(|(i, _)| i).collect();

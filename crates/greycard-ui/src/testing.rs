@@ -20,6 +20,79 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+thread_local! {
+    /// The profile directory a test reads in place of the one its
+    /// process has, as [`LOOK_STORE`] is for the looks.
+    pub(crate) static PROFILE_STORE: RefCell<Option<std::path::PathBuf>> =
+        const { RefCell::new(None) };
+}
+
+/// A look folder of the test's own under the build folder, with the
+/// window's looks off its thread, and both put back as it goes.
+pub(crate) struct LooksHere(pub(crate) Scratch);
+
+impl LooksHere {
+    pub(crate) fn new(what: &str) -> LooksHere {
+        let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/scratch")
+            .join(format!("looks-{what}-{}", std::process::id()));
+        std::fs::create_dir_all(at.join("looks")).unwrap();
+        let here = LooksHere(Scratch::at(at));
+        LOOK_STORE.with(|s| *s.borrow_mut() = Some(here.dir()));
+        crate::panel::assets::OFF_THREAD.set(true);
+        here
+    }
+
+    pub(crate) fn dir(&self) -> std::path::PathBuf {
+        self.0.join("looks")
+    }
+
+    pub(crate) fn put(&self, name: &str) {
+        let path = self.dir().join(format!("{name}.cube"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            "LUT_3D_SIZE 2\n".to_string() + &"0.5 0.5 0.5\n".repeat(8),
+        )
+        .unwrap();
+    }
+
+    /// Until a walk begun after `asked` is done; its answer is then
+    /// taken in as the event loop would. `asked` is from after the test
+    /// changed the folder and before it asked for the walk: one out
+    /// since before may have caught the change half made, and what it
+    /// found is another listing too, so a new one is no sign.
+    pub(crate) fn come(&self, state: &Rc<Shared>, app: &App, asked: std::time::Instant) {
+        self.walked(asked);
+        crate::panel::assets::looks_came(&mut state.borrow_mut(), app);
+    }
+
+    /// A walk from before, done and held behind the window's back: what
+    /// one that was out while the test changed the folder may leave, its
+    /// answer not taken in.
+    pub(crate) fn walk_out(&self) {
+        let dir = self.dir();
+        std::thread::spawn(move || greycard_edit_io::looks::refresh_in(&dir))
+            .join()
+            .unwrap();
+    }
+
+    /// Until a walk begun after `asked` is done.
+    pub(crate) fn walked(&self, asked: std::time::Instant) {
+        while !greycard_edit_io::looks::walked_since(&self.dir(), asked) {
+            assert!(asked.elapsed().as_secs() < 60, "no walk came");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+impl Drop for LooksHere {
+    fn drop(&mut self) {
+        crate::panel::assets::OFF_THREAD.set(false);
+        LOOK_STORE.with(|s| *s.borrow_mut() = None);
+    }
+}
+
 /// The windows a test's thread has shown, hidden as the thread ends.
 /// A shown window is held by the backend, and with it every callback
 /// and the state and worker they hold, so none would drop: each
@@ -921,6 +994,84 @@ pub(crate) fn choose_add(app: &App, section: &str, msgid: &str) {
     settle(app);
 }
 
+/// Navigate the open menu with Down Arrow and activate the entry matching
+/// `msgid` with Return, as [`choose_add`] does.
+pub(crate) fn pick_menu_entry(app: &App, msgid: &str) {
+    use slint::platform::Key;
+    settle(app);
+    let title = crate::i18n::text(msgid);
+    for _ in 0..downs_to(app, &title, "the menu up") {
+        press(app, Key::DownArrow);
+    }
+    press(app, Key::Return);
+    settle(app);
+}
+
+/// Create a mask with `kind` through the UI (empty-tab button or New mask
+/// menu).
+pub(crate) fn new_mask_with(app: &App, kind: &str) {
+    let button = format!(
+        "MaskEmptyPicker::{}-button",
+        kind.to_lowercase().replace(' ', "-")
+    );
+    if count_id(app, &button) > 0 {
+        click_id(app, &button);
+    } else {
+        let (at, size) = section_bounds(app, "AdjustmentsList", "Section::action-area");
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        pick_menu_entry(app, kind);
+    }
+    settle(app);
+}
+
+/// Add a shape of `kind` to the selected mask from the Add menu under its
+/// shapes. Activates Add via its accessible action because many shapes can
+/// scroll the button out of view.
+pub(crate) fn add_shape_from_list(app: &App, kind: &str) {
+    settle(app);
+    i_slint_backend_testing::ElementHandle::find_by_element_id(
+        app,
+        "AdjustmentsList::add-op-button",
+    )
+    .next()
+    .expect("Add under the chosen mask's shapes")
+    .invoke_accessible_default_action();
+    pick_menu_entry(app, kind);
+}
+
+/// Open the selected mask's menu via its ⋯ button and activate `msgid`.
+pub(crate) fn mask_menu_pick(app: &App, msgid: &str) {
+    settle(app);
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, "AdjustmentsList::mask-more")
+        .next()
+        .expect("the chosen mask's ⋯")
+        .invoke_accessible_default_action();
+    pick_menu_entry(app, msgid);
+    // Allow the 1 ms timer that opens the inline Rename field to fire.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+    settle(app);
+}
+
+/// Remove the selected mask, as Delete does with no shape selected.
+pub(crate) fn delete_mask(app: &App) {
+    app.invoke_mask_action(crate::MaskAction::Delete, app.get_target() - 1);
+}
+
+/// Open shape `si`'s menu via its ⋯ button and activate `msgid`.
+pub(crate) fn shape_menu_pick(app: &App, si: usize, msgid: &str) {
+    settle(app);
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, "AdjustmentsList::shape-more")
+        .nth(si)
+        .unwrap_or_else(|| panic!("shape {si}'s ⋯"))
+        .invoke_accessible_default_action();
+    pick_menu_entry(app, msgid);
+}
+
+/// A new mask with a Luminance shape in it: see [`new_mask_with`].
+pub(crate) fn new_mask(app: &App) {
+    new_mask_with(app, "Luminance");
+}
+
 /// How many entries of the menus up have a title starting `prefix`:
 /// a list's, whose names the test made.
 pub(crate) fn menu_entries_starting(app: &App, prefix: &str) -> usize {
@@ -1066,6 +1217,41 @@ pub(crate) type Bounds = (slint::LogicalPosition, slint::LogicalSize);
 /// The bounds of `element`.
 pub(crate) fn bounds_of(element: &i_slint_backend_testing::ElementHandle) -> Bounds {
     (element.absolute_position(), element.size())
+}
+
+/// The lines of each `Path` whose middle is inside `within`, in the
+/// window's order: where each of its curves starts, in its own pixels,
+/// and last where it ends. Empty for a path Slint can make nothing of,
+/// such as a command string it cannot read.
+pub(crate) fn paths_in(app: &App, within: Bounds) -> Vec<Vec<(f32, f32)>> {
+    use i_slint_core::item_tree::ItemRc;
+    use slint::private_unstable_api::re_exports::{Path, WindowInner};
+    fn walk(item: ItemRc, within: &Bounds, out: &mut Vec<Vec<(f32, f32)>>) {
+        if let Some(path) = item.downcast::<Path>() {
+            let at = item.map_to_window(item.geometry().center());
+            let (from, size) = within;
+            if (from.x..from.x + size.width).contains(&at.x)
+                && (from.y..from.y + size.height).contains(&at.y)
+            {
+                let line = path.as_pin_ref().fitted_path_events(&item);
+                out.push(line.map_or_else(Vec::new, |(_, events)| {
+                    events
+                        .iter()
+                        .map(|e| (e.from().x, e.from().y))
+                        .collect::<Vec<_>>()
+                }));
+            }
+        }
+        let mut child = item.first_child();
+        while let Some(c) = child {
+            child = c.next_sibling();
+            walk(c, within, out);
+        }
+    }
+    let mut out = Vec::new();
+    let root = WindowInner::from_pub(app.window()).component();
+    walk(ItemRc::new_root(root), &within, &mut out);
+    out
 }
 
 /// The name drawn under each frame's cell named `name`, in the strip
@@ -1515,4 +1701,42 @@ pub(crate) fn toast_kind(app: &App) -> Option<crate::ToastKind> {
     let items = app.global::<crate::ToastState>().get_items();
     let last = items.row_count().checked_sub(1)?;
     items.row_data(last).map(|t| t.kind)
+}
+
+/// The open frame as a raw edited through a DCP whose matrix is not the
+/// file's own, its develop up at As shot. The white a develop through
+/// the file's own profile lands with. The DCP is the one already read,
+/// with no file of it on disk.
+pub(crate) fn edited_through_a_dcp(app: &App, state: &Rc<Shared>) -> crate::worker::WhiteBase {
+    use crate::worker::WhiteBase;
+    use greycard_core::color::{WhitePoint, profile_from_frame, resolve_white_balance};
+    let frame = crate::panel::viewport::tests::daylight_frame();
+    let own = profile_from_frame(&frame).unwrap();
+    let mut other = frame.clone();
+    other.calibrations[0].color_matrix = vec![0.8, -0.1, -0.1, -0.4, 1.3, 0.1, 0.0, -0.2, 0.9];
+    let dcp = profile_from_frame(&other).unwrap();
+    let white = |profile| {
+        let shot = resolve_white_balance(&frame, profile, WhitePoint::AsShot).unwrap();
+        WhiteBase::from(&shot, 1.0)
+    };
+    let (owns, dcps) = (white(&own), white(&dcp));
+    app.set_as_shot(true);
+    let mut st = state.borrow_mut();
+    let mut edit = st.develop.edit.clone();
+    edit.camera.profile = greycard_edit::camera::ProfileChoice::Named("Body Vivid".into());
+    crate::panel::edit::show_edit(&st, &edit, app, None);
+    st.develop.white_profile = Some(("Body Vivid".into(), dcp));
+    st.develop.edit = edit;
+    st.develop.base_white = Some(dcps);
+    st.develop.frame = Some((std::sync::Arc::new(frame), Box::new(own)));
+    owns
+}
+
+/// Whether `m` leaves a picture as it is.
+pub(crate) fn is_identity(m: &greycard_core::color::Matrix3) -> bool {
+    m.iter().enumerate().all(|(r, row)| {
+        row.iter()
+            .enumerate()
+            .all(|(c, v)| (v - if r == c { 1.0 } else { 0.0 }).abs() < 1e-5)
+    })
 }

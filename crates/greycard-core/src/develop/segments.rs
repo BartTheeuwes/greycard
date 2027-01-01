@@ -29,7 +29,7 @@
 
 use rayon::prelude::*;
 
-use super::highlights::opposed_root;
+use super::highlights::{ColorRows, opposed_root};
 use crate::error::{Error, Result};
 use crate::raw::{CfaColor, CfaPattern};
 
@@ -80,19 +80,19 @@ const PIXELS_PER_SEGMENT: usize = 4000;
 const MIN_SEGMENT_BLOCKS: usize = 4;
 
 /// Refine `opposed` (the output of [`super::highlights::inpaint_opposed`]
-/// for `original`) segment by segment. Both are the white-balanced
-/// mosaic; `clips` is the level at which each channel is treated as
-/// saturated, as for the opposed pass. Returns the new mosaic and what
-/// was measured.
+/// for `original`) segment by segment, in place. Both are the
+/// white-balanced mosaic; `clips` is the level at which each channel is
+/// treated as saturated, as for the opposed pass. Returns what was
+/// measured.
 pub fn inpaint_segments(
     original: &[f32],
-    opposed: &[f32],
+    opposed: &mut [f32],
     width: usize,
     height: usize,
     pattern: &CfaPattern,
     clips: [f32; 3],
     options: &SegmentOptions,
-) -> Result<(Vec<f32>, SegmentStats)> {
+) -> Result<SegmentStats> {
     if !pattern.is_rgb() {
         return Err(Error::Unsupported(format!(
             "highlight reconstruction needs an RGB pattern, got {pattern:?}"
@@ -105,17 +105,11 @@ pub fn inpaint_segments(
             opposed.len()
         )));
     }
-    let mut out = opposed.to_vec();
     let mut stats = SegmentStats::default();
     if width < 12 || height < 12 {
-        return Ok((out, stats));
+        return Ok(stats);
     }
-    let color = |x: usize, y: usize| -> usize {
-        pattern
-            .color_at(y, x)
-            .rgb_index()
-            .expect("RGB pattern checked above")
-    };
+    let colors = ColorRows::new(pattern, width);
 
     // The planes: one value per 3x3 block, the block centered on a green
     // photosite so every block holds five greens and two of each other.
@@ -135,68 +129,75 @@ pub fn inpaint_segments(
     let cube_clips = clips.map(f32::cbrt);
     let limit = ((width * height) / PIXELS_PER_SEGMENT).max(256);
 
-    let mut plane = vec![vec![0.0f32; pw * ph]; 3];
-    let mut refavg = vec![vec![0.0f32; pw * ph]; 3];
-    let mut segs: Vec<Segmentation> = (0..3)
-        .map(|_| Segmentation::new(pw, ph, BORDER + 1, limit))
-        .collect();
-    let mut any_clipped = 0usize;
-    for row in (1..height - 1).filter(|r| r % 3 == 1) {
-        for col in (1..width - 1).filter(|c| c % 3 == xshift) {
-            let mut sum = [0.0f32; 3];
-            let mut cnt = [0u32; 3];
-            for dy in row - 1..row + 2 {
-                for dx in col - 1..col + 2 {
-                    let c = color(dx, dy);
-                    sum[c] += opposed[dy * width + dx];
-                    cnt[c] += 1;
+    // Each block's three means in cube-root space, and how many blocks
+    // are clipped in each color.
+    let mut means = vec![[0.0f32; 3]; pw * ph];
+    let clipped = means
+        .par_chunks_mut(pw)
+        .skip(BORDER)
+        .zip((1..height - 1).into_par_iter().step_by(3))
+        .map(|(blocks, row)| {
+            let mut clipped = [0usize; 3];
+            for col in (xshift..width - 1).step_by(3) {
+                let mut sum = [0.0f32; 3];
+                let mut cnt = [0u32; 3];
+                for y in row - 1..row + 2 {
+                    let line = &opposed[y * width + col - 1..][..3];
+                    for (v, &c) in line.iter().zip(&colors.row(y)[col - 1..]) {
+                        sum[usize::from(c)] += v;
+                        cnt[usize::from(c)] += 1;
+                    }
+                }
+                let mean = &mut blocks[col / 3 + BORDER];
+                for c in 0..3 {
+                    if cnt[c] > 0 {
+                        mean[c] = (sum[c] / cnt[c] as f32).cbrt();
+                    }
+                    clipped[c] += usize::from(mean[c] > cube_clips[c]);
                 }
             }
-            let mean: [f32; 3] = std::array::from_fn(|c| {
-                if cnt[c] > 0 {
-                    (sum[c] / cnt[c] as f32).cbrt()
-                } else {
-                    0.0
-                }
-            });
-            let o = plane_index(row, col);
-            for c in 0..3 {
-                plane[c][o] = mean[c];
-                refavg[c][o] = 0.5 * (mean[(c + 1) % 3] + mean[(c + 2) % 3]);
-                if mean[c] > cube_clips[c] {
-                    segs[c].data[o] = 1;
-                    any_clipped += 1;
-                }
-            }
-        }
+            clipped
+        })
+        .reduce(|| [0; 3], |a, b| std::array::from_fn(|c| a[c] + b[c]));
+    if clipped.iter().sum::<usize>() < MIN_CLIPPED {
+        return Ok(stats);
     }
-    if any_clipped < MIN_CLIPPED {
-        return Ok((out, stats));
-    }
-    for p in plane.iter_mut() {
-        extend_border(p, pw, ph, BORDER);
-    }
+    extend_border(&mut means, pw, ph, BORDER);
 
-    // Segments per plane, then each segment's candidate.
-    segs.par_iter_mut()
-        .zip(plane.par_iter())
-        .zip(refavg.par_iter())
-        .enumerate()
-        .for_each(|(c, ((seg, plane), refavg))| {
+    // Segments per plane, then each segment's candidate. A color with
+    // nothing clipped has neither.
+    let segs: Vec<Option<Segmentation>> = (0..3)
+        .into_par_iter()
+        .map(|c| {
+            if clipped[c] == 0 {
+                return None;
+            }
+            let mut seg = Segmentation::new(pw, ph, BORDER + 1, limit);
+            seg.data
+                .par_iter_mut()
+                .zip(&means)
+                .for_each(|(d, mean)| *d = u32::from(mean[c] > cube_clips[c]));
             seg.combine(options.combine);
             seg.segmentize();
-            seg.find_candidates(plane, refavg, cube_clips[c], options.candidating);
-        });
+            seg.find_candidates(&means, c, cube_clips[c], options.candidating);
+            Some(seg)
+        })
+        .collect();
     for (c, seg) in segs.iter().enumerate() {
+        let Some(seg) = seg else { continue };
         stats.segments[c] = seg.nr as usize - 2;
         stats.candidates[c] = (2..seg.nr)
             .filter(|&id| seg.val1[id as usize] != 0.0)
             .count();
     }
 
+    if stats.candidates == [0; 3] {
+        return Ok(stats);
+    }
+
     // Every clipped photosite in a segment with a candidate: the opposed
     // average here plus the segment's own offset, in cube-root space.
-    let replaced: usize = out
+    stats.replaced = opposed
         .par_chunks_mut(width)
         .enumerate()
         .map(|(row, orow)| {
@@ -204,23 +205,25 @@ pub fn inpaint_segments(
                 return 0;
             }
             let mut replaced = 0;
+            let row_colors = colors.row(row);
             for col in 1..width - 1 {
-                let c = color(col, row);
+                let c = usize::from(row_colors[col]);
                 let inval = original[row * width + col].max(0.0);
                 if inval <= clips[c] {
                     continue;
                 }
                 let o = plane_index(row, col);
-                let pid = segs[c].id_at(o) as usize;
+                let Some(seg) = &segs[c] else { continue };
+                let pid = seg.id_at(o) as usize;
                 if pid == 0 {
                     continue;
                 }
-                let candidate = segs[c].val1[pid];
+                let candidate = seg.val1[pid];
                 if candidate == 0.0 {
                     continue;
                 }
-                let reference = segs[c].val2[pid];
-                let root = opposed_root(original, width, height, pattern, col, row, c);
+                let reference = seg.val2[pid];
+                let root = opposed_root(original, width, height, &colors, col, row, c);
                 let v = root + candidate - reference;
                 orow[col] = inval.max(v * v * v);
                 replaced += 1;
@@ -228,12 +231,11 @@ pub fn inpaint_segments(
             replaced
         })
         .sum();
-    stats.replaced = replaced;
-    Ok((out, stats))
+    Ok(stats)
 }
 
 /// Copy the innermost real row and column outwards over the border.
-fn extend_border(mask: &mut [f32], width: usize, height: usize, border: usize) {
+fn extend_border<T: Copy>(mask: &mut [T], width: usize, height: usize, border: usize) {
     for row in border..height - border {
         let idx = row * width;
         for i in 0..border {
@@ -481,8 +483,9 @@ impl Segmentation {
 
     /// For every segment, the unclipped block with the smoothest
     /// surroundings; its 5x5 average and its opposed average become the
-    /// segment's correction.
-    fn find_candidates(&mut self, plane: &[f32], refavg: &[f32], clip: f32, badlevel: f32) {
+    /// segment's correction. `means` holds every color's plane, of which
+    /// this segmentation is color `c`'s.
+    fn find_candidates(&mut self, means: &[[f32; 3]], c: usize, clip: f32, badlevel: f32) {
         let (w, h, border) = (self.width, self.height, self.border);
         for id in 2..self.nr {
             let i = id as usize;
@@ -500,11 +503,11 @@ impl Segmentation {
                     ..(w - border - 2).min(self.xmax[i] + 3)
                 {
                     let pos = row * w + col;
-                    if self.id_at(pos) != id || plane[pos] >= clip {
+                    if self.id_at(pos) != id || means[pos][c] >= clip {
                         continue;
                     }
                     let on_border = self.data[pos] & ID_MASK != 0;
-                    let weight = smoothness(plane, pos, w) * if on_border { 1.0 } else { 0.75 };
+                    let weight = smoothness(means, c, pos, w) * if on_border { 1.0 } else { 0.75 };
                     if weight > best_weight {
                         best_weight = weight;
                         best = pos;
@@ -519,8 +522,8 @@ impl Segmentation {
             for (dy, wrow) in BINOMIAL_5.iter().enumerate() {
                 for (dx, &wt) in wrow.iter().enumerate() {
                     let pos = best + dy * w + dx - 2 * w - 2;
-                    if plane[pos] < clip {
-                        sum += plane[pos] * wt;
+                    if means[pos][c] < clip {
+                        sum += means[pos][c] * wt;
                         wsum += wt;
                     }
                 }
@@ -528,7 +531,8 @@ impl Segmentation {
             let average = sum / wsum.max(1.0);
             if average > 0.125 * clip {
                 self.val1[i] = average.min(clip);
-                self.val2[i] = refavg[best];
+                let mean = means[best];
+                self.val2[i] = 0.5 * (mean[(c + 1) % 3] + mean[(c + 2) % 3]);
             }
         }
     }
@@ -537,8 +541,8 @@ impl Segmentation {
 /// The candidate weight: one minus ten times the local standard
 /// deviation's square root, floored at zero, over the reference's
 /// 21-block cross.
-fn smoothness(p: &[f32], loc: usize, w: usize) -> f32 {
-    let at = |dx: isize, dy: isize| p[(loc as isize + dy * w as isize + dx) as usize];
+fn smoothness(means: &[[f32; 3]], c: usize, loc: usize, w: usize) -> f32 {
+    let at = |dx: isize, dy: isize| means[(loc as isize + dy * w as isize + dx) as usize][c];
     let values: [f32; 21] = std::array::from_fn(|n| at(CROSS_21[n].0, CROSS_21[n].1));
     let mean = values.iter().sum::<f32>() / 21.0;
     let var = values.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / 21.0;
@@ -577,8 +581,8 @@ const BINOMIAL_5: [[f32; 5]; 5] = [
     [1.0, 4.0, 6.0, 4.0, 1.0],
 ];
 
-/// Dilate (`grow`) or erode a 0/1 plane by the reference's disc of
-/// `radius` rings, inside the border.
+/// Dilate (`grow`) or erode a plane of zeros and ones by the reference's
+/// disc of `radius` rings, inside the border.
 fn morph(
     src: &[u32],
     dst: &mut [u32],
@@ -594,21 +598,17 @@ fn morph(
         .skip(border)
         .take(height - 2 * border)
         .for_each(|(row, drow)| {
-            for (col, d) in drow
-                .iter_mut()
-                .enumerate()
-                .take(width - border)
-                .skip(border)
-            {
-                let i = (row * width + col) as isize;
-                let hit =
-                    |&(dx, dy): &(isize, isize)| src[(i + dy * width as isize + dx) as usize] != 0;
-                let set = if grow {
-                    rings.iter().any(|ring| ring.iter().any(hit))
+            // An offset at a time over the whole row, which vectorizes.
+            let drow = &mut drow[border..width - border];
+            drow.fill(u32::from(!grow));
+            let start = (row * width + border) as isize;
+            for &(dx, dy) in rings.iter().copied().flatten() {
+                let from = &src[(start + dy * width as isize + dx) as usize..];
+                if grow {
+                    drow.iter_mut().zip(from).for_each(|(d, s)| *d |= s);
                 } else {
-                    rings.iter().all(|ring| ring.iter().all(hit))
-                };
-                *d = set as u32;
+                    drow.iter_mut().zip(from).for_each(|(d, s)| *d &= s);
+                }
             }
         });
 }
@@ -927,6 +927,34 @@ mod tests {
         }
     }
 
+    /// The row at a time dilation and erosion are the disc read block by
+    /// block, at every radius.
+    #[test]
+    fn morphology_is_the_disc_block_by_block() {
+        let (w, h, b) = (44, 37, 9);
+        for grow in [true, false] {
+            let rare = |i: usize| i * 7919 % 211 < 3;
+            let src: Vec<u32> = (0..w * h).map(|i| u32::from(rare(i) == grow)).collect();
+            for radius in 0..=8 {
+                let mut got = vec![7; w * h];
+                morph(&src, &mut got, w, h, b, radius, grow);
+                for (i, &got) in got.iter().enumerate() {
+                    let (x, y) = (i % w, i / w);
+                    let want = if (b..w - b).contains(&x) && (b..h - b).contains(&y) {
+                        let mut disc = RINGS[..radius.max(1)].iter().copied().flatten();
+                        let set = |&(dx, dy): &(isize, isize)| {
+                            src[(i as isize + dy * w as isize + dx) as usize] != 0
+                        };
+                        u32::from(if grow { disc.any(set) } else { disc.all(set) })
+                    } else {
+                        7
+                    };
+                    assert_eq!(got, want, "({x},{y}) radius {radius} grow {grow}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn flood_fill_finds_blobs_and_their_borders() {
         let (w, h, b) = (40, 30, 9);
@@ -987,9 +1015,10 @@ mod tests {
             [0.6, 0.9, 0.4][c] * (0.5 + x as f32 / 120.0)
         });
         let clips = [2.0f32, 1.0, 2.0].map(|g| g * CLIP_MAGIC);
-        let (out, stats) = inpaint_segments(
+        let mut out = cfa.clone();
+        let stats = inpaint_segments(
             &cfa,
-            &cfa,
+            &mut out,
             60,
             60,
             &CfaPattern::rggb(),
@@ -1003,6 +1032,32 @@ mod tests {
 
     #[test]
     fn each_segment_gets_its_own_chrominance() {
+        two_lamps(&CfaPattern::rggb(), &SegmentOptions::default());
+    }
+
+    #[test]
+    fn each_segment_gets_its_own_chrominance_on_xtrans() {
+        // At two origins, so a row or a column taken for another shows.
+        for (dx, dy) in [(0, 0), (1, 2)] {
+            let pattern = CfaPattern::xtrans().shifted(dx, dy);
+            two_lamps(&pattern, &SegmentOptions::default());
+        }
+    }
+
+    /// Above 3 the join is a closing, a dilation and then an erosion.
+    #[test]
+    fn each_segment_gets_its_own_chrominance_under_a_closing() {
+        for combine in [5, 8] {
+            let options = SegmentOptions {
+                combine,
+                ..Default::default()
+            };
+            two_lamps(&CfaPattern::rggb(), &options);
+            two_lamps(&CfaPattern::xtrans(), &options);
+        }
+    }
+
+    fn two_lamps(pattern: &CfaPattern, options: &SegmentOptions) {
         // Two lamps of different color on flat surrounds just below the
         // clip, green clipped inside both. One global offset can only suit
         // one of them; per segment, both. The surrounds are exactly flat:
@@ -1027,19 +1082,16 @@ mod tests {
             }
             v
         };
-        let cfa = mosaic(w, h, |x, y, c| truth(x, y, c).min(clips[c] / CLIP_MAGIC));
-        let pattern = CfaPattern::rggb();
-        let (opposed, _) = inpaint_opposed(&cfa, w, h, &pattern, clips).unwrap();
-        let (out, stats) = inpaint_segments(
-            &cfa,
-            &opposed,
-            w,
-            h,
-            &pattern,
-            clips,
-            &SegmentOptions::default(),
-        )
-        .unwrap();
+        let cfa: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let c = pattern.color_at(y, x).rgb_index().unwrap();
+                truth(x, y, c).min(clips[c] / CLIP_MAGIC)
+            })
+            .collect();
+        let (opposed, _) = inpaint_opposed(&cfa, w, h, pattern, clips).unwrap();
+        let mut out = opposed.to_vec();
+        let stats = inpaint_segments(&cfa, &mut out, w, h, pattern, clips, options).unwrap();
         assert_eq!(stats.segments[1], 2, "{stats:?}");
         assert_eq!(stats.candidates[1], 2, "{stats:?}");
         assert!(stats.replaced > 100, "{stats:?}");
@@ -1057,6 +1109,9 @@ mod tests {
             (e / n as f64).sqrt()
         };
         let (before, after) = (error(&opposed), error(&out));
-        assert!(after < 0.6 * before, "rms error {before} -> {after}");
+        assert!(
+            after < 0.6 * before,
+            "{pattern:?} {options:?}: rms error {before} -> {after}"
+        );
     }
 }

@@ -25,7 +25,7 @@
 //! saying which body it was fitted on; otherwise it is skipped with
 //! the reason.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -75,6 +75,13 @@ pub struct Frame {
     pub lens: Option<String>,
     /// A fixed style with every adaptive setting off.
     pub fixed: bool,
+    /// External JPEG beside `path` to match against instead of the
+    /// raw's embedded JPEG (`None` for the embedded JPEG).
+    pub jpeg: Option<PathBuf>,
+    /// Capture lift from `jpeg`'s own maker notes (`None` for DR100 /
+    /// 0 EV when `jpeg` is `Some`; ignored when `jpeg` is `None`,
+    /// where the raw's own capture lift is used).
+    pub lift: Option<f32>,
 }
 
 impl Frame {
@@ -220,6 +227,8 @@ pub fn survey_library(
                 taken: f.taken,
                 lens: f.lens,
                 fixed: f.fixed,
+                jpeg: None,
+                lift: None,
             });
         }
         groups.push((
@@ -329,27 +338,306 @@ fn read_raw(path: &Path) -> Surveyed {
     }
 }
 
+/// Whether `jpeg_path` is a non-hidden `.jpg`/`.jpeg` in the same
+/// folder as a Fujifilm `.raf` at `raw_path` whose stem matches
+/// `raw_path`'s stem directly (`DSCF0001.JPG`) or with a separator
+/// suffix (`DSCF0001_CN.JPG`, `DSCF0001-1.JPG`, `DSCF0001 (1).JPG`,
+/// `DSCF0001(1).JPG`), avoiding false prefix matches (`IMG_1` vs
+/// `IMG_10`).
+pub fn is_paired_jpeg(raw_path: &Path, jpeg_path: &Path) -> bool {
+    if raw_path.parent() != jpeg_path.parent()
+        || greycard_core::decode::is_hidden(raw_path)
+        || greycard_core::decode::is_hidden(jpeg_path)
+    {
+        return false;
+    }
+    let is_raf = raw_path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("raf"));
+    let is_jpg = jpeg_path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
+    if !is_raf || !is_jpg {
+        return false;
+    }
+    let (Some(raw_stem), Some(jpg_stem)) = (
+        raw_path.file_stem().and_then(|s| s.to_str()),
+        jpeg_path.file_stem().and_then(|s| s.to_str()),
+    ) else {
+        return false;
+    };
+    if raw_stem.is_empty()
+        || jpg_stem.len() < raw_stem.len()
+        || !jpg_stem.is_char_boundary(raw_stem.len())
+    {
+        return false;
+    }
+    let (head, tail) = jpg_stem.split_at(raw_stem.len());
+    head.eq_ignore_ascii_case(raw_stem)
+        && (tail.is_empty() || matches!(tail.as_bytes()[0], b'_' | b'-' | b' ' | b'('))
+}
+
+/// Every candidate lowercase `.raf` stem that a lowercase JPEG stem
+/// could pair with, the longest first: itself, then every non-empty
+/// prefix immediately before an ASCII separator (`_`, `-`, `' '`,
+/// `'('`).
+fn paired_raw_stems(jpg_stem_lower: &str) -> impl Iterator<Item = &str> {
+    let prefixes = jpg_stem_lower
+        .bytes()
+        .enumerate()
+        .rev()
+        .filter(|&(i, b)| i > 0 && matches!(b, b'_' | b'-' | b' ' | b'('))
+        .map(|(i, _)| &jpg_stem_lower[..i]);
+    std::iter::once(jpg_stem_lower).chain(prefixes)
+}
+
+fn is_jpg_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+}
+
+fn is_raf_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("raf"))
+}
+
+/// Whether `entries` contains any non-hidden `.jpg`/`.jpeg` paired with
+/// a non-hidden `.raf` in the same folder, in `O(N + M)` time.
+pub fn has_paired_jpeg(entries: &[PathBuf]) -> bool {
+    let mut raf_stems: HashSet<(Option<&Path>, String)> = HashSet::new();
+    for p in entries {
+        if !greycard_core::decode::is_hidden(p)
+            && is_raf_path(p)
+            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+            && !stem.is_empty()
+        {
+            raf_stems.insert((p.parent(), stem.to_ascii_lowercase()));
+        }
+    }
+    if raf_stems.is_empty() {
+        return false;
+    }
+    for p in entries {
+        if !greycard_core::decode::is_hidden(p)
+            && is_jpg_path(p)
+            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+            && !stem.is_empty()
+        {
+            let lower = stem.to_ascii_lowercase();
+            let parent = p.parent();
+            if paired_raw_stems(&lower).any(|cand| raf_stems.contains(&(parent, cand.to_string())))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Group all sibling JPEGs paired with each Fujifilm `.raf` index in
+/// `raws` in `O(N + M)` time, preserving `raws` and `jpegs` order. A
+/// JPEG is of the raw with the longest stem that pairs with it, and of
+/// no other: `trip_2.jpg` of `trip_2.RAF`, not of `trip.RAF` too. Where
+/// that raw is not in `raw_meta`, it is of none.
+fn paired_jpegs_by_raw<'a>(
+    raws: &[&'a PathBuf],
+    raw_meta: &HashMap<usize, greycard_library::Exif>,
+    jpegs: &[&'a PathBuf],
+) -> Vec<(usize, Vec<&'a PathBuf>)> {
+    let mut raf_index: HashMap<(Option<&Path>, String), Vec<usize>> = HashMap::new();
+    for (i, raw) in raws.iter().enumerate() {
+        if !is_raf_path(raw) {
+            continue;
+        }
+        if let Some(stem) = raw.file_stem().and_then(|s| s.to_str())
+            && !stem.is_empty()
+        {
+            raf_index
+                .entry((raw.parent(), stem.to_ascii_lowercase()))
+                .or_default()
+                .push(i);
+        }
+    }
+    if raf_index.is_empty() {
+        return Vec::new();
+    }
+    let mut by_raw: BTreeMap<usize, Vec<&'a PathBuf>> = BTreeMap::new();
+    for &jpg in jpegs {
+        let Some(stem) = jpg.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if stem.is_empty() {
+            continue;
+        }
+        let lower = stem.to_ascii_lowercase();
+        let parent = jpg.parent();
+        let longest = paired_raw_stems(&lower)
+            .find_map(|cand| raf_index.get(&(parent, cand.to_string())))
+            .into_iter()
+            .flatten();
+        for &raw_i in longest.filter(|i| raw_meta.contains_key(i)) {
+            by_raw.entry(raw_i).or_default().push(jpg);
+        }
+    }
+    by_raw.into_iter().collect()
+}
+
+/// One external JPEG beside a Fujifilm raw, validated against the raw's
+/// embedded JPEG.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ExternalRead {
+    pub(crate) key: String,
+    pub(crate) fixed: bool,
+    pub(crate) recipe: Option<String>,
+    pub(crate) lift: Option<f32>,
+}
+
+fn read_external_jpegs_for_raw(raw_path: &Path, jpegs: &[&PathBuf]) -> Vec<Option<ExternalRead>> {
+    let raw_ref = match greycard_core::decode::read_fujifilm_raw_ref(raw_path) {
+        Ok(Some(r)) => r,
+        Ok(None) => return vec![None; jpegs.len()],
+        Err(e) => {
+            tracing::warn!("{}: raw reference tags: {e}", raw_path.display());
+            return vec![None; jpegs.len()];
+        }
+    };
+    jpegs
+        .iter()
+        .map(|jpg| {
+            match greycard_core::decode::read_fujifilm_external_jpeg_with_ref(&raw_ref, jpg) {
+                Ok(Some(ext)) => {
+                    let key = ext.style.group_key()?;
+                    Some(ExternalRead {
+                        key,
+                        fixed: ext.style.is_fixed(),
+                        recipe: ext.style.recipe,
+                        lift: greycard_edit::baseline::lift(ext.lift),
+                    })
+                }
+                Ok(None) => None,
+                Err(e) => {
+                    tracing::warn!("{}: external JPEG maker's tags: {e}", jpg.display());
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
 /// The groups of `files`, read from the files themselves: the maker's
-/// tags and the EXIF of each raw. For a folder the index does not
-/// cover. `progress` hears the raws read and of how many, from the
-/// survey's threads. Once `stop` is set no raw is begun, and what was
-/// read is what comes back: a survey the sheet has moved on from does
-/// not go on reading a share beside the one that replaced it.
+/// tags and the EXIF of each raw, plus any valid maker-rendered
+/// external JPEGs sitting beside Fujifilm raws in the same folder. For
+/// a folder the index does not cover. `progress` hears the raws read
+/// and of how many, then those with JPEGs beside them counted on from
+/// there, from the survey's threads. Once `stop` is set no raw is begun,
+/// and what was read is what comes back: a survey the sheet has moved
+/// on from does not go on reading a share beside the one that replaced
+/// it.
 pub fn survey_files(
     files: &[PathBuf],
     progress: &(dyn Fn(usize, usize) + Sync),
     stop: &AtomicBool,
 ) -> Survey {
-    survey_with(files, &read_raw, progress, stop)
+    survey_with_external_batch(
+        files,
+        &read_raw,
+        &read_external_jpegs_for_raw,
+        progress,
+        stop,
+    )
 }
 
-/// [`survey_files`] with the read of a raw given: [`SURVEY_THREADS`]
-/// at a time on threads of the survey's own, which end with it. No
-/// pool outlives a survey: tests run them by the hundred, and a pool
-/// kept for each is what ran macOS out of threads.
+/// [`survey_files`] for the files of a `folder` whose raws the index
+/// has all read: each raw's style and body are the index's, so the only
+/// files opened are the raws with a JPEG beside them, and those JPEGs.
+pub fn survey_indexed(
+    lib: &greycard_library::Library,
+    folder: &Path,
+    files: &[PathBuf],
+    progress: &(dyn Fn(usize, usize) + Sync),
+    stop: &AtomicBool,
+) -> greycard_library::Result<Survey> {
+    let roots = [folder.to_path_buf()];
+    let mut known = HashMap::new();
+    for g in lib.style_groups(Some(&roots))? {
+        for f in lib.style_frames(&g, Some(&roots))? {
+            known.insert(f.path.clone(), indexed_raw(&g, f));
+        }
+    }
+    Ok(survey_with_external_batch(
+        files,
+        &|p: &Path| known.get(p).cloned().unwrap_or(Surveyed::NoStyle),
+        &read_external_jpegs_for_raw,
+        progress,
+        stop,
+    ))
+}
+
+/// What [`read_raw`] would give of the index's frame `f`, of group `g`.
+fn indexed_raw(g: &greycard_library::StyleGroup, f: greycard_library::StyleFrame) -> Surveyed {
+    Surveyed::Styled {
+        maker: g.maker.clone(),
+        key: g.style.clone(),
+        exif: Box::new(greycard_library::Exif {
+            camera: g.camera.clone(),
+            make: g.make.clone(),
+            model: g.model.clone(),
+            taken: f.taken,
+            lens: f.lens,
+            ..Default::default()
+        }),
+        fixed: f.fixed,
+        recipe: f.recipe,
+        lifted: f.lifted,
+    }
+}
+
+/// [`survey_files`] with the read of a raw given (no external JPEGs).
+#[cfg(test)]
 pub(crate) fn survey_with(
     files: &[PathBuf],
     read: &(dyn Fn(&Path) -> Surveyed + Sync),
+    progress: &(dyn Fn(usize, usize) + Sync),
+    stop: &AtomicBool,
+) -> Survey {
+    survey_with_external_batch(
+        files,
+        read,
+        &|_, jpegs| vec![None; jpegs.len()],
+        progress,
+        stop,
+    )
+}
+
+/// [`survey_files`] with both raw and per-JPEG external readers given.
+#[cfg(test)]
+pub(crate) fn survey_with_external(
+    files: &[PathBuf],
+    read: &(dyn Fn(&Path) -> Surveyed + Sync),
+    read_ext: &(dyn Fn(&Path, &Path) -> Option<ExternalRead> + Sync),
+    progress: &(dyn Fn(usize, usize) + Sync),
+    stop: &AtomicBool,
+) -> Survey {
+    survey_with_external_batch(
+        files,
+        read,
+        &|raw, jpegs| jpegs.iter().map(|jpg| read_ext(raw, jpg)).collect(),
+        progress,
+        stop,
+    )
+}
+
+type ExternalBatchReader<'a> = dyn Fn(&Path, &[&PathBuf]) -> Vec<Option<ExternalRead>> + Sync + 'a;
+
+/// [`survey_files`] with both raw and per-raw external-JPEG batch
+/// readers given: [`SURVEY_THREADS`] at a time on threads of the
+/// survey's own, which end with it. No pool outlives a survey: tests
+/// run them by the hundred, and a pool kept for each is what ran macOS
+/// out of threads.
+fn survey_with_external_batch(
+    files: &[PathBuf],
+    read: &(dyn Fn(&Path) -> Surveyed + Sync),
+    read_ext_batch: &ExternalBatchReader<'_>,
     progress: &(dyn Fn(usize, usize) + Sync),
     stop: &AtomicBool,
 ) -> Survey {
@@ -357,6 +645,10 @@ pub(crate) fn survey_with(
     let raws: Vec<&PathBuf> = files
         .iter()
         .filter(|p| greycard_core::decode::is_raw_path(p) && !greycard_core::decode::is_hidden(p))
+        .collect();
+    let jpegs: Vec<&PathBuf> = files
+        .iter()
+        .filter(|p| !greycard_core::decode::is_hidden(p) && is_jpg_path(p))
         .collect();
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
@@ -388,6 +680,10 @@ pub(crate) fn survey_with(
     reads.sort_by_key(|(i, _)| *i);
     let mut by_key: BTreeMap<(String, String), RecipeGroup> = BTreeMap::new();
     let mut no_style = 0;
+    // Per-raw deduplication: one raw contributes at most once per
+    // `(group_key, recipe)`, with the embedded JPEG winning ties.
+    let mut seen_per_raw: HashSet<(PathBuf, String, Option<String>)> = HashSet::new();
+    let mut raw_meta: HashMap<usize, greycard_library::Exif> = HashMap::new();
     for (i, r) in reads {
         let Surveyed::Styled {
             maker,
@@ -402,6 +698,11 @@ pub(crate) fn survey_with(
             continue;
         };
         let exif = *exif;
+        let raw_path = raws[i].clone();
+        seen_per_raw.insert((raw_path.clone(), key.clone(), recipe.clone()));
+        if !jpegs.is_empty() && maker == "Fujifilm" {
+            raw_meta.insert(i, exif.clone());
+        }
         let entry = by_key
             // Sony's JPEG says SONY where its raw says Sony (issue 225):
             // one body however its name is cased.
@@ -422,12 +723,89 @@ pub(crate) fn survey_with(
                 )
             });
         entry.0.frames.push(Frame {
-            path: raws[i].clone(),
+            path: raw_path,
             taken: exif.taken,
             lens: exif.lens,
             fixed,
+            jpeg: None,
+            lift: None,
         });
         entry.1.push((recipe, lifted));
+    }
+    // Pair external JPEGs beside Fujifilm raws in the same folder,
+    // parsing each raw's reference header once across all its JPEGs.
+    if !raw_meta.is_empty() && !stop.load(Ordering::Relaxed) {
+        let grouped = paired_jpegs_by_raw(&raws, &raw_meta, &jpegs);
+        let next_ext = AtomicUsize::new(0);
+        let mut ext_batches: Vec<(usize, usize, Vec<Option<ExternalRead>>)> =
+            std::thread::scope(|s| {
+                let workers: Vec<_> = (0..SURVEY_THREADS.min(grouped.len()))
+                    .map(|_| {
+                        s.spawn(|| {
+                            let mut out = Vec::new();
+                            loop {
+                                if stop.load(Ordering::Relaxed) {
+                                    return out;
+                                }
+                                let idx = next_ext.fetch_add(1, Ordering::Relaxed);
+                                let Some((raw_i, jpgs)) = grouped.get(idx) else {
+                                    return out;
+                                };
+                                out.push((idx, *raw_i, read_ext_batch(raws[*raw_i], jpgs)));
+                                progress(
+                                    done.fetch_add(1, Ordering::Relaxed) + 1,
+                                    raws.len() + grouped.len(),
+                                );
+                            }
+                        })
+                    })
+                    .collect();
+                workers
+                    .into_iter()
+                    .flat_map(|w| w.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+                    .collect()
+            });
+        ext_batches.sort_by_key(|(idx, _, _)| *idx);
+        for (idx, raw_i, reads_for_raw) in ext_batches {
+            let jpgs = &grouped[idx].1;
+            for (jpg, ext) in jpgs.iter().zip(reads_for_raw) {
+                let Some(ext) = ext else {
+                    continue;
+                };
+                let raw_path = raws[raw_i].clone();
+                if !seen_per_raw.insert((raw_path.clone(), ext.key.clone(), ext.recipe.clone())) {
+                    continue;
+                }
+                let exif = &raw_meta[&raw_i];
+                let entry = by_key
+                    .entry((exif.camera.to_lowercase(), ext.key.clone()))
+                    .or_insert_with(|| {
+                        (
+                            Group {
+                                camera: exif.camera.clone(),
+                                make: exif.make.clone(),
+                                model: exif.model.clone(),
+                                maker: "Fujifilm".into(),
+                                style: ext.key.clone(),
+                                frames: Vec::new(),
+                                look: None,
+                                recipe: false,
+                            },
+                            Vec::new(),
+                        )
+                    });
+                let lifted = ext.lift.is_some_and(|v| v != 0.0);
+                entry.0.frames.push(Frame {
+                    path: raw_path,
+                    taken: exif.taken.clone(),
+                    lens: exif.lens.clone(),
+                    fixed: ext.fixed,
+                    jpeg: Some((*jpg).clone()),
+                    lift: ext.lift,
+                });
+                entry.1.push((ext.recipe, lifted));
+            }
+        }
     }
     let mut groups = split_recipes(by_key.into_values().collect());
     for g in &mut groups {
@@ -461,18 +839,27 @@ fn split_recipes(groups: Vec<RecipeGroup>) -> Vec<Group> {
             }
         }
         let mut by_recipe: BTreeMap<String, Vec<Frame>> = BTreeMap::new();
-        let mut kept = Vec::new();
+        let mut kept_tagged: Vec<(bool, bool, Frame)> = Vec::new();
         let frames = std::mem::take(&mut base.frames);
         for (mut frame, (recipe, lifted)) in frames.into_iter().zip(recipes) {
-            if let Some(r) = recipe
+            if let Some(ref r) = recipe
                 && counts.get(r.as_str()).copied().unwrap_or(0) >= MIN_FRAMES
             {
                 frame.fixed = !lifted;
-                by_recipe.entry(r).or_default().push(frame);
+                by_recipe.entry(r.clone()).or_default().push(frame);
             } else {
-                kept.push(frame);
+                kept_tagged.push((frame.jpeg.is_some(), recipe.is_some(), frame));
             }
         }
+        // One raw contributes at most once to the base group, even when
+        // multiple `< MIN_FRAMES` external recipes remain unsplit. Prefer
+        // embedded over external, and neutral over an unsplit recipe.
+        kept_tagged.sort_by_key(|(is_ext, has_recipe, _)| (*is_ext, *has_recipe));
+        let mut seen_base: HashSet<PathBuf> = HashSet::new();
+        let kept: Vec<Frame> = kept_tagged
+            .into_iter()
+            .filter_map(|(_, _, f)| seen_base.insert(f.path.clone()).then_some(f))
+            .collect();
         if !kept.is_empty() {
             out.push(Group {
                 frames: kept,
@@ -707,41 +1094,55 @@ pub enum Existing {
 /// does not. A table without the line is the user's, whatever its
 /// title says.
 pub fn existing_in(store: &Path) -> HashMap<String, Existing> {
-    use greycard_core::lut::declared;
-    use greycard_edit::look::key;
-    greycard_edit_io::looks::files_in(store)
-        .into_iter()
-        .map(|(name, path)| {
-            let (title, comments) = greycard_edit_io::looks::info(&path)
-                .map(|i| (i.title, i.comments))
-                .unwrap_or_default();
-            let from_title = title.as_deref().and_then(greycard_edit::look::parse_fitted);
-            let marked = greycard_edit::look::is_fitted(&comments);
-            let on = declared(&comments, key::FITTED_ON)
-                .filter(|_| marked)
-                .or(from_title.map(|(on, _)| on));
-            let frames = declared(&comments, key::FRAMES)
-                .filter(|_| marked)
-                .and_then(|n| n.parse().ok())
-                .or(from_title.and_then(|(_, n)| n));
-            let make = declared(&comments, key::MAKE).unwrap_or_default();
-            let model = declared(&comments, key::MODEL).unwrap_or_default();
-            let group = (!(make.is_empty() && model.is_empty()))
-                .then(|| greycard_core::raw::camera_name(make, model))
-                .zip(declared(&comments, key::STYLE).map(str::to_string));
-            let found = match on.filter(|_| marked) {
-                Some(on) => Existing::Fitted {
-                    on: on.to_string(),
-                    frames,
-                    made_for: MadeFor::read(&comments),
-                    fit: greycard_edit::look::fit_version(&comments).unwrap_or(1),
-                    group,
-                },
-                None => Existing::Own,
-            };
-            (name, found)
+    let (entries, files) = greycard_edit_io::looks::walk_in(store);
+    existing_of(&entries, &files)
+}
+
+/// [`existing_in`] from a walk of the store already made: nothing is
+/// looked at on disk.
+pub fn existing_of(
+    entries: &[Entry],
+    files: &[greycard_edit_io::looks::File],
+) -> HashMap<String, Existing> {
+    let by_path: HashMap<&Path, &Entry> = entries.iter().map(|e| (e.path.as_path(), e)).collect();
+    files
+        .iter()
+        .map(|f| {
+            let found = by_path
+                .get(f.path.as_path())
+                .map_or(Existing::Own, |e| existing(e.title.as_deref(), &e.comments));
+            (f.name.clone(), found)
         })
         .collect()
+}
+
+fn existing(title: Option<&str>, comments: &[String]) -> Existing {
+    use greycard_core::lut::declared;
+    use greycard_edit::look::key;
+    let from_title = title.and_then(greycard_edit::look::parse_fitted);
+    let marked = greycard_edit::look::is_fitted(comments);
+    let on = declared(comments, key::FITTED_ON)
+        .filter(|_| marked)
+        .or(from_title.map(|(on, _)| on));
+    let frames = declared(comments, key::FRAMES)
+        .filter(|_| marked)
+        .and_then(|n| n.parse().ok())
+        .or(from_title.and_then(|(_, n)| n));
+    let make = declared(comments, key::MAKE).unwrap_or_default();
+    let model = declared(comments, key::MODEL).unwrap_or_default();
+    let group = (!(make.is_empty() && model.is_empty()))
+        .then(|| greycard_core::raw::camera_name(make, model))
+        .zip(declared(comments, key::STYLE).map(str::to_string));
+    match on.filter(|_| marked) {
+        Some(on) => Existing::Fitted {
+            on: on.to_string(),
+            frames,
+            made_for: MadeFor::read(comments),
+            fit: greycard_edit::look::fit_version(comments).unwrap_or(1),
+            group,
+        },
+        None => Existing::Own,
+    }
 }
 
 /// The look's base name from a store stem, stripping the curve suffix
@@ -1242,8 +1643,40 @@ pub(crate) fn camera_jpeg(path: &Path) -> Result<Picture, String> {
     let (rgb, orientation) = greycard_core::decode::preview_path(path)
         .map_err(|e| e.to_string())?
         .ok_or("the file carries no camera JPEG")?;
-    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
-    let data = rgb.as_raw().iter().map(|&v| v as f32 / 255.0).collect();
+    orient_rgb(
+        rgb.width() as usize,
+        rgb.height() as usize,
+        rgb.as_raw(),
+        orientation,
+    )
+}
+
+/// The target JPEG for `frame`: its external JPEG beside the raw when
+/// set, else the camera's own JPEG embedded in the raw.
+fn camera_jpeg_for(frame: &Frame) -> Result<Picture, String> {
+    match &frame.jpeg {
+        Some(path) => {
+            let (rgb, orientation) =
+                greycard_core::decode::jpeg_preview_path(path, Some(LONG_EDGE))
+                    .map_err(|e| e.to_string())?;
+            orient_rgb(
+                rgb.width() as usize,
+                rgb.height() as usize,
+                rgb.as_raw(),
+                orientation,
+            )
+        }
+        None => camera_jpeg(&frame.path),
+    }
+}
+
+fn orient_rgb(
+    w: usize,
+    h: usize,
+    raw: &[u8],
+    orientation: greycard_core::raw::Orientation,
+) -> Result<Picture, String> {
+    let data = raw.iter().map(|&v| v as f32 / 255.0).collect();
     let turned = greycard_core::develop::orient(
         WorkingImage {
             width: w,
@@ -1281,6 +1714,7 @@ pub(crate) fn fit_edit(curve: DisplayCurve) -> Edit {
 /// The frame is developed under [`fit_edit`] on `curve`: the table is
 /// fitted on what that curve renders, so it is that curve's table and
 /// is declared as such.
+#[cfg(test)]
 fn measure(
     frame: &Frame,
     curve: DisplayCurve,
@@ -1292,9 +1726,22 @@ fn measure(
     // exposure-matching passes, instead of repeating the full-size
     // resize inside every finish().
     developed.fit_long_edge(LONG_EDGE);
-    let jpeg = camera_jpeg(&frame.path)?;
-    let laid = lay(&mut developed, &jpeg, curve)?;
-    let m = matched(&mut developed, &laid, curve)?;
+    measure_developed(frame, &mut developed, curve)
+}
+
+fn measure_developed(
+    frame: &Frame,
+    developed: &mut crate::worker::FrameDevelop,
+    curve: DisplayCurve,
+) -> Result<Kept, String> {
+    let jpeg = camera_jpeg_for(frame)?;
+    let lift = if frame.jpeg.is_some() {
+        frame.lift
+    } else {
+        developed.lift()
+    };
+    let laid = lay_with_lift(developed, &jpeg, curve, lift)?;
+    let m = matched_with_lift(developed, &laid, curve, lift)?;
     let reg = laid.reg;
     let e = m.exposure;
     let ended = if e.lost {
@@ -1304,8 +1751,13 @@ fn measure(
     } else {
         ""
     };
+    let via = frame
+        .jpeg
+        .as_ref()
+        .map(|p| format!(" (JPEG {})", p.display()))
+        .unwrap_or_default();
     tracing::info!(
-        "camera match {}: scale {:.4}, shift ({:+.1}, {:+.1}), correlation {:.3}, \
+        "camera match {}{via}: scale {:.4}, shift ({:+.1}, {:+.1}), correlation {:.3}, \
          {} of {} blocks, {:+.2} stops ({:+.3} off after {} finishes{ended})",
         frame.path.display(),
         reg.scale,
@@ -1336,14 +1788,20 @@ pub(crate) struct Laid {
     pub(crate) first: Pairs,
 }
 
-/// [`fit_edit`] carrying the frame's capture lift, so a lifted frame
-/// (such as Fujifilm DR200/DR400 or D-Range Priority) finishes against
-/// the same lifted baseline and display white that the editor uses.
-fn fit_edit_for(developed: &crate::worker::FrameDevelop, curve: DisplayCurve) -> Edit {
+/// [`fit_edit`] carrying `lift`, so a lifted frame (such as Fujifilm
+/// DR200/DR400 or D-Range Priority, or a lowered-DR external JPEG)
+/// finishes against the same lifted baseline and display white that the
+/// target JPEG was rendered with.
+fn fit_edit_with_lift(curve: DisplayCurve, lift: Option<f32>) -> Edit {
     Edit {
-        lift: developed.lift(),
+        lift,
         ..fit_edit(curve)
     }
+}
+
+#[cfg(test)]
+fn fit_edit_for(developed: &crate::worker::FrameDevelop, curve: DisplayCurve) -> Edit {
+    fit_edit_with_lift(curve, developed.lift())
 }
 
 /// Lay `jpeg` over `developed` finished under `curve`; an error when
@@ -1353,7 +1811,17 @@ pub(crate) fn lay(
     jpeg: &Picture,
     curve: DisplayCurve,
 ) -> Result<Laid, String> {
-    let edit = fit_edit_for(developed, curve);
+    let lift = developed.lift();
+    lay_with_lift(developed, jpeg, curve, lift)
+}
+
+fn lay_with_lift(
+    developed: &mut crate::worker::FrameDevelop,
+    jpeg: &Picture,
+    curve: DisplayCurve,
+    lift: Option<f32>,
+) -> Result<Laid, String> {
+    let edit = fit_edit_with_lift(curve, lift);
     let render = developed
         .finish(&edit, &settings())
         .map_err(|e| e.to_string())?;
@@ -1380,19 +1848,31 @@ pub(crate) fn lay(
 /// The block pairs of `developed` finished under `curve` with
 /// `offset` stops on the Exposure slider, against the JPEG `laid`
 /// holds.
-pub(crate) fn pairs_at(
+#[cfg(test)]
+fn pairs_at(
     developed: &mut crate::worker::FrameDevelop,
     laid: &Laid,
     curve: DisplayCurve,
     offset: f32,
 ) -> Pairs {
-    let mut at = fit_edit_for(developed, curve);
+    let lift = developed.lift();
+    pairs_at_with_lift(developed, laid, curve, lift, offset)
+}
+
+fn pairs_at_with_lift(
+    developed: &mut crate::worker::FrameDevelop,
+    laid: &Laid,
+    curve: DisplayCurve,
+    lift: Option<f32>,
+    offset: f32,
+) -> Pairs {
+    let mut at = fit_edit_with_lift(curve, lift);
     at.light.exposure += offset;
     pairs_under(developed, laid, &at)
 }
 
 /// The block pairs of `developed` finished under `edit` against the
-/// JPEG `laid` holds: [`pairs_at`] for an edit other than the fit's,
+/// JPEG `laid` holds: [`pairs_at_with_lift`] for an edit other than the fit's,
 /// such as one carrying a look. The registration holds for any edit
 /// that moves no pixel. A finish refused leaves no block, as a step
 /// that leaves none does.
@@ -1444,12 +1924,22 @@ pub(crate) fn matched(
     laid: &Laid,
     curve: DisplayCurve,
 ) -> Result<Matched, String> {
+    let lift = developed.lift();
+    matched_with_lift(developed, laid, curve, lift)
+}
+
+fn matched_with_lift(
+    developed: &mut crate::worker::FrameDevelop,
+    laid: &Laid,
+    curve: DisplayCurve,
+    lift: Option<f32>,
+) -> Result<Matched, String> {
     use greycard_match::exposure::offset_stops;
     let once = offset_stops(&laid.first).ok_or("no flat, unclipped blocks")?;
-    let once_pairs = pairs_at(developed, laid, curve, once);
+    let once_pairs = pairs_at_with_lift(developed, laid, curve, lift, once);
     let once_residual = offset_stops(&once_pairs).ok_or("no flat, unclipped blocks")?;
     let (exposure, pairs) = iterate(once, once_residual, once_pairs.clone(), &mut |o| {
-        let p = pairs_at(developed, laid, curve, o);
+        let p = pairs_at_with_lift(developed, laid, curve, lift, o);
         offset_stops(&p).map(|r| (r, p))
     });
     Ok(Matched {
@@ -1711,6 +2201,11 @@ fn missing_or_linked(name: &str, dir: &Path) -> std::io::ErrorKind {
 /// and frames, so nothing has to be read back out of the title. Written
 /// beside, flushed to the disk and renamed, so the picker never reads
 /// half a table and a crash never leaves one.
+///
+/// `over` says a table was there when the run was planned, which it may
+/// replace. Without it one there now came during the fit, and is left:
+/// the error is `AlreadyExists`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_look(
     dir: &Path,
     name: &str,
@@ -1719,8 +2214,8 @@ pub(crate) fn write_look(
     frames: usize,
     curve: DisplayCurve,
     model: &Model,
+    over: bool,
 ) -> std::io::Result<PathBuf> {
-    use std::io::Write as _;
     let file_name = file_part(name);
     let title = greycard_edit::look::fitted_title(file_name, fitted_on, Some(frames));
     let declared = greycard_edit::look::fitted_declarations(
@@ -1757,13 +2252,35 @@ pub(crate) fn write_look(
     };
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(format!("{stem}.cube"));
-    let part = folder.join(format!("{stem}.cube.part"));
-    let mut file = std::fs::File::create(&part)?;
-    file.write_all(greycard_match::cube::cube_text(model, &title, &declared).as_bytes())?;
-    greycard_core::fs::sync_file(&file, &part, true)?;
-    drop(file);
-    std::fs::rename(&part, &path)?;
+    let text = greycard_match::cube::cube_text(model, &title, &declared);
+    let staged = greycard_edit::Staged::write(&path, text.as_bytes())?;
+    if over {
+        staged.commit()?;
+    } else {
+        staged.commit_new()?;
+    }
     Ok(path)
+}
+
+/// Why [`write_look`] wrote nothing, in the plan's words when a table
+/// has come under the name since the plan was made.
+fn unwritten(
+    e: std::io::Error,
+    store: &Path,
+    stored: &str,
+    camera: &str,
+    borrow: bool,
+    frames: usize,
+    curve: DisplayCurve,
+) -> String {
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
+        let now = existing_in(store);
+        let there = now.get(&variant_stem(stored, curve));
+        if let Err(why) = may_write(there, camera, borrow, frames, curve, false) {
+            return why;
+        }
+    }
+    e.to_string()
 }
 
 /// What a run is under: the display curve it develops and writes for,
@@ -1775,6 +2292,91 @@ pub struct Choices<'a> {
     pub replace: bool,
     pub chosen: &'a [bool],
     pub scope: Scope,
+}
+
+/// The most shrunk (`LONG_EDGE`) develops kept across groups that share
+/// raws during a single [`run`]: 33.5 MB each at `2048×1365`, 1.6 GB in
+/// all.
+const DEVELOP_CACHE_CAP: usize = 48;
+
+/// What the develops kept may hold on a machine of `physical` bytes: an
+/// eighth of them, under [`DEVELOP_CACHE_CAP`]. None where the memory is
+/// not known, and each is made again.
+fn develop_cache_budget(physical: Option<u64>) -> u64 {
+    physical.unwrap_or(0) / 8
+}
+
+/// Reuses shrunk (`LONG_EDGE`) develops across groups in one [`run`]
+/// that share the same raw files (such as multiple external-JPEG
+/// recipes exported from one set of `.RAF`s), evicting each entry as
+/// soon as its last active group finishes with it. Stays empty when no
+/// raw appears in more than one active group.
+struct DevelopCache<T = crate::worker::FrameDevelop> {
+    remaining: HashMap<PathBuf, usize>,
+    entries: HashMap<PathBuf, T>,
+    /// The bytes `entries` may hold, what they do hold, and how one is
+    /// counted.
+    budget: u64,
+    held: u64,
+    bytes: fn(&T) -> u64,
+}
+
+impl<T> DevelopCache<T> {
+    fn for_run(groups: &[Group], plans: &[Plan], budget: u64, bytes: fn(&T) -> u64) -> Self {
+        let mut remaining: HashMap<PathBuf, usize> = HashMap::new();
+        for (g, plan) in groups.iter().zip(plans) {
+            if matches!(plan, Plan::Fit { .. } | Plan::Donor | Plan::Borrow { .. }) {
+                for frame in sample(&g.frames, SAMPLE) {
+                    *remaining.entry(frame.path).or_insert(0) += 1;
+                }
+            }
+        }
+        remaining.retain(|_, count| *count > 1);
+        Self {
+            remaining,
+            entries: HashMap::new(),
+            budget,
+            held: 0,
+            bytes,
+        }
+    }
+
+    fn with_item<R>(
+        &mut self,
+        path: &Path,
+        make: impl FnOnce() -> Result<T, String>,
+        use_item: impl FnOnce(&mut T) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let keep = match self.remaining.get_mut(path) {
+            Some(rem) => {
+                *rem = rem.saturating_sub(1);
+                if *rem == 0 {
+                    self.remaining.remove(path);
+                    false
+                } else {
+                    true
+                }
+            }
+            None => false,
+        };
+        let mut item = match self.entries.remove(path) {
+            Some(cached) => {
+                self.held -= (self.bytes)(&cached);
+                cached
+            }
+            None => make()?,
+        };
+        let result = use_item(&mut item);
+        let bytes = (self.bytes)(&item);
+        if keep
+            && self.entries.len() < DEVELOP_CACHE_CAP
+            && self.held.saturating_add(bytes) <= self.budget
+        {
+            self.held += bytes;
+            self.entries.insert(path.to_path_buf(), item);
+        }
+        result
+    }
 }
 
 /// Run the camera match over `groups`, writing into the look store at
@@ -1791,8 +2393,35 @@ pub fn run(
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(Progress) + Send),
 ) -> Vec<GroupResult> {
+    let existing = existing_in(store);
+    let plans = plan_chosen(
+        groups,
+        &existing,
+        choices.curve,
+        choices.replace,
+        choices.chosen,
+        choices.scope,
+    );
+    let mut cache: DevelopCache = DevelopCache::for_run(
+        groups,
+        &plans,
+        develop_cache_budget(greycard_ai::ram::physical()),
+        crate::worker::FrameDevelop::bytes,
+    );
     run_with(groups, store, choices, cancel, progress, &mut |frame| {
-        measure(frame, choices.curve, lenses)
+        cache.with_item(
+            &frame.path,
+            || {
+                let mut dev = crate::worker::FrameDevelop::develop(
+                    &frame.path,
+                    &fit_edit(choices.curve),
+                    lenses,
+                )?;
+                dev.fit_long_edge(LONG_EDGE);
+                Ok(dev)
+            },
+            |dev| measure_developed(frame, dev, choices.curve),
+        )
     })
 }
 
@@ -1814,6 +2443,8 @@ fn run_with(
     } = choices;
     let existing = existing_in(store);
     let plans = plan_chosen(groups, &existing, curve, replace, chosen, scope);
+    // Whether the plan knew of a table where a look is written.
+    let there = |stored: &str| existing.contains_key(&variant_stem(stored, curve));
     let mut results: Vec<Option<GroupResult>> = vec![None; groups.len()];
     // The models fitted and written, by group, with their frames.
     let mut fitted: HashMap<usize, (Model, usize)> = HashMap::new();
@@ -1890,6 +2521,7 @@ fn run_with(
             let tops_up = matches!(plans[i], Plan::Fit { .. } | Plan::Donor);
             let mut frames = sample(&g.frames, SAMPLE);
             let mut k = 0;
+            let mut external_kept = 0usize;
             while k < frames.len() {
                 if cancel.load(Ordering::Relaxed) {
                     break;
@@ -1905,7 +2537,12 @@ fn run_with(
                 }
                 let frame = &frames[k];
                 match measure(frame) {
-                    Ok(m) => kept.push(m),
+                    Ok(m) => {
+                        if frame.jpeg.is_some() {
+                            external_kept += 1;
+                        }
+                        kept.push(m);
+                    }
                     Err(why) => {
                         tracing::info!("camera match {}: {why}", frame.path.display());
                         result.dropped.push((frame.path.clone(), why));
@@ -1943,6 +2580,12 @@ fn run_with(
             if cancel.load(Ordering::Relaxed) {
                 results[i] = Some(canceled(g));
                 break;
+            }
+            if external_kept > 0 {
+                tracing::info!(
+                    "camera match {name}: {external_kept} of {} usable frames from JPEGs beside the raws",
+                    kept.len()
+                );
             }
         }
         // A group that is not chosen, read for a borrower: its table
@@ -2025,8 +2668,9 @@ fn run_with(
             result.radial = radial_lines(&model, &kept);
             result.replaced = replaces;
             let written = claim(&mut claimed, &stored, curve).and_then(|()| {
-                write_look(store, &stored, g, &g.camera, kept.len(), curve, &model)
-                    .map_err(|e| e.to_string())
+                let (n, over) = (kept.len(), there(&stored));
+                write_look(store, &stored, g, &g.camera, n, curve, &model, over)
+                    .map_err(|e| unwritten(e, store, &stored, &g.camera, false, n, curve))
             });
             result.outcome = match written {
                 Ok(path) => {
@@ -2097,7 +2741,9 @@ fn run_with(
             result.replaced = replaces.clone();
             let stored = stored_name(g, &existing);
             let written = claim(&mut claimed, &stored, curve).and_then(|()| {
-                write_look(store, &stored, g, from, frames, curve, model).map_err(|e| e.to_string())
+                let over = there(&stored);
+                write_look(store, &stored, g, from, frames, curve, model, over)
+                    .map_err(|e| unwritten(e, store, &stored, &g.camera, true, frames, curve))
             });
             result.outcome = match written {
                 Ok(_) => {
@@ -2276,6 +2922,8 @@ mod tests {
             taken: Some(format!("2026-01-01 00:{:02}:{:02}", day / 60, day % 60)),
             lens: Some("RF50mm F1.2 L USM".into()),
             fixed,
+            jpeg: None,
+            lift: None,
         }
     }
 
@@ -3954,6 +4602,37 @@ mod tests {
         assert!(matches!(&p[1], Plan::Borrow { from, .. } if from == "Canon EOS R6m2"));
     }
 
+    /// A refit over a look that a full disk cuts short leaves the table
+    /// that was there; one whose name was taken since is left too, and
+    /// neither leaves a part file, nor is one a killed fit left listed.
+    #[test]
+    fn a_failed_write_leaves_the_table_that_was_there() {
+        let store = scratch_store("write-fails");
+        let x: Vec<[f32; 3]> = (0..2000u32)
+            .map(|i| [i % 13, i % 11, i % 7].map(|v| 0.05 + v as f32 / 14.0))
+            .collect();
+        let model = Model::fit(&x, &x, LutParams::default());
+        let g = group_of(Vec::new());
+        let write = |over| {
+            let agx = DisplayCurve::Agx;
+            write_look(&store, "My R6", &g, &g.camera, 22, agx, &model, over)
+        };
+        let path = write(false).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(!before.is_empty());
+        greycard_edit::fail_next_write(true);
+        let e = write(true).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::StorageFull);
+        let e = write(false).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&store).unwrap().count(), 1);
+        std::fs::write(store.join(".~My R6.agx.cube.4242-0.tmp"), &before).unwrap();
+        assert_eq!(greycard_edit_io::looks::list_in(&store).len(), 1);
+        write(true).unwrap();
+        crate::testing::remove_dir_retry(&store);
+    }
+
     /// A refit of a renamed look under AgX writes the AgX table under
     /// the look's own name, beside the table it had.
     #[test]
@@ -4179,6 +4858,56 @@ mod tests {
             title_in(&store, &at("Canon EOS R6m2 Faithful")).as_deref(),
             Some("Canon EOS R6m2 Faithful (fitted on Canon EOS R6m2, 22 frames)")
         );
+        crate::testing::remove_dir_retry(&store);
+    }
+
+    /// A table put under a look's name while its fit is out, by hand or
+    /// by another copy of the app, is not written over, with replace on
+    /// too: the user was not told of it. The line says why, and nothing
+    /// is left beside it.
+    #[test]
+    fn a_table_come_during_the_fit_is_left() {
+        let store = scratch_store("come-during");
+        let name = at("Canon EOS R6m2 Faithful");
+        let groups = vec![synthetic_group("Canon EOS R6m2", "Canon Faithful", 22)];
+        // The match's own is one a plan that knew of it would replace.
+        let ours = "Canon EOS R6m2 Faithful (fitted on Canon EOS R6m2, 10 frames)";
+        for (replace, fitted) in [(false, false), (true, false), (false, true)] {
+            let title = if fitted { ours } else { "Theirs" };
+            let _ = std::fs::remove_file(store.join(format!("{name}.cube")));
+            let mut seed = 0;
+            let results = run_with(
+                &groups,
+                &store,
+                Choices {
+                    curve: CH,
+                    replace,
+                    chosen: &[],
+                    scope: Scope::Library,
+                },
+                &AtomicBool::new(false),
+                &mut |_| {},
+                &mut |_| {
+                    seed += 1;
+                    if seed == 1 && fitted {
+                        put_fitted(&store, &name, title);
+                    } else if seed == 1 {
+                        put_table(&store, &name, title);
+                    }
+                    Ok(Kept {
+                        pairs: synthetic_pairs(seed),
+                        lens: None,
+                    })
+                },
+            );
+            let Outcome::Failed(why) = &results[0].outcome else {
+                panic!("{results:?}");
+            };
+            assert_eq!(why.contains("left alone"), !fitted, "{why}");
+            assert_eq!(title_in(&store, &name).as_deref(), Some(title));
+            let folder = std::fs::read_dir(store.join(FITTED_FOLDER)).unwrap();
+            assert_eq!(folder.count(), 1);
+        }
         crate::testing::remove_dir_retry(&store);
     }
 
@@ -4871,6 +5600,466 @@ mod tests {
                 "{curve:?}: expected lifted pairs to match target across highlights, max_diff={max_diff:.4}"
             );
         }
+    }
+
+    /// A DR200 raw paired with a DR100 external JPEG overrides the raw's
+    /// capture lift to `None` so it finishes against the DR100 target.
+    #[test]
+    fn a_lowered_dr_external_frame_measures_at_its_target_lift() {
+        for curve in DisplayCurve::ALL {
+            assert_eq!(fit_edit_with_lift(curve, None), fit_edit(curve));
+            let mut developed = patches(0.01, 0.45).with_lift(Some(1.0));
+            let target = picture_of(&developed.finish(&fit_edit(curve), &settings()).unwrap());
+            let laid = lay_with_lift(&mut developed, &target, curve, None).unwrap();
+            let m = matched_with_lift(&mut developed, &laid, curve, None).unwrap();
+            assert!(
+                m.exposure.offset.abs() < 0.01,
+                "{curve:?}: expected ~0 offset at lowered DR100 lift, got {:+.4}",
+                m.exposure.offset
+            );
+        }
+    }
+
+    /// A frame with a JPEG beside its raw is measured against that JPEG,
+    /// turned by its own orientation, at that JPEG's lift: here of a raw
+    /// with a stop of lift and no embedded JPEG to fall back on.
+    #[test]
+    fn a_frame_is_measured_against_the_jpeg_beside_it() {
+        let curve = DisplayCurve::ALL[0];
+        let dir = crate::testing::scratch_dir("match-beside");
+        let mut developed = patches(0.01, 0.45).with_lift(Some(1.0));
+        let shown = picture_of(&developed.finish(&fit_edit(curve), &settings()).unwrap());
+        // As a camera held upright writes it: a quarter turn back, and
+        // the tag that turns it again (Orientation 6).
+        let samples = shown
+            .data
+            .iter()
+            .flatten()
+            .map(|v| (v * 255.0).round() as u8);
+        let upright =
+            image::RgbImage::from_raw(shown.width as u32, shown.height as u32, samples.collect())
+                .unwrap();
+        let mut coded = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut coded, 98)
+            .encode_image(&image::imageops::rotate270(&upright))
+            .unwrap();
+        let mut exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
+        exif.extend([0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+        let mut file = coded[..2].to_vec();
+        file.extend([0xff, 0xe1]);
+        file.extend((exif.len() as u16 + 2).to_be_bytes());
+        file.extend(exif);
+        file.extend(&coded[2..]);
+        let beside = dir.join("a_CN.jpg");
+        std::fs::write(&beside, file).unwrap();
+
+        let mut frame = Frame {
+            path: dir.join("a.RAF"),
+            taken: None,
+            lens: None,
+            fixed: true,
+            jpeg: Some(beside),
+            lift: None,
+        };
+        let jpeg = camera_jpeg_for(&frame).unwrap();
+        assert_eq!((jpeg.width, jpeg.height), (shown.width, shown.height));
+        let mut at = |lift| {
+            let laid = lay_with_lift(&mut developed, &jpeg, curve, lift).unwrap();
+            matched_with_lift(&mut developed, &laid, curve, lift).unwrap()
+        };
+        let (own, raws) = (at(None), at(Some(1.0)));
+        assert!(
+            own.exposure.offset.abs() < 0.02,
+            "{:+.3}",
+            own.exposure.offset
+        );
+        assert_ne!(own.pairs, raws.pairs);
+        let measured = |frame: &Frame, developed: &mut _| {
+            measure_developed(frame, developed, curve).unwrap().pairs
+        };
+        assert_eq!(measured(&frame, &mut developed), own.pairs);
+        frame.lift = Some(1.0);
+        assert_eq!(measured(&frame, &mut developed), raws.pairs);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    #[test]
+    fn paired_jpeg_matches_expected_stems_and_rejects_others() {
+        let raw = Path::new("/shoot/DSCH2175.RAF");
+        for ok in [
+            "/shoot/DSCH2175.jpg",
+            "/shoot/DSCH2175.JPEG",
+            "/shoot/DSCH2175(1).jpg",
+            "/shoot/DSCH2175_CN.jpg",
+            "/shoot/DSCH2175-CN.jpg",
+            "/shoot/DSCH2175 CN.jpg",
+            "/shoot/dsch2175(2).jpg",
+        ] {
+            assert!(is_paired_jpeg(raw, Path::new(ok)), "{ok} should pair");
+        }
+        for no in [
+            "/shoot/DSCH21750.jpg",
+            "/other/DSCH2175.jpg",
+            "/shoot/._DSCH2175.jpg",
+            "/shoot/DSCH2175.png",
+        ] {
+            assert!(!is_paired_jpeg(raw, Path::new(no)), "{no} should not pair");
+        }
+        assert!(!is_paired_jpeg(
+            Path::new("/shoot/IMG_1.CR3"),
+            Path::new("/shoot/IMG_1.jpg")
+        ));
+    }
+
+    #[test]
+    fn has_paired_jpeg_matches_is_paired_jpeg_across_stems() {
+        for (raw, jpg, expected) in [
+            ("/s/DSCH2175.RAF", "/s/DSCH2175.jpg", true),
+            ("/s/_DSF2922.RAF", "/s/_DSF2922(1).jpg", true),
+            ("/s/DSCH2175.RAF", "/s/DSCH2175_CN(1).jpg", true),
+            ("/s/café.RAF", "/s/café_CN.jpg", true),
+            ("/s/IMG_1.RAF", "/s/IMG_10.jpg", false),
+            ("/s/DSCH2175.RAF", "/other/DSCH2175.jpg", false),
+            ("/s/DSCH2175.RAF", "/s/._DSCH2175.jpg", false),
+        ] {
+            let entries = vec![PathBuf::from(raw), PathBuf::from(jpg)];
+            assert_eq!(has_paired_jpeg(&entries), expected, "raw={raw} jpg={jpg}");
+            assert_eq!(
+                is_paired_jpeg(Path::new(raw), Path::new(jpg)),
+                expected,
+                "raw={raw} jpg={jpg}"
+            );
+        }
+    }
+
+    /// A JPEG is of one raw, the one whose name it holds the most of,
+    /// even where that raw has no style to group by.
+    #[test]
+    fn a_jpeg_pairs_with_the_longest_stem_alone() {
+        let raws = ["trip", "trip_2", "TRIP_2_b"].map(|s| PathBuf::from(format!("/s/{s}.RAF")));
+        let raws: Vec<&PathBuf> = raws.iter().collect();
+        let jpegs = [
+            "trip",
+            "trip_2",
+            "trip_2(1)",
+            "trip_2_b CN",
+            "trip_3",
+            "trip_20",
+        ]
+        .map(|s| PathBuf::from(format!("/s/{s}.jpg")));
+        let jpegs: Vec<&PathBuf> = jpegs.iter().collect();
+        let names = |styled: &[usize]| -> Vec<(usize, Vec<String>)> {
+            let meta = styled.iter().map(|&i| (i, Default::default())).collect();
+            paired_jpegs_by_raw(&raws, &meta, &jpegs)
+                .into_iter()
+                .map(|(i, j)| {
+                    let stem = |p: &&PathBuf| p.file_stem().unwrap().to_str().unwrap().to_string();
+                    (i, j.iter().map(stem).collect())
+                })
+                .collect()
+        };
+        let own = |i: usize, stems: &[&str]| (i, stems.iter().map(|s| s.to_string()).collect());
+        assert_eq!(
+            names(&[0, 1, 2]),
+            [
+                own(0, &["trip", "trip_3", "trip_20"]),
+                own(1, &["trip_2", "trip_2(1)"]),
+                own(2, &["trip_2_b CN"]),
+            ]
+        );
+        assert_eq!(names(&[0]), [own(0, &["trip", "trip_3", "trip_20"])]);
+    }
+
+    #[test]
+    fn develop_cache_reuses_shared_raws_and_evicts_after_last_use() {
+        let mk_group = |style: &str, n: usize| Group {
+            camera: "Fujifilm X-H2".into(),
+            make: "FUJIFILM".into(),
+            model: "X-H2".into(),
+            maker: "Fujifilm".into(),
+            style: style.into(),
+            frames: (0..n)
+                .map(|i| Frame {
+                    path: PathBuf::from(format!("/s/DSCH{i:04}.RAF")),
+                    taken: None,
+                    lens: None,
+                    fixed: true,
+                    jpeg: None,
+                    lift: None,
+                })
+                .collect(),
+            look: None,
+            recipe: false,
+        };
+        let fit_plan = Plan::Fit { replaces: None };
+
+        // Single group: cache tracks nothing and stays empty.
+        let one = vec![mk_group("Astia", 20)];
+        let mut cache1: DevelopCache<usize> =
+            DevelopCache::for_run(&one, std::slice::from_ref(&fit_plan), u64::MAX, |_| 1);
+        assert!(cache1.remaining.is_empty());
+        let mut built = 0;
+        cache1
+            .with_item(
+                Path::new("/s/DSCH0000.RAF"),
+                || {
+                    built += 1;
+                    Ok(built)
+                },
+                |v| Ok(*v),
+            )
+            .unwrap();
+        assert_eq!(built, 1);
+        assert!(cache1.entries.is_empty());
+
+        // Two groups sharing the same 20 raws: built once, reused on 2nd use, evicted immediately.
+        let two = vec![mk_group("Astia", 20), mk_group("Classic Neg", 20)];
+        let mut cache2: DevelopCache<usize> =
+            DevelopCache::for_run(&two, &[fit_plan.clone(), fit_plan], u64::MAX, |_| 1);
+        assert_eq!(cache2.remaining.len(), 20);
+        let p = Path::new("/s/DSCH0000.RAF");
+        let mut builds = 0;
+        let first = cache2
+            .with_item(
+                p,
+                || {
+                    builds += 1;
+                    Ok(42)
+                },
+                |v| Ok(*v),
+            )
+            .unwrap();
+        assert_eq!((first, builds, cache2.entries.len()), (42, 1, 1));
+        let second = cache2
+            .with_item(
+                p,
+                || {
+                    builds += 1;
+                    Ok(99)
+                },
+                |v| Ok(*v),
+            )
+            .unwrap();
+        assert_eq!((second, builds, cache2.entries.len()), (42, 1, 0));
+    }
+
+    /// The develops kept hold an eighth of the machine's memory at the
+    /// most, and no more than [`DEVELOP_CACHE_CAP`] of them; one used up
+    /// leaves its room to the next.
+    #[test]
+    fn develop_cache_keeps_to_a_share_of_the_memory() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(develop_cache_budget(Some(8 * GB)), GB);
+        assert_eq!(develop_cache_budget(None), 0);
+        assert_eq!(patches(0.1, 0.4).bytes(), {
+            let side = 2 * greycard_match::BLOCK as u64;
+            side * side * 70 * 12
+        });
+        let path = |i: usize| PathBuf::from(format!("/s/{i:03}.RAF"));
+        let cache = |budget: u64| DevelopCache::<u64> {
+            remaining: (0..100).map(|i| (path(i), 2)).collect(),
+            entries: HashMap::new(),
+            budget,
+            held: 0,
+            bytes: |&v| v,
+        };
+        let develop = 2048 * 1365 * 12;
+        let through = |cache: &mut DevelopCache<u64>, i: usize| {
+            cache
+                .with_item(&path(i), || Ok(develop), |_| Ok(()))
+                .unwrap()
+        };
+        for (ram, kept) in [(8 * GB, 32), (64 * GB, DEVELOP_CACHE_CAP)] {
+            let mut cache = cache(develop_cache_budget(Some(ram)));
+            for i in 0..100 {
+                through(&mut cache, i);
+            }
+            assert_eq!(cache.entries.len(), kept);
+            assert_eq!(cache.held, kept as u64 * develop);
+            // The first again, which is its last use, frees its room.
+            through(&mut cache, 0);
+            assert_eq!(cache.held, (kept as u64 - 1) * develop);
+        }
+        let mut none = cache(develop_cache_budget(None));
+        through(&mut none, 0);
+        assert!(none.entries.is_empty());
+    }
+
+    /// The raws with a JPEG beside them are counted on from the raws
+    /// read, so the count goes on while those JPEGs are.
+    #[test]
+    fn the_survey_counts_the_jpegs_beside_the_raws() {
+        let files = ["a.RAF", "a_CN.jpg", "a_VV.jpg", "b.RAF", "c.RAF", "c.jpg"]
+            .map(|n| PathBuf::from("/s").join(n));
+        let read = |_: &Path| Surveyed::Styled {
+            maker: "Fujifilm".into(),
+            key: "Fujifilm Astia".into(),
+            exif: Default::default(),
+            fixed: true,
+            recipe: None,
+            lifted: false,
+        };
+        let heard = std::sync::Mutex::new(Vec::new());
+        survey_with_external(
+            &files,
+            &read,
+            &|_, _| None,
+            &|done, of| heard.lock().unwrap().push((done, of)),
+            &AtomicBool::new(false),
+        );
+        let mut heard = heard.into_inner().unwrap();
+        heard.sort();
+        assert_eq!(heard, [(1, 3), (2, 3), (3, 3), (4, 5), (5, 5)]);
+    }
+
+    /// A raw taken from the index says what reading it would: the body,
+    /// the style, the recipe, and the lift, by which it is grouped with
+    /// the JPEGs beside it.
+    #[test]
+    fn an_indexed_raw_is_surveyed_as_its_file_is() {
+        let group = greycard_library::StyleGroup {
+            camera: "Fujifilm X-H2".into(),
+            make: "FUJIFILM".into(),
+            model: "X-H2".into(),
+            maker: "Fujifilm".into(),
+            style: "Fujifilm Astia".into(),
+            fixed: 0,
+            unfixed: 1,
+        };
+        let frame = greycard_library::StyleFrame {
+            path: "/s/a.RAF".into(),
+            taken: Some("2026-03-01 12:00:00".into()),
+            lens: Some("XF33mmF1.4 R LM WR".into()),
+            fixed: false,
+            peripheral: None,
+            recipe: Some("Chrome Weak".into()),
+            lifted: true,
+        };
+        assert_eq!(
+            indexed_raw(&group, frame),
+            Surveyed::Styled {
+                maker: "Fujifilm".into(),
+                key: "Fujifilm Astia".into(),
+                exif: Box::new(greycard_library::Exif {
+                    camera: "Fujifilm X-H2".into(),
+                    make: "FUJIFILM".into(),
+                    model: "X-H2".into(),
+                    taken: Some("2026-03-01 12:00:00".into()),
+                    lens: Some("XF33mmF1.4 R LM WR".into()),
+                    ..Default::default()
+                }),
+                fixed: false,
+                recipe: Some("Chrome Weak".into()),
+                lifted: true,
+            }
+        );
+    }
+
+    #[test]
+    fn survey_with_external_deduplicates_and_splits_recipes() {
+        // 22 raws shot in Astia + external JPEGs:
+        // - `*_same.jpg`: identical to embedded Astia -> dropped (embedded wins ties)
+        // - `*_cn_a.jpg` and `*_cn_b.jpg`: identical Classic Neg. Chrome Weak copies -> collapsed to 1
+        // - `*_cn_dr200.jpg`: Classic Neg. Chrome Strong (lifted DR200) -> own recipe group, fixed = false
+        let mut files = Vec::new();
+        for i in 0..22 {
+            files.push(PathBuf::from(format!("/shoot/DSCH{i:04}.RAF")));
+            files.push(PathBuf::from(format!("/shoot/DSCH{i:04}_same.jpg")));
+            files.push(PathBuf::from(format!("/shoot/DSCH{i:04}_cn_a.jpg")));
+            files.push(PathBuf::from(format!("/shoot/DSCH{i:04}_cn_b.jpg")));
+            files.push(PathBuf::from(format!("/shoot/DSCH{i:04}_cn_dr200.jpg")));
+        }
+        let read_raw = |p: &Path| {
+            let name = p.file_name().unwrap().to_str().unwrap();
+            Surveyed::Styled {
+                maker: "Fujifilm".into(),
+                key: "Fujifilm Astia".into(),
+                exif: Box::new(greycard_library::Exif {
+                    camera: "Fujifilm X-H2".into(),
+                    make: "FUJIFILM".into(),
+                    model: "X-H2".into(),
+                    taken: Some(format!("2026-03-01 12:00:{name}")),
+                    lens: None,
+                    ..Default::default()
+                }),
+                fixed: true,
+                recipe: None,
+                lifted: false,
+            }
+        };
+        let read_ext = |_raw: &Path, jpg: &Path| {
+            let name = jpg.file_name().unwrap().to_str().unwrap();
+            if name.ends_with("_same.jpg") {
+                Some(ExternalRead {
+                    key: "Fujifilm Astia".into(),
+                    fixed: true,
+                    recipe: None,
+                    lift: None,
+                })
+            } else if name.ends_with("_cn_a.jpg") || name.ends_with("_cn_b.jpg") {
+                Some(ExternalRead {
+                    key: "Fujifilm Classic Neg.".into(),
+                    fixed: false,
+                    recipe: Some("Chrome Weak".into()),
+                    lift: None,
+                })
+            } else if name.ends_with("_cn_dr200.jpg") {
+                Some(ExternalRead {
+                    key: "Fujifilm Classic Neg.".into(),
+                    fixed: false,
+                    recipe: Some("Chrome Strong".into()),
+                    lift: Some(1.0),
+                })
+            } else {
+                None
+            }
+        };
+        let s = survey_with_external(
+            &files,
+            &read_raw,
+            &read_ext,
+            &|_, _| {},
+            &AtomicBool::new(false),
+        );
+        let summary: Vec<(&str, usize, usize, usize)> = s
+            .groups
+            .iter()
+            .map(|g| {
+                let ext = g.frames.iter().filter(|f| f.jpeg.is_some()).count();
+                let fixed = g.frames.iter().filter(|f| f.fixed).count();
+                (g.style.as_str(), g.frames.len(), ext, fixed)
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("Fujifilm Astia", 22, 0, 22),
+                ("Fujifilm Classic Neg., Chrome Strong", 22, 22, 0),
+                ("Fujifilm Classic Neg., Chrome Weak", 22, 22, 22),
+            ]
+        );
+
+        // Two unsplit (< MIN_FRAMES) external recipes on 10 raws must NOT
+        // inflate the base group to 20 frames.
+        let mut small = Vec::new();
+        for i in 0..10 {
+            small.push(PathBuf::from(format!("/small/DSCH{i:04}.RAF")));
+            small.push(PathBuf::from(format!("/small/DSCH{i:04}_cn_a.jpg")));
+            small.push(PathBuf::from(format!("/small/DSCH{i:04}_cn_dr200.jpg")));
+        }
+        let s2 = survey_with_external(
+            &small,
+            &read_raw,
+            &read_ext,
+            &|_, _| {},
+            &AtomicBool::new(false),
+        );
+        let cn = s2
+            .groups
+            .iter()
+            .find(|g| g.style == "Fujifilm Classic Neg.")
+            .expect("base Classic Neg. group");
+        assert_eq!(cn.frames.len(), 10);
     }
 
     /// Reducing the linear working image once with `fit_long_edge`

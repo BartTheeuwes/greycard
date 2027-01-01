@@ -45,6 +45,40 @@ struct Open {
 }
 
 impl Open {
+    /// The pixels of an export of the open frame at `edit`, on the
+    /// device, and of the frame with nothing of it open.
+    fn exported(&mut self, edit: &Edit) -> Vec<u16> {
+        self.export(edit, true)
+    }
+
+    fn unopened(&mut self, edit: &Edit) -> Vec<u16> {
+        self.export(edit, false)
+    }
+
+    fn export(&mut self, edit: &Edit, open: bool) -> Vec<u16> {
+        let settings = greycard_render::export::Settings {
+            format: greycard_render::export::Format::Tiff,
+            ..Default::default()
+        };
+        let deliver: Deliver = Arc::new(|_| {});
+        let (rendered, left_out) = super::export::render_open(
+            edit,
+            0,
+            &self.input,
+            self.base.as_ref().filter(|_| open),
+            &mut WorkerModels::new(&mut self.ai, None, &deliver, 0),
+            None,
+            &mut self.gpu,
+            &settings,
+        )
+        .expect("exported");
+        assert!(left_out.is_empty(), "{left_out:?}");
+        match rendered.pixels {
+            greycard_render::export::Pixels::Sixteen(p) => p,
+            _ => panic!("a 16-bit file"),
+        }
+    }
+
     fn new(what: &str) -> Option<Self> {
         let Ok(ctx) = greycard_gpu::Context::own() else {
             skipped(what);
@@ -63,6 +97,14 @@ impl Open {
     /// A develop in full, as the engine's loop makes one: what the drag
     /// kept goes first.
     fn full(&mut self, edit: &Edit) -> WorkingImage {
+        match self.at_rest(edit) {
+            Developed::Texture(t) => read_viewport(self.gpu.as_ref().unwrap(), &t),
+            _ => panic!("a whole develop on the device"),
+        }
+    }
+
+    /// [`Open::full`], its picture as the window is given it.
+    fn at_rest(&mut self, edit: &Edit) -> Developed {
         self.held = None;
         self.generation += 1;
         let (outcome, _) = develop_job(
@@ -85,16 +127,7 @@ impl Open {
         else {
             panic!("a whole develop");
         };
-        match image {
-            Developed::Texture(t) => read_viewport(self.gpu.as_ref().unwrap(), &t),
-            // A film's print is back in memory.
-            Developed::Halves(h) if edit.film.acts() => {
-                let rgb = |p: &[half::f16; 4]| [p[0], p[1], p[2]].map(half::f16::to_f32);
-                let data = h.pixels.as_chunks().0.iter().flat_map(rgb).collect();
-                WorkingImage::from_data(h.width as usize, h.height as usize, data).unwrap()
-            }
-            _ => panic!("a whole develop on the device"),
-        }
+        image
     }
 
     fn try_held(&mut self, edit: &Edit, factor: u32, hold: &dyn Hold) -> Held {
@@ -427,7 +460,597 @@ fn a_held_print_is_the_reduced_picture_s() {
         assert_eq!(guide.scale, scene.scale);
         assert_eq!(guide.data, scene.data, "the scene's regions");
         assert_ne!(guide.cells, scene.cells, "the print's cells");
+        let placed = scene.over_reduced(&want, factor as usize, facts.full());
+        for (got, want) in [(&guide.cells, &placed.cells), (&guide.hold, &placed.hold)] {
+            assert_eq!(got.len(), want.len());
+            let off = (got.iter().zip(want))
+                .map(|(a, b)| f64::from((a - b).abs()))
+                .sum::<f64>()
+                / got.len() as f64;
+            assert!(off < 5e-3, "by {factor}: cells {off} stops off");
+        }
     }
+}
+
+/// The guide's cells the device measures over a print it keeps are the
+/// ones the CPU measures over that print read back, blocks that straddle
+/// two cells or the picture's edge too; and the viewport's texture is, to
+/// the bit, the halves of that print.
+#[test]
+fn a_print_kept_on_the_device_is_the_one_read_back() {
+    use greycard_render::finish::{GuideCells, guide_plane};
+    let what = "a held print kept on the device";
+    let Ok(ctx) = greycard_gpu::Context::own() else {
+        return skipped(what);
+    };
+    let edit = printed(0.4);
+    // Cells of one pixel and of three, by factors that split them.
+    for (w, h, factor) in [(641usize, 479usize, 2u32), (2600, 95, 2), (2600, 95, 5)] {
+        let frame = Input::Raw(Arc::new(aberrated_frame(w, h)));
+        let facts = frame.walked().facts(0);
+        let steps = stages(&edit, &Purpose::Held(factor), &facts, None);
+        let stage = steps.ops().find_map(|s| match s {
+            Stage::Film(f) => Some(f.clone()),
+            _ => None,
+        });
+        let stage = stage.expect("printed");
+        let mut full = WorkingImage::new(w, h);
+        for (i, px) in full.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let v = 0.9 * (i * 7919 % 1013) as f32 / 1013.0 * (i % w) as f32 / w as f32;
+            *px = [v, 0.7 * v + 0.01, 0.4 * v + 0.02];
+        }
+        let small = reduce_to_cover(&full, factor as usize);
+        let size = (small.width, small.height);
+        let made = crate::film::Made::of(&ctx, &stage, size, None).unwrap();
+        let scene = ctx.upload(&small).unwrap();
+        let drawn =
+            crate::film::draw_on_device(&ctx, &scene, (w, h), &made, &|| false, &mut |_, _| false);
+        let drawn = drawn.unwrap().expect("nothing newer");
+        let crate::film::Applied::Printed(back, read) =
+            crate::film::apply_on_device(&ctx, &small, &stage, &|| false, &mut |_, _| false)
+                .unwrap()
+        else {
+            panic!("nothing newer");
+        };
+        assert_eq!(drawn.print, read);
+        let bits = |v: &[half::f16]| v.iter().map(|h| h.to_bits()).collect::<Vec<_>>();
+        let rows = ctx.read_viewport_rows(&drawn.texture, 0, size.1 as u32);
+        let texels: Vec<half::f16> = (rows.unwrap().as_chunks::<2>().0.iter())
+            .map(|b| half::f16::from_le_bytes(*b))
+            .collect();
+        assert_eq!(bits(&texels), bits(&Halves::from_image(&back, None).pixels));
+        let guide = guide_plane(&full);
+        let want = guide.over_reduced(&back, factor as usize, (w, h));
+        assert_eq!(drawn.cells.picture, (w, h));
+        assert_eq!(
+            GuideCells::grid(w, h),
+            (guide.scale, (guide.width, guide.height))
+        );
+        let got = guide.over_cells(drawn.cells);
+        for (got, want) in [(&got.cells, &want.cells), (&got.hold, &want.hold)] {
+            assert_eq!(got.len(), want.len());
+            let worst = (got.iter().zip(want)).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+            println!("{w}x{h} by {factor}: {worst:.2e} stops");
+            assert!(worst < 1e-3, "{w}x{h} by {factor}: {worst} stops");
+        }
+    }
+}
+
+/// Under a film a held move that leaves what is before the film alone
+/// prints the scene the last one left on the device, the Detail section
+/// not run again; and one that leaves the film alone prints by what the
+/// last one made of it.
+#[test]
+fn a_held_print_makes_again_only_what_moved() {
+    let Some(mut open) = Open::new("what a held print makes again") else {
+        return;
+    };
+    let at = |exposure: f32, clarity: f32| {
+        let mut edit = printed(exposure);
+        edit.detail.clarity = clarity;
+        edit
+    };
+    open.full(&at(0.2, 0.3));
+    let scene = |o: &Open| {
+        let kept = &o.held.as_ref().expect("a drag's").kept;
+        kept.film_scene().expect("on the device").clone()
+    };
+    open.held(&at(0.3, 0.3), 2);
+    let first = scene(&open);
+    let _ = crate::film::tests::take_made();
+    let (moved, _) = open.held(&at(0.6, 0.3), 2);
+    assert!(Arc::ptr_eq(&first, &scene(&open)), "Exposure: one scene");
+    assert_eq!(crate::film::tests::take_made(), 1, "another exposure");
+    let (clearer, _) = open.held(&at(0.6, 0.8), 2);
+    let second = scene(&open);
+    assert!(!Arc::ptr_eq(&first, &second), "Clarity: another scene");
+    assert_eq!(crate::film::tests::take_made(), 0, "the same film");
+    assert!(!same(&moved, &clearer));
+    // What was kept through the moves changes nothing: a drag of its own
+    // to the same edit is drawn the same.
+    open.full(&at(0.2, 0.3));
+    let (alone, _) = open.held(&at(0.6, 0.8), 2);
+    assert!(same(&clearer, &alone));
+}
+
+/// At rest under a film on the device, a move of what the film reads is
+/// the print alone, from the developed picture kept before it, and a move
+/// of the Detail section is made from before it; the picture of each is,
+/// to the bit, the one a frame opened at that edit has, its guide too,
+/// and the window is given it as a texture. An export of the open frame,
+/// which may start from the same kept picture, is the file of one that
+/// is not open.
+#[test]
+fn a_print_at_rest_starts_from_the_picture_before_it() {
+    let what = "a print at rest";
+    let Some(mut open) = Open::new(what) else {
+        return;
+    };
+    let at = |exposure: f32, clarity: f32| {
+        let mut edit = printed(exposure);
+        edit.detail.clarity = clarity;
+        edit
+    };
+    open.full(&at(0.2, 0.3));
+    let developed = |o: &Open| {
+        let kept = &o.base.as_ref().unwrap().kept;
+        kept.picture(Keep::Developed).expect("kept").clone()
+    };
+    let first = developed(&open);
+    for (exposure, clarity, prints_alone) in
+        [(0.6, 0.3, true), (-0.4, 0.3, true), (0.6, 0.7, false)]
+    {
+        let edit = at(exposure, clarity);
+        let moved = open.full(&edit);
+        assert_eq!(Arc::ptr_eq(&first, &developed(&open)), prints_alone);
+        let base = open.base.as_ref().unwrap();
+        assert!(base.printed.is_none(), "on the device, not in memory");
+        let mut alone = Open::new(what).expect("as the first");
+        assert!(same(&moved, &alone.full(&edit)), "{exposure}, {clarity}");
+        assert_eq!(base.guide, alone.base.as_ref().unwrap().guide);
+        assert!(
+            open.exported(&edit) == alone.unopened(&edit),
+            "the export, {exposure}, {clarity}"
+        );
+    }
+}
+
+/// A held print says what it is printed on, move by move, though the
+/// scene it prints stays the last move's: Auto reads the picture only
+/// where that is the film the edit asks for.
+#[test]
+fn a_held_print_names_the_film_of_its_own_move() {
+    let Some(mut open) = Open::new("what a held print is printed on") else {
+        return;
+    };
+    open.full(&printed(0.2));
+    for (exposure, filter) in [
+        (0.0, greycard_edit::LensFilter::None),
+        (0.5, greycard_edit::LensFilter::None),
+        (0.5, greycard_edit::LensFilter::Red),
+    ] {
+        let mut edit = printed(0.2);
+        edit.film.exposure = exposure;
+        edit.film.filter = filter;
+        let Held::Made(outcome) = open.try_held(&edit, 2, &NoHold) else {
+            panic!("made reduced");
+        };
+        let Outcome::Developed { guide, .. } = *outcome else {
+            panic!("a picture");
+        };
+        let before = guide.before_film.as_ref().expect("the scene printed");
+        let asked = crate::film::stock_here(&edit.film).flatten();
+        assert_eq!(Some(before.stock()), asked.as_ref());
+    }
+}
+
+/// The bits of a develop at rest's picture.
+fn bits(gpu: &Option<greycard_gpu::Context>, image: &Developed) -> Vec<u16> {
+    match image {
+        Developed::Texture(t) => (gpu.as_ref().unwrap())
+            .read_viewport_rows(t, 0, t.height())
+            .unwrap()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
+            .collect(),
+        Developed::Halves(h) => h.pixels.iter().map(|p| p.to_bits()).collect(),
+        Developed::Reduced { .. } => panic!("not at rest"),
+    }
+}
+
+/// Every edit here in turn on one open frame, each with a held drag
+/// before it, a leave and a return, and undos: what the window is given is, to
+/// the bit, what a frame opened at that edit gives it, and what is before
+/// the film is made again exactly where it changed.
+#[test]
+fn a_session_under_a_film_shows_what_a_fresh_open_does() {
+    use greycard_edit::retouch::{Method, Patch};
+    let what = "a session under a film";
+    let Some(mut open) = Open::new(what) else {
+        return;
+    };
+    let mut fresh = Open::new(what).expect("as the first");
+    // One frame, so the steps alone tell the edits apart; a small one,
+    // as it is printed some two hundred times.
+    open.input = Input::Raw(Arc::new(aberrated_frame(W / 2, H / 2)));
+    fresh.input = open.input.clone();
+    let start = || {
+        let mut edit = printed(0.2);
+        edit.detail.clarity = 0.3;
+        edit
+    };
+    type Change = fn(&mut Edit);
+    // Whether the scene the film prints is another one.
+    let changes: [(&str, bool, Change); 30] = [
+        ("Exposure", false, |e| e.light.exposure = 0.7),
+        ("Contrast", false, |e| e.light.tone.contrast = 0.4),
+        ("Highlights", false, |e| e.light.tone.highlights = -0.6),
+        ("the film's Exposure", false, |e| e.film.exposure = 0.5),
+        ("the film's filter", false, |e| {
+            e.film.filter = greycard_edit::LensFilter::Red
+        }),
+        ("the film's grain", false, |e| e.film.grain_amount = 0.4),
+        ("the color of the film's grain", false, |e| {
+            e.film.grain_color_amount = Some(0.2)
+        }),
+        ("the film's halation", false, |e| {
+            e.film.halation_amount = 0.5
+        }),
+        ("the film's format", false, |e| {
+            e.film.format = greycard_edit::FilmFormat::SixSix
+        }),
+        ("a vignette", false, |e| e.vignette.amount = -0.5),
+        ("the crop", false, |e| {
+            e.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.1, 0.7, 0.7]))
+        }),
+        ("the output sharpen", false, |e| {
+            e.output_sharpen.enabled = !e.output_sharpen.enabled
+        }),
+        ("White balance", true, |e| {
+            e.white_balance = greycard_edit::WhiteBalance::Custom {
+                temperature: 4000.0,
+                tint: 0.1,
+            }
+        }),
+        ("Noise", true, |e| {
+            e.noise.profiled = true;
+            e.noise.strength = 0.4;
+        }),
+        ("the demosaic", true, |e| {
+            e.demosaic = greycard_edit::Demosaic::Bilinear
+        }),
+        ("the lens's CA", true, |e| e.lens.ca_red = 0.5),
+        ("the lens's distortion", true, |e| e.lens.manual = 0.3),
+        ("a heal", true, |e| {
+            e.retouch.patches.push(Patch {
+                id: 1,
+                method: Method::Heal,
+                points: vec![[0.4, 0.4]],
+                radius: 0.05,
+                source: Some([0.2, 0.1]),
+                ..Default::default()
+            })
+        }),
+        ("Clarity", true, |e| e.detail.clarity = 0.6),
+        ("Texture", true, |e| e.detail.texture = 0.5),
+        ("Structure", true, |e| e.detail.structure = 0.5),
+        ("Dehaze", true, |e| e.detail.dehaze = 0.4),
+        ("the sharpen's threshold", true, |e| {
+            e.sharpen.auto_threshold = false;
+            e.sharpen.threshold = 0.4;
+        }),
+        ("the sharpen's radius", true, |e| e.sharpen.radius = 1.1),
+        ("the sharpen's iterations", true, |e| {
+            e.sharpen.iterations = 17
+        }),
+        ("the sharpen off", true, |e| e.sharpen.enabled = false),
+        ("a Bloom", true, |e| {
+            e.effects.bloom.enabled = true;
+            e.effects.bloom.amount = 0.6;
+        }),
+        ("a mask's Clarity", true, |e| {
+            let mut a = range_mask();
+            a.look.detail.clarity = 0.5;
+            e.adjustments.push(a);
+        }),
+        ("a mask's Sharpen", true, |e| {
+            let mut a = range_mask();
+            a.look.detail.sharpen = 0.7;
+            e.adjustments.push(a);
+        }),
+        ("a refined mask", true, |e| {
+            let mut a = range_mask();
+            a.mask.refine = 0.5;
+            a.look.light.exposure = -0.5;
+            e.adjustments.push(a);
+        }),
+    ];
+    let scene = |o: &Open| {
+        let kept = &o.base.as_ref().unwrap().kept;
+        kept.picture(Keep::Developed).cloned()
+    };
+    // What the window is given of `edit` by a session and by a fresh
+    // open of it.
+    let check = |open: &mut Open, fresh: &mut Open, what: &str, edit: &Edit| {
+        let moved = open.at_rest(edit);
+        fresh.base = None;
+        let alone = fresh.at_rest(edit);
+        assert!(
+            bits(&open.gpu, &moved) == bits(&fresh.gpu, &alone),
+            "{what}: the picture"
+        );
+        let (a, b) = (open.base.as_ref().unwrap(), fresh.base.as_ref().unwrap());
+        assert_eq!(a.guide, b.guide, "{what}: the guide");
+        assert!(a.planes == b.planes, "{what}: the masks' bands");
+        assert_eq!(a.meta.source, b.meta.source, "{what}: the print");
+        assert_eq!(a.left_out, b.left_out, "{what}");
+        assert_eq!(scene(open).is_some(), edit.film.acts(), "{what}: the scene");
+    };
+    check(&mut open, &mut fresh, "the open", &start());
+    for (what, another, change) in &changes {
+        let before = scene(&open).expect("kept");
+        let mut edit = start();
+        change(&mut edit);
+        // One that cannot be made reduced leaves the frame as it was too.
+        let _ = open.try_held(&edit, 2, &NoHold);
+        check(&mut open, &mut fresh, what, &edit);
+        let after = scene(&open).expect("kept");
+        assert_eq!(!Arc::ptr_eq(&before, &after), *another, "{what}");
+        // The Exposure on top of it, then undone together.
+        edit.light.exposure -= 0.4;
+        check(&mut open, &mut fresh, what, &edit);
+        // A Bloom's threshold is set at the stops the scene is shown at.
+        let alone = Arc::ptr_eq(&after, &scene(&open).unwrap());
+        assert_eq!(alone, *what != "a Bloom", "{what}");
+        check(&mut open, &mut fresh, "undone", &start());
+    }
+    // Every change that leaves the last, one upon another.
+    let mut edit = start();
+    for (what, _, change) in changes.iter().filter(|(what, ..)| *what != "the crop") {
+        change(&mut edit);
+        check(&mut open, &mut fresh, what, &edit);
+    }
+    // The film off and on again, and the frame left and come back to.
+    let mut off = edit.clone();
+    off.film.enabled = false;
+    check(&mut open, &mut fresh, "the film off", &off);
+    check(&mut open, &mut fresh, "the film on", &edit);
+    open.base.as_mut().unwrap().kept.shelve();
+    assert!(scene(&open).is_none(), "a frame left keeps none of it");
+    check(&mut open, &mut fresh, "come back to", &edit);
+    // Another frame's picture is never taken for this one's, though its
+    // steps are the same.
+    let other = Input::Raw(Arc::new(aberrated_frame(W / 2, H / 2 - 20)));
+    (open.input, fresh.input) = (other.clone(), other);
+    let facts = open.input.walked().facts(0);
+    open.base.as_mut().unwrap().facts = facts;
+    check(&mut open, &mut fresh, "another frame", &edit);
+}
+
+/// Where the card has no room for the print the CPU makes it, whole, and
+/// the frame holds the print and not the scene as well, as the memory
+/// policy counts it; a save has the print in memory.
+#[test]
+fn a_print_the_card_has_no_room_for_is_held_alone() {
+    let Some(mut open) = Open::new("a print the card is short for") else {
+        return;
+    };
+    open.full(&printed(0.2));
+    let base = open.base.as_ref().unwrap();
+    assert!(base.printed.is_none() && base.kept.holds(Keep::Developed));
+    let (w, h) = open.input.walked().facts(0).full();
+    (open.gpu.as_ref().unwrap()).film_short_of_memory(w, h);
+    let edit = printed(0.6);
+    let Developed::Halves(sent) = open.at_rest(&edit) else {
+        panic!("the CPU's print");
+    };
+    assert!(open.gpu.is_some(), "the card is kept for the rest");
+    let base = open.base.as_ref().unwrap();
+    assert!(!base.kept.holds(Keep::Developed), "one or the other");
+    assert!(Arc::ptr_eq(base.printed.as_ref().unwrap(), &sent));
+    let mut alone = Open::new("as the first").expect("as the first");
+    alone.gpu = None;
+    let Developed::Halves(whole) = alone.at_rest(&edit) else {
+        panic!("the CPU's print");
+    };
+    // The colors: the CPU's sharpen says its blend in the alpha.
+    let colors = |i: &usize| i % 4 != 3;
+    let apart = (0..sent.pixels.len())
+        .filter(colors)
+        .map(|i| f64::from((sent.pixels[i].to_f32() - whole.pixels[i].to_f32()).abs()))
+        .sum::<f64>()
+        / sent.pixels.len() as f64;
+    assert!(apart < 1e-3, "{apart} from the reference");
+}
+
+/// Seen at 1:1 or at fit, a move of the Exposure from a picture at rest is
+/// the print alone too: nothing is sharpened again for the part on
+/// screen, so no settle follows, and the picture is the one at rest.
+#[test]
+fn a_print_from_the_kept_picture_needs_no_settle_at_any_zoom() {
+    let what = "a print seen close";
+    let Some(mut open) = Open::new(what) else {
+        return;
+    };
+    let mut alone = Open::new(what).expect("as the first");
+    let at = |exposure: f32| {
+        let mut edit = printed(exposure);
+        edit.sharpen.iterations = 20;
+        edit
+    };
+    open.full(&at(0.2));
+    let kept = &open.base.as_ref().unwrap().kept;
+    let scene = kept.picture(Keep::Developed).expect("kept").clone();
+    let views = [([0.3, 0.3, 0.6, 0.6], 1.0), ([0.0, 0.0, 1.0, 1.0], 0.25)];
+    for (i, (rect, zoom)) in views.into_iter().enumerate() {
+        // Quick enough for a drag to print the whole frame.
+        let ctx = open.gpu.as_ref().unwrap();
+        ctx.note_film_seconds_per_megapixel(0.01);
+        let edit = at(0.5 + 0.2 * i as f32);
+        let mut round = Round::first_seen(Some(Seen { rect, zoom }));
+        let (outcome, _) = develop_round(
+            &open.input,
+            &edit,
+            0,
+            1,
+            &mut open.base,
+            &mut open.ai,
+            (None, None),
+            &mut open.gpu,
+            &(Arc::new(|_| {}) as Deliver),
+            &mut round,
+            &NoHold,
+        );
+        assert!(round.quick.is_none(), "at {zoom}: at rest already");
+        let Outcome::Developed { image, .. } = outcome else {
+            panic!("a picture");
+        };
+        let kept = &open.base.as_ref().unwrap().kept;
+        assert!(Arc::ptr_eq(&scene, kept.picture(Keep::Developed).unwrap()));
+        let whole = alone.at_rest(&edit);
+        assert!(bits(&open.gpu, &image) == bits(&alone.gpu, &whole));
+    }
+}
+
+/// What a whole print at rest costs under a film where only the Exposure
+/// moved, and where Clarity did, on a made frame of `GREYCARD_PRINT_SIZE`
+/// (`6000x4000`) and the made pack.
+#[test]
+#[ignore = "a measurement"]
+fn a_print_at_rest_measured() {
+    let size = std::env::var("GREYCARD_PRINT_SIZE").unwrap_or("6000x4000".into());
+    let (w, h) = size.split_once('x').unwrap();
+    let mut open = Open::new("a print at rest measured").expect("a GPU to measure on");
+    open.input = Input::Raw(Arc::new(aberrated_frame(
+        w.parse().unwrap(),
+        h.parse().unwrap(),
+    )));
+    let from = |exposure: f32, clarity: f32| {
+        let mut edit = printed(exposure);
+        edit.detail.clarity = clarity;
+        edit
+    };
+    for i in 0..3 {
+        open.full(&from(0.1 * i as f32, 0.2));
+    }
+    for name in ["Exposure", "Clarity"] {
+        let mut least = (f64::MAX, Vec::new());
+        for i in 0..5 {
+            let v = 0.25 + 0.05 * i as f32;
+            let edit = if name == "Exposure" {
+                from(v, 0.2)
+            } else {
+                from(0.2, v)
+            };
+            let _ = crate::film::tests::take_laps();
+            let t = Instant::now();
+            open.at_rest(&edit);
+            let took = t.elapsed().as_secs_f64() * 1e3;
+            if took < least.0 {
+                least = (took, crate::film::tests::take_laps());
+            }
+        }
+        let laps: Vec<String> = (least.1.iter())
+            .map(|(n, s)| format!("{n} {:.1}", s * 1e3))
+            .collect();
+        println!(
+            "{size}, {name} at rest: {:.0} ms; {}",
+            least.0,
+            laps.join(", ")
+        );
+    }
+}
+
+/// A held print takes the masks' light and the vignette's as the whole
+/// print does: a mask over the whole picture is the picture's own
+/// Exposure there, one over half of it leaves the other half, and the
+/// develop after the drag is the one without it.
+#[test]
+fn a_held_print_takes_the_masks_light() {
+    let Some(mut open) = Open::new("a held print under a mask's light") else {
+        return;
+    };
+    let mut plain = Open::new("as the first").expect("as the first");
+    let masked = |exposure: f32, from: [f32; 2], to: [f32; 2]| {
+        let mut edit = printed(exposure);
+        edit.film.grain = false;
+        edit.film.halation = false;
+        let mut a = range_mask();
+        a.mask.components[0].shape = greycard_edit::mask::Shape::Linear {
+            from,
+            to,
+            curvature: 0.0,
+        };
+        a.look = Default::default();
+        a.look.light.exposure = -1.0;
+        edit.adjustments = vec![a];
+        assert!(may_reduce_held(&edit) && edit.film_light().is_some());
+        edit
+    };
+    let bare = |exposure: f32| Edit {
+        adjustments: Vec::new(),
+        ..masked(exposure, [0.0, 8.0], [0.0, 9.0])
+    };
+    let off = |a: &WorkingImage, b: &WorkingImage, columns: std::ops::Range<usize>| {
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        (0..a.height)
+            .flat_map(|y| columns.clone().map(move |x| (x, y)))
+            .map(|(x, y)| (a.pixel(x, y)[1] - b.pixel(x, y)[1]).abs())
+            .fold(0.0f32, f32::max)
+    };
+    let whole = |v| masked(v, [0.0, 8.0], [0.0, 9.0]);
+    let left = |v| masked(v, [0.5, 0.0], [0.52, 0.0]);
+    for factor in [2u32, 3] {
+        open.full(&bare(0.2));
+        let (own, _) = open.held(&bare(-0.2), factor);
+        let (unlit, _) = open.held(&bare(0.8), factor);
+        open.full(&whole(0.2));
+        let (got, _) = open.held(&whole(0.8), factor);
+        let w = got.width;
+        assert!(off(&own, &unlit, 0..w) > 0.02, "a stop prints darker");
+        let d = off(&got, &own, 0..w);
+        assert!(d < 2e-3, "by {factor}: {d}");
+        open.full(&left(0.2));
+        let (half, _) = open.held(&left(0.8), factor);
+        assert!(off(&half, &own, 0..w * 2 / 5) < 2e-3);
+        assert!(off(&half, &unlit, w * 3 / 5..w) < 2e-3);
+    }
+    plain.full(&left(0.2));
+    assert!(same(&open.full(&left(0.7)), &plain.full(&left(0.7))));
+}
+
+/// What Auto reads under a held print is the scene from before the
+/// masks' light, as under the whole one.
+#[test]
+fn a_held_print_keeps_the_scene_before_the_masks_light() {
+    let Some(mut open) = Open::new("what Auto reads under a held print") else {
+        return;
+    };
+    let bare = printed(0.2);
+    let mut masked = bare.clone();
+    let mut a = range_mask();
+    a.mask.components[0].shape = greycard_edit::mask::Shape::Linear {
+        from: [0.0, 8.0],
+        to: [0.0, 9.0],
+        curvature: 0.0,
+    };
+    a.look = Default::default();
+    a.look.light.exposure = -1.35;
+    masked.adjustments = vec![a];
+    assert!(may_reduce_held(&masked) && masked.film_light().is_some());
+    let mut read = |edit: &Edit| {
+        open.full(edit);
+        let Held::Made(outcome) = open.try_held(edit, 2, &NoHold) else {
+            panic!("a held print");
+        };
+        let Outcome::Developed { guide, .. } = *outcome else {
+            panic!("a picture");
+        };
+        guide.before_film.clone().expect("the scene printed")
+    };
+    assert!(read(&masked) == read(&bare));
 }
 
 /// A picture of a frame `full` as the viewport draws it at `zoom`, its
@@ -474,6 +1097,19 @@ fn viewed(im: &WorkingImage, full: (usize, usize), zoom: f32) -> Vec<f32> {
 /// still what a round makes where the held print is not the edit's.
 #[test]
 fn the_grain_is_as_strong_from_the_held_print_to_the_whole() {
+    held_grain_is_as_strong(greycard_edit::FilmFormat::Mm35);
+}
+
+/// On larger film too, whose crystals are smaller against a pixel.
+#[test]
+fn a_larger_format_s_grain_is_as_strong_from_the_held_print_to_the_whole() {
+    use greycard_edit::FilmFormat;
+    for format in [FilmFormat::SixSeven, FilmFormat::FourFive] {
+        held_grain_is_as_strong(format);
+    }
+}
+
+fn held_grain_is_as_strong(format: greycard_edit::FilmFormat) {
     const FULL: (usize, usize) = (1200, 800);
     let seen = Seen {
         rect: [0.0, 0.0, 1.0, 1.0],
@@ -489,6 +1125,7 @@ fn the_grain_is_as_strong_from_the_held_print_to_the_whole() {
         let at = |v: f32| {
             let mut edit = printed(v);
             edit.film.grain = grain;
+            edit.film.format = format;
             edit
         };
         open.full(&at(0.2));
@@ -513,16 +1150,19 @@ fn the_grain_is_as_strong_from_the_held_print_to_the_whole() {
                 &mut round,
                 &NoHold,
             );
-            let Outcome::Developed {
-                image: Developed::Halves(h),
-                ..
-            } = outcome
-            else {
-                panic!("a print in memory");
+            let Outcome::Developed { image, .. } = outcome else {
+                panic!("a develop");
             };
-            let rgb = |p: &[half::f16; 4]| [p[0], p[1], p[2]].map(half::f16::to_f32);
-            let data = h.pixels.as_chunks().0.iter().flat_map(rgb).collect();
-            let image = WorkingImage::from_data(h.width as usize, h.height as usize, data).unwrap();
+            let image = match image {
+                Developed::Texture(t) => read_viewport(open.gpu.as_ref().unwrap(), &t),
+                // The quick print is the CPU's.
+                Developed::Halves(h) => {
+                    let rgb = |p: &[half::f16; 4]| [p[0], p[1], p[2]].map(half::f16::to_f32);
+                    let data = h.pixels.as_chunks().0.iter().flat_map(rgb).collect();
+                    WorkingImage::from_data(h.width as usize, h.height as usize, data).unwrap()
+                }
+                Developed::Reduced { .. } => panic!("not a held slider's"),
+            };
             if round.quick.is_none() {
                 all.push(("whole", image));
                 break;
@@ -556,6 +1196,7 @@ fn the_grain_is_as_strong_from_the_held_print_to_the_whole() {
     };
     let order: Vec<_> = after.iter().map(|(what, _)| *what).collect();
     assert_eq!(order, ["held", "whole"], "nothing between them");
+    println!("{}: {after:?}", format.name());
     assert!((0.88..1.12).contains(&after[0].1), "{after:?}");
     // A drag whose last move was never printed.
     let older = strengths(0.7).expect("as the first");
@@ -873,4 +1514,99 @@ fn a_held_picture_measured() {
             );
         }
     }
+}
+
+/// On the raws of `GREYCARD_SAMPLES` and the film pack in
+/// `GREYCARD_FILM_DATA`: what a held move costs under a film, one that
+/// moves what the print is made by (the Exposure) and one from before it
+/// (Clarity), and the whole print at rest, each with where the film's own
+/// time went, on a negative and on a slide. At the fit of a small
+/// window, of one 1920 by 1080 points at 2x, and of one 5000 pixels
+/// wide, where a factor reduces it. Built optimized for the times.
+#[test]
+#[ignore = "needs GREYCARD_SAMPLES and GREYCARD_FILM_DATA; a measurement"]
+fn a_held_print_measured() {
+    let dir = std::env::var_os("GREYCARD_SAMPLES").expect("GREYCARD_SAMPLES names a folder");
+    let mut raws: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| greycard_core::decode::is_raw_path(p))
+        .collect();
+    raws.sort();
+    let pack = crate::film::tests::real_pack();
+    let slide = greycard_film::Pack::films(&pack)
+        .find(|p| p.is_slide())
+        .map(|p| p.id.clone())
+        .expect("a slide in the pack");
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+    let median = |v: &[f64]| {
+        let mut v = v.to_vec();
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    // The median of each part over the moves, in the order of the first.
+    let parts = |laps: &[Vec<(&'static str, f64)>]| {
+        let of = |i: usize| -> Vec<f64> { laps.iter().map(|l| l[i].1 * 1e3).collect() };
+        (0..laps[0].len())
+            .map(|i| format!("{} {:.1}", laps[0][i].0, median(&of(i))))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    crate::film::with_read(Some(Some(pack.clone())), || {
+        for path in &raws {
+            for negative in [crate::film::DEFAULT_NEGATIVE, &slide] {
+                let mut open = Open::new("a held print measured").expect("a GPU to measure on");
+                open.input = timed_open(path).unwrap().0;
+                let (w, h) = open.input.walked().facts(0).full();
+                println!("{}: {w}x{h}, {negative}", path.display());
+                let from = |exposure: f32, clarity: f32| {
+                    let mut edit = start();
+                    edit.light.exposure = exposure;
+                    edit.detail.clarity = clarity;
+                    edit.film.enabled = true;
+                    edit.film.negative = negative.into();
+                    edit.film.paper = crate::film::default_paper(&pack, negative).unwrap();
+                    edit
+                };
+                for i in 0..3 {
+                    let t = Instant::now();
+                    open.full(&from(0.2 + 0.1 * i as f32, 0.2));
+                    let took = ms(t);
+                    let laps = crate::film::tests::take_laps();
+                    println!("  at rest: {took:.0} ms; {}", parts(&[laps]));
+                }
+                for (vw, vh) in [(1230.0, 1210.0), (2444.0, 2052.0), (5000.0, 3100.0)] {
+                    let zoom = f32::min(vw / w as f32, vh / h as f32);
+                    let Some(factor) = held_factor(zoom) else {
+                        println!("  {vw}x{vh}: developed in full");
+                        continue;
+                    };
+                    for name in ["Exposure", "Clarity"] {
+                        open.full(&from(0.2, 0.2));
+                        let _ = crate::film::tests::take_laps();
+                        let (mut took, mut laps) = (Vec::new(), Vec::new());
+                        for i in 0..8 {
+                            let v = 0.25 + 0.05 * i as f32;
+                            let edit = match name {
+                                "Exposure" => from(v, 0.2),
+                                _ => from(0.2, v),
+                            };
+                            let t = Instant::now();
+                            let came = open.try_held(&edit, factor, &NoHold);
+                            took.push(ms(t));
+                            assert!(matches!(came, Held::Made(_)));
+                            laps.push(crate::film::tests::take_laps());
+                        }
+                        println!(
+                            "  {vw}x{vh}, k {factor}, {name} held: {:.0} ms, the first {:.0}; {}",
+                            median(&took[1..]),
+                            took[0],
+                            parts(&laps[1..])
+                        );
+                    }
+                }
+            }
+        }
+    });
 }

@@ -51,7 +51,20 @@ component FolderRow inherits HorizontalLayout {
 export component ImportSheet inherits Rectangle {
     in-out property <bool> import-open;
     in property <string> import-source;
-    in property <string> import-destination;
+    /// The folders To lists, as the picker names them: the library's
+    /// roots, the other folders chosen while the sheet is open, and
+    /// Choose... last. Beside each the path it stands for and its
+    /// picture, a root's or a folder's, neither for Choose...; and the
+    /// place of the one chosen. A pick says the path of the row
+    /// picked, so a list changed since it was drawn cannot turn it
+    /// into another folder.
+    in property <[string]> import-to-names;
+    in property <[string]> import-to-paths;
+    in property <[image]> import-to-icons;
+    in-out property <int> import-to-index;
+    /// The chosen one's whole path, which its row may name or cut short.
+    in property <string> import-to-tip;
+    callback import-to-picked(string);
     in property <string> import-backup;
     in-out property <string> import-subfolder;
     in-out property <string> import-name;
@@ -268,12 +281,28 @@ export component ImportSheet inherits Rectangle {
                                 // Under its heading, in from it as a settings section's rows.
                                 padding-left: Theme.space-4;
                                 spacing: Theme.space-2;
-                                FolderRow {
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
                                     // Import sheet: the destination row
-                                    label: @tr("Folder");
-                                    path: root.import-destination;
-                                    empty: @tr("No folder chosen");
-                                    choose => { root.import-choose("destination"); }
+                                    to-words := Text { accessible-role: none; text: @tr("Folder"); width: Rows.label; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    to-choice := IconChoice {
+                                        name: to-words.text;
+                                        horizontal-stretch: 1;
+                                        by-index: true;
+                                        options: root.import-to-names;
+                                        icons: root.import-to-icons;
+                                        empty: @tr("No folder chosen");
+                                        tip: root.import-to-tip;
+                                        tip-on-sheet: true;
+                                        current-index <=> root.import-to-index;
+                                        selected-index(i) => {
+                                            if (root.import-to-paths[i] == "") {
+                                                root.import-choose("destination");
+                                            } else {
+                                                root.import-to-picked(root.import-to-paths[i]);
+                                            }
+                                        }
+                                    }
                                 }
                                 HorizontalLayout {
                                     spacing: Theme.space-2;

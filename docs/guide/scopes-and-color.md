@@ -25,7 +25,7 @@ curve in **CURVES**, on the Edit tab and in a mask.
 In the Loupe on the **Camera JPEG**, the scopes read the picture on
 screen, not a develop: the camera's JPEG, or a version's own picture
 when you compare versions. In Compare they read the selected frame. The
-pointer's readout, the clipping squares, and **Selection** are the
+pointer's readout, the clipping squares, and **Mask** are the
 develop's, and are not there.
 
 Point at the picture and the scope shows that spot. Its levels, 0 to
@@ -37,7 +37,7 @@ so you can rest the pointer on a cheek and see it against the skin
 line. The readout is of a small area around the pointer as the
 scopes see it, not of one pixel at 1:1.
 
-With **Selection** on, a spot outside the mask is not counted on the
+With **Mask** on, a spot outside the mask is not counted on the
 scope, so its marks show faded and its numbers dimmed: rest the
 pointer on the background with a skin mask chosen to see where it
 falls against the skin.
@@ -72,14 +72,14 @@ split view a readout hides while it is on the Original half. Readouts are tempor
 open another frame.
 
 The values use the same small area of the scopes' reduced analysis
-picture as the pointer readout, including **Selection** when it is on.
+picture as the pointer readout, including **Mask** when it is on.
 They are approximate, not measurements of individual full-resolution
 pixels. They use the export color space and the same L (Rec.709 luma)
 as the scopes, even when that color space is not Rec.709.
 
-### Reading one mask: Selection
+### The scopes for one mask
 
-**Selection**, beside the scope choices, makes every scope count only
+**Mask**, beside the scope choices, makes every scope count only
 the pixels in the chosen mask. On a skin mask, **Vector** shows the
 skin alone against the skin line; on a face mask, **Wave** shows the
 face's level without the background over it.
@@ -107,7 +107,7 @@ saturated one at the edge of the output space.
 
 The lamps say what the exported file will clip after the tone curve,
 not what the camera's sensor clipped. The painted warning always
-covers the whole frame, even with **Selection** on.
+covers the whole frame, even with **Mask** on.
 
 ### Per-channel clipping preview
 
@@ -170,7 +170,7 @@ profile changes.
 
 | Choice | Use it when |
 |---|---|
-| **System** | to use the profile your system has for the monitor; with several monitors, pick yours below |
+| **System** | to use the profile your system has for the monitor the window is on; with several monitors, pick one below to hold it, or turn **Follow the window** back on |
 | **sRGB** | your monitor is an ordinary sRGB screen |
 | **Adobe RGB**, **Display P3** | your monitor is set to emulate that space in its own menu |
 | **File** | you have an ICC profile for the monitor, from a calibrator or its maker; pick it with **Choose...** |

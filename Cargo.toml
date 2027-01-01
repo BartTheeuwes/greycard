@@ -86,7 +86,7 @@ jxl-oxide = "0.12.3"
 # (§1053). The encoder's features are its SIMD; its
 # slowest tier and its splines, off here, bring two more crates.
 jxl = "=0.8.0"
-jixel = { version = "=0.5.17", default-features = false, features = ["avx", "sse", "neon"] }
+jixel = { version = "=0.6.1", default-features = false, features = ["avx", "sse", "neon"] }
 brotli-decompressor = "5"
 half = "2"
 lcms2 = "6"

@@ -47,6 +47,7 @@ mod fill_disk;
 mod fill_mark;
 mod mattes;
 mod memory;
+mod merge_room;
 mod models;
 mod object;
 mod parts;
@@ -119,14 +120,19 @@ pub struct Ai {
     /// What is free of the machine's memory beside the editor for the
     /// window's fills now, as the worker reckons it
     /// ([`Ai::set_fill_room`]): on unified memory the remove's way is
-    /// fitted to it, and the shelf's bases let go for it. None outside a
-    /// round of the window's fills.
+    /// fitted to it, the other models' guards count it, and the shelf's
+    /// bases are let go for it. None outside a round of the window's
+    /// fills and, on unified memory, the open frame's develops and masks.
     fill_room: Option<crate::memory::Beside>,
     /// What the system could give without swapping as a round of the
     /// window's fills began ([`Ai::set_fill_available`]): on unified
     /// memory off Apple's hardware no removal is fitted past it, read
     /// at each round, never held from the remove's load.
     fill_available: Option<u64>,
+    /// The open frame's learned pair, and its bytes, lent for a learned
+    /// mask on unified memory ([`Ai::lend_pair`]): the first to go for a
+    /// model short of room ([`Ai::fit_shared`]).
+    pair_lent: Option<(crate::walk::DroppedPair, u64)>,
     /// The worker's other models (a set's, the masks' of frames not
     /// open, a person's looked for), lent for a round of the window's
     /// fills ([`Ai::lend_others`]): idle on the worker's thread while it
@@ -264,6 +270,10 @@ pub struct Ai {
     /// was made from. A develop whose retouch or base changes either
     /// print asks for it again ([`Ai::to_ask_again`]).
     given: HashMap<Key, Given>,
+    /// The raster itself, and the turn it is at: what the panel draws
+    /// that component with until another is given, and so what a film's
+    /// light is read through meanwhile ([`Ai::film_raster`]).
+    given_rasters: HashMap<Key, (u8, Shape, Arc<Raster>)>,
     /// The components whose second run on the retouched picture failed
     /// and were given the base's raster: tried again when a model
     /// arrives ([`Ai::retry_fallbacks`]), since the failure may be one.
@@ -369,6 +379,15 @@ pub struct Ai {
     /// large for it ([`fill_ram`]).
     #[cfg(any(test, feature = "testing"))]
     pub(crate) ram_by_test: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Each room the worker lent for a develop or a mask on unified
+    /// memory ([`Ai::set_fill_room`]), for a test.
+    #[cfg(any(test, feature = "testing"))]
+    pub rooms_lent_by_test: Vec<crate::memory::Beside>,
+    /// The machine a model's room is counted on where its GPU shares the
+    /// memory ([`Ai::fit_shared`]), as a test has it; `None` is a card's,
+    /// whatever machine runs the test.
+    #[cfg(any(test, feature = "testing"))]
+    pub machine_by_test: Option<SharedMachine>,
     /// Whether the adapter's shaders take 16-bit floats, as a test has
     /// it, in place of the adapter's answer; `None` asks the adapter.
     #[cfg(any(test, feature = "testing"))]
@@ -471,6 +490,14 @@ pub struct Ai {
     /// Asked in the making of a fill whether its patch is still wanted
     /// ([`Ai::set_fill_wanted`]).
     fill_wanted: Option<fill::FillWanted>,
+    /// Whether a develop waits on a removal ([`Ai::set_fill_pauses`]).
+    fill_pauses: Option<fill::FillPauses>,
+    /// A removal put aside for one, half a megabyte. Past a frame left
+    /// ([`Ai::forget`]): it is known by its own window's pixels, and the
+    /// frame opened again goes on with it.
+    partway: Option<greycard_ai::remove::Partway>,
+    /// One was, since last asked ([`Ai::take_fill_put_aside`]).
+    fill_put_aside: bool,
     /// Told before a learned mask's run on the CPU for the card's
     /// memory ([`Ai::set_on_cpu`]).
     on_cpu: Option<OnCpu>,
@@ -587,6 +614,7 @@ impl Ai {
             fills_queued: false,
             fill_room: None,
             fill_available: None,
+            pair_lent: None,
             lent: Vec::new(),
             elsewhere: Vec::new(),
             shelf_let_go: None,
@@ -622,6 +650,7 @@ impl Ai {
             },
             retouched: HashMap::new(),
             given: HashMap::new(),
+            given_rasters: HashMap::new(),
             fell_back: std::collections::HashSet::new(),
             salt: None,
             depth: None,
@@ -659,6 +688,10 @@ impl Ai {
             fill_by_test: None,
             #[cfg(any(test, feature = "testing"))]
             ram_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            machine_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            rooms_lent_by_test: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             f16_by_test: None,
             #[cfg(any(test, feature = "testing"))]
@@ -699,6 +732,9 @@ impl Ai {
             mask_short: false,
             card_release: None,
             fill_wanted: None,
+            fill_pauses: None,
+            partway: None,
+            fill_put_aside: false,
             on_cpu: None,
             on_the_way: None,
             mask_cpu: false,
@@ -810,6 +846,7 @@ impl Ai {
         self.cache.clear();
         self.retouched.clear();
         self.given.clear();
+        self.given_rasters.clear();
         self.fell_back.clear();
         self.depth = None;
         self.depth_answer = None;

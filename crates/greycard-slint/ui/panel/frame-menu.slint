@@ -1,6 +1,8 @@
 import { PopMenu, PopItem, PopLine, PopSub } from "../kit/menu.slint";
 import { CollectionChoice, CollectionHeld } from "../structs.slint";
 import { StripLookRows } from "../widgets/strip-look-menu.slint";
+import { ThumbLookRows } from "../widgets/thumb-look-menu.slint";
+import { GridLook } from "../stores/grid-look.slint";
 import { MenuFit } from "../theme.slint";
 
 // The frame menu: what a right-click over a frame in the strip, the
@@ -140,7 +142,7 @@ export component FrameMenu inherits Rectangle {
     /// The version the frame right-clicked is, by name; empty for the
     /// file's own, which Rename, Swap and Delete are not offered on.
     in property <string> version;
-    /// Whether a version can be made here: a frame, not culling.
+    /// Whether a version can be made here (`App.can-version`).
     in property <bool> can-version: true;
     /// New version (Ctrl+'), the frame's edit copied; from the
     /// original, the default edit.
@@ -175,9 +177,16 @@ export component FrameMenu inherits Rectangle {
     callback stack-compare();
     /// Stack bursts, over the folders listed rather than the frame.
     callback stack-bursts();
+    /// Stack brackets, over the selection, or the folders listed.
+    callback stack-brackets();
     /// Merge to HDR, over the selection: offered with more than one
     /// frame chosen.
     callback merge-hdr();
+    /// How many brackets the selection was found to be. Over two or more
+    /// Merge to HDR names them, and the item under it merges the
+    /// selection as one picture. As known when the menu opened.
+    in property <int> brackets;
+    callback merge-one-hdr();
     /// Merge to Panorama, the same.
     callback merge-pano();
     /// Merge to Focus stack, the same.
@@ -185,6 +194,10 @@ export component FrameMenu inherits Rectangle {
     /// Whether the menu was opened over a filmstrip thumbnail, so it
     /// also offers the Filmstrip appearance submenu.
     in property <bool> from-strip;
+    /// Whether the menu was opened over a cell of the grid, so it also
+    /// offers the grid's display options.
+    in property <bool> from-grid;
+    callback grid-look-changed();
     callback strip-look-changed();
     callback collapse-strip();
     /// Delete...: the delete sheet over the selection, as the Delete
@@ -306,9 +319,19 @@ export component FrameMenu inherits Rectangle {
             text: @tr("Stack bursts");
             activated => { root.stack-bursts(); }
         }
+        if !root.queue: PopItem {
+            text: @tr("Stack brackets");
+            activated => { root.stack-brackets(); }
+        }
         if !root.queue && root.count > 1: PopItem {
-            text: @tr("Merge to HDR");
+            text: root.brackets > 1 ? @tr("Merge {n} bracket to HDR" | "Merge {n} brackets to HDR" % root.brackets)
+                : @tr("Merge to HDR");
             activated => { root.merge-hdr(); }
+        }
+        if !root.queue && root.count > 1 && root.brackets > 1: PopItem {
+            // Frame menu: all the frames of several brackets merged into one picture
+            text: @tr("Merge to one HDR");
+            activated => { root.merge-one-hdr(); }
         }
         if !root.queue && root.count > 1: PopItem {
             text: @tr("Merge to panorama");
@@ -513,6 +536,31 @@ export component FrameMenu inherits Rectangle {
             StripLookRows {
                 done => { root.strip-look-changed(); }
                 hide-strip => { root.collapse-strip(); }
+            }
+        }
+        if root.from-grid: PopLine { }
+        if root.from-grid: PopSub {
+            // Frame menu, over a cell of the grid: what the grid's cells show
+            text: @tr("Grid options");
+            ThumbLookRows {
+                names <=> GridLook.names;
+                ratings <=> GridLook.ratings;
+                marks <=> GridLook.marks;
+                chosen => {
+                    GridLook.chosen();
+                    root.grid-look-changed();
+                }
+            }
+            PopItem {
+                // A thumbnail menu: the 1 px lines between the grid's cells
+                text: @tr("Divider lines");
+                checkable: true;
+                checked: GridLook.dividers;
+                activated => {
+                    GridLook.dividers = !GridLook.dividers;
+                    GridLook.chosen();
+                    root.grid-look-changed();
+                }
             }
         }
         // Last, after a separator, as a destructive entry goes.

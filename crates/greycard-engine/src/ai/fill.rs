@@ -3,6 +3,8 @@
 //! and the frame's noise put back over what they made.
 
 use super::*;
+use greycard_ai::borrow::{Own, borrowed};
+use greycard_ai::remove::Partway;
 
 /// Why a fill was not made: the patch is left as it was either way.
 #[derive(Debug, Clone)]
@@ -34,7 +36,8 @@ pub enum NoFill {
     /// time.
     Later,
     /// Given up before it was made, its patch gone from the edit since
-    /// ([`Ai::set_fill_wanted`]). Not a failure, and nothing is kept.
+    /// ([`Ai::set_fill_wanted`]); or a removal put aside for a develop
+    /// ([`Ai::set_fill_pauses`]). Not a failure, and no fill is kept.
     GivenUp,
 }
 
@@ -72,6 +75,10 @@ pub(crate) fn fill_ram(window: Window, engine: Engine, loaded: bool) -> u64 {
 /// Asked in the making of a fill whether its patch is still in the
 /// edit ([`Ai::set_fill_wanted`]).
 pub type FillWanted = Arc<dyn Fn(&Patch) -> bool + Send + Sync>;
+
+/// Asked between the UNet calls of a removal, told how many this run of
+/// it has made, whether to put it aside ([`Ai::set_fill_pauses`]).
+pub type FillPauses = Arc<dyn Fn(usize) -> bool + Send + Sync>;
 
 /// A fill made: the patch, window and engine it was made for, what
 /// the crop hid of the window ([`crate::shown::fingerprint`]), the
@@ -568,6 +575,135 @@ fn regrain(
 /// always.
 fn regrains(engine: Engine, scale: f32) -> bool {
     engine == Engine::Remove || scale < 1.0
+}
+
+/// A window as a model filled it, as it is shown one: the picture
+/// outside `hole`, and in it what `by`'s engine made, at `by`'s scale
+/// of the window's own pixels.
+struct Made<'a> {
+    filled: &'a Rgbf,
+    hole: &'a [f32],
+    shown: greycard_ai::fill::Shown,
+    by: (Engine, f32),
+}
+
+impl Made<'_> {
+    /// The region's values in the picture's own, with what the model
+    /// left out put back: the frame's noise ([`regrain`]), and in
+    /// texture the detail finer than the model saw
+    /// ([`greycard_ai::borrow::borrowed`]). `None` once `gone` says the
+    /// patch is.
+    fn finished(
+        &self,
+        patch: &Patch,
+        region: &Region,
+        window: Window,
+        hidden: Option<&[bool]>,
+        image: &WorkingImage,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Vec<f32>> {
+        let Made {
+            filled,
+            hole,
+            shown,
+            by: (engine, scale),
+        } = *self;
+        let Window {
+            x: wx,
+            y: wy,
+            width: ww,
+            height: wh,
+        } = window;
+        let to_srgb = greycard_render::export::Space::Srgb.matrix();
+        let from_srgb = invert(&to_srgb);
+        // A pixel of the window, decoded to the picture's values.
+        let in_window = |made: &Rgbf, px: usize, py: usize| {
+            let s = made.at(px - wx, py - wy).map(|v| shown.back(v));
+            mul(&from_srgb, s)
+        };
+        // The region's; where it reaches past the window (its ring, at
+        // the frame's edge) the picture as it is, under no coverage.
+        let mut out = Vec::with_capacity(region.width * region.height * 3);
+        for py in region.y..region.y + region.height {
+            for px in region.x..region.x + region.width {
+                if (wx..wx + ww).contains(&px) && (wy..wy + wh).contains(&py) {
+                    out.extend(in_window(filled, px, py));
+                } else {
+                    let i = (py * image.width + px) * 3;
+                    out.extend_from_slice(&image.data[i..i + 3]);
+                }
+            }
+        }
+        // Taken down for LaMa, the hole comes back smooth where the
+        // frame round it has grain; at its own pixels it keeps its
+        // own. The remove's answer is smooth at any size, its VAE
+        // giving back no grain: the frame's is put back always.
+        let seed = patch.id ^ (u64::from(patch.seed) << 40);
+        let mut grain = noise::PictureNoise::default();
+        if regrains(engine, scale)
+            && let Some(r) = regrain(&mut out, region, window, hidden, image, seed)
+        {
+            grain = r.noise;
+            tracing::info!(
+                "fill {}: the frame's noise put back, luma and chroma sigma at {:.2}: {:.5} and {:.5} round the hole, {:.5} and {:.5} in the fill before, {:.5} and {:.5} after; spread at one over two {:.2} and {:.2} round the hole, {:.2} and {:.2} in the fill before, drawn smoothed by {:.2} and {:.2} px",
+                patch.name(),
+                r.level,
+                r.frame[0],
+                r.frame[1],
+                r.before[0],
+                r.before[1],
+                r.after[0],
+                r.after[1],
+                r.shape[0].ratio[0],
+                r.shape[0].ratio[1],
+                r.shape[1].ratio[0],
+                r.shape[1].ratio[1],
+                r.widths[0],
+                r.widths[1]
+            );
+        }
+        // And where the picture round it is texture, the detail finer
+        // than the model saw is borrowed from there, in the grain's
+        // place, as far as it has the picture's own; where it is
+        // smooth, the grain stays as it is.
+        if scale < 1.0 {
+            let started = Instant::now();
+            let noise = |c| noise_as_shown(&grain, shown, (&to_srgb, &from_srgb), c);
+            // LaMa's is a blur, and what the remove draws is kept.
+            let own = match engine {
+                Engine::Lama => Own::Dropped,
+                Engine::Remove => Own::Kept,
+            };
+            let made = borrowed(filled, hole, 1.0 / scale, own, seed, &noise, gone);
+            let Ok((fine, share, stays)) = made else {
+                return None;
+            };
+            let covered = hole.iter().filter(|h| **h > 0.0).count().max(1);
+            tracing::info!(
+                "fill {}: fine detail borrowed from round it for {:.0}% of the hole, {:.2}s",
+                patch.name(),
+                100.0 * share.iter().sum::<f32>() / covered as f32,
+                started.elapsed().as_secs_f64()
+            );
+            for (i, o) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let (px, py) = (region.x + i % region.width, region.y + i / region.width);
+                if !(wx..wx + ww).contains(&px) || !(wy..wy + wh).contains(&py) {
+                    continue;
+                }
+                let at = (py - wy) * ww + px - wx;
+                let f = in_window(&fine, px, py);
+                // The grain over the fill, as far as it is to stay.
+                let grain = stays.get(at).map_or([0.0; 3], |s| {
+                    let bare = in_window(filled, px, py);
+                    std::array::from_fn(|c| (o[c] - bare[c]) * s)
+                });
+                for c in 0..3 {
+                    o[c] += (f[c] + grain[c] - o[c]) * share[at];
+                }
+            }
+        }
+        Some(out)
+    }
 }
 
 /// The window a region's fill is made in, in a picture of `width` ×
@@ -1498,6 +1634,13 @@ impl Ai {
         if gone() {
             return given_up();
         }
+        // Nor is a removal begun with another frame waiting to open.
+        let pauses = self.fill_pauses.clone();
+        if engine == Engine::Remove && pauses.as_ref().is_some_and(|p| p(0)) {
+            tracing::info!("fill {}: not begun, a frame waits to open", patch.name());
+            self.fill_put_aside = true;
+            return Err(NoFill::GivenUp);
+        }
         #[cfg(any(test, feature = "testing"))]
         if let Some(v) = self.fill_by_test.filter(|_| engine != Engine::Remove) {
             assert!(!v.is_nan(), "a test's model panics");
@@ -1537,7 +1680,6 @@ impl Ai {
             height: wh,
         } = window;
         let to_srgb = greycard_render::export::Space::Srgb.matrix();
-        let from_srgb = invert(&to_srgb);
         // The hole the engine is given: the region's coverage, and what
         // the crop hides of the window, which the user never saw, so
         // the engine is not shown it either ([`crate::shown`]).
@@ -1573,9 +1715,7 @@ impl Ai {
             depth
         };
         let started = Instant::now();
-        // The scale LaMa made the window at; the remove's answer is
-        // regrained at any factor it was taken down by, so it counts
-        // as its own pixels here.
+        // The answer, and the scale of the window it was made at.
         let (filled, scale) = match engine {
             Engine::Lama => {
                 // Said by the depth the engine was chosen by, the hole
@@ -1696,6 +1836,11 @@ impl Ai {
                     let patch = patch.clone();
                     Box::new(move || !w(&patch))
                 }));
+                remove.pause_when(
+                    pauses.map(|p| -> greycard_ai::remove::PauseWhen {
+                        Box::new(move |made| p(made))
+                    }),
+                );
                 if let Err(e) = remove.set_steps(steps_for(patch)) {
                     if past_four(window) {
                         tracing::info!("fill {}: the remove failed ({e}); LaMa's", patch.name());
@@ -1708,10 +1853,15 @@ impl Ai {
                         NoFill::Failed(e.to_string()),
                     ));
                 }
+                // One put aside before, for this one to go on with if it
+                // is the same.
+                remove.set_partway(self.partway.take());
                 let said = self.shorts_said();
                 let made = self.run_removal(patch, window, (side, last), (&input, &hole), told);
                 if let Some(remove) = self.remove.as_mut() {
                     remove.stop_when(None);
+                    remove.pause_when(None);
+                    self.partway = remove.take_partway();
                 }
                 // Whether its context outlived it, for the next removal.
                 self.note_context();
@@ -1722,7 +1872,16 @@ impl Ai {
                     }
                     Err(greycard_ai::runtime::Error::Stopped) => {
                         self.say_shorts(said);
-                        return given_up();
+                        if gone() {
+                            return given_up();
+                        }
+                        let (made, of) = self.partway.as_ref().map_or((0, 0), Partway::calls);
+                        tracing::info!(
+                            "fill {}: put aside after {made} of its {of} UNet calls, for a develop",
+                            patch.name()
+                        );
+                        self.fill_put_aside = true;
+                        return Err(NoFill::GivenUp);
                     }
                     Err(e) => {
                         tracing::debug!("remove: {e}");
@@ -1781,7 +1940,7 @@ impl Ai {
                         g.gain[2]
                     );
                 }
-                (made, 1.0)
+                (made, 1.0 / t.factor)
             }
         };
         if let Some(dir) = std::env::var_os("GREYCARD_AI_DUMP") {
@@ -1815,89 +1974,16 @@ impl Ai {
                 tracing::warn!("dump fill_hole.png: {e}");
             }
         }
-        // The region's window, decoded to the picture's values; where
-        // the region reaches past the window (its ring, at the frame's
-        // edge) the picture as it is, under no coverage.
-        let decoded = |made: &Rgbf| {
-            let mut out = Vec::with_capacity(region.width * region.height * 3);
-            for y in 0..region.height {
-                for x in 0..region.width {
-                    let (px, py) = (region.x + x, region.y + y);
-                    if (wx..wx + ww).contains(&px) && (wy..wy + wh).contains(&py) {
-                        let s = made.at(px - wx, py - wy).map(|v| shown.back(v));
-                        out.extend(mul(&from_srgb, s));
-                    } else {
-                        let i = (py * image.width + px) * 3;
-                        out.extend_from_slice(&image.data[i..i + 3]);
-                    }
-                }
-            }
-            out
+        let made = Made {
+            filled: &filled,
+            hole: &hole,
+            shown,
+            by: (engine, scale),
         };
-        let mut out = decoded(&filled);
-        // Taken down for LaMa, the hole comes back smooth where the
-        // frame round it has grain; at its own pixels it keeps its
-        // own. The remove's answer is smooth at any size, its VAE
-        // giving back no grain: the frame's is put back always.
-        let mut grain = noise::PictureNoise::default();
-        if regrains(engine, scale)
-            && let Some(r) = regrain(
-                &mut out,
-                region,
-                window,
-                hidden.as_deref(),
-                image,
-                patch.id ^ (u64::from(patch.seed) << 40),
-            )
-        {
-            grain = r.noise;
-            tracing::info!(
-                "fill {}: the frame's noise put back, luma and chroma sigma at {:.2}: {:.5} and {:.5} round the hole, {:.5} and {:.5} in the fill before, {:.5} and {:.5} after; spread at one over two {:.2} and {:.2} round the hole, {:.2} and {:.2} in the fill before, drawn smoothed by {:.2} and {:.2} px",
-                patch.name(),
-                r.level,
-                r.frame[0],
-                r.frame[1],
-                r.before[0],
-                r.before[1],
-                r.after[0],
-                r.after[1],
-                r.shape[0].ratio[0],
-                r.shape[0].ratio[1],
-                r.shape[1].ratio[0],
-                r.shape[1].ratio[1],
-                r.widths[0],
-                r.widths[1]
-            );
-        }
-        // And where the picture round it is texture, the detail finer
-        // than LaMa saw is borrowed from there, in the grain's place;
-        // where it is smooth, the grain stays as it is.
-        if engine == Engine::Lama && scale < 1.0 {
-            let started = Instant::now();
-            let seed = patch.id ^ (u64::from(patch.seed) << 40);
-            let noise = |c| noise_as_shown(&grain, shown, (&to_srgb, &from_srgb), c);
-            let made =
-                greycard_ai::borrow::borrowed(&filled, &hole, 1.0 / scale, seed, &noise, &gone);
-            let Ok((fine, share)) = made else {
-                return given_up();
-            };
-            let covered = hole.iter().filter(|h| **h > 0.0).count().max(1);
-            tracing::info!(
-                "fill {}: fine detail borrowed from round it for {:.0}% of the hole, {:.2}s",
-                patch.name(),
-                100.0 * share.iter().sum::<f32>() / covered as f32,
-                started.elapsed().as_secs_f64()
-            );
-            for (i, (o, f)) in out.iter_mut().zip(decoded(&fine)).enumerate() {
-                let (px, py) = (
-                    region.x + i / 3 % region.width,
-                    region.y + i / 3 / region.width,
-                );
-                if (wx..wx + ww).contains(&px) && (wy..wy + wh).contains(&py) {
-                    *o += (f - *o) * share[(py - wy) * ww + px - wx];
-                }
-            }
-        }
+        let Some(out) = made.finished(patch, region, window, hidden.as_deref(), image, &gone)
+        else {
+            return given_up();
+        };
         let out = self.keep_fill(patch, region, image, window, (engine, lesser), out);
         Ok((out, engine))
     }

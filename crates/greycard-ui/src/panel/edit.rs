@@ -45,6 +45,12 @@ pub(crate) fn edit_to_develop(app: &App, edit: &Edit) -> Edit {
     if app.get_picking() == "Defringe" {
         shown.lens.defringe = false;
     }
+    // The white, the picture's and a mask's, a Color mask's hue, and
+    // the defringe are of the scene, and a film prints it: their
+    // droppers read it from before the film.
+    if crate::panel::viewport::dropper_before_film(&app.get_picking()) {
+        shown.film.enabled = false;
+    }
     // The negative's dropper reads the clear film off the scan, so
     // with the conversion on there is no clear film left to read:
     // while it is out the picture is developed with the conversion
@@ -323,7 +329,7 @@ pub(crate) fn refused_waiting(st: &mut State, app: &App) -> bool {
             crate::panel::browser::file_name(st.path_of(c))
         );
     }
-    let target = st.develop.target.filter(|&m| m < edit.adjustments.len());
+    let target = crate::panel::mask::target_after(st, &edit);
     st.develop.target = target;
     show_edit(st, &edit, app, target);
     st.develop.edit = edit;
@@ -389,6 +395,52 @@ pub(crate) fn full_when_due(st: &mut State, app: &App, worker: &Worker) {
             st.develop.held_reduced.said = None;
         }
         send_develop(st, app, worker);
+    }
+}
+
+/// The film printed again where the light it takes is no longer the
+/// one its last develop was sent with ([`greycard_edit::FilmLight`]): a
+/// mask's Exposure or white balance, its shape or Opacity, the vignette,
+/// or the frame it is cut by moved, by whatever control or tool; or a
+/// mask the print went without was made since. One print at a time, as a
+/// held slider's develops are. `panel` is the edit as the panel shows
+/// it, and only it is asked of: not a row's under the pointer, nor the
+/// Original. Asked on every frame.
+pub(crate) fn film_light_when_due(st: &mut State, app: &App, worker: &Worker, panel: &Edit) {
+    if !st.develop.drawn_kind.is_film()
+        || st.culling.cull.is_some()
+        || st.develop.held.is_some()
+        || st.develop.original.on
+        || st.develop.peek.is_some()
+        // A crop being dragged is asked of once it is let go, as a Fill
+        // it shows otherwise is.
+        || crate::panel::crop::geometry_held(app)
+    {
+        return;
+    }
+    let light = edit_to_develop(app, panel).film_light();
+    let moved = !worker.film_light_sent(light.as_ref());
+    if !moved && (!st.develop.film_mask_landed || in_flight(st)) {
+        return;
+    }
+    st.develop.edit = panel.clone();
+    // In full: a reduction still said is another slider's, let go, and
+    // so is its pause.
+    st.develop.held_reduced.by = None;
+    st.develop.held_reduced.paused = false;
+    moving(worker, Shown::After(st.develop.generation));
+    if in_flight(st) {
+        st.develop.live = Some((st.develop.generation, true));
+    } else {
+        st.develop.film_mask_landed = false;
+        // Along a slider's drag in short submissions, as any held
+        // slider's develop.
+        let how = if app.global::<crate::SliderHold>().get_held() {
+            Sending::Held(None)
+        } else {
+            Sending::Whole
+        };
+        send_develop_as(st, app, worker, how);
     }
 }
 
@@ -767,6 +819,10 @@ pub(crate) fn record_panel(st: &mut State, app: &App) -> bool {
     {
         brush = line.keep_brush_settings(&edit);
         recorded = line.record(edit);
+        // On record, so the next change owes nothing for it: after a
+        // second move and undo the line stands where it did, and the
+        // move undone would read as the panel's own still.
+        st.develop.moving = None;
     }
     // A step owed recorded first is news too.
     let news = recorded || spot(st, c) != at;
@@ -1032,6 +1088,17 @@ fn develop_at_rest(
 /// waiting on the rest.
 fn send_develop(st: &mut State, app: &App, worker: &Worker) {
     send_develop_as(st, app, worker, Sending::Whole);
+}
+
+/// [`send_develop`] for a frame whose edit did not change, only what
+/// [`edit_to_develop`] made of it: a dropper put down by a mode that a
+/// control's develop would end (Cull drawn developed).
+pub(crate) fn develop_again(st: &mut State, app: &App) {
+    WORKER.with(|w| {
+        if let Some(w) = &*w.borrow() {
+            send_develop(st, app, w);
+        }
+    });
 }
 
 /// How a develop is sent.
@@ -1489,8 +1556,8 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         if !name.trim().is_empty() {
             a.name = name.trim().to_string();
         }
-        let which = app.get_component().max(0) as usize;
-        if let Some(c) = a.mask.components.get_mut(which) {
+        let which = crate::panel::mask::chosen_row(app, &a.mask);
+        if let Some(c) = which.and_then(|which| a.mask.components.get_mut(which)) {
             match &mut c.shape {
                 Shape::Radial { feather, .. } => {
                     *feather = app.get_mask_feather().clamp(0.0, 1.0);
@@ -2439,5 +2506,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod fill_open_tests;
 #[cfg(test)]
 mod fill_tests;

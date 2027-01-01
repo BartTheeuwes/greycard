@@ -149,11 +149,14 @@ impl MapStage {
         image
             .data
             .par_chunks_mut(width * WorkingImage::CHANNELS)
-            .for_each(|row| {
-                for px in row.as_chunks_mut::<{ WorkingImage::CHANNELS }>().0 {
-                    *px = self.pixel(*px);
-                }
-            });
+            .for_each(|row| self.run(row.as_chunks_mut::<{ WorkingImage::CHANNELS }>().0));
+    }
+
+    /// The map over a run of pixels, in place.
+    pub(crate) fn run(&self, px: &mut [[f32; 3]]) {
+        for px in px {
+            *px = self.pixel(*px);
+        }
     }
 }
 

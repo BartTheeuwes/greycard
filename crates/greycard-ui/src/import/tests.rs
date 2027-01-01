@@ -67,9 +67,13 @@ fn time_tokens_read_a_raws_fractional_capture_time() {
         naming::expand(pattern, &fields_of(&raw, 1)).unwrap(),
         "153239-420"
     );
-    let shot = crate::export_name::read_shot(&raw);
+    let frame = crate::export_name::Frame {
+        source: raw.clone(),
+        shot: Some(crate::export_name::read_shot(&raw)),
+        ..Default::default()
+    };
     assert_eq!(
-        crate::export_name::stem(pattern, &raw, Some(&shot), 0, "", 1, 1).unwrap(),
+        crate::export_name::stem(pattern, &frame, 1, 1).unwrap(),
         "153239-420"
     );
     greycard_render::testing::remove_dir_retry(&root);
@@ -1915,11 +1919,6 @@ fn the_folder_token_keeps_the_sources_subfolders() {
         "{got:?}"
     );
     assert_eq!(got.len(), 4, "{got:?}");
-    assert_eq!(
-        folder_under(&job, &job.join("reception/late/B001.CR3")),
-        "reception/late"
-    );
-    assert_eq!(folder_under(&job, &job.join("C001.CR3")), "");
     greycard_render::testing::remove_dir_retry(&root);
 }
 

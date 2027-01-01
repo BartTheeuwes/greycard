@@ -39,6 +39,7 @@
 
 use rayon::prelude::*;
 
+use super::cpu::CpuCopy;
 use super::noise::NoiseModel;
 use crate::error::{Error, Result};
 
@@ -553,6 +554,49 @@ pub fn denoise_picture(
         rgb[3 * i..3 * i + 3].fill(v);
     }
     Ok(stats)
+}
+
+/// Denoise a rendered picture (a JPEG, a TIFF) in place: interleaved
+/// linear RGB through [`denoise_profiled`], its noise measured on the
+/// picture itself ([`super::noise::rendered_noise`]). A picture with no
+/// noise to measure is left as it is. What lies below zero, a color
+/// outside the working space, is held out and put back
+/// ([`take_below_zero`]).
+pub fn denoise_rendered(
+    rgb: &mut [f32],
+    width: usize,
+    height: usize,
+    options: &DenoiseOptions,
+) -> Result<DenoiseStats> {
+    if rgb.len() != width * height * 3 {
+        return Err(Error::Unsupported(
+            "denoise: RGB buffer size mismatch".into(),
+        ));
+    }
+    let (model, kept) = super::noise::rendered_noise(rgb, width, height);
+    let below = take_below_zero(rgb);
+    let options = options.with_kept([kept; 3]);
+    let stats = denoise_profiled(rgb, width, height, &model, &options);
+    put_below_zero(rgb, &below);
+    stats
+}
+
+/// The samples of `rgb` below zero, by place, each left at zero. A
+/// raw's camera RGB has none, but a rendered picture's color outside
+/// the working space does, and [`Vst`] does not come back from far
+/// below zero: such a sample would come out bright.
+pub fn take_below_zero(rgb: &mut [f32]) -> Vec<(usize, f32)> {
+    rgb.par_iter_mut()
+        .enumerate()
+        .filter_map(|(i, v)| (*v < 0.0).then(|| (i, std::mem::take(v))))
+        .collect()
+}
+
+/// What [`take_below_zero`] took, added back.
+pub fn put_below_zero(rgb: &mut [f32], below: &[(usize, f32)]) {
+    for &(i, v) in below {
+        rgb[i] += v;
+    }
 }
 
 /// The à trous chain over `C` stabilized planes (luma and the two
@@ -1391,13 +1435,8 @@ const FLOOR: f32 = 60.0;
 /// center row in each plane, `q` the tap's pixels for it, and `f` the
 /// tap's filter weight before the guard.
 ///
-/// Out of line so the loop holds no `&mut` into the frame: the sums go
-/// to the scratch and the frame is only read (notes §128).
-///
-/// On an x86-64 processor with AVX2 the same body runs compiled for it,
-/// as the means' `accumulate` does: eight floats a step for four, the
-/// same operations in the same order, and the sums the same to the bit.
-#[inline(never)]
+/// Runs the widest copy the processor has ([`CpuCopy`]), as the means'
+/// `accumulate` does.
 fn tap<const C: usize>(
     p: [&[f32]; C],
     q: [&[f32]; C],
@@ -1406,19 +1445,16 @@ fn tap<const C: usize>(
     sum: &mut [Vec<f32>; C],
     wgt: &mut [f32],
 ) {
-    #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
-        // SAFETY: the processor was just seen to have AVX2.
-        unsafe { tap_avx2::<C>(p, q, f, inv_sigma2, sum, wgt) };
-        return;
-    }
-    tap_body::<C>(p, q, f, inv_sigma2, sum, wgt);
+    tap_on::<C>(CpuCopy::best(), p, q, f, inv_sigma2, sum, wgt);
 }
 
-/// [`tap`]'s body compiled for AVX2.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-fn tap_avx2<const C: usize>(
+/// [`tap`] by the copy given.
+///
+/// Out of line so the loop holds no `&mut` into the frame: the sums go
+/// to the scratch and the frame is only read (notes §128).
+#[inline(never)]
+fn tap_on<const C: usize>(
+    copy: CpuCopy,
     p: [&[f32]; C],
     q: [&[f32]; C],
     f: f32,
@@ -1426,10 +1462,13 @@ fn tap_avx2<const C: usize>(
     sum: &mut [Vec<f32>; C],
     wgt: &mut [f32],
 ) {
-    tap_body::<C>(p, q, f, inv_sigma2, sum, wgt);
+    copy.run(
+        #[inline(always)]
+        || tap_body::<C>(p, q, f, inv_sigma2, sum, wgt),
+    );
 }
 
-/// [`tap`] itself, inlined into each target's copy.
+/// [`tap`] itself, inlined into each copy.
 #[inline(always)]
 fn tap_body<const C: usize>(
     p: [&[f32]; C],
@@ -1460,7 +1499,7 @@ fn tap_body<const C: usize>(
     }
 }
 
-#[inline]
+#[inline(always)]
 fn sq(x: f32) -> f32 {
     x * x
 }
@@ -1944,8 +1983,7 @@ mod tests {
     /// AVX2 copy, on differences from under the guard to far past its
     /// floor, compared to the bit. The lengths leave every remainder a
     /// step of four or eight can, and a whole block.
-    #[cfg(target_arch = "x86_64")]
-    fn avx2_taps_match_the_base_ones<const C: usize>() {
+    fn avx2_taps_match_the_base_ones<const C: usize>(avx2: CpuCopy) {
         let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         let mut g = Gauss(11);
         for n in (0..=33).chain([BLOCK - 1, BLOCK]) {
@@ -1961,9 +1999,8 @@ mod tests {
             for (k, tap) in taps.iter().enumerate() {
                 let q: [&[f32]; C] = std::array::from_fn(|c| &tap[c][..]);
                 let f = FILTER[k] * FILTER[1];
-                tap_body(p, q, f, 2.5, &mut base, &mut base_wgt);
-                // SAFETY: the test has seen that the processor has AVX2.
-                unsafe { tap_avx2(p, q, f, 2.5, &mut wide, &mut wide_wgt) };
+                tap_on(CpuCopy::BASE, p, q, f, 2.5, &mut base, &mut base_wgt);
+                tap_on(avx2, p, q, f, 2.5, &mut wide, &mut wide_wgt);
             }
             assert_eq!(bits(&base_wgt), bits(&wide_wgt), "weights, {C} by {n}");
             for c in 0..C {
@@ -1972,15 +2009,14 @@ mod tests {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
     #[test]
     fn the_avx2_tap_gives_the_base_ones_bits() {
-        if !std::arch::is_x86_feature_detected!("avx2") {
+        let Some(avx2) = CpuCopy::avx2() else {
             eprintln!("no AVX2 on this processor, nothing compared");
             return;
-        }
-        avx2_taps_match_the_base_ones::<3>();
-        avx2_taps_match_the_base_ones::<1>();
+        };
+        avx2_taps_match_the_base_ones::<3>(avx2);
+        avx2_taps_match_the_base_ones::<1>(avx2);
     }
 
     #[test]
@@ -2327,6 +2363,67 @@ mod tests {
             let mean = rgb.iter().map(|&v| v as f64).sum::<f64>() / rgb.len() as f64;
             assert!((mean - golden_mean).abs() < 1e-7, "{method:?} mean {mean}");
         }
+    }
+
+    /// A rendered picture brings no model: its noise, shared by the
+    /// channels, gamma-coded, and rounded to 8 bits as a JPEG's is, is
+    /// measured on it and mostly goes; a color below zero stays below
+    /// zero, and a clean picture is left to the bit.
+    #[test]
+    fn a_rendered_picture_is_denoised_by_its_own_noise() {
+        let (w, h) = (256, 256);
+        let clean: Vec<f32> = (0..w * h)
+            .flat_map(|i| [0.05 + 0.5 * (i % w) as f32 / w as f32; 3])
+            .collect();
+        let mut g = Gauss(11);
+        let mut noisy: Vec<f32> = clean
+            .chunks(3)
+            .flat_map(|px| {
+                let shared = 0.03 * g.next();
+                let v = px[0].powf(1.0 / 2.2) + shared;
+                [((v * 255.0).round() / 255.0).max(0.0).powf(2.2); 3]
+            })
+            .collect();
+        // A patch of blue out of the working space.
+        for y in 100..108 {
+            for x in 100..108 {
+                noisy[(y * w + x) * 3] = -0.05;
+            }
+        }
+        let options = DenoiseOptions {
+            strength: Strength::Fixed(1.0),
+            ..Default::default()
+        };
+        let mut out = noisy.clone();
+        denoise_rendered(&mut out, w, h, &options).unwrap();
+        let (before, after) = (
+            mse(&noisy, &clean, w, h, 120, 250),
+            mse(&out, &clean, w, h, 120, 250),
+        );
+        assert!(after < before / 4.0, "{before:e} to {after:e}");
+        // The level holds, shadows too: the inverse corrects for the
+        // noise a channel has, not for all the luma's.
+        let shift = |x0: usize, x1: usize| {
+            let (mut d, mut n) = (0.0f64, 0.0f64);
+            for y in 120..250 {
+                for x in x0..x1 {
+                    let i = (y * w + x) * 3;
+                    d += f64::from(out[i] - noisy[i]);
+                    n += f64::from(noisy[i]);
+                }
+            }
+            d / n
+        };
+        for (x0, x1) in [(8, 40), (120, 160), (210, 248)] {
+            let s = shift(x0, x1);
+            assert!(s.abs() < 4e-3, "{x0}..{x1}: {s}");
+        }
+        let blue = out[(104 * w + 104) * 3];
+        assert!((-0.06..0.0).contains(&blue), "{blue}");
+
+        let mut same = clean.clone();
+        denoise_rendered(&mut same, w, h, &options).unwrap();
+        assert_eq!(same, clean);
     }
 
     #[test]

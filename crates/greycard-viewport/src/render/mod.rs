@@ -207,10 +207,11 @@ pub struct View {
     pub weigh_share: bool,
     pub vignette: Vignette,
     pub grain: Grain,
-    /// Whether the film lays any grain (`Edit::film`): on a film's print
-    /// ([`Source::Film`]) its grain stands in for [`View::grain`]
+    /// What the film lays of its grain, its brightness and its color
+    /// (`Edit::film`): where any of it shows on a film's print
+    /// ([`Source::Film`]) it stands in for [`View::grain`]
     /// ([`View::picture_grain`]).
-    pub film_grain: bool,
+    pub film_grain: greycard_edit::GrainLaid,
     /// The unsharp mask on the finished picture, its radius in the
     /// window's pixels under 1:1 and the full-size picture's past it
     /// (`osharp`).
@@ -311,7 +312,7 @@ impl View {
             weigh_share: false,
             vignette: Vignette::default(),
             grain: Grain::default(),
-            film_grain: false,
+            film_grain: Default::default(),
             output_sharpen: OutputSharpen::default(),
             warn: Warn::default(),
             clipping: None,
@@ -340,7 +341,7 @@ impl View {
             display_curve: edit.display_curve,
             vignette: edit.vignette,
             grain: edit.grain,
-            film_grain: edit.film.grain_held() > 0.0,
+            film_grain: edit.film.grain_laid(),
             output_sharpen: edit.output_sharpen,
             ..View::blank()
         }

@@ -20,7 +20,9 @@ pub const THUMB_RECIPE: u16 = 6;
 ///
 /// 1: the embedded profile read, 2026-11-24. Before it a picture in a
 /// space wider than sRGB was shown as if in sRGB.
-pub const PICTURE_STEP: u16 = 1;
+/// 2: a grey profile's curve read, 2026-12-28. Before it a grey picture
+/// was shown as if under sRGB's.
+pub const PICTURE_STEP: u16 = 2;
 
 const _: () = assert!(THUMB_RECIPE < 0x100 && PICTURE_STEP < 0x80);
 
@@ -35,15 +37,20 @@ pub fn thumb_recipe(path: &std::path::Path) -> u16 {
     }
 }
 
-/// The recipe an entry of the file at `path` may also be read under
-/// when its own misses and the file is out of reach: a picture's
-/// entries kept before [`PICTURE_STEP`] were [`THUMB_RECIPE`]'s, and a
-/// frame on a drive unplugged since shows the picture it had rather
-/// than nothing until the drive is back. None for a raw, and none while
-/// the file can be read, whose entry is made again the new way. A stat
-/// of the file, asked only after the miss.
-pub fn earlier_recipe(path: &std::path::Path) -> Option<u16> {
-    (is_picture_path(path) && file_stat(path).is_none()).then_some(THUMB_RECIPE)
+/// The recipes an entry of the file at `path` may also be read under
+/// when its own misses and the file is out of reach, the latest first:
+/// a picture's entries kept under an earlier [`PICTURE_STEP`], or before
+/// there was one, and a frame on a drive unplugged since shows the
+/// picture it had rather than nothing until the drive is back. None for
+/// a raw, and none while the file can be read, whose entry is made again
+/// the new way. A stat of the file, asked only after the miss.
+pub fn earlier_recipes(path: &std::path::Path) -> impl Iterator<Item = u16> + use<> {
+    let steps = if is_picture_path(path) && file_stat(path).is_none() {
+        PICTURE_STEP
+    } else {
+        0
+    };
+    (0..steps).rev().map(|step| THUMB_RECIPE | step << 8)
 }
 
 /// How much larger than a thumbnail the preview it is made from is

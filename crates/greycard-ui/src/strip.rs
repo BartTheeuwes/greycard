@@ -73,36 +73,6 @@ impl Tiling {
     }
 }
 
-/// Placement of ratings and flags on filmstrip thumbnails. In edge-to-edge
-/// mode (`Tiling::Fitted`), `Below` is rendered as `Photo` because there is no
-/// bottom text row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Ratings {
-    #[default]
-    Below,
-    Photo,
-    Hidden,
-}
-
-impl Ratings {
-    pub const ALL: [Ratings; 3] = [Ratings::Below, Ratings::Photo, Ratings::Hidden];
-
-    /// Serialized name in `settings.json`.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Ratings::Below => "below",
-            Ratings::Photo => "photo",
-            Ratings::Hidden => "hidden",
-        }
-    }
-
-    /// Parse a serialized placement name, returning `None` for unknown values.
-    pub fn named(name: &str) -> Option<Ratings> {
-        Ratings::ALL.into_iter().find(|r| r.name() == name)
-    }
-}
-
 /// Geometry-affecting filmstrip appearance options. In `Tiling::Fitted` mode
 /// `names` and `ratings` are normalized to `false` so equivalent layouts compare
 /// equal in the layout cache.

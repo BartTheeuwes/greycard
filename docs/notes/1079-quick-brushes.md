@@ -178,7 +178,9 @@ Undo of a stroke that also put back the size would change the tool in
 hand. A change to the settings is written onto the current state in
 place, and an Undo, a Redo, a history row, or a snapshot restored carries
 the live settings over to the mask it arrives at. A mask that an Undo
-removed comes back with the settings it had when it went. A state's id
+removed comes back with the settings it had when it went, and so does a
+mask deleted: they are kept with it before it goes, since the save that
+follows has no mask to keep them with. A state's id
 does not cover the settings, since they change under it.
 
 ## Implementation considerations

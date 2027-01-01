@@ -6,6 +6,8 @@ import { PopMenu, PopItem } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
 import { Thumb, ThumbCell, FolderTile, GridHead, GridPlace } from "../structs.slint";
 import { ButtonKeys, CellFit, CellFlag, CellStars, FrameDrag, KindPill, MarkFit, NameTip, ScrollBand, SizeSlider, ThumbBadges, ThumbMarks, ThumbStack, ThumbTag, TipArea } from "../controls.slint";
+import { GridLook } from "../stores/grid-look.slint";
+import { RatingsAndFlagsDisplay } from "../stores/thumb-look.slint";
 import { LoadingCard } from "loading.slint";
 
 // A button on the lightbox's bar: an icon alone on the bar's dark
@@ -220,7 +222,7 @@ export component GridSheet inherits Rectangle {
     function slot-at(x: length, y: length) -> int {
         let col = clamp(round((x - root.grid-left) / root.grid-pitch), 0, root.grid-cols);
         let start = root.grid-row-at(y - root.grid-pad - root.grid-top, root.grid-cell,
-            root.grid-cols, root.thumbs.length, root.grid-head-rows, root.grid-shape);
+            root.grid-cols, root.thumbs.length, root.grid-head-rows, root.grid-label, root.grid-shape);
         return min(max(0, start) + col, root.thumbs.length);
     }
     /// How many frames the selection holds, for the lightbox's bar.
@@ -272,10 +274,10 @@ export component GridSheet inherits Rectangle {
     /// tests: the rows are as tall as the tallest picture in them, so
     /// a row's top is the layout's, under its number `grid-shape`.
     in property <int> grid-shape;
-    pure callback grid-place(int, length, int, [int], int) -> GridPlace;
-    pure callback grid-row-at(length, length, int, int, [int], int) -> int;
+    pure callback grid-place(int, length, int, [int], length, int) -> GridPlace;
+    pure callback grid-row-at(length, length, int, int, [int], length, int) -> int;
     function place(i: int) -> GridPlace {
-        return root.grid-place(i, root.grid-cell, root.grid-cols, root.grid-head-rows, root.grid-shape);
+        return root.grid-place(i, root.grid-cell, root.grid-cols, root.grid-head-rows, root.grid-label, root.grid-shape);
     }
     callback tile-picked(int);
     callback tile-reveal(int);
@@ -498,7 +500,17 @@ export component GridSheet inherits Rectangle {
                     accessible-role: text;
                     accessible-label: h.text;
                     accessible-value: h.count;
-                    Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.border; }
+                    // The heading's rule. With divider lines it is the top
+                    // line of the boxes under it, as wide as they reach,
+                    // so the two never draw side by side.
+                    property <bool> ruled: !root.lightbox && GridLook.dividers;
+                    Rectangle {
+                        x: parent.ruled ? -root.grid-gap / 2 : 0px;
+                        y: parent.height - (parent.ruled ? root.grid-gap / 2 : 1px);
+                        width: parent.width + (parent.ruled ? root.grid-gap + 1px : 0px);
+                        height: 1px;
+                        background: Theme.border;
+                    }
                     HorizontalLayout {
                         padding-left: Theme.space-1;
                         padding-right: Theme.space-1;
@@ -522,7 +534,8 @@ export component GridSheet inherits Rectangle {
                 }
                 // An open stack's band, as Lightroom draws one: a ground
                 // under each member's cell, reaching half the gap to its
-                // neighbors so the run reads as one, its ends rounded.
+                // neighbors so the run reads as one, its ends rounded
+                // unless the cells have divider lines.
                 // Under the cells, so a cell's own ground goes over it:
                 // a second walk of the cells rather than a child of each,
                 // which would be drawn over its cell's ground.
@@ -531,6 +544,7 @@ export component GridSheet inherits Rectangle {
                     property <bool> first: c.thumb.stack-place == 1;
                     property <bool> last: c.thumb.stack-place == c.thumb.stack;
                     property <length> reach: root.grid-gap / 2;
+                    property <length> round: GridLook.dividers ? 0px : Theme.radius-md;
                     visible: !root.lightbox && c.thumb.stack > 0 && c.thumb.stack-open;
                     x: root.grid-left + self.p.col * root.grid-pitch - self.reach;
                     y: root.grid-pad + root.grid-top + self.p.y - self.reach;
@@ -539,10 +553,10 @@ export component GridSheet inherits Rectangle {
                     // The border's tone: about 1.2:1 on the sheet in each
                     // theme, where the base is lost in Light.
                     background: Theme.border;
-                    border-top-left-radius: self.first ? Theme.radius-md : 0;
-                    border-bottom-left-radius: self.first ? Theme.radius-md : 0;
-                    border-top-right-radius: self.last ? Theme.radius-md : 0;
-                    border-bottom-right-radius: self.last ? Theme.radius-md : 0;
+                    border-top-left-radius: self.first ? self.round : 0;
+                    border-bottom-left-radius: self.first ? self.round : 0;
+                    border-top-right-radius: self.last ? self.round : 0;
+                    border-bottom-right-radius: self.last ? self.round : 0;
                 }
                 for c in root.cells: cell := Rectangle {
                     property <int> i: c.row;
@@ -551,10 +565,14 @@ export component GridSheet inherits Rectangle {
                     // square's room, the picture centered in it whatever
                     // its shape, so a row never moves as pictures come.
                     property <GridPlace> p: root.place(i);
-                    // As the strip has it: the set ringed round its
-                    // pictures, the current frame's ring the stronger.
+                    // As the strip has it: the set on a grey ground and
+                    // ringed round its pictures, the current frame's
+                    // ground the stronger.
                     property <bool> on: i == root.selected;
                     property <bool> in-set: on || t.chosen;
+                    // In the set and on a plate, which the lightbox's
+                    // cells do not have.
+                    property <bool> plated: !root.lightbox && self.in-set;
                     // To a screen reader an item of the sheet named as
                     // its tile is, chosen or not, whose press picks it
                     // as a click does.
@@ -572,44 +590,92 @@ export component GridSheet inherits Rectangle {
                     y: root.grid-pad + root.grid-top + self.p.y;
                     width: root.grid-cell;
                     height: self.p.pic + root.grid-label;
-                    // The lines above and below the picture: the name's,
-                    // 18 px, and the stars', the rest of `grid-label`.
-                    // None in the lightbox, where the picture fills the
-                    // cell.
-                    property <length> top-rail: root.lightbox ? 0px : 18px;
-                    property <length> bot-rail: root.lightbox ? 0px : max(0px, root.grid-label - 18px);
+                    // The lines above and below the picture, the name's
+                    // and the stars', each as `GridLook` shows it. None
+                    // in the lightbox, where the picture fills the cell.
+                    property <length> top-rail: root.lightbox ? 0px : GridLook.name-h;
+                    property <length> bot-rail: root.lightbox ? 0px : GridLook.rating-h;
+                    property <bool> rated: !root.lightbox && GridLook.ratings-on;
                     property <length> rail-glyph: clamp(root.grid-cell / 16, 10px, 12px);
-                    border-radius: Theme.radius-md;
+                    // With divider lines the cell is a box: a 1 px line
+                    // down the middle of the gap on each side, where a
+                    // neighbor's line falls too, and a square-cornered
+                    // ground that fills the room inside the lines.
+                    property <bool> ruled: !root.lightbox && GridLook.dividers;
+                    property <length> rule-reach: root.grid-gap / 2;
+                    // A member of an open stack keeps its plate and the
+                    // set's and the hover's grounds inside the cell, so
+                    // the stack's band shows round it.
+                    property <bool> boxed-plate: self.ruled && !(t.stack > 0 && t.stack-open);
+                    property <length> ground-reach: self.boxed-plate ? self.rule-reach - 1px : 0px;
+                    border-radius: self.ruled ? 0px : Theme.radius-md;
                     // The plate: the sheet tinted toward a color label
                     // (`plate-tint`), so a run of one color reads at a
                     // glance across the sheet, or the sheet as it was
                     // (through `transparent`) with none. The hover's
-                    // ground goes over it, in the sibling below, exactly
+                    // ground goes over it, in `veil` below, exactly
                     // as it goes over the plain plate, `hover-veil`
                     // (unlike `hover` itself) being translucent too.
-                    background: t.label == 0 || root.lightbox ? transparent : Theme.plate-tint(Theme.sheet, t.label);
+                    // A cell in the set has no tint: its ground is the
+                    // set's grey, and its label is its ring's color. The
+                    // sheet goes under that grey, or an open stack's
+                    // band behind the cell would shift it.
+                    // With divider lines the plate is the box's, below,
+                    // except on a member of an open stack.
+                    background: self.boxed-plate ? transparent
+                        : CellFit.plate-base(Theme.sheet, !root.lightbox, in-set, t.label);
                     // The lightbox rings the cell, which the picture
                     // fills. The grid rings the picture, below.
-                    border-width: root.lightbox ? (on ? 2px : (in-set ? 1px : 0)) : 0px;
+                    border-width: root.lightbox && in-set ? CellFit.ring : 0px;
                     // On a white surround the blue is lost: the dark one.
-                    // The current frame on the sheet as the strip has it,
-                    // in `accent-text`: the accent on the dark themes,
-                    // Light's darker blue on Light's sheet. The lightbox's
-                    // other grounds are the viewport's, not the theme's,
-                    // and keep the accent.
-                    border-color: root.lightbox && root.ground-light
+                    // The lightbox's other grounds are the viewport's,
+                    // not the theme's, and keep the accent. The rest of
+                    // the set has a ring as wide and a step fainter: the
+                    // lightbox has no ground to tell the two apart.
+                    border-color: root.ground-light
                         ? (on ? Theme.accent-dark : Theme.accent-dark-muted)
-                        : (on ? (root.lightbox ? Theme.accent : Theme.accent-text)
-                            : Theme.accent-muted);
-                    Rectangle {
-                        x: 0;
-                        y: 0;
-                        width: parent.width;
-                        height: parent.height;
+                        : (on ? Theme.accent : Theme.selection-ring);
+                    if cell.ruled: rule := Rectangle {
+                        x: -cell.rule-reach;
+                        y: -cell.rule-reach;
+                        width: parent.width + root.grid-gap + 1px;
+                        height: parent.height + root.grid-gap + 1px;
+                        background: !cell.boxed-plate ? transparent
+                            : CellFit.plate-base(Theme.sheet, true, cell.in-set, t.label);
+                        border-width: 1px;
+                        border-color: Theme.border;
+                    }
+                    // The set's ground, a step past a hovered cell's,
+                    // and the current frame's, a step past that.
+                    // The ring is the same for both, so the ground is
+                    // what says which frame is current.
+                    set-veil := Rectangle {
+                        x: -cell.ground-reach;
+                        y: -cell.ground-reach;
+                        width: parent.width + (cell.boxed-plate ? root.grid-gap - 1px : 0px);
+                        height: parent.height + (cell.boxed-plate ? root.grid-gap - 1px : 0px);
+                        border-radius: parent.border-radius;
+                        background: CellFit.plate-veil(cell.plated, on);
+                    }
+                    veil := Rectangle {
+                        x: -cell.ground-reach;
+                        y: -cell.ground-reach;
+                        width: parent.width + (cell.boxed-plate ? root.grid-gap - 1px : 0px);
+                        height: parent.height + (cell.boxed-plate ? root.grid-gap - 1px : 0px);
                         border-radius: parent.border-radius;
                         background: root.lightbox ? transparent
                             : (ct.has-hover ? Theme.hover-veil : transparent);
                         animate background { duration: Theme.quick; }
+                    }
+                    // A picture drawn faint, rejected or offline, fades to
+                    // the sheet as it does out of the set, not to the
+                    // set's grey, which would fog it.
+                    if cell.plated && CellFit.faint(t.offline, t.flag): Rectangle {
+                        x: parent.pic-x;
+                        y: parent.pic-y;
+                        width: parent.shown-w;
+                        height: parent.shown-h;
+                        background: Theme.sheet;
                     }
                     // In the lightbox, the whole cell: there are no lines
                     // round it, and their room goes to the picture.
@@ -625,20 +691,32 @@ export component GridSheet inherits Rectangle {
                         // lightbox, an edit's picture since replaced,
                         // up until the new one is kept. On the sheet a
                         // rejected frame recedes too.
-                        opacity: t.offline ? 0.4
-                            : (!root.lightbox && t.flag == 2 ? CellFit.rejected-opacity
-                            : (root.lightbox && t.pending ? 0.5 : 1));
+                        opacity: !root.lightbox ? CellFit.picture-opacity(t.offline, t.flag)
+                            : (t.offline ? CellFit.offline-opacity : (t.pending ? 0.5 : 1));
                     }
-                    // The set's ring and the current frame's, round the
-                    // picture itself and not the lines above and below.
-                    if !root.lightbox && in-set: Rectangle {
-                        x: parent.pic-x - 2px;
-                        y: parent.pic-y - 2px;
-                        width: parent.shown-w + 4px;
-                        height: parent.shown-h + 4px;
+                    // The ring of every frame in the set, round the
+                    // picture itself and not the lines above and below,
+                    // at full strength: the accent, or a labeled frame's
+                    // label, which its plate does not carry in the set.
+                    // The ring's edge against the set's ground, a line
+                    // outside it, where the palette has one.
+                    if cell.plated: Rectangle {
+                        x: parent.pic-x - CellFit.ring - CellFit.ring-edge;
+                        y: parent.pic-y - CellFit.ring - CellFit.ring-edge;
+                        width: parent.shown-w + 2 * (CellFit.ring + CellFit.ring-edge);
+                        height: parent.shown-h + 2 * (CellFit.ring + CellFit.ring-edge);
+                        border-radius: Theme.radius-sm + CellFit.ring-edge;
+                        border-width: CellFit.ring-edge;
+                        border-color: Theme.ring-edge;
+                    }
+                    if cell.plated: Rectangle {
+                        x: parent.pic-x - CellFit.ring;
+                        y: parent.pic-y - CellFit.ring;
+                        width: parent.shown-w + 2 * CellFit.ring;
+                        height: parent.shown-h + 2 * CellFit.ring;
                         border-radius: Theme.radius-sm;
-                        border-width: on ? 2px : 1px;
-                        border-color: on ? Theme.accent-text : Theme.accent-muted;
+                        border-width: CellFit.ring;
+                        border-color: CellFit.ring-color(true, on, t.label);
                     }
                     if t.failed: Rectangle {
                         x: Theme.space-1;
@@ -706,7 +784,7 @@ export component GridSheet inherits Rectangle {
                     // extension, cut short in its middle to the cell,
                     // and its kind at its right, "NEF", or "NEF + JPG"
                     // for a raw with the camera's JPEG beside it.
-                    if !root.lightbox: Rectangle {
+                    if !root.lightbox && GridLook.names: Rectangle {
                         x: Theme.space-1;
                         y: cell.name-y;
                         width: cell.box-w;
@@ -724,7 +802,7 @@ export component GridSheet inherits Rectangle {
                             visible: t.kind != "";
                             kind: t.kind;
                             paired: t.paired;
-                            lit: on;
+                            lit: in-set;
                             glyph: CellFit.badge-glyph;
                             x: parent.width - self.width;
                             y: (parent.height - self.height) / 2;
@@ -822,7 +900,7 @@ export component GridSheet inherits Rectangle {
                     // name at its top left, the status marks at its top
                     // right.
                     cell-marks := ThumbMarks {
-                        visible: !root.lightbox && self.any;
+                        visible: !root.lightbox && GridLook.marks && self.any;
                         x: cell.pic-x + cell.shown-w - self.width - 3px;
                         y: cell.pic-y + 3px;
                         edited: t.edited;
@@ -837,7 +915,7 @@ export component GridSheet inherits Rectangle {
                     // Under the pointer, what the marks say of the
                     // picture: the cell's press reads the pointer, so
                     // the marks take none.
-                    if cell-marks.visible: NameTip {
+                    if cell-marks.visible: marks-tip := NameTip {
                         x: cell-marks.x;
                         y: cell-marks.y;
                         width: cell-marks.width;
@@ -1021,63 +1099,105 @@ export component GridSheet inherits Rectangle {
                     // pointer the stars and both flags show, to be set by
                     // a click, as the frame menu's Rating, Pick and
                     // Reject set them.
-                    property <bool> live: !root.lightbox && (ct.has-hover || cell-stars.hovered || cell-flag.hovered);
-                    // Where the two flags the pointer shows start, and
-                    // whether five stars fit before them at the smallest
-                    // they are drawn. On a narrow cell beside a stack's
-                    // control they may not, and then the flags give way
-                    // under the pointer (the frame menu and the keys
-                    // still set them).
-                    property <length> flag-glyph: min(self.rail-glyph, CellFit.max-glyph);
-                    property <length> flags-at: cell-stack.x - (t.stack > 1 ? CellFit.stack-gap : 0px)
-                        - CellFit.flags-width(self.flag-glyph);
-                    property <length> stars-room: self.flags-at - CellFit.stars-gap - Theme.space-1;
-                    property <bool> flags-fit: CellFit.stars-fit(self.stars-room, root.meta-stars);
-                    cell-stars := CellStars {
-                        visible: !root.lightbox;
+                    if cell.rated: Rectangle {
                         x: Theme.space-1;
-                        y: cell.bot-y + (cell.bot-rail - self.height) / 2;
-                        // None drawn in the lightbox.
-                        rating: root.lightbox ? 0 : t.rating;
-                        stars: root.meta-stars;
-                        live: cell.live;
-                        menu-up: root.menu-shown();
-                        // Scale with cell size while shrinking before colliding with hovered flags.
-                        glyph: min(clamp(root.grid-cell / 16, CellFit.grid-star-glyph, CellFit.max-glyph),
-                            CellFit.stars-glyph(cell.stars-room, root.meta-stars));
-                        rated(n) => {
-                            root.focus-keys();
-                            root.cell-meta(i, "rating", n);
+                        y: cell.bot-y;
+                        width: cell.box-w;
+                        height: cell.bot-rail;
+                        property <bool> live: ct.has-hover || cell-stars.hovered || cell-flag.hovered;
+                        // Where the two flags the pointer shows start, and
+                        // whether five stars fit before them at the smallest
+                        // they are drawn. On a narrow cell beside a stack's
+                        // control they may not, and then the flags give way
+                        // under the pointer (the frame menu and the keys
+                        // still set them).
+                        property <length> flag-glyph: min(cell.rail-glyph, CellFit.max-glyph);
+                        property <length> flags-at: cell-stack.x - (t.stack > 1 ? CellFit.stack-gap : 0px)
+                            - CellFit.flags-width(self.flag-glyph);
+                        property <length> stars-room: self.flags-at - CellFit.stars-gap;
+                        property <bool> flags-fit: CellFit.stars-fit(self.stars-room, root.meta-stars);
+                        cell-stars := CellStars {
+                            x: 0;
+                            y: (parent.height - self.height) / 2;
+                            rating: t.rating;
+                            stars: root.meta-stars;
+                            lit: cell.in-set;
+                            live: parent.live;
+                            menu-up: root.menu-shown();
+                            // Scale with cell size while shrinking before colliding with hovered flags.
+                            glyph: min(clamp(root.grid-cell / 16, CellFit.grid-star-glyph, CellFit.max-glyph),
+                                CellFit.stars-glyph(parent.stars-room, root.meta-stars));
+                            rated(n) => {
+                                root.focus-keys();
+                                root.cell-meta(i, "rating", n);
+                            }
+                        }
+                        // Open stacks place the collapse button on the top member only.
+                        cell-stack := ThumbStack {
+                            flat: true;
+                            top-only: true;
+                            lit: cell.in-set;
+                            ground: Theme.sheet;
+                            x: parent.width - self.width;
+                            y: (parent.height - self.height) / 2;
+                            count: t.stack;
+                            place: t.stack-place;
+                            open: t.stack-open;
+                            glyph: CellFit.badge-glyph;
+                            clicked => {
+                                root.focus-keys();
+                                root.stack-clicked(i);
+                            }
+                        }
+                        cell-flag := CellFlag {
+                            shown: parent.flags-fit || !parent.live;
+                            x: cell-stack.x - self.width - (t.stack > 1 ? CellFit.stack-gap : 0px);
+                            y: (parent.height - self.height) / 2;
+                            flag: t.flag;
+                            lit: cell.in-set;
+                            live: parent.live && parent.flags-fit;
+                            menu-up: root.menu-shown();
+                            glyph: parent.flag-glyph;
+                            flagged(f) => {
+                                root.focus-keys();
+                                root.cell-meta(i, "flag", f);
+                            }
                         }
                     }
-                    // Open stacks place the collapse button on the top member only.
-                    cell-stack := ThumbStack {
-                        visible: !root.lightbox && t.stack > 1;
-                        flat: true;
-                        top-only: true;
-                        x: Theme.space-1 + cell.box-w - self.width;
-                        y: cell.bot-y + (cell.bot-rail - self.height) / 2;
-                        count: t.stack;
-                        place: t.stack-place;
-                        open: t.stack-open;
-                        glyph: CellFit.badge-glyph;
-                        clicked => {
-                            root.focus-keys();
-                            root.stack-clicked(i);
+                    // With no line below the picture, on its foot: the
+                    // stack's control at the right, so a stack still
+                    // opens by a click, and at the left the rating and
+                    // flag as a badge when they are shown on the frame.
+                    // The badge gives way where the two do not fit side
+                    // by side.
+                    if !root.lightbox && !GridLook.ratings-on
+                        && (t.stack > 1 || (GridLook.ratings == RatingsAndFlagsDisplay.photo && (t.rating > 0 || t.flag > 0))): Rectangle {
+                        x: cell.pic-x;
+                        y: cell.pic-y;
+                        width: cell.shown-w;
+                        height: cell.shown-h;
+                        over-stack := ThumbStack {
+                            glyph: MarkFit.glyph(root.grid-cell);
+                            x: parent.width - self.width - 3px;
+                            y: parent.height - self.height - 3px;
+                            count: t.stack;
+                            place: t.stack-place;
+                            open: t.stack-open;
+                            clicked => {
+                                root.focus-keys();
+                                root.stack-clicked(i);
+                            }
                         }
-                    }
-                    cell-flag := CellFlag {
-                        visible: !root.lightbox;
-                        shown: cell.flags-fit || !cell.live;
-                        x: cell-stack.x - self.width - (t.stack > 1 ? CellFit.stack-gap : 0px);
-                        y: cell.bot-y + (cell.bot-rail - self.height) / 2;
-                        flag: t.flag;
-                        live: cell.live && cell.flags-fit;
-                        menu-up: root.menu-shown();
-                        glyph: cell.flag-glyph;
-                        flagged(f) => {
-                            root.focus-keys();
-                            root.cell-meta(i, "flag", f);
+                        over-marks := ThumbBadges {
+                            visible: GridLook.ratings == RatingsAndFlagsDisplay.photo && (t.rating > 0 || t.flag > 0)
+                                && self.width + 6px + (t.stack > 1 ? over-stack.width + 3px : 0px) <= parent.width;
+                            x: 3px;
+                            y: parent.height - self.height - 3px;
+                            rating: t.rating;
+                            flag: t.flag;
+                            stars: root.meta-stars;
+                            counted: true;
+                            glyph: MarkFit.glyph(root.grid-cell);
                         }
                     }
                     // In the lightbox too, on its tile's picture, which

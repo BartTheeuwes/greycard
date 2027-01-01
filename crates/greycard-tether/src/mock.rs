@@ -70,6 +70,7 @@ pub struct Mock {
     steps: VecDeque<Step>,
     pub transactions: Vec<u32>,
     pub own_session: bool,
+    pub listed: Vec<u16>,
     /// What it says unasked.
     pub events: VecDeque<Event>,
     /// How many steps are left, to be read after it is gone.
@@ -82,6 +83,7 @@ impl Mock {
             steps: steps.into_iter().collect(),
             transactions: Vec::new(),
             own_session: false,
+            listed: Vec::new(),
             events: VecDeque::new(),
             left: Rc::default(),
         }
@@ -150,6 +152,10 @@ impl Transport for Mock {
 
     fn manages_session(&self) -> bool {
         self.own_session
+    }
+
+    fn listed_operations(&mut self) -> Vec<u16> {
+        self.listed.clone()
     }
 }
 

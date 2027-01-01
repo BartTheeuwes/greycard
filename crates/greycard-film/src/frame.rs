@@ -307,6 +307,27 @@ pub struct GrainPlan {
     /// The grained density's share of the film's, the rest the density
     /// before the grain ([`GrainParams::at`]).
     pub share: f32,
+    /// The grain's color at a strength of its own, the share here and
+    /// the layers' swing then its brightness's.
+    pub color: Option<GrainColor>,
+}
+
+/// A grain's color at a strength of its own ([`GrainParams::split`]),
+/// and what tells it from the brightness: a change `x` of the film's
+/// density changes the print's brightness by `weights · x`, and
+/// `neutral` times that is the change of the same brightness and no
+/// color.
+///
+/// Both are read from the print at mid grey ([`balance`]), and serve
+/// every tone: a film and a paper keep their balance along the greys. On
+/// a strong color, where one layer prints on its curve's toe, some of
+/// each part is left in the other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GrainColor {
+    pub share: f32,
+    pub swing: f64,
+    pub weights: [f32; 3],
+    pub neutral: [f32; 3],
 }
 
 impl GrainPlan {
@@ -407,6 +428,9 @@ fn check(sp: &SpatialParams) -> Result<(), Error> {
             && (0.0..=1.0).contains(&g.share)
             && g.swing.is_finite()
             && g.swing >= 1.0
+            && g.color.is_none_or(|c| {
+                (0.0..=1.0).contains(&c.share) && c.swing.is_finite() && c.swing >= 1.0
+            })
             && g.uniformity.iter().all(|u| (0.0..=1.0).contains(u));
         if !ok {
             return bad("grain's settings are not numbers it takes");
@@ -504,7 +528,22 @@ impl Film {
         };
         let grain = match &sp.grain {
             None => None,
-            Some(g) => Some(grain_plan(film, g, px)?),
+            Some(g) => {
+                let mut plan = grain_plan(film, g, px)?;
+                // A print of one color has no color to its grain: the
+                // brightness's strength is all of it.
+                plan.color = g
+                    .color
+                    .filter(|_| !plan.mono)
+                    .and_then(|c| Some((c, balance(&model, params)?)))
+                    .map(|(c, (weights, neutral))| GrainColor {
+                        share: c.share as f32,
+                        swing: c.swing,
+                        weights: weights.map(|v| v as f32),
+                        neutral: neutral.map(|v| v as f32),
+                    });
+                Some(plan)
+            }
         };
         let glare = sp
             .glare
@@ -910,7 +949,87 @@ fn grain_plan(film: &Profile, g: &GrainParams, px: f64) -> Result<GrainPlan, Err
         density_min: g.density_min,
         last: Blur::new(g.blur),
         share: g.share as f32,
+        color: None,
     })
+}
+
+/// The output's luminance [`balance`] reads a print at: where a film's
+/// exposure is matched to put mid grey.
+const BALANCED_AT: f64 = crate::exposure::GREYCARD_GREY_DISPLAY;
+
+/// How far either side of the scene's mid grey [`balance`] looks for
+/// it, in stops.
+const BALANCE_STOPS: f64 = 16.0;
+
+/// How the print answers the film's density about a middle grey, for
+/// [`GrainColor`]: each layer's weight in the output's luminance, and
+/// the density change that moves that luminance by one and leaves the
+/// output's color. The weights are scaled to sum to one, so a change
+/// alike on the three layers is its own size. None for a print of one
+/// color, black and white paper's, which has no such change apart.
+fn balance(m: &Model, params: &Params) -> Option<([f64; 3], [f64; 3])> {
+    const STEP: f64 = 0.01;
+    let luma = params.output.to_xyz()[1];
+    let y = |o: [f64; 3]| (0..3).map(|i| luma[i] * o[i]).sum::<f64>();
+    let output = |d: [f64; 3]| {
+        let d = if m.is_printed() {
+            m.develop_print(m.enlarge(d, Path::Exact))
+        } else {
+            d
+        };
+        m.xyz_to_output(m.scan_xyz(d, Path::Exact))
+    };
+    // The grey of the scene that prints to `BALANCED_AT`: the film's
+    // exposure moves where a given grey lands, and one that prints near
+    // black or white sits where the paper's curves say nothing of the
+    // tones that show. A print that reaches it nowhere is read at its
+    // end nearest.
+    let film = |ev: f64| m.develop(m.expose([crate::pixel::MID_GREY * ev.exp2(); 3]));
+    let (mut lo, mut hi) = (-BALANCE_STOPS, BALANCE_STOPS);
+    for _ in 0..24 {
+        let ev = 0.5 * (lo + hi);
+        if y(output(film(ev))) < BALANCED_AT {
+            lo = ev;
+        } else {
+            hi = ev;
+        }
+    }
+    let d = film(0.5 * (lo + hi));
+    let slopes: [[f64; 3]; 3] = std::array::from_fn(|k| {
+        let moved = |by: f64| {
+            let mut d = d;
+            d[k] += by;
+            output(d)
+        };
+        let (up, down) = (moved(STEP), moved(-STEP));
+        std::array::from_fn(|i| (up[i] - down[i]) / (2.0 * STEP))
+    });
+    let weights = slopes.map(y);
+    let all: f64 = weights.iter().sum();
+    // By rows: each output's change with each layer.
+    let j: crate::color::M3 = std::array::from_fn(|i| std::array::from_fn(|k| slopes[k][i]));
+    let det = (0..3)
+        .map(|k| {
+            let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+            j[0][k] * (j[1][a] * j[2][b] - j[1][b] * j[2][a])
+        })
+        .sum::<f64>();
+    let size: f64 = slopes
+        .iter()
+        .map(|s| s.iter().map(|v| v * v).sum::<f64>().sqrt())
+        .product();
+    if det.is_nan() || det.abs() <= 1e-3 * size {
+        return None;
+    }
+    let o = output(d);
+    let scale = all / y(o);
+    let neutral = crate::color::mulv(&crate::color::inv(&j), o).map(|v| v * scale);
+    let weights = weights.map(|v| v / all);
+    weights
+        .iter()
+        .chain(&neutral)
+        .all(|v| v.is_finite())
+        .then_some((weights, neutral))
 }
 
 /// Scatter and halation on the linear exposure, over `out`.
@@ -969,64 +1088,132 @@ fn grainy(
     out: Rect,
     threads: usize,
 ) -> [Plane; 3] {
-    let mid = out.grow(g.last.reach(), fw, fh);
-    std::array::from_fn(|c| {
-        // The three sublayers' grains at once: the density's place on
-        // its curve found once for all three.
-        let reach = (0..3).map(|sl| g.clouds[sl][c].reach()).max().unwrap_or(0);
-        let at = mid.grow(reach, fw, fh);
-        let sign = if g.positive { -1.0 } else { 1.0 };
-        let sc = g.stream_channel(c);
-        let keys: [u32; 3] =
-            std::array::from_fn(|sl| Rng::key(seed, grain::stream::GRAIN + 3 * sc + sl as u32));
-        let particles = map_pixels(at, threads, |x, y| {
-            let place = Place::on(sign * density[c].at(x, y) as f64, &g.axis[c]);
-            std::array::from_fn(|sl| {
-                let share = place.read(&g.sub[sl][c]);
-                g.layers[sl][c].sample(share, &mut Rng::keyed(keys[sl], x, y))
-            })
+    let drawn =
+        |c: usize, swing: Option<f64>| draw(g, swing, seed, c, density, fw, fh, out, threads);
+    let Some(color) = &g.color else {
+        return std::array::from_fn(|c| {
+            let mut grained = drawn(c, None);
+            if g.share < 1.0 {
+                blend(&mut grained, &density[c].crop(out), g.share);
+            }
+            grained
         });
-        let mut sum = Plane::zeros(mid);
-        for (sl, p) in particles.iter().enumerate() {
-            let blurred = g.clouds[sl][c].apply(p, fw, fh, mid, threads);
-            for (s, v) in crate::spatial::live(&mut sum.data)
-                .iter_mut()
-                .zip(&blurred.data)
-            {
-                *s += v;
+    };
+    // The picture grained at the color's strength, and what the one at
+    // the brightness's has over it in brightness, laid on as a neutral.
+    let mut over = Plane::zeros(out);
+    let mut grained: [Plane; 3] = std::array::from_fn(|c| {
+        let before = density[c].crop(out);
+        let at = |share: f32, swing: f64, had: Option<&Plane>| {
+            if share == 0.0 {
+                return before.clone();
             }
-        }
-        if let Some((sigma, blur)) = &g.micro {
-            let at = mid.grow(blur.reach(), fw, fh);
-            let key = Rng::key(seed, grain::stream::MICRO + sc);
-            let field = map1(at, threads, |x, y| {
-                Rng::keyed(key, x, y).lognormal(1.0, *sigma)
-            });
-            let field = blur.apply(&field, fw, fh, mid, threads);
-            for (s, f) in crate::spatial::live(&mut sum.data)
-                .iter_mut()
-                .zip(&field.data)
-            {
-                *s *= f;
+            let mut p = had.cloned().unwrap_or_else(|| drawn(c, Some(swing)));
+            if share < 1.0 {
+                blend(&mut p, &before, share);
             }
+            p
+        };
+        let swing = g.layers[0][c].swing;
+        // One draw serves both where they swing alike.
+        let one = (swing == color.swing && g.share > 0.0 && color.share > 0.0)
+            .then(|| drawn(c, Some(swing)));
+        let bright = at(g.share, swing, one.as_ref());
+        let colored = at(color.share, color.swing, one.as_ref());
+        let w = color.weights[c];
+        for ((o, b), k) in crate::spatial::live(&mut over.data)
+            .iter_mut()
+            .zip(&bright.data)
+            .zip(&colored.data)
+        {
+            *o += w * (b - k);
         }
-        let dmin = g.density_min[c] as f32;
-        for s in crate::spatial::live(&mut sum.data).iter_mut() {
-            *s -= dmin;
+        colored
+    });
+    for (p, n) in grained.iter_mut().zip(color.neutral) {
+        for (v, o) in crate::spatial::live(&mut p.data).iter_mut().zip(&over.data) {
+            *v += n * o;
         }
-        let mut grained = g.last.apply(&sum, fw, fh, out, threads);
-        if g.share < 1.0 {
-            let s = g.share;
-            let before = density[c].crop(out);
-            for (v, d) in crate::spatial::live(&mut grained.data)
-                .iter_mut()
-                .zip(&before.data)
-            {
-                *v = (1.0 - s) * d + s * *v;
-            }
+    }
+    grained
+}
+
+/// `share` of a grained density, the rest the density `before` it.
+fn blend(grained: &mut Plane, before: &Plane, share: f32) {
+    for (v, d) in crate::spatial::live(&mut grained.data)
+        .iter_mut()
+        .zip(&before.data)
+    {
+        *v = (1.0 - share) * d + share * *v;
+    }
+}
+
+/// Channel `c`'s density with the grain drawn on it, over `out`, each
+/// draw at `swing` or the layers' own.
+#[allow(clippy::too_many_arguments)]
+fn draw(
+    g: &GrainPlan,
+    swing: Option<f64>,
+    seed: u64,
+    c: usize,
+    density: &[Plane; 3],
+    fw: usize,
+    fh: usize,
+    out: Rect,
+    threads: usize,
+) -> Plane {
+    let mid = out.grow(g.last.reach(), fw, fh);
+    // The three sublayers' grains at once: the density's place on its
+    // curve found once for all three.
+    let reach = (0..3).map(|sl| g.clouds[sl][c].reach()).max().unwrap_or(0);
+    let at = mid.grow(reach, fw, fh);
+    let sign = if g.positive { -1.0 } else { 1.0 };
+    let sc = g.stream_channel(c);
+    let layers: [Layer; 3] = std::array::from_fn(|sl| {
+        let l = g.layers[sl][c];
+        Layer {
+            swing: swing.unwrap_or(l.swing),
+            ..l
         }
-        grained
-    })
+    });
+    let keys: [u32; 3] =
+        std::array::from_fn(|sl| Rng::key(seed, grain::stream::GRAIN + 3 * sc + sl as u32));
+    let particles = map_pixels(at, threads, |x, y| {
+        let place = Place::on(sign * density[c].at(x, y) as f64, &g.axis[c]);
+        std::array::from_fn(|sl| {
+            let share = place.read(&g.sub[sl][c]);
+            layers[sl].sample(share, &mut Rng::keyed(keys[sl], x, y))
+        })
+    });
+    let mut sum = Plane::zeros(mid);
+    for (sl, p) in particles.iter().enumerate() {
+        let blurred = g.clouds[sl][c].apply(p, fw, fh, mid, threads);
+        for (s, v) in crate::spatial::live(&mut sum.data)
+            .iter_mut()
+            .zip(&blurred.data)
+        {
+            *s += v;
+        }
+    }
+    if let Some((sigma, blur)) = &g.micro {
+        let at = mid.grow(blur.reach(), fw, fh);
+        let key = Rng::key(seed, grain::stream::MICRO + sc);
+        let field = map1(at, threads, |x, y| {
+            Rng::keyed(key, x, y).lognormal(1.0, *sigma)
+        });
+        let field = blur.apply(&field, fw, fh, mid, threads);
+        for (s, f) in crate::spatial::live(&mut sum.data)
+            .iter_mut()
+            .zip(&field.data)
+        {
+            *s *= f;
+        }
+    }
+    let dmin = g.density_min[c] as f32;
+    for s in crate::spatial::live(&mut sum.data).iter_mut() {
+        *s -= dmin;
+    }
+    g.last.apply(&sum, fw, fh, out, threads)
 }
 
 /// Where a value lies on an increasing axis, to read several curves
@@ -1359,16 +1546,16 @@ mod tests {
 
     #[test]
     fn tiles_and_threads_give_the_whole_frame_bit_for_bit() {
-        for amount in [1.0, 0.5, 2.0] {
-            tiles_and_threads_at(amount);
+        for (amount, color) in [(1.0, 1.0), (0.5, 0.5), (2.0, 2.0), (1.0, 0.25), (0.5, 2.0)] {
+            tiles_and_threads_at(amount, color);
         }
     }
 
-    fn tiles_and_threads_at(amount: f64) {
+    fn tiles_and_threads_at(amount: f64, color: f64) {
         let sp = defaults(30.0);
         let f = film(&SpatialParams {
             halation: sp.halation.map(|h| h.at(amount)),
-            grain: sp.grain.map(|g| g.at(amount)),
+            grain: sp.grain.map(|g| g.split(amount, color)),
             ..sp
         });
         let (w, h) = (61, 45);
@@ -1733,6 +1920,236 @@ mod tests {
         }
     }
 
+    /// The brightness and the color of the grain, each at an amount of
+    /// its own, on each side of the film's: the brightness of the
+    /// density grained at the one and the color of the density grained
+    /// at the other, weighed as the plan says. So neither moves the
+    /// other's part; alike, they are the one amount to the bit; and the
+    /// streams are the ones drawn without.
+    #[test]
+    fn the_grain_splits_into_its_brightness_and_its_color() {
+        let own = GrainParams::default();
+        assert_eq!(own.split(0.5, 0.5), own.at(0.5));
+        assert_eq!(own.split(1.0, 1.0), own);
+        // The strengths of a frame drawn stronger first carry through.
+        assert_eq!(own.at(1.5).split(0.5, 0.5), own.at(1.5).at(0.5));
+        assert_eq!(own.split(0.5, 2.0).at(1.5).color.unwrap().swing, 3.0);
+        assert_eq!(own.split(0.5, 2.0).at(1.5).share, 0.5);
+        assert_eq!(own.split(0.5, 2.0).at(1.5).swing, 1.5);
+        let (w, h) = (96, 64);
+        let r = Rect::new(0, 0, w, h);
+        let mut d = flat(r, [0.5, 0.9, 1.2]);
+        for (i, v) in d[1].data.iter_mut().enumerate() {
+            *v += 0.3 * ((i % w) as f32 / 9.0).sin();
+        }
+        for pixel_um in [5.8, 0.4] {
+            let on = |g: GrainParams| {
+                film(&SpatialParams {
+                    grain: Some(g),
+                    seed: 3,
+                    ..SpatialParams::off(pixel_um)
+                })
+            };
+            for (brightness, color) in [
+                (1.0, 0.0),
+                (0.0, 1.0),
+                (0.5, 0.25),
+                (1.0, 2.0),
+                (2.0, 1.0),
+                (1.5, 0.0),
+                (0.0, 1.5),
+                (1.5, 2.0),
+            ] {
+                let f = on(own.split(brightness, color));
+                let k = f.plans().grain.unwrap().color.unwrap();
+                let got = f.grain(&d, w, h, r, 3);
+                let bright = on(own.at(brightness)).grain(&d, w, h, r, 3);
+                let colored = on(own.at(color)).grain(&d, w, h, r, 3);
+                let part = |p: &[Plane; 3], i: usize| -> f64 {
+                    (0..3).map(|c| f64::from(k.weights[c] * p[c].data[i])).sum()
+                };
+                for i in 0..w * h {
+                    let (y, yc) = (part(&bright, i), part(&colored, i));
+                    for c in 0..3 {
+                        let n = f64::from(k.neutral[c]);
+                        let want = f64::from(colored[c].data[i]) + n * (y - yc);
+                        let v = f64::from(got[c].data[i]);
+                        assert!(
+                            (v - want).abs() < 2e-5,
+                            "{pixel_um} {brightness} {color}: {v} {want}"
+                        );
+                    }
+                    let v = part(&got, i);
+                    assert!((v - y).abs() < 2e-5, "{brightness} {color}: {v} {y}");
+                }
+            }
+        }
+    }
+
+    /// Printed, the split is what it is called: with no color the grain
+    /// of a grey is grey and as strong in brightness as before, and with
+    /// no brightness it is all color. A slide scanned likewise. So at
+    /// the greys about the print's middle, wherever the film's exposure
+    /// puts them: three stops either way, the print's light or the
+    /// slide's own.
+    #[test]
+    fn the_printed_grain_is_brightness_and_color_apart() {
+        let pack = crate::testing::synthetic_pack_for_frames();
+        let luma = Params::new().output.to_xyz()[1];
+        for (stock, scan_film, exposure) in [("test_film", false), ("test_slide", true)]
+            .into_iter()
+            .flat_map(|(s, scan)| [-3.0, 0.0, 3.0].map(|e| (s, scan, e)))
+        {
+            let mut p = Params {
+                scan_film,
+                ..Params::new()
+            };
+            if scan_film {
+                p.exposure_ev += exposure;
+            } else {
+                p.print_exposure *= f64::exp2(-exposure);
+            }
+            // The scene's grey that prints nearest the middle, in stops.
+            let m = Model::new(&pack, stock, "test_paper", &p).unwrap();
+            let middle = (-240..=240)
+                .map(|i| f64::from(i) / 20.0)
+                .min_by(|a, b| {
+                    let off = |stops: f64| {
+                        let o = m.render([0.18 * stops.exp2(); 3], Path::Table);
+                        let y: f64 = (0..3).map(|i| luma[i] * o[i]).sum();
+                        (y - BALANCED_AT).abs()
+                    };
+                    off(*a).total_cmp(&off(*b))
+                })
+                .unwrap() as f32;
+            // The relative rms of the luma, and of the channels' about it.
+            let noise = |g: GrainParams, stops: f32| {
+                let sp = SpatialParams {
+                    grain: Some(g),
+                    seed: 3,
+                    ..SpatialParams::off(5.8)
+                };
+                let f = Film::new(&pack, stock, "test_paper", &p, &sp).unwrap();
+                let (w, h) = (128, 128);
+                let img = Image {
+                    w,
+                    h,
+                    data: vec![0.18 * stops.exp2(); w * h * 3],
+                };
+                let flat = f.model().render([f64::from(img.data[0]); 3], Path::Table);
+                let (mut l, mut c) = (Vec::new(), Vec::new());
+                for v in f.render(&img, Path::Table, 4).data.chunks(3) {
+                    let q: [f64; 3] = std::array::from_fn(|i| f64::from(v[i]) / flat[i] - 1.0);
+                    let y = (0..3).map(|i| luma[i] * f64::from(v[i])).sum::<f64>()
+                        / (0..3).map(|i| luma[i] * flat[i]).sum::<f64>()
+                        - 1.0;
+                    l.push(y as f32);
+                    c.extend(q.map(|q| (q - y) as f32));
+                }
+                (stats(&l).1.sqrt(), stats(&c).1.sqrt())
+            };
+            let own = GrainParams::default();
+            for stops in [-0.5, 0.0, 0.5].map(|s| middle + s) {
+                let (l, c) = noise(own, stops);
+                let (l0, c0) = noise(own.split(1.0, 0.0), stops);
+                let (l1, c1) = noise(own.split(0.0, 1.0), stops);
+                println!(
+                    "{stock} {exposure:+} {stops}: {l:.4} {c:.4}; no color {l0:.4} {c0:.4}; \
+                     no brightness {l1:.4} {c1:.4}"
+                );
+                assert!(
+                    (l0 / l - 1.0).abs() < 0.05 && c0 < 0.1 * c,
+                    "{stock} {exposure} {stops}"
+                );
+                assert!(
+                    (c1 / c - 1.0).abs() < 0.05 && l1 < 0.1 * l,
+                    "{stock} {exposure} {stops}"
+                );
+            }
+        }
+    }
+
+    /// The grain not split, and split at amounts alike, to the bit: the
+    /// density each amount made before there was a split. The numbers
+    /// are the draws' own, on `libm` and plain arithmetic, so they are
+    /// the same on every platform. One that moves here moves the grain
+    /// of every picture with a film: a change to make on purpose.
+    #[test]
+    fn the_grain_not_split_is_what_it_was() {
+        let pack = pack();
+        let (w, h) = (96, 64);
+        let r = Rect::new(0, 0, w, h);
+        let mut d = flat(r, [0.5, 0.9, 1.2]);
+        for (c, p) in d.iter_mut().enumerate() {
+            for (i, v) in p.data.iter_mut().enumerate() {
+                *v += (i % w) as f32 / 128.0 + ((i / w + c) % 4) as f32 / 16.0;
+            }
+        }
+        let hash = |g: &GrainParams, pixel_um: f64| {
+            let plan = grain_plan(&pack.profiles["test_film"], g, pixel_um).unwrap();
+            assert!(plan.color.is_none());
+            grainy(&plan, 3, &d, w, h, r, 3)
+                .iter()
+                .flat_map(|p| &p.data)
+                .fold(0xcbf2_9ce4_8422_2325_u64, |k, v| {
+                    (k ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3)
+                })
+        };
+        let own = GrainParams::default();
+        let mut got = Vec::new();
+        for pixel_um in [5.8, 0.4] {
+            for amount in [0.3, 1.0, 1.5] {
+                got.push(hash(&own.at(amount), pixel_um));
+                let alike = hash(&own.split(amount, amount), pixel_um);
+                assert_eq!(alike, got[got.len() - 1], "{pixel_um} {amount}");
+            }
+        }
+        let want = [
+            0xc744_22da_6657_117f,
+            0xd940_2e20_a20e_bc90,
+            0x2faf_2a8c_efb9_c4a8,
+            0xf6d4_8c0b_7766_298c,
+            0xb43a_73ea_2b09_b671,
+            0x6876_5462_7d94_bd30,
+        ];
+        assert_eq!(got, want, "{got:#018x?}");
+    }
+
+    /// A print of one color has one strength of grain, its brightness's:
+    /// a black and white film's, one emulsion, and a color film's on
+    /// black and white paper.
+    #[test]
+    fn a_print_of_one_color_has_no_color_grain() {
+        let pack = crate::testing::synthetic_pack_bw_on_color();
+        let sp = |p: &str, g: GrainParams| SpatialParams {
+            grain: Some(g),
+            ..SpatialParams::for_film(&pack.profiles[p], 30.0, 42)
+        };
+        let own = GrainParams::default();
+        let img = scene(61, 45);
+        let render = |film: &str, print: &str, g| {
+            let f = Film::new(&pack, film, print, &Params::new(), &sp(film, g)).unwrap();
+            assert!(f.plans().grain.unwrap().color.is_none(), "{film} {print}");
+            f.render(&img, Path::Folded, 3)
+        };
+        for print in ["test_bw_print", "test_color_paper"] {
+            assert_eq!(
+                render("test_bw", print, own.split(0.5, 2.0)),
+                render("test_bw", print, own.at(0.5)),
+            );
+        }
+        let mut pack = crate::testing::synthetic_pack_for_frames();
+        let bw = crate::testing::synthetic_pack_bw();
+        pack.profiles
+            .insert("test_bw_print".into(), bw.profiles["test_bw_print"].clone());
+        let split = SpatialParams {
+            grain: Some(own.split(0.5, 2.0)),
+            ..SpatialParams::off(6.0)
+        };
+        let f = Film::new(&pack, "test_film", "test_bw_print", &Params::new(), &split).unwrap();
+        assert!(f.plans().grain.unwrap().color.is_none());
+    }
+
     /// Fine detail under the grain softens as the amount rises to the
     /// film's own and no further past it, and never turns over, where a
     /// blend carried past 1 would: stripes two pixels apart, the
@@ -1937,15 +2354,17 @@ mod tests {
     #[test]
     fn any_input_renders_finite_and_never_panics() {
         for amount in [1.0, 0.5, 2.0] {
-            any_input_at(amount);
+            for color in [amount, 0.0, 1.5] {
+                any_input_at(amount, color);
+            }
         }
     }
 
-    fn any_input_at(amount: f64) {
+    fn any_input_at(amount: f64, color: f64) {
         let sp = defaults(20.0);
         let f = film(&SpatialParams {
             halation: sp.halation.map(|h| h.at(amount)),
-            grain: sp.grain.map(|g| g.at(amount)),
+            grain: sp.grain.map(|g| g.split(amount, color)),
             ..sp
         });
         for (w, h) in [(0, 0), (1, 1), (1, 7), (7, 1), (3, 3)] {
@@ -2021,6 +2440,14 @@ mod tests {
         for swing in [0.5, f64::NAN, f64::INFINITY] {
             let mut sp = defaults(6.0);
             sp.grain.as_mut().unwrap().swing = swing;
+            assert!(matches!(
+                Film::new(&pack, "test_film", "test_paper", &Params::new(), &sp),
+                Err(Error::Params(_))
+            ));
+        }
+        for (share, swing) in [(1.1, 1.0), (f64::NAN, 1.0), (1.0, 0.5), (1.0, f64::NAN)] {
+            let mut sp = defaults(6.0);
+            sp.grain.as_mut().unwrap().color = Some(grain::Strength { share, swing });
             assert!(matches!(
                 Film::new(&pack, "test_film", "test_paper", &Params::new(), &sp),
                 Err(Error::Params(_))

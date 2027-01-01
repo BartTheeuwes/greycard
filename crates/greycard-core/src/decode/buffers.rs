@@ -53,6 +53,11 @@ pub(crate) const CLASS: u64 = 16 << 20;
 /// The most the buffers alive at once may hold, whatever the machine.
 const MOST: u64 = 2 << 30;
 
+/// The most a buffer or a file read whole is counted as: more than any
+/// address space of ours holds. A longer one is refused before it waits
+/// at the gate, and the counts cannot run over.
+const MOST_HELD: u64 = 1 << 48;
+
 /// How long a pooled buffer is kept unused.
 const IDLE: Duration = Duration::from_secs(30);
 
@@ -180,7 +185,7 @@ pub fn hold_all_but(free: u64) -> impl Drop {
 /// line behind a full gate.
 #[cfg(feature = "testing")]
 pub fn take_in_line(len: usize) -> impl Drop {
-    global().take(len)
+    global().take(len).expect("a buffer")
 }
 
 /// A buffer pooled and unused past [`IDLE`] already, for another
@@ -269,6 +274,13 @@ pub fn said() -> String {
     global().said()
 }
 
+/// The error for a buffer of `len` bytes the system has not got, said in
+/// the log.
+fn none_to_be_had(len: usize) -> std::io::Error {
+    log::warn!("no buffer of {len} bytes, a file's length, to be had");
+    std::io::ErrorKind::OutOfMemory.into()
+}
+
 fn mib(bytes: u64) -> u64 {
     bytes.div_ceil(1 << 20)
 }
@@ -334,22 +346,51 @@ impl Buffers {
     }
 
     /// A buffer of `len` bytes, all zeros, from the pool or the system,
-    /// once the gate lets it in.
-    pub(crate) fn take(&'static self, len: usize) -> Taken {
+    /// once the gate lets it in. An error where the system has none that
+    /// long: `len` is what the file says of itself.
+    pub(crate) fn take(&'static self, len: usize) -> std::io::Result<Taken> {
+        if len as u64 > MOST_HELD {
+            return Err(none_to_be_had(len));
+        }
         let cap = usize::try_from((len as u64).div_ceil(CLASS) * CLASS).unwrap_or(len);
         let (pooled, bytes, aside) = self.admit(cap as u64, true);
-        let mut vec = pooled.unwrap_or_else(|| vec![0; cap]);
-        let cap = vec.len();
+        // Its place at the gate, given back if no buffer is had.
+        let mut place = Permit(Some(Lease::new(
+            self,
+            bytes,
+            pooled.as_ref().map_or(cap, Vec::len),
+            aside,
+        )));
+        let mut vec = match pooled {
+            Some(vec) => vec,
+            None => crate::fs::zeroed(cap).map_err(|_| none_to_be_had(len))?,
+        };
         vec.truncate(len);
-        Taken {
+        Ok(Taken {
             vec,
-            lease: Some(Lease::new(self, bytes, cap, aside)),
+            lease: place.0.take(),
+        })
+    }
+
+    /// [`Buffers::take`] for one use: a buffer of `len` bytes and no
+    /// more, not from the pool, and let go when it drops.
+    pub(crate) fn take_unpooled(&'static self, len: usize) -> std::io::Result<Taken> {
+        if len as u64 > MOST_HELD {
+            return Err(none_to_be_had(len));
         }
+        let (_, bytes, aside) = self.admit(len as u64, false);
+        // Its place at the gate, given back if no buffer is had.
+        let mut place = Permit(Some(Lease::new(self, bytes, 0, aside)));
+        let vec = crate::fs::zeroed(len).map_err(|_| none_to_be_had(len))?;
+        Ok(Taken {
+            vec,
+            lease: place.0.take(),
+        })
     }
 
     /// Leave for a file of `bytes` read whole, once the gate lets it in.
     pub(crate) fn permit(&'static self, bytes: u64) -> Permit {
-        let (_, bytes, aside) = self.admit(bytes, false);
+        let (_, bytes, aside) = self.admit(bytes.min(MOST_HELD), false);
         Permit(Some(Lease::new(self, bytes, 0, aside)))
     }
 
@@ -454,6 +495,7 @@ impl Buffers {
     /// [`reserve`]'s place: `bytes` counted now if they fit with nobody
     /// waiting, else none.
     fn try_reserve(&'static self, bytes: u64) -> Option<Permit> {
+        let bytes = bytes.min(MOST_HELD);
         let me = std::thread::current().id();
         let mut s = self.lock();
         let gone = s.expire();
@@ -598,7 +640,7 @@ struct Lease {
     bytes: u64,
     holder: ThreadId,
     /// The buffer's full length, as allocated: every byte of it was
-    /// zeroed then.
+    /// zeroed then. 0 for one that is not pooled.
     cap: usize,
     written: Vec<Range<usize>>,
     /// Set aside from the budget's count ([`aside`], [`Filled::set_aside`]).
@@ -619,13 +661,13 @@ impl Lease {
 
     /// Given back, with the buffer when it was got back whole.
     fn finish(self, back: Option<Vec<u8>>) {
-        let back = back.map(|mut v| {
+        let back = back.filter(|_| self.cap != 0).map(|mut v| {
             for r in &self.written {
                 v[r.clone()].fill(0);
             }
             assert!(self.cap <= v.capacity());
             // SAFETY: `v` was allocated `cap` bytes long and zeroed
-            // (`vec![0; cap]`) and then only truncated, which neither
+            // (`fs::zeroed`) and then only truncated, which neither
             // writes nor drops a `u8`. The bytes past its length were
             // never reachable for writing since (rawler is given the
             // `Vec` behind an `Arc`, read-only, and we wrote only through
@@ -726,7 +768,8 @@ impl Drop for Taken {
 }
 
 /// A [`Taken`] buffer written and shared with the decoder: back to the
-/// pool when it drops, if the decoder holds none of it by then.
+/// pool when it drops, if it is pooled and the decoder holds none of it
+/// by then.
 pub(crate) struct Filled {
     vec: Option<Arc<Vec<u8>>>,
     lease: Option<Lease>,

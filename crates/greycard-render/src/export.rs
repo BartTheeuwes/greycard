@@ -744,7 +744,7 @@ fn mix(mut h: u32) -> u32 {
     h
 }
 
-/// Output sharpening: how much a downsized export is sharpened after
+/// Output sharpening: how much a resized export is sharpened after
 /// its resize, which softens it. The capture sharpening's
 /// deconvolution (§21) again, on the small picture, under a point
 /// spread that is the resize's rather than the lens's.
@@ -777,9 +777,11 @@ impl Sharpen {
     /// A Lanczos downsize leaves a point spread of about half a pixel,
     /// so the radius sits near the narrowest the deconvolution
     /// assumes, and the levels differ mostly in how far it iterates;
-    /// the contrast threshold is measured on the small picture as the
+    /// the contrast threshold is measured on the resized picture as the
     /// capture sharpening measures its own, so its flat parts keep
-    /// their grain.
+    /// their grain. An enlarging takes the same: at 1.25, 1.5, and 2
+    /// times, the radius nearest to the picture from before it was made
+    /// smaller by as much was 0.45 to 0.7.
     pub fn options(self) -> Option<sharpen::SharpenOptions> {
         let (radius, iterations) = match self {
             Sharpen::Off => return None,
@@ -796,6 +798,45 @@ impl Sharpen {
             level_scale: 1.0,
             pixels_per_site: 1.0,
         })
+    }
+}
+
+/// How much larger than the picture an export at its own size is made.
+/// Fixed steps, by the same Lanczos as the downsize: it draws the
+/// picture's pixels over more of them and adds no detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Enlarge {
+    #[default]
+    Off,
+    X125,
+    X150,
+    X200,
+}
+
+impl Enlarge {
+    pub const ALL: [Enlarge; 4] = [Enlarge::Off, Enlarge::X125, Enlarge::X150, Enlarge::X200];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Enlarge::Off => "Off",
+            Enlarge::X125 => "1.25x",
+            Enlarge::X150 => "1.5x",
+            Enlarge::X200 => "2x",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.name() == name)
+    }
+
+    /// Each side of the export over the picture's.
+    pub fn factor(self) -> f64 {
+        match self {
+            Enlarge::Off => 1.0,
+            Enlarge::X125 => 1.25,
+            Enlarge::X150 => 1.5,
+            Enlarge::X200 => 2.0,
+        }
     }
 }
 
@@ -838,8 +879,11 @@ pub struct Settings {
     /// JPEG quality, 1 to 100.
     pub quality: u8,
     /// The long side in pixels; none is the picture's own size. Never
-    /// enlarges.
+    /// enlarges: [`Settings::enlarge`] does.
     pub long_edge: Option<u32>,
+    /// How much larger than its own size the picture is made; read only
+    /// where `long_edge` asks for no size.
+    pub enlarge: Enlarge,
     pub space: Output,
     /// Write the space's ICC profile into the file. Only an sRGB file
     /// may go without one: any other space writes it whatever this
@@ -877,6 +921,7 @@ impl Default for Settings {
             format: Format::Jpeg,
             quality: 92,
             long_edge: None,
+            enlarge: Enlarge::Off,
             space: Space::Srgb.into(),
             embed_profile: true,
             sharpen: Sharpen::Standard,
@@ -889,10 +934,13 @@ impl Default for Settings {
     }
 }
 
+/// The sheet's name for the picture's own size.
+pub const FULL: &str = "Full";
+
 /// The sizes the panel offers, by name; `CUSTOM` beside them takes
 /// its pixels from a field.
 pub const SIZES: [(&str, Option<u32>); 4] = [
-    ("Full", None),
+    (FULL, None),
     ("4096", Some(4096)),
     ("2048", Some(2048)),
     ("1024", Some(1024)),
@@ -1172,6 +1220,9 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
         .filter(|s| {
             crate::detail::fits((s.width, s.height), image.width, image.height, "the export")
         });
+    // The size the resize takes the picture to, none when it keeps its
+    // own.
+    let size = settings.resized(image.width, image.height);
     // The bands with the picture through its resize, when one reads
     // them and they are the picture's size.
     let detail = detail
@@ -1188,18 +1239,13 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
                 "the export",
             )
         });
-    let mut detail_fitted = detail.and_then(|(d, meta)| {
-        d.fit(
-            settings.long_edge,
-            sample.is_some(),
-            image,
-            meta.sharpened,
-            meta.pedestal,
-        )
-    });
+    let mut detail_fitted = detail
+        .and_then(|(d, meta)| d.fit(size, sample.is_some(), image, meta.sharpened, meta.pedestal));
     let sample_fitted = match &detail_fitted {
         Some(d) => d.sample.clone(),
-        None => sample.and_then(|s| fit(s, settings.long_edge).map(std::sync::Arc::new)),
+        None => sample
+            .zip(size)
+            .and_then(|(s, (w, h))| fit_exact(s, w, h).map(std::sync::Arc::new)),
     };
     let fitted;
     // Without that picture the range masks read the one from before
@@ -1207,7 +1253,7 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     // the viewport does (`finish::sample`); kept only when one reads it.
     let unsharpened;
     let mut sampled = sample_fitted.as_deref().or(sample);
-    let image = match fit(image, settings.long_edge) {
+    let image = match size.and_then(|(w, h)| fit_exact(image, w, h)) {
         Some(mut f) => {
             // At the scene's exposure, as the capture sharpen reads a
             // merge's levels.
@@ -1246,8 +1292,9 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     };
     let global = finish::Baked::global(edit, kind)
         .with_profile_tone(crate::profile_tone::ProfileTone::of(edit, loader));
-    // The light that acts: with its section off, no exposure.
-    let stops = global.source.baseline(&global.light) + global.light.exposure;
+    // The light that acts: with its section off, no exposure. Over a
+    // film's print, what the film took of the scene.
+    let stops = global.source.baseline(&global.light) + global.light.exposure + kind.region_stops();
     let (sw, sh) = (source.0 as f32, source.1 as f32);
     let locals: Vec<finish::Local> = edit
         .adjustments
@@ -1257,6 +1304,9 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
             let rasters = finish::rasterize(&a.mask, sh / sw, |i| learned.get(&(a.id, i)).cloned());
             let mut local =
                 finish::Local::of(a, sh / sw, rasters, white).with_depth(learned.depth.as_ref());
+            // A mask nothing could make: nothing it would have kept
+            // out of is changed.
+            local.hold_back(|_, _| false);
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {
@@ -1710,12 +1760,19 @@ pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
             &credit.creator,
             &credit.copyright,
             credit.status.marked(),
-            [
-                &credit.usage_terms,
-                &credit.rights_url,
-                &credit.email,
-                &credit.website,
-            ],
+            greycard_core::exif::Terms {
+                usage_terms: &credit.usage_terms,
+                web_statement: &credit.rights_url,
+                email: &credit.email,
+                website: &credit.website,
+                phone: &credit.phone,
+                address: &credit.address,
+                contact_city: &credit.contact_city,
+                contact_region: &credit.contact_region,
+                contact_postcode: &credit.contact_postcode,
+                contact_country: &credit.contact_country,
+                data_mining: &credit.data_mining,
+            },
         )
         .with_frame(
             &meta.title,
@@ -1740,6 +1797,25 @@ pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
 }
 
 impl Settings {
+    /// The size a picture of `width` by `height` is resized to: down to
+    /// the long edge asked for, or up by [`Settings::enlarge`] where
+    /// none is; none when it keeps its own.
+    pub fn resized(&self, width: usize, height: usize) -> Option<(u32, u32)> {
+        if self.long_edge.is_some() {
+            return fit_size(width, height, self.long_edge);
+        }
+        if self.enlarge == Enlarge::Off {
+            return None;
+        }
+        let side = |n: usize| (n as f64 * self.enlarge.factor()).round() as u32;
+        Some((side(width), side(height)))
+    }
+
+    /// Whether the export is made larger than the picture.
+    pub fn enlarges(&self) -> bool {
+        self.long_edge.is_none() && self.enlarge != Enlarge::Off
+    }
+
     /// The sheet as a frame under `edit` is exported by it: with the
     /// sheet's Sharpen off where the edit's Output sharpen acts (the
     /// picture's on, or a mask adding to it), since that sharpen is in
@@ -1795,13 +1871,16 @@ impl Settings {
         }
         match self.long_edge {
             Some(edge) => s.push_str(&format!(", long edge {edge}")),
+            None if self.enlarges() => {
+                s.push_str(&format!(", enlarged {}", self.enlarge.name()));
+            }
             None => s.push_str(", full size"),
         }
         s.push_str(&format!(", {}", self.space.name()));
         if !self.embeds_profile() {
             s.push_str(" without its profile");
         }
-        if self.sharpen != Sharpen::Off && self.long_edge.is_some() {
+        if self.sharpen != Sharpen::Off && (self.long_edge.is_some() || self.enlarges()) {
             s.push_str(&format!(", output sharpening {}", self.sharpen.name()));
         }
         if let Some(b) = &self.border {
@@ -2268,6 +2347,152 @@ mod tests {
         assert_eq!(long_edge(CUSTOM, "16"), Some(16));
         // A name from another version is the picture's own too.
         assert_eq!(long_edge("Huge", "1600"), None);
+    }
+
+    /// Enlarge acts at the picture's own size alone, and the export's
+    /// account of itself says it.
+    #[test]
+    fn an_enlarging_is_of_the_full_size() {
+        for e in Enlarge::ALL {
+            assert_eq!(Enlarge::from_name(e.name()), Some(e));
+        }
+        let of = |long_edge, enlarge| Settings {
+            long_edge,
+            enlarge,
+            ..Settings::default()
+        };
+        assert_eq!(of(None, Enlarge::Off).resized(6000, 4000), None);
+        assert_eq!(
+            of(None, Enlarge::X125).resized(6001, 4001),
+            Some((7501, 5001))
+        );
+        assert_eq!(
+            of(None, Enlarge::X150).resized(6000, 4000),
+            Some((9000, 6000))
+        );
+        assert_eq!(
+            of(None, Enlarge::X200).resized(6000, 4000),
+            Some((12000, 8000))
+        );
+        // A long edge asked for is what the export is made at, and one
+        // over the picture's leaves it as it is.
+        let small = of(Some(3000), Enlarge::X200);
+        assert_eq!(small.resized(6000, 4000), Some((3000, 2000)));
+        assert!(!small.enlarges());
+        assert_eq!(of(Some(9000), Enlarge::X200).resized(6000, 4000), None);
+
+        let said = of(None, Enlarge::X150).describe();
+        assert!(
+            said.contains(", enlarged 1.5x,") && said.contains("output sharpening Standard"),
+            "{said}"
+        );
+        assert!(!small.describe().contains("enlarged"));
+    }
+
+    /// An export made larger is the picture at that size: a mask and the
+    /// vignette stay on the same place of it, and a range mask reads the
+    /// enlarged picture. Made smaller again it is the export at the
+    /// picture's own size.
+    #[test]
+    fn an_enlarged_export_is_the_same_picture() {
+        use greycard_edit::mask::{Component, Shape};
+        let (w, h) = (96usize, 64usize);
+        let mut image = WorkingImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let k = (y * w + x) * 3;
+                image.data[k] = 0.05 + 0.3 * x as f32 / w as f32;
+                image.data[k + 1] = 0.05 + 0.3 * y as f32 / h as f32;
+                image.data[k + 2] = 0.2;
+            }
+        }
+        let mut edit = greycard_edit::Edit::default();
+        edit.vignette.enabled = true;
+        edit.vignette.amount = -0.6;
+        let mut a = greycard_edit::Adjustment {
+            id: 1,
+            ..Default::default()
+        };
+        a.mask.components.push(Component {
+            shape: Shape::Radial {
+                center: [0.3, 0.2],
+                radius: [0.2, 0.15],
+                angle: 10.0,
+                feather: 1.0,
+            },
+            ..Default::default()
+        });
+        a.look.light.exposure = 1.0;
+        edit.adjustments.push(a);
+        let radial_alone = edit.clone();
+        let mut a = greycard_edit::Adjustment {
+            id: 2,
+            ..Default::default()
+        };
+        a.mask.components.push(Component {
+            shape: Shape::Luminance {
+                low: 0.5,
+                high: 1.0,
+                low_feather: 0.3,
+                high_feather: 0.0,
+            },
+            ..Default::default()
+        });
+        a.look.light.exposure = 0.5;
+        edit.adjustments.push(a);
+        let made = |edit: &greycard_edit::Edit, enlarge| {
+            let settings = Settings {
+                format: Format::Tiff,
+                enlarge,
+                sharpen: Sharpen::Off,
+                ..Settings::default()
+            };
+            let r = render(
+                &image,
+                edit,
+                &greycard_edit::NoStores,
+                (w as u32, h as u32),
+                &settings,
+                &Default::default(),
+                f32::INFINITY,
+                None,
+                finish::Source::Display,
+                None,
+                None,
+            );
+            let Pixels::Sixteen(p) = r.pixels else {
+                panic!("a TIFF is sixteen bits")
+            };
+            (r.width as usize, r.height as usize, p)
+        };
+        let (_, _, own) = made(&edit, Enlarge::Off);
+        assert!(
+            own != made(&radial_alone, Enlarge::Off).2,
+            "the range mask acts"
+        );
+        let (lw, lh, large) = made(&edit, Enlarge::X200);
+        assert_eq!((lw, lh), (2 * w, 2 * h));
+        // The large picture's blocks of four against the picture's
+        // pixels, and against the pixels one to the right, which is how
+        // far off a misplaced one would be. Off the edges, where the
+        // filter reads the border twice.
+        let (mut off, mut beside) = (0.0f64, 0.0f64);
+        for y in 4..h - 4 {
+            for x in 4..w - 4 {
+                for c in 0..3 {
+                    let at = |x: usize, y: usize| f32::from(large[(y * lw + x) * 3 + c]);
+                    let mean = (at(2 * x, 2 * y)
+                        + at(2 * x + 1, 2 * y)
+                        + at(2 * x, 2 * y + 1)
+                        + at(2 * x + 1, 2 * y + 1))
+                        / 4.0;
+                    let was = |x: usize| f32::from(own[(y * w + x) * 3 + c]);
+                    off += f64::from((mean - was(x)).abs());
+                    beside += f64::from((mean - was(x + 1)).abs());
+                }
+            }
+        }
+        assert!(off * 50.0 < beside, "{off} against {beside}");
     }
 
     #[test]
@@ -4315,6 +4540,45 @@ mod tests {
             assert!(!bytes.windows(word.len()).any(|w| w == word));
         }
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Each part of a frame's terms and its creator's contact is said as
+    /// itself, none as another.
+    #[test]
+    fn a_frames_terms_and_contact_are_each_said_as_themselves() {
+        let said = said_of(&greycard_edit::Meta {
+            credit: greycard_edit::meta::Credit {
+                usage_terms: "terms".into(),
+                rights_url: "web".into(),
+                email: "email".into(),
+                website: "website".into(),
+                phone: "phone".into(),
+                address: "address".into(),
+                contact_city: "city".into(),
+                contact_region: "region".into(),
+                contact_postcode: "postcode".into(),
+                contact_country: "country".into(),
+                data_mining: "mining".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let some = |text: &str| Some(text.to_string());
+        let want = Rights {
+            usage_terms: some("terms"),
+            web_statement: some("web"),
+            email: some("email"),
+            website: some("website"),
+            phone: some("phone"),
+            address: some("address"),
+            contact_city: some("city"),
+            contact_region: some("region"),
+            contact_postcode: some("postcode"),
+            contact_country: some("country"),
+            data_mining: some("mining"),
+            ..Default::default()
+        };
+        assert_eq!(said, want);
     }
 
     /// A frame's stars and label as its meta holds them: the stars 1 to

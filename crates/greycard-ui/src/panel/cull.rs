@@ -67,6 +67,17 @@ pub(crate) struct Left {
     tiles: Vec<(usize, crate::versions::Key)>,
 }
 
+impl Left {
+    /// Its stack by the id it was put back under.
+    pub(crate) fn renamed(&mut self, ids: &std::collections::HashMap<String, String>) {
+        if let Some(id) = &mut self.stack_of
+            && let Some(new) = ids.get(id)
+        {
+            *id = new.clone();
+        }
+    }
+}
+
 /// Shift as it was when a zoom's glide began (`Cull::glide_shift`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GlideShift {
@@ -532,7 +543,8 @@ pub(crate) fn enter_cull(st: &mut State, app: &App, compare: usize) {
     }
     // Out of Cull drawn developed first: its tab is the one to keep.
     leave_developed(st, app);
-    put_tools_down(st, app);
+    // The frame opens again on the way out: nothing to develop now.
+    let _ = put_tools_down(st, app);
     // Cull draws no develop: the Original's kept pictures go.
     crate::panel::original::forget(st);
     // The view goes off with it, and lets its renderer go.
@@ -587,7 +599,7 @@ pub(crate) fn enter_cull(st: &mut State, app: &App, compare: usize) {
     // Nor does the highlight fill go on: its words go with the editor.
     crate::panel::deliver::show_fill_pending(app, false);
     if let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) {
-        worker.set_open_frame(None);
+        crate::edited::note_editing(st, app, &worker);
         crate::panel::browser::previews_ahead(st, &worker);
     }
     // Fitted, as a file opens; at the start the command line's zoom
@@ -663,6 +675,7 @@ pub(crate) fn leave_cull(st: &mut State, app: &App, worker: &Worker, with: Optio
         app.set_status("".into());
         // The camera's scope, which no develop will replace.
         app.set_scope_picture(slint::Image::default());
+        crate::edited::note_editing(st, app, worker);
         return;
     };
     // The camera's picture is kept until the develop lands; only the
@@ -775,12 +788,15 @@ pub(crate) fn leave_cull(st: &mut State, app: &App, worker: &Worker, with: Optio
     app.set_busy(true);
     crate::panel::browser::walked_to(st, c);
     worker.send(crate::panel::browser::open_job(st, app, c, edit));
+    crate::edited::note_editing(st, app, worker);
 }
 
 /// Whatever is in hand put down, as a mode with no tools of its own
 /// is entered: a placing, a retouch, a pick, a guide, the level, the
-/// crop and any drag.
-fn put_tools_down(st: &mut State, app: &App) {
+/// crop and any drag. Whether a develop is due, for a frame that stays
+/// on screen ([`crate::panel::viewport::dropper_down`]).
+#[must_use]
+fn put_tools_down(st: &mut State, app: &App) -> bool {
     st.develop.turn_pressed = None;
     crate::panel::look_preview::end(st, app);
     st.develop.placing = None;
@@ -790,8 +806,7 @@ fn put_tools_down(st: &mut State, app: &App) {
     // What the Fill painted waits, unseen, for its return; the sliders
     // go back to what they now edit.
     crate::panel::retouch::show_patches(st, &st.develop.edit, app);
-    st.develop.picking = None;
-    app.set_picking("".into());
+    let develop = crate::panel::viewport::dropper_down(st, app);
     // The dropper's ask-at-once flag means nothing with no dropper
     // in hand: clear it, so a later develop goes on the timer.
     st.develop.send_now = false;
@@ -806,6 +821,7 @@ fn put_tools_down(st: &mut State, app: &App) {
     crate::panel::crop::turn_dropped(st, app);
     st.develop.mask_drag = None;
     st.develop.patch_drag = None;
+    develop
 }
 
 /// Whether the Loupe is in Cull now, from the camera's JPEG or
@@ -867,7 +883,7 @@ pub(crate) fn enter_developed(st: &mut State, app: &App) {
         return;
     }
     let cropping = app.get_crop_mode();
-    put_tools_down(st, app);
+    let develop = put_tools_down(st, app);
     if cropping {
         // The frame is shown cropped again, fitted.
         st.develop.zoom = 0.0;
@@ -885,6 +901,10 @@ pub(crate) fn enter_developed(st: &mut State, app: &App) {
     app.set_panel_tab(CULL_TAB.into());
     app.set_cull_developed(true);
     set_loupe_cull(st, true);
+    // What a dropper had off comes back on the frame that stays up.
+    if develop {
+        crate::panel::edit::develop_again(st, app);
+    }
     tracing::info!("culling: on, developed");
     app.window().request_redraw();
 }
@@ -975,6 +995,7 @@ pub(crate) fn to_develop(st: &mut State, app: &App, worker: &Worker) {
         leave_cull(st, app, worker, None);
     } else {
         leave_developed(st, app);
+        crate::edited::note_editing(st, app, worker);
     }
 }
 
@@ -1000,6 +1021,8 @@ pub(crate) fn set_cull_source(st: &mut State, app: &App, worker: &Worker, develo
 pub(crate) fn control_over_frame(st: &mut State, app: &App) -> Option<Edit> {
     let c = st.current?;
     let before = st.develop.edit.clone();
+    // A film switched on picks its format by the frame it goes to.
+    crate::panel::film::panel_frame(st, Some(c));
     let touched = read_edit(app, &before, st.develop.target);
     if touched == before {
         return None;
@@ -1009,7 +1032,14 @@ pub(crate) fn control_over_frame(st: &mut State, app: &App) -> Option<Edit> {
     }
     let frame = &st.line(c)?.current();
     match greycard_edit::overlay_changes(&before, &touched, frame) {
-        Ok(edit) => Some(edit),
+        Ok(mut edit) => {
+            // Picked with the last-opened frame's first film: one the
+            // culled frame has already keeps its own.
+            if !before.film.chosen() && frame.film.chosen() {
+                edit.film.format = frame.film.format;
+            }
+            Some(edit)
+        }
         Err(e) => {
             tracing::warn!("the control reached in culling could not be kept: {e}");
             None
@@ -2941,7 +2971,7 @@ fn tile_view(
         blocks: how.blocks,
         center: (center.0 * scale, center.1 * scale),
         on_grid: true,
-        matrix: geometry.matrix(),
+        matrix: geometry.matrix(tw, th),
         plane: geometry.plane_size(tw, th),
         frame_origin: frame.origin,
         frame_size: frame.size,
@@ -4470,7 +4500,8 @@ pub(crate) fn ask_scope(st: &mut State, app: &App, c: usize) {
         flip,
         ..Geometry::default()
     }
-    .matrix();
+    // Turns alone, which are the same on a source of any size.
+    .matrix(1.0, 1.0);
     let scope = st.develop.scope;
     let Some(cull) = st.culling.cull.as_mut() else {
         return;
@@ -5766,6 +5797,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             st.culling.cull_move_on = app.get_cull_move_on();
             let on = st.culling.cull_move_on;
             crate::panel::prefs::keep(&st, |s| s.cull_move_on = on);
+        });
+    }
+    // The rating keys' switch, kept the same way.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_rating_key_clears_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let on = app.get_rating_key_clears();
+            st.culling.rating_key_clears = on;
+            crate::panel::prefs::keep(&st, |s| s.rating_key_clears = on);
         });
     }
     // The filter's chips: the rating and how it reads, the flags,

@@ -27,6 +27,13 @@ export component IconChoice inherits Rectangle {
     in property <bool> compact: false;
     /// Its name to a screen reader: the words beside it.
     in property <string> name;
+    /// What the button says, muted, with nothing chosen.
+    in property <string> empty;
+    /// More of the current option than its words say, at the pointer
+    /// once it rests on the button; none while the list is open, which
+    /// would lie over it. `tip-on-sheet` for a picker on a sheet.
+    in property <string> tip;
+    in property <bool> tip-on-sheet: false;
     callback selected(string);
     /// Chosen by place rather than by value, for a list whose words are
     /// all it has (presets, languages): `current-index` is the choice,
@@ -110,7 +117,7 @@ export component IconChoice inherits Rectangle {
     // The room each side of the words, in the button and in a row.
     property <length> side: root.compact ? Theme.space-2 : Theme.input-side;
     property <int> at: root.by-index ? root.current-index : Lists.index-of(root.options, root.current);
-    property <string> words: root.at < 0 ? ""
+    property <string> words: root.at < 0 ? root.empty
         : root.at < root.labels.length ? root.labels[root.at]
         : root.by-index && root.at < root.options.length ? root.options[root.at]
         : root.current;
@@ -123,6 +130,7 @@ export component IconChoice inherits Rectangle {
     accessible-role: combobox;
     accessible-label: root.name;
     accessible-value: root.words;
+    accessible-description: root.tip;
     accessible-action-default => {
         if (root.enabled) { root.open(); }
     }
@@ -156,7 +164,7 @@ export component IconChoice inherits Rectangle {
         Text {
             accessible-role: none;
             text: root.words;
-            color: Theme.text;
+            color: root.at < 0 ? Theme.text-muted : Theme.text;
             font-size: root.text-size;
             vertical-alignment: center;
             overflow: elide;
@@ -172,6 +180,8 @@ export component IconChoice inherits Rectangle {
     }
     ta := TipArea {
         enabled: root.enabled;
+        words: list.is-open ? "" : root.tip;
+        on-sheet: root.tip-on-sheet;
         mouse-cursor: MouseCursor.pointer;
         clicked => {
             Typing.close-all();

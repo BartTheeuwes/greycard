@@ -1,7 +1,7 @@
 # Simplified Chinese (zh_CN) glossary for greycard's window
 
-This is the glossary of a draft translation that no native speaker has
-read yet. Corrections to it and to the catalog are welcome.
+This is the glossary of a translation a native speaker has read.
+Corrections to it and to the catalog are welcome.
 
 Source of the terms: the Simplified Chinese Lightroom Classic (LrC)
 first, Capture One (C1) and darktable (dt) where LrC has none, and
@@ -209,10 +209,7 @@ English “Develop”, so the Loupe's mode row keeps its width. The verb
 | Keys | 快捷键 | |
 | Log | 日志 | |
 
-## Drafted terms, December 2026
-
-No native speaker has read these yet, nor the entries marked `# draft` in
-the catalog.
+## Terms added in December 2026
 
 | English | Chinese | Why / alternative |
 | --- | --- | --- |
@@ -245,3 +242,7 @@ the catalog.
 | Caption | 题注 | |
 | Forward / Back | 前进 / 后退 | |
 | Fill (zoom) | 填满窗口 | |
+| Exposure bracket | 包围曝光 | a set of exposures; counted with 组 |
+| Desqueeze | 变形还原 | undoes an anamorphic lens's squeeze |
+| Film format | 画幅 | 35 mm, 120, 4 × 5, 8 × 10 |
+| Merge to one HDR | 合并为一张 HDR 照片 | all frames of several brackets into one picture |

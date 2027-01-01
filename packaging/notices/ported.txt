@@ -54,10 +54,10 @@ read from maker notes.
 
 From ExifTool (https://exiftool.org), under the same terms as Perl
 (GPL-1.0-or-later or the Artistic License), copyright Phil Harvey: the
-layouts of the makers' focus point, sensor area, and picture style
-tags (Canon.pm, FujiFilm.pm, MakerNotes.pm, Nikon.pm, Olympus.pm,
-Panasonic.pm, Pentax.pm, and Sony.pm). The reading code is greycard's
-own.
+layouts of the makers' focus point, sensor area, picture style, and
+white balance preset tags (Canon.pm, FujiFilm.pm, MakerNotes.pm,
+Nikon.pm, Olympus.pm, Panasonic.pm, Pentax.pm, and Sony.pm). The
+reading code is greycard's own.
 
 From libgphoto2 (https://github.com/gphoto/libgphoto2), LGPL version 2
 or later, copyright 2001-2005 Mariusz Woloszyn, 2003-2026 Marcus
@@ -165,6 +165,43 @@ background's at the edge of a lens blur:
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
+From colour-science/colour 0.4.7 (https://github.com/colour-science/colour),
+fd4f08c8e08baed1349a73abf05ec7eac24debd4, BSD-3-Clause, the light
+sources in colour/colorimetry/datasets/light_sources/sds.py:
+Incandescent (Ohno and Davis, 2008, NIST CQS simulation 7.4) and
+Kinoton 75P (cited as Houston2015a: Borer, 2017, discussion with
+Mansencal and Shaw in sds.py; Houston, 2015, private discussion with
+Mansencal in BIBLIOGRAPHY.bib), the latter aligned to 5 nm for
+greycard-film.
+
+    Copyright 2013 Colour Developers
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+
+    3. Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived from this
+    software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS “AS IS”
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+    ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+    LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+    CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+    SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+    INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+    CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+    POSSIBILITY OF SUCH DAMAGE
+
 From spektrafilm (https://github.com/andreavolpato/spektrafilm),
 GPL-3.0-or-later, copyright 2026 Andrea Volpato: the film and paper
 profile schema and its checks (profiles/io.py), the spectral grid
@@ -193,9 +230,11 @@ rawler/src/dng/profile_render/gain_table_map.rs), and the ramp of a
 negative BaselineExposure in a profile's tone curve
 (rawler/src/dng/profile_render/tone_curve.rs); and the cipher of a
 Sony ARW's SR2 directory (rawler/src/decoders/arw.rs, after Dave
-Coffin's dcraw), copyright Pedro Côrte-Real and Daniel Vogelbacher.
-Its license's text is with the crates' notices: rawler is one of
-them.
+Coffin's dcraw), and where a Canon keeps its ColorData table and which
+versions share a layout (rawler/src/decoders/cr3.rs and
+rawler/src/decoders/cr2/colordata.rs), copyright Pedro Côrte-Real and
+Daniel Vogelbacher. Its license's text is with the crates' notices:
+rawler is one of them.
 
 From OpenColorIO (https://opencolorio.org), the shadows curve of its
 GradingToneTransform (src/OpenColorIO/ops/gradingtone), used by AgX's

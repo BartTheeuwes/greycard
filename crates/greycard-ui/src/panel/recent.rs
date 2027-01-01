@@ -75,6 +75,18 @@ pub(crate) fn opened(st: &mut State, app: &App, left: Option<PathBuf>) {
     // A folder under no root opened again has its own folders read
     // again for its tiles: nothing watches it.
     crate::tree::loose_changed(st, app);
+    // Kept for the next launch, which opens it again with the folders
+    // under it when the switch is left on. Not by a run the command
+    // line owns (a timing run, a script of keys), whose folder is not
+    // one the user left open.
+    let kept = (!st.launch.owned).then(|| {
+        match &st.views.view {
+            crate::roots::View::Roots(Some(root)) => Some(root),
+            _ => st.views.recent.open.as_ref(),
+        }
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_default()
+    });
     if let Some(dir) = st.views.recent.open.clone() {
         let dir = dir.to_string_lossy().into_owned();
         match &st.window.settings_file {
@@ -82,12 +94,17 @@ pub(crate) fn opened(st: &mut State, app: &App, left: Option<PathBuf>) {
             // folders are kept too.
             Some(path) => {
                 st.views.recent.folders = settings::Settings::change_at(path, |s| {
-                    push_recent(&mut s.recent_folders, &dir)
+                    push_recent(&mut s.recent_folders, &dir);
+                    if let Some(kept) = kept {
+                        s.open_folder = kept;
+                    }
                 })
                 .recent_folders;
             }
             None => push_recent(&mut st.views.recent.folders, &dir),
         }
+    } else if let (Some(path), Some(kept)) = (&st.window.settings_file, kept) {
+        settings::Settings::change_at(path, |s| s.open_folder = kept);
     }
     app.set_open_folder_note("".into());
     let here = crate::panel::visited::place_of(st);
@@ -451,6 +468,27 @@ mod tests {
         assert_eq!(read.scope, "Parade", "the rest of the file kept");
         assert_eq!(state.borrow().views.recent.folders, read.recent_folders);
         assert_eq!(app.get_recent_folders().row_count(), 3);
+        drop(state);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The folder open is kept for the next start; by a run the command
+    /// line owns it is not, and the one the user left stands.
+    #[test]
+    fn a_run_the_command_line_owns_leaves_the_folder_kept_open() {
+        let dir = scratch("owned");
+        let (a, b) = (shoot(&dir.join("a")), shoot(&dir.join("b")));
+        let file = dir.join("greycard").join("settings.json");
+        let app = window(0);
+        let (state, worker) = state_for(&app, Vec::new());
+        state.borrow_mut().window.settings_file = Some(file.clone());
+        let kept = || PathBuf::from(settings::Settings::load_from(&file).open_folder);
+        open_folder(&state, &app, &worker, &a);
+        assert_eq!(kept(), a);
+        state.borrow_mut().launch.owned = true;
+        open_folder(&state, &app, &worker, &b);
+        assert_eq!(app.get_open_folder_name(), "b");
+        assert_eq!(kept(), a);
         drop(state);
         crate::testing::remove_dir_retry(&dir);
     }

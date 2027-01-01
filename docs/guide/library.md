@@ -91,9 +91,11 @@ In the grid:
   to two frames across. greycard remembers the size. To type one, or to
   stop the wheel resizing, see [Settings](settings.md#cell-size).
 - A color label tints the whole cell, in the grid and in the
-  filmstrip. A filmstrip cell with no lines (see
-  [The filmstrip's layout](#the-filmstrips-layout)) shows it as a thin
-  colored line under the thumbnail.
+  filmstrip. A selected frame's cell is a stronger grey, the current
+  frame's stronger still, and its label colors the ring round its
+  picture. A filmstrip cell with no lines (see
+  [The filmstrip's layout](#the-filmstrips-layout)) shows the label as
+  a thin colored line under the thumbnail, selected or not.
 - Every row of the grid is the same height. A picture sits in the
   middle of its square, so the rows stay where they are while the
   pictures come in.
@@ -162,8 +164,9 @@ left.
 ### What a thumbnail shows
 
 A thumbnail is the same in the grid and the filmstrip, three lines
-deep. The filmstrip can hide its two lines of text, or drop the tiles
-for the frames alone (see
+deep. The grid can hide its two lines of text (see
+[The grid's display options](#the-grids-display-options)). The
+filmstrip can hide its own, or drop the tiles for the frames alone (see
 [The filmstrip's layout](#the-filmstrips-layout)).
 
 - **Above the picture,** the file's name without its extension, cut
@@ -189,7 +192,40 @@ click on a frame in the selection sets the whole selection, and a
 click on another frame sets that frame alone without selecting it.
 
 A frame with a color label has its whole cell tinted toward that
-color. A rejected frame's picture is dimmed.
+color, or once selected, a ring of that color round its picture. A
+rejected frame's picture is dimmed.
+
+### The grid's display options
+
+**Right-click** a frame in the grid and open **Grid options** to choose
+what each thumbnail displays. **View › Grid options** in the menu bar
+and [Settings › Library](settings.md#file-names-ratings-and-flags-edit-badges-divider-lines)
+offer the same options.
+
+- **File names** shows or hides the line above each picture. Hiding it
+  makes every row shorter, so more rows fit in the window.
+- **Ratings and flags** chooses where stars and flags appear: **Below
+  the frame**, **On the frame**, or **Hidden**. Choosing On the frame
+  or Hidden removes the line below each picture and makes every row
+  shorter.
+- **Edit badges** shows or hides the status icons in each thumbnail's
+  top-right corner (edits, crops, denoising, and collections).
+- **Divider lines** draws a thin 1 px line between neighboring
+  thumbnails, so each one sits in its own box. It is off by default.
+  With the lines on, the highlight under the pointer, a selected
+  photo's grey ground, and a color label's tint fill the box with
+  square corners.
+
+When placed on the frame, ratings and flags appear in the bottom-left
+corner as a compact count and star (**4★**) for display only. Use
+keyboard shortcuts, the right-click menu, or the filmstrip bar controls
+to change ratings and flags (including while hidden). Whenever there is
+no line below the picture, a stack's button moves to the bottom-right
+corner of the thumbnail so stacks remain clickable.
+
+When a line is shown or hidden, the grid keeps the selected frame where
+it was on screen. The options belong to the grid alone. The filmstrip
+keeps its own, and the lightbox does not change.
 
 ### Status icons on thumbnails
 
@@ -452,7 +488,8 @@ they change as you tick values elsewhere.
 Click a column's name to show another facet in it: **Camera**,
 **Lens**, **File type** (**Raw**, **JPEG**, **PNG**, **TIFF**,
 **JPEG XL**, or **HEIF** where greycard can open one, from the file's name), **Style** (the camera's picture style), **ISO**,
-**Focal length**, **Date**, or **Keyword**. The same menu has
+**Focal length**, **Date**, **Keyword**, or **GPS data** (**Has
+GPS data** or **No GPS data**). The same menu has
 **Remove column**. **+** after the last column adds one, up to six.
 greycard remembers the columns you chose.
 
@@ -562,6 +599,7 @@ You can also type tests, with no spaces inside them:
 | `label` | `red`, `yellow`, `green`, `blue`, `purple` or `none` |
 | `kind` | `raw`, `jpeg`, `png`, `tiff`, `jxl`, or, where greycard can open one, `heif`: `kind:raw`, `kind!=jpeg` |
 | `has:versions` | Frames with at least one version |
+| `has:gps` | Frames with a position: one set in greycard, another program's in the XMP beside the frame, or the camera's. `has!=gps` is the frames with none |
 
 The tests are:
 
@@ -595,7 +633,8 @@ as "Sort: Capture time, oldest first". The menu offers:
 - **Capture time**, from each frame's own date in its EXIF, moved by
   its [shift](culling.md#shift-capture-time) when a camera's clock was
   off;
-- **Name**, the file's name;
+- **Name**, the file's name, capitals and small letters alike and a
+  number in it read as a number, so `5112-2` comes before `5112-10`;
 - **Rating**;
 - **Date edited**, when the frame's edit was last saved;
 - **Focus**, how sharp the sharpest part of the frame's embedded
@@ -800,10 +839,12 @@ Bridge and darktable spell it; a pick is written in a field of
 greycard's own that other apps do not read.
 
 The creator, the copyright and its status, the usage terms and their web
-page, and the creator's e-mail and website in an `.xmp` are kept with the
-frame and written into its [exports](export.md). greycard does not show
-them or let you change them yet. A `.gcd` that holds any of them opens
-read-only in an earlier greycard.
+page, the creator's e-mail, website, phone, and address, and whether the
+frame may be used for data mining are read from an `.xmp`, kept with the
+frame, and written into its [exports](export.md). greycard does not show
+the phone, the address, or the data mining, or let you change them yet. A
+`.gcd` that holds any of these fields opens read-only in an earlier
+greycard.
 
 A JPEG, TIFF, JPEG XL, or DNG that another program saved its title, caption,
 keywords, rating, or label inside shows them too. An `.xmp` beside the

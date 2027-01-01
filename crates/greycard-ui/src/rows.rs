@@ -1190,11 +1190,13 @@ pub(crate) fn request_in(
 
 /// What a request reads of a frame's file off the window's thread
 /// before its action runs: its mosaic, or how it stands
-/// (`decode::stance_path`: its orientation and its size).
+/// (`decode::stance_path`: its orientation and its size); or the camera
+/// profile directory's first listing ([`after_profiles`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Wanted {
     Mosaic(PathBuf),
     Stance(PathBuf),
+    Profiles(PathBuf),
 }
 
 /// What a [`Wanted`] read found.
@@ -1203,6 +1205,8 @@ pub(crate) enum Found {
     Mosaic(PathBuf, crate::panel::browser::OpenMosaic),
     /// None where the file would not say, said in the log.
     Stance(PathBuf, Option<greycard_core::decode::Stance>),
+    /// The listing is held where `assets::profiles_for_sync` finds it.
+    Profiles,
 }
 
 /// `action` on `frames` once `paths` are read, for a request whose
@@ -1242,6 +1246,18 @@ pub(crate) fn after_mosaics(
         action(state, app, worker, at);
         return;
     }
+    let files = {
+        let mut files: Vec<&Path> = paths
+            .iter()
+            .flat_map(|w| match w {
+                Wanted::Mosaic(p) | Wanted::Stance(p) => vec![p.as_path()],
+                Wanted::Profiles(_) => frames.iter().map(|k| k.path.as_path()).collect(),
+            })
+            .collect();
+        files.sort();
+        files.dedup();
+        files.len()
+    };
     let mut st = state.borrow_mut();
     st.views.loads.next += 1;
     let id = st.views.loads.next;
@@ -1255,17 +1271,6 @@ pub(crate) fn after_mosaics(
         landed: false,
         at: greycard_edit::Order::act(),
     });
-    let files = {
-        let mut files: Vec<&Path> = paths
-            .iter()
-            .map(|w| match w {
-                Wanted::Mosaic(p) | Wanted::Stance(p) => p.as_path(),
-            })
-            .collect();
-        files.sort();
-        files.dedup();
-        files.len()
-    };
     let line = tr!("reading {n} frame..." | "reading {n} frames..." % files);
     app.set_status(line.as_str().into());
     st.views.reading_line = Some(line);
@@ -1276,6 +1281,19 @@ pub(crate) fn after_mosaics(
     #[cfg(not(test))]
     {
         let app_weak = app.as_weak();
+        if paths.iter().any(|w| matches!(w, Wanted::Profiles(_))) {
+            let app_weak = app_weak.clone();
+            slint::Timer::single_shot(FRAMES_GIVE_UP, move || {
+                let (Some(app), Some(state), Some(worker)) = (
+                    app_weak.upgrade(),
+                    crate::STATE.with(|s| s.borrow().clone()),
+                    crate::WORKER.with(|w| w.borrow().clone()),
+                ) else {
+                    return;
+                };
+                give_up_on(&state, &app, &worker, id);
+            });
+        }
         let kept = paths.clone();
         let spawned = std::thread::Builder::new()
             .name("greycard mosaics read".into())
@@ -1317,6 +1335,96 @@ pub(crate) fn after_mosaics(
     }
 }
 
+/// `action` on `frames` once the camera profile directory has a listing,
+/// for a sync, a paste, or a preset that carries a `named` profile: which
+/// frames it fits, and whether it has a tone curve, is the listing's to
+/// say. Run now when there is one, as from the first moments of a
+/// session on; else the whole of it waits, as for a mosaic
+/// ([`after_mosaics`]), so it is one step or none. A directory that does
+/// not answer is given up on ([`give_up_on`]).
+// As `after_mosaics`, whose arguments these are.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn after_profiles(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Rc<Worker>,
+    named: bool,
+    frames: Vec<Key>,
+    scope: Scope,
+    what: Request,
+    action: Action,
+) {
+    let wanted = named
+        .then(crate::panel::assets::profiles_unlisted)
+        .flatten()
+        .map(Wanted::Profiles);
+    after_mosaics(
+        state,
+        app,
+        worker,
+        wanted.into_iter().collect(),
+        frames,
+        scope,
+        what,
+        action,
+    );
+}
+
+/// Request `id` still waits on a read that does not end: dropped whole
+/// and said, and the requests behind it run.
+pub(crate) fn give_up_on(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, id: u64) {
+    {
+        let mut st = state.borrow_mut();
+        let queue = &mut st.views.loads.queue;
+        let Some(at) = queue.iter().position(|p| p.id == id && !p.landed) else {
+            return;
+        };
+        let dropped = queue.remove(at);
+        say_unlaid(app, dropped.iter(), "the read it waits on does not end");
+        if !st.views.loads.reading() {
+            bar_done(&mut st, app);
+        }
+    }
+    run_ready(state, app, worker);
+}
+
+/// The syncs, pastes, and presets among `dropped`, which lay nothing now:
+/// each logged, and the last said.
+fn say_unlaid<'a>(app: &App, dropped: impl Iterator<Item = &'a Pending>, why: &str) {
+    for (p, onto) in dropped.filter_map(|p| Some((p, lays_onto(p)?))) {
+        tracing::warn!("the {} onto {onto} frame(s) dropped: {why}", p.what.log());
+        app.set_status(p.what.not_applied(onto).into());
+    }
+}
+
+/// How many frames `p` lays an edit's sections onto: `None` for another
+/// kind of request.
+fn lays_onto(p: &Pending) -> Option<usize> {
+    match p.what {
+        Request::Preset | Request::Paste => Some(p.frames.len()),
+        // The first is the one synced from.
+        Request::Sync => Some(p.frames.len().saturating_sub(1)),
+        _ => None,
+    }
+}
+
+/// The window closes with syncs, pastes, or presets still waiting on
+/// their reads: none of them laid anything, and the log says so.
+pub(crate) fn log_unlaid(st: &State) {
+    for (p, onto) in st
+        .views
+        .loads
+        .queue
+        .iter()
+        .filter_map(|p| Some((p, lays_onto(p)?)))
+    {
+        tracing::warn!(
+            "the {} onto {onto} frame(s) was still waiting as the window closed: not laid",
+            p.what.log()
+        );
+    }
+}
+
 /// [`read_mosaics`] on the window's thread, which must never wait at
 /// the gate on the buffers a file's length.
 fn read_mosaics_here(paths: Vec<Wanted>) -> Vec<Found> {
@@ -1352,6 +1460,10 @@ fn read_mosaics(paths: Vec<Wanted>) -> Vec<Found> {
                     .ok();
                 Found::Stance(path, s)
             }
+            Wanted::Profiles(dir) => {
+                greycard_edit_io::profiles::refresh_in(&dir, false, &[]);
+                Found::Profiles
+            }
         })
         .collect()
 }
@@ -1364,7 +1476,7 @@ fn learn(st: &mut State, app: &App, read: Vec<Found>) {
             Found::Stance(path, Some(s)) => {
                 st.develop.stances.insert(path, s);
             }
-            Found::Stance(_, None) => {}
+            Found::Stance(_, None) | Found::Profiles => {}
         }
     }
 }
@@ -1711,6 +1823,7 @@ pub(crate) fn list_replaced(st: &mut State, app: &App) {
             st.views.loads.queue.len()
         );
     }
+    say_unlaid(app, st.views.loads.queue.iter(), "the list was replaced");
     st.views.loads.queue.clear();
     pick_over(st, app);
     bar_done(st, app);
@@ -2869,11 +2982,11 @@ mod unreadable {
     #[test]
     fn an_undo_of_a_key_keeps_the_stars_the_load_laid() {
         use greycard_edit::meta::{Change, Label};
-        let (dir, raws, app, state, _worker) = rated_never_read("undo-stars", 1);
+        let (dir, raws, app, state, worker) = rated_never_read("undo-stars", 1);
         let mut st = state.borrow_mut();
         crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Label(Label::Green));
         assert_eq!(st.sidecars[0].meta.rating, 3);
-        let _ = crate::panel::browser::step_tags_at(&mut st, &app, true, None);
+        let _ = crate::panel::browser::step_tags_at(&mut st, &app, &worker, true, None);
         let held = (st.sidecars[0].meta.rating, st.sidecars[0].meta.label);
         assert!(crate::panel::saves::finish(&mut st, None));
         let m = meta_on_disk(&raws[0]);
@@ -2953,19 +3066,19 @@ mod unreadable {
     #[test]
     fn an_undo_of_the_first_rating_given_goes_back_to_the_camera_s_stars() {
         use greycard_edit::meta::Change;
-        let (dir, raws, app, state, _worker) = rated_never_read("undo-first-rating", 1);
+        let (dir, raws, app, state, worker) = rated_never_read("undo-first-rating", 1);
         let mut st = state.borrow_mut();
         assert!(load_file(&mut st, &app, 0));
         crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Rating(4));
         assert_eq!(meta_on_disk(&raws[0]).rating, 4);
-        let _ = crate::panel::browser::step_tags_at(&mut st, &app, true, None);
+        let _ = crate::panel::browser::step_tags_at(&mut st, &app, &worker, true, None);
         let undone = (st.sidecars[0].meta.rating, meta_on_disk(&raws[0]).rating);
         let rating_at = Sidecar::load_as_file(&raws[0])
             .unwrap()
             .unwrap()
             .meta_at
             .rating;
-        let _ = crate::panel::browser::step_tags_at(&mut st, &app, false, None);
+        let _ = crate::panel::browser::step_tags_at(&mut st, &app, &worker, false, None);
         let redone = (st.sidecars[0].meta.rating, meta_on_disk(&raws[0]).rating);
         drop(st);
         remove_dir_retry(&dir);

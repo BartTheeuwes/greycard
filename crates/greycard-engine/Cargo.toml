@@ -50,13 +50,12 @@ serde_json.workspace = true
 # The worker logs as the window did; tracing-log carries it to the
 # window's file.
 tracing.workspace = true
-# The scratch folder of the test helpers, in its canonical form.
-dunce = { workspace = true, optional = true }
+# Paths without Windows' `\\?\` prefix.
+dunce.workspace = true
 
 [dev-dependencies]
 # The unchecked save beside a frame, a test's alone (`Sidecar::save`).
 greycard-edit = { path = "../greycard-edit", features = ["testing"] }
-dunce.workspace = true
 # The made-up brackets the merge's tests write.
 greycard-core = { path = "../greycard-core", features = ["testing"] }
 # For a device of our own in the worker's GPU fallback tests.
@@ -74,4 +73,4 @@ greycard-film = { path = "../greycard-film", features = ["testing"] }
 # The test helpers and the test hooks the window's tests share with
 # these: the worker for a test, the camera picture's reads, the
 # prefetch's quiet. Turned on by greycard-ui's dev-dependency only.
-testing = ["dep:dunce", "greycard-render/testing", "greycard-ai/testing", "greycard-film/testing"]
+testing = ["greycard-render/testing", "greycard-ai/testing", "greycard-film/testing"]

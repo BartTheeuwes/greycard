@@ -162,11 +162,8 @@ fn set_aside(path: &Path, why: &str) {
     }
 }
 
-/// Write the queue to `path`, through a file beside it of this
-/// process's own renamed over the old one, so a crash mid-write leaves
-/// the last queue whole and a second editor writing at once does not
-/// write into this one's. Whole, read again by nobody: of two editors
-/// the last to write wins. An
+/// Write the queue to `path`, whole ([`greycard_edit::replace_synced`]).
+/// Read again by nobody: of two editors the last to write wins. An
 /// empty queue removes the file. Compact, not pretty: it is written
 /// after every frame of a running entry, edits and all.
 pub fn save(path: &Path, entries: &[Entry]) {
@@ -194,16 +191,7 @@ pub fn save(path: &Path, entries: &[Entry]) {
         tracing::warn!("export queue directory {}: {e}", dir.display());
         return;
     }
-    let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
-    let written = (|| {
-        use std::io::Write;
-        let mut f = std::fs::File::create(&partial)?;
-        f.write_all(text.as_bytes())?;
-        // On the disk before it takes the old one's name.
-        greycard_core::fs::sync_file(&f, &partial, true)?;
-        std::fs::rename(&partial, path)
-    })();
-    if let Err(e) = written {
+    if let Err(e) = greycard_edit::replace_synced(path, text.as_bytes()) {
         tracing::warn!("export queue not saved to {}: {e}", path.display());
     }
 }
@@ -223,12 +211,14 @@ pub fn name(entry: &Entry) -> String {
 }
 
 /// Where a set goes, as a listed row says it: the folder with home as
-/// `~`, or the subfolder it goes into beside each file.
+/// `~`, the subfolder inside it when it has one, or beside each file,
+/// by the subfolder it goes into there.
 pub fn place_shown(entry: &Entry) -> String {
     match (&entry.folder, entry.sheet.subfolder().ok().flatten()) {
-        (Some(folder), _) => crate::files::path_shown(folder),
+        (Some(folder), Some(sub)) => crate::files::path_shown(&folder.join(sub)),
+        (Some(folder), None) => crate::files::path_shown(folder),
         (None, Some(sub)) => sub.display().to_string(),
-        (None, None) => String::new(),
+        (None, None) => tr!("Beside each original"),
     }
 }
 
@@ -318,6 +308,22 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left.len(), 2, "{left:?}");
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// A write a full disk cuts short leaves the queue that was there.
+    #[test]
+    fn a_failed_write_leaves_the_last_queue() {
+        let dir = scratch("write-fails");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(FILE);
+        let q = vec![entry(1, None)];
+        save(&file, &q);
+        greycard_edit::fail_next_write(true);
+        save(&file, &[entry(1, None), entry(2, None)]);
+        assert!(!greycard_edit::fail_next_write(false), "it was tried");
+        assert_eq!(load(&file), q);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         greycard_render::testing::remove_dir_retry(&dir);
     }
 

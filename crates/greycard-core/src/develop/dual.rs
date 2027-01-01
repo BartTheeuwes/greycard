@@ -81,7 +81,8 @@ pub struct DualStats {
     /// [`DualContrast::Noise`], its value at mid grey.
     pub threshold: f32,
     pub source: ThresholdSource,
-    /// The mean of `1 - blend`: the share of the image that came from VNG4.
+    /// The mean of `1 - blend`: the share of the image that came from the
+    /// soft half, VNG4 on Bayer and bilinear on X-Trans.
     pub flat_fraction: f32,
 }
 
@@ -106,7 +107,7 @@ impl Threshold {
         }
     }
 
-    /// Whether no pixel takes VNG4: the detail demosaic alone.
+    /// Whether no pixel takes the soft half: the detail demosaic alone.
     pub fn is_zero(&self) -> bool {
         match self {
             Threshold::Uniform(t) => *t == 0.0,
@@ -397,7 +398,7 @@ const MID_GREY_L: f32 = 49.5;
 /// Four central differences of independent noise sum to `2 sigma^2`
 /// times a chi-squared with four degrees of freedom, so the mean blend at
 /// a threshold is an integral over that density. Independence is not
-/// quite true after a demosaic, which errs on the side of VNG4.
+/// quite true after a demosaic, which errs on the side of the soft half.
 fn noise_thresholds(model: &NoiseModel) -> Vec<f32> {
     // The model is the mosaic's noise; the mask is built on demosaiced
     // RGB, where the channels at a pixel share the noise of the sample

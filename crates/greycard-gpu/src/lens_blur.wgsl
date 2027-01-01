@@ -867,8 +867,12 @@ fn layer_low(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ty = p.origin.x + i32(id.y);
     var sum = vec4<f32>(0.0);
     var count = 0u;
-    for (var y = ty * s; y < min((ty + 1) * s, fh); y += 1) {
-        for (var x = tx * s; x < min((tx + 1) * s, fw); x += 1) {
+    let y0 = ty * s;
+    let y1 = min(y0 + s, fh);
+    let x0 = tx * s;
+    let x1 = min(x0 + s, fw);
+    for (var y = y0; y < y1; y += 1) {
+        for (var x = x0; x < x1; x += 1) {
             sum += layer(x, y);
             count += 1u;
         }

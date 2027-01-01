@@ -747,21 +747,6 @@ pub fn next_date_sequence(day: Day) -> Result<u64> {
     date_sequence_at(&date_sequence_path()?, day, false)
 }
 
-/// `file`'s folder under `source`, its levels joined by `/` whatever
-/// the platform: what `{folder}` fills with. Empty for a file in the
-/// source itself, or one not under it.
-pub fn folder_under(source: &Path, file: &Path) -> String {
-    file.parent()
-        .and_then(|dir| dir.strip_prefix(source).ok())
-        .map(|rel| {
-            rel.components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/")
-        })
-        .unwrap_or_default()
-}
-
 /// Where a frame goes, relative to the destination: its folders and
 /// its name. The folder part is the backup's as well.
 pub fn relative(opts: &Options, file: &Path, fields: &Fields) -> Result<PathBuf> {
@@ -2665,7 +2650,7 @@ fn import_one(
                 None => probe_file(&item.file, seq),
             };
             fields.total = total.unwrap_or(0);
-            fields.folder = folder_under(&opts.source, &item.file);
+            fields.folder = naming::folder_under(&opts.source, &item.file);
             if uses_date_sequence(opts) {
                 fields.date_seq =
                     reserve_date_sequence(run.date_sequence_path.as_deref(), fields.day)?;
